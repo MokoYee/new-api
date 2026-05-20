@@ -264,6 +264,9 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 	}
 
 	uri := fmt.Sprintf("%s/v1/videos/%s", baseUrl, taskID)
+	if model, ok := body["model"].(string); ok && model != "" {
+		uri = fmt.Sprintf("%s/v1/videos/%s?model=%s", baseUrl, taskID, model)
+	}
 
 	req, err := http.NewRequest(http.MethodGet, uri, nil)
 	if err != nil {
