@@ -56,7 +56,10 @@ func (p *LinuxDOProvider) ExchangeToken(ctx context.Context, code string, c *gin
 
 	// Get redirect URI from request
 	scheme := "http"
-	if c.Request.TLS != nil {
+	if proto := c.Request.Header.Get("X-Forwarded-Proto"); proto != "" {
+		parts := strings.SplitN(proto, ",", 2)
+		scheme = strings.ToLower(strings.TrimSpace(parts[0]))
+	} else if c.Request.TLS != nil {
 		scheme = "https"
 	}
 	redirectURI := fmt.Sprintf("%s://%s/api/oauth/linuxdo", scheme, c.Request.Host)

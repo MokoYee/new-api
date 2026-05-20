@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 )
 
@@ -166,6 +167,17 @@ func FetchCustomOAuthDiscovery(c *gin.Context) {
 		return
 	}
 
+	// SSRF 防护：校验目标 URL
+	fs := system_setting.GetFetchSetting()
+	if err := common.ValidateURLWithFetchSetting(targetURL,
+		fs.EnableSSRFProtection, fs.AllowPrivateIp,
+		fs.DomainFilterMode, fs.IpFilterMode,
+		fs.DomainList, fs.IpList, fs.AllowedPorts,
+		fs.ApplyIPFilterForDomain); err != nil {
+		common.ApiErrorMsg(c, "Discovery URL 不允许访问: "+err.Error())
+		return
+	}
+
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 20*time.Second)
 	defer cancel()
 
@@ -176,7 +188,18 @@ func FetchCustomOAuthDiscovery(c *gin.Context) {
 	}
 	httpReq.Header.Set("Accept", "application/json")
 
-	client := &http.Client{Timeout: 20 * time.Second}
+	// SSRF 防护：重定向时同样校验目标 URL
+	client := &http.Client{
+		Timeout: 20 * time.Second,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			redirectFS := system_setting.GetFetchSetting()
+			return common.ValidateURLWithFetchSetting(req.URL.String(),
+				redirectFS.EnableSSRFProtection, redirectFS.AllowPrivateIp,
+				redirectFS.DomainFilterMode, redirectFS.IpFilterMode,
+				redirectFS.DomainList, redirectFS.IpList, redirectFS.AllowedPorts,
+				redirectFS.ApplyIPFilterForDomain)
+		},
+	}
 	resp, err := client.Do(httpReq)
 	if err != nil {
 		common.ApiErrorMsg(c, "获取 Discovery 配置失败: "+err.Error())
