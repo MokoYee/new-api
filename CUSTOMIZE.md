@@ -14,6 +14,7 @@
 
 1. 将 NewAPI 的品牌标识从 "New API" 替换为 "跨境BotAPI"，涉及浏览器标签页标题和页脚。
 2. Seedance2 视频任务轮询兼容 KJSK Bridge。
+3. Ali task 视频适配器支持阿里云 HappyHorse 原生 `input` / `parameters` 请求格式。
 
 ## 变更清单
 
@@ -91,6 +92,55 @@
 + }
 + resp, err := adaptor.FetchTask(baseURL, key, fetchBody, proxy)
 ```
+
+### 变更 #3：Ali HappyHorse 视频模型支持
+
+支持模型：
+
+- `happyhorse-1.0-t2v`
+- `happyhorse-1.0-i2v`
+- `happyhorse-1.0-r2v`
+- `happyhorse-1.0-video-edit`
+
+后台渠道配置：
+
+1. 渠道类型选择 `Ali` / 阿里云任务视频渠道。
+2. Base URL 使用 DashScope 默认地址：`https://dashscope.aliyuncs.com`。
+3. 密钥填写阿里云 DashScope API Key。
+4. 模型列表加入需要开放的 HappyHorse 模型名。
+
+下游通过现有异步视频任务入口调用，保留阿里原生 `input` 和 `parameters` 结构：
+
+```bash
+curl -X POST 'https://你的网关域名/v1/videos' \
+  -H 'Authorization: Bearer $NEWAPI_KEY' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "model": "happyhorse-1.0-r2v",
+    "input": {
+      "prompt": "[Image 1]中的人物挥手",
+      "media": [
+        {"type": "reference_image", "url": "https://example.com/1.jpg"},
+        {"type": "reference_image", "url": "https://example.com/2.jpg"}
+      ]
+    },
+    "parameters": {
+      "resolution": "720P",
+      "ratio": "16:9",
+      "duration": 3,
+      "watermark": false
+    }
+  }'
+```
+
+响应返回平台侧视频任务 ID，后续使用现有视频任务查询接口轮询；上游完成后结果会写入 OpenAI 视频响应的 `metadata.url`。
+
+涉及文件：
+
+- `relay/channel/task/ali/constants.go`：注册 HappyHorse 模型列表。
+- `relay/channel/task/ali/adaptor.go`：透传 HappyHorse 原生 `input.media`、`parameters.ratio` 等字段。
+- `relay/common/relay_info.go`：视频任务请求结构支持顶层 `input` 和 `parameters`。
+- `relay/common/relay_utils.go`：校验阶段支持从 `input.prompt` 读取提示词。
 
 ## 构建流程
 

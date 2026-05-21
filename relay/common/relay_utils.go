@@ -132,6 +132,11 @@ func ValidateMultipartDirect(c *gin.Context, info *RelayInfo) *dto.TaskError {
 
 	prompt = req.Prompt
 	model = req.Model
+	if prompt == "" && strings.HasPrefix(model, "happyhorse-") && req.Input != nil {
+		if inputPrompt, ok := req.Input["prompt"].(string); ok {
+			prompt = inputPrompt
+		}
+	}
 	size = req.Size
 	seconds, _ = strconv.Atoi(req.Seconds)
 	if seconds == 0 {
@@ -190,6 +195,8 @@ func isKnownTaskField(field string) bool {
 		"images":          true,
 		"size":            true,
 		"duration":        true,
+		"input":           true,
+		"parameters":      true,
 		"input_reference": true, // Sora 特有字段
 	}
 	return knownFields[field]

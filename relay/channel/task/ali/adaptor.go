@@ -35,22 +35,29 @@ type AliVideoRequest struct {
 
 // AliVideoInput 视频输入参数
 type AliVideoInput struct {
-	Prompt         string `json:"prompt,omitempty"`          // 文本提示词
-	ImgURL         string `json:"img_url,omitempty"`         // 首帧图像URL或Base64（图生视频）
-	FirstFrameURL  string `json:"first_frame_url,omitempty"` // 首帧图片URL（首尾帧生视频）
-	LastFrameURL   string `json:"last_frame_url,omitempty"`  // 尾帧图片URL（首尾帧生视频）
-	AudioURL       string `json:"audio_url,omitempty"`       // 音频URL（wan2.5支持）
-	NegativePrompt string `json:"negative_prompt,omitempty"` // 反向提示词
-	Template       string `json:"template,omitempty"`        // 视频特效模板
+	Prompt         string          `json:"prompt,omitempty"`          // 文本提示词
+	ImgURL         string          `json:"img_url,omitempty"`         // 首帧图像URL或Base64（图生视频）
+	FirstFrameURL  string          `json:"first_frame_url,omitempty"` // 首帧图片URL（首尾帧生视频）
+	LastFrameURL   string          `json:"last_frame_url,omitempty"`  // 尾帧图片URL（首尾帧生视频）
+	AudioURL       string          `json:"audio_url,omitempty"`       // 音频URL（wan2.5支持）
+	NegativePrompt string          `json:"negative_prompt,omitempty"` // 反向提示词
+	Template       string          `json:"template,omitempty"`        // 视频特效模板
+	Media          []AliVideoMedia `json:"media,omitempty"`           // HappyHorse 媒体素材
+}
+
+type AliVideoMedia struct {
+	Type string `json:"type"`
+	URL  string `json:"url"`
 }
 
 // AliVideoParameters 视频参数
 type AliVideoParameters struct {
 	Resolution   string `json:"resolution,omitempty"`    // 分辨率: 480P/720P/1080P（图生视频、首尾帧生视频）
 	Size         string `json:"size,omitempty"`          // 尺寸: 如 "832*480"（文生视频）
+	Ratio        string `json:"ratio,omitempty"`         // 宽高比（HappyHorse 文生/参考生视频）
 	Duration     int    `json:"duration,omitempty"`      // 时长: 3-10秒
-	PromptExtend bool   `json:"prompt_extend,omitempty"` // 是否开启prompt智能改写
-	Watermark    bool   `json:"watermark,omitempty"`     // 是否添加水印
+	PromptExtend *bool  `json:"prompt_extend,omitempty"` // 是否开启prompt智能改写
+	Watermark    *bool  `json:"watermark,omitempty"`     // 是否添加水印
 	Audio        *bool  `json:"audio,omitempty"`         // 是否添加音频（wan2.5）
 	Seed         int    `json:"seed,omitempty"`          // 随机数种子
 }
@@ -252,10 +259,75 @@ func ProcessAliOtherRatios(aliReq *AliVideoRequest) (map[string]float64, error) 
 	return otherRatios, nil
 }
 
+func isHappyHorseModel(model string) bool {
+	switch model {
+	case "happyhorse-1.0-t2v", "happyhorse-1.0-i2v", "happyhorse-1.0-r2v", "happyhorse-1.0-video-edit":
+		return true
+	default:
+		return false
+	}
+}
+
+func (a *TaskAdaptor) convertToHappyHorseRequest(upstreamModel string, req relaycommon.TaskSubmitReq) (*AliVideoRequest, error) {
+	aliReq := &AliVideoRequest{
+		Model:      upstreamModel,
+		Parameters: &AliVideoParameters{},
+	}
+
+	if req.Input != nil {
+		inputBytes, err := common.Marshal(req.Input)
+		if err != nil {
+			return nil, errors.Wrap(err, "marshal happyhorse input failed")
+		}
+		if err := common.Unmarshal(inputBytes, &aliReq.Input); err != nil {
+			return nil, errors.Wrap(err, "unmarshal happyhorse input failed")
+		}
+	} else {
+		aliReq.Input.Prompt = req.Prompt
+	}
+	if aliReq.Input.Prompt == "" {
+		return nil, errors.New("input.prompt is required")
+	}
+
+	if req.Parameters != nil {
+		parametersBytes, err := common.Marshal(req.Parameters)
+		if err != nil {
+			return nil, errors.Wrap(err, "marshal happyhorse parameters failed")
+		}
+		if err := common.Unmarshal(parametersBytes, aliReq.Parameters); err != nil {
+			return nil, errors.Wrap(err, "unmarshal happyhorse parameters failed")
+		}
+	}
+	if aliReq.Parameters.Duration == 0 {
+		if req.Duration > 0 {
+			aliReq.Parameters.Duration = req.Duration
+		} else if req.Seconds != "" {
+			seconds, err := strconv.Atoi(req.Seconds)
+			if err != nil {
+				return nil, errors.Wrap(err, "convert seconds to int failed")
+			}
+			aliReq.Parameters.Duration = seconds
+		} else {
+			aliReq.Parameters.Duration = 5
+		}
+	}
+	if aliReq.Parameters.Resolution == "" {
+		aliReq.Parameters.Resolution = "720P"
+	}
+	if upstreamModel == "happyhorse-1.0-t2v" && aliReq.Parameters.Ratio == "" {
+		aliReq.Parameters.Ratio = "16:9"
+	}
+
+	return aliReq, nil
+}
+
 func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relaycommon.TaskSubmitReq) (*AliVideoRequest, error) {
 	upstreamModel := req.Model
-	if info.IsModelMapped {
-		upstreamModel = info.UpstreamModelName
+	if info != nil && info.ChannelMeta != nil && info.ChannelMeta.IsModelMapped {
+		upstreamModel = info.ChannelMeta.UpstreamModelName
+	}
+	if isHappyHorseModel(upstreamModel) {
+		return a.convertToHappyHorseRequest(upstreamModel, req)
 	}
 	aliReq := &AliVideoRequest{
 		Model: upstreamModel,
@@ -264,8 +336,8 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 			ImgURL: req.InputReference,
 		},
 		Parameters: &AliVideoParameters{
-			PromptExtend: true, // 默认开启智能改写
-			Watermark:    false,
+			PromptExtend: lo.ToPtr(true), // 默认开启智能改写
+			Watermark:    lo.ToPtr(false),
 		},
 	}
 

@@ -691,6 +691,8 @@ type TaskSubmitReq struct {
 	Duration       int                    `json:"duration,omitempty"`
 	Seconds        string                 `json:"seconds,omitempty"`
 	InputReference string                 `json:"input_reference,omitempty"`
+	Input          map[string]interface{} `json:"input,omitempty"`
+	Parameters     map[string]interface{} `json:"parameters,omitempty"`
 	Metadata       map[string]interface{} `json:"metadata,omitempty"`
 }
 
@@ -699,7 +701,14 @@ func (t *TaskSubmitReq) GetPrompt() string {
 }
 
 func (t *TaskSubmitReq) HasImage() bool {
-	return len(t.Images) > 0
+	if len(t.Images) > 0 {
+		return true
+	}
+	if t.Input == nil {
+		return false
+	}
+	media, ok := t.Input["media"].([]interface{})
+	return ok && len(media) > 0
 }
 
 func (t *TaskSubmitReq) UnmarshalJSON(data []byte) error {
