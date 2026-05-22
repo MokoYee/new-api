@@ -59,6 +59,7 @@ type AliVideoParameters struct {
 	PromptExtend *bool  `json:"prompt_extend,omitempty"` // 是否开启prompt智能改写
 	Watermark    *bool  `json:"watermark,omitempty"`     // 是否添加水印
 	Audio        *bool  `json:"audio,omitempty"`         // 是否添加音频（wan2.5）
+	AudioSetting string `json:"audio_setting,omitempty"` // 音频处理方式（HappyHorse video-edit）
 	Seed         int    `json:"seed,omitempty"`          // 随机数种子
 }
 
@@ -68,7 +69,7 @@ type AliVideoResponse struct {
 	RequestID string         `json:"request_id"`
 	Code      string         `json:"code,omitempty"`
 	Message   string         `json:"message,omitempty"`
-	Usage     *AliUsage      `json:"usage,omitempty"`
+	Usage     any            `json:"usage,omitempty"`
 }
 
 // AliVideoOutput 输出信息
@@ -298,7 +299,10 @@ func (a *TaskAdaptor) convertToHappyHorseRequest(upstreamModel string, req relay
 			return nil, errors.Wrap(err, "unmarshal happyhorse parameters failed")
 		}
 	}
-	if aliReq.Parameters.Duration == 0 {
+	if upstreamModel == "happyhorse-1.0-video-edit" {
+		aliReq.Parameters.Duration = 0
+		aliReq.Parameters.Ratio = ""
+	} else if aliReq.Parameters.Duration == 0 {
 		if req.Duration > 0 {
 			aliReq.Parameters.Duration = req.Duration
 		} else if req.Seconds != "" {
@@ -415,6 +419,23 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 	return aliReq, nil
 }
 
+func happyHorseBillingDuration(upstreamModel string, req relaycommon.TaskSubmitReq, upstreamDuration int) (float64, error) {
+	if upstreamDuration > 0 {
+		return float64(upstreamDuration), nil
+	}
+	if req.Duration > 0 {
+		return float64(req.Duration), nil
+	}
+	if req.Seconds != "" {
+		seconds, err := strconv.Atoi(req.Seconds)
+		if err != nil {
+			return 0, errors.Wrap(err, "convert seconds to int failed")
+		}
+		return float64(seconds), nil
+	}
+	return 5, nil
+}
+
 // EstimateBilling 根据用户请求参数计算 OtherRatios（时长、分辨率等）。
 // 在 ValidateRequestAndSetAction 之后、价格计算之前调用。
 func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {
@@ -427,9 +448,13 @@ func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInf
 	if err != nil {
 		return nil
 	}
+	seconds, err := happyHorseBillingDuration(aliReq.Model, taskReq, aliReq.Parameters.Duration)
+	if err != nil {
+		return nil
+	}
 
 	otherRatios := map[string]float64{
-		"seconds": float64(aliReq.Parameters.Duration),
+		"seconds": seconds,
 	}
 	ratios, err := ProcessAliOtherRatios(aliReq)
 	if err != nil {

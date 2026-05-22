@@ -68,6 +68,71 @@ func TestConvertToAliRequestHappyHorseNativeInput(t *testing.T) {
 	}
 }
 
+func TestConvertToAliRequestHappyHorseVideoEditOmitsUnsupportedParameters(t *testing.T) {
+	body := []byte(`{
+		"model": "happyhorse-1.0-video-edit",
+		"input": {
+			"prompt": "将视频调整为电影感暖色调",
+			"media": [
+				{"type": "video", "url": "https://example.com/input.mp4"}
+			]
+		},
+		"parameters": {
+			"resolution": "720P",
+			"ratio": "16:9",
+			"duration": 3,
+			"watermark": false,
+			"audio_setting": "origin"
+		}
+	}`)
+
+	var req relaycommon.TaskSubmitReq
+	if err := common.Unmarshal(body, &req); err != nil {
+		t.Fatalf("unmarshal request: %v", err)
+	}
+
+	aliReq, err := (&TaskAdaptor{}).convertToAliRequest(&relaycommon.RelayInfo{}, req)
+	if err != nil {
+		t.Fatalf("convert request: %v", err)
+	}
+	if aliReq.Parameters.Duration != 0 {
+		t.Fatalf("duration should be omitted for video-edit, got %d", aliReq.Parameters.Duration)
+	}
+	if aliReq.Parameters.Ratio != "" {
+		t.Fatalf("ratio should be omitted for video-edit, got %q", aliReq.Parameters.Ratio)
+	}
+	if aliReq.Parameters.AudioSetting != "origin" {
+		t.Fatalf("audio_setting = %q", aliReq.Parameters.AudioSetting)
+	}
+
+	bodyBytes, err := common.Marshal(aliReq)
+	if err != nil {
+		t.Fatalf("marshal ali request: %v", err)
+	}
+	bodyText := string(bodyBytes)
+	if strings.Contains(bodyText, `"duration"`) || strings.Contains(bodyText, `"ratio"`) {
+		t.Fatalf("unsupported video-edit parameters leaked: %s", bodyText)
+	}
+	if !strings.Contains(bodyText, `"audio_setting":"origin"`) {
+		t.Fatalf("audio_setting omitted: %s", bodyText)
+	}
+}
+
+func TestHappyHorseBillingDurationUsesRequestDurationForVideoEdit(t *testing.T) {
+	req := relaycommon.TaskSubmitReq{
+		Model:    "happyhorse-1.0-video-edit",
+		Duration: 3,
+	}
+
+	duration, err := happyHorseBillingDuration("happyhorse-1.0-video-edit", req, 0)
+	if err != nil {
+		t.Fatalf("billing duration: %v", err)
+	}
+	if duration != 3 {
+		t.Fatalf("billing duration = %v", duration)
+	}
+}
+
 func TestTaskSubmitReqHasImageDetectsHappyHorseMedia(t *testing.T) {
 	body := []byte(`{
 		"model": "happyhorse-1.0-i2v",
@@ -85,6 +150,35 @@ func TestTaskSubmitReqHasImageDetectsHappyHorseMedia(t *testing.T) {
 	}
 	if !req.HasImage() {
 		t.Fatal("expected input.media to be treated as image input")
+	}
+}
+
+func TestParseTaskResultHappyHorseSucceededWithDecimalUsage(t *testing.T) {
+	body := []byte(`{
+		"request_id": "a9922866-075d-9797-8eb0-7b72d5cbd528",
+		"output": {
+			"task_id": "6f87b5f1-9ed6-4a7f-924c-5d04fb8c3d5f",
+			"task_status": "SUCCEEDED",
+			"video_url": "https://example.com/result.mp4"
+		},
+		"usage": {
+			"duration": 6.32,
+			"input_video_duration": 3.16,
+			"output_video_duration": 3.16,
+			"video_count": 1,
+			"SR": 720
+		}
+	}`)
+
+	result, err := (&TaskAdaptor{}).ParseTaskResult(body)
+	if err != nil {
+		t.Fatalf("parse task result: %v", err)
+	}
+	if result.Status != "SUCCESS" {
+		t.Fatalf("status = %q", result.Status)
+	}
+	if result.Url != "https://example.com/result.mp4" {
+		t.Fatalf("url = %q", result.Url)
 	}
 }
 
