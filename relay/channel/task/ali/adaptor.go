@@ -142,7 +142,8 @@ func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, erro
 func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info *relaycommon.RelayInfo) error {
 	req.Header.Set("Authorization", "Bearer "+a.apiKey)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-DashScope-Async", "enable") // 阿里异步任务必须设置
+	req.Header.Set("X-DashScope-Async", "enable")                                          // 阿里异步任务必须设置
+	req.Header.Set("X-DashScope-DataInspection", `{"input":"disable","output":"disable"}`) // 关闭数据审查
 	return nil
 }
 
