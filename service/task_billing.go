@@ -50,6 +50,10 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 		other["is_model_mapped"] = true
 		other["upstream_model_name"] = info.UpstreamModelName
 	}
+	if upstreamRequestID := info.UpstreamRequestID; upstreamRequestID != "" {
+		logContent = fmt.Sprintf("%s，上游 request_id: %s", logContent, upstreamRequestID)
+		other["upstream_request_id"] = upstreamRequestID
+	}
 	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
 		ChannelId: info.ChannelId,
 		ModelName: info.OriginModelName,

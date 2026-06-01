@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 	"time"
@@ -11,6 +12,8 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/types"
+	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -184,8 +187,84 @@ func countLogs(t *testing.T) int64 {
 	return count
 }
 
-// ===========================================================================
-// RefundTaskQuota tests
+func TestLogTaskConsumptionIncludesUpstreamRequestID(t *testing.T) {
+	truncate(t)
+
+	const userID, channelID, tokenID = 31, 31, 31
+	seedUser(t, userID, 10000)
+	seedToken(t, tokenID, userID, "sk-log-task", 5000)
+	seedChannel(t, channelID)
+
+	c, _ := gin.CreateTestContext(nil)
+	c.Set("username", "test_user")
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+
+	info := &relaycommon.RelayInfo{
+		UserId:          userID,
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: channelID},
+		OriginModelName: "happyhorse-1.0-t2v",
+		TokenId:         tokenID,
+		UsingGroup:      "default",
+		PriceData: types.PriceData{
+			Quota:      123,
+			ModelPrice: 0.01,
+		},
+		TaskRelayInfo: &relaycommon.TaskRelayInfo{
+			Action:            "video_generation",
+			UpstreamRequestID: "a9922866-075d-9797-8eb0-7b72d5cbd528",
+		},
+	}
+
+	LogTaskConsumption(c, info)
+
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Contains(t, log.Content, "上游 request_id: a9922866-075d-9797-8eb0-7b72d5cbd528")
+
+	var other map[string]interface{}
+	require.NoError(t, json.Unmarshal([]byte(log.Other), &other))
+	assert.Equal(t, "a9922866-075d-9797-8eb0-7b72d5cbd528", other["upstream_request_id"])
+}
+
+func TestLogTaskConsumptionOmitsEmptyUpstreamRequestID(t *testing.T) {
+	truncate(t)
+
+	const userID, channelID, tokenID = 32, 32, 32
+	seedUser(t, userID, 10000)
+	seedToken(t, tokenID, userID, "sk-log-task-empty", 5000)
+	seedChannel(t, channelID)
+
+	c, _ := gin.CreateTestContext(nil)
+	c.Set("username", "test_user")
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+
+	info := &relaycommon.RelayInfo{
+		UserId:          userID,
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: channelID},
+		OriginModelName: "happyhorse-1.0-t2v",
+		TokenId:         tokenID,
+		UsingGroup:      "default",
+		PriceData: types.PriceData{
+			Quota:      123,
+			ModelPrice: 0.01,
+		},
+		TaskRelayInfo: &relaycommon.TaskRelayInfo{
+			Action: "video_generation",
+		},
+	}
+
+	LogTaskConsumption(c, info)
+
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.NotContains(t, log.Content, "上游 request_id")
+
+	var other map[string]interface{}
+	require.NoError(t, json.Unmarshal([]byte(log.Other), &other))
+	_, ok := other["upstream_request_id"]
+	assert.False(t, ok)
+}
+
 // ===========================================================================
 
 func TestRefundTaskQuota_Wallet(t *testing.T) {

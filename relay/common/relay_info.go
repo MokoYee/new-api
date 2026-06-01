@@ -673,6 +673,8 @@ type TaskRelayInfo struct {
 	// 供 DoResponse 在返回给客户端时使用（避免暴露上游真实 ID）。
 	PublicTaskID string
 
+	UpstreamRequestID string
+
 	ConsumeQuota bool
 
 	// LockedChannel holds the full channel object when the request is bound to

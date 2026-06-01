@@ -1,11 +1,15 @@
 package ali
 
 import (
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/gin-gonic/gin"
 )
 
 func TestConvertToAliRequestHappyHorseNativeInput(t *testing.T) {
@@ -150,6 +154,39 @@ func TestTaskSubmitReqHasImageDetectsHappyHorseMedia(t *testing.T) {
 	}
 	if !req.HasImage() {
 		t.Fatal("expected input.media to be treated as image input")
+	}
+}
+
+func TestDoResponseStoresHappyHorseUpstreamRequestID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "happyhorse-1.0-t2v",
+		TaskRelayInfo: &relaycommon.TaskRelayInfo{
+			PublicTaskID: "task_public_123",
+		},
+	}
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Body: io.NopCloser(strings.NewReader(`{
+		"request_id": "a9922866-075d-9797-8eb0-7b72d5cbd528",
+		"output": {
+			"task_id": "6f87b5f1-9ed6-4a7f-924c-5d04fb8c3d5f",
+			"task_status": "PENDING"
+		}
+	}`)),
+	}
+
+	taskID, _, taskErr := (&TaskAdaptor{}).DoResponse(c, resp, info)
+	if taskErr != nil {
+		t.Fatalf("do response: %v", taskErr)
+	}
+	if taskID != "6f87b5f1-9ed6-4a7f-924c-5d04fb8c3d5f" {
+		t.Fatalf("task id = %q", taskID)
+	}
+	if info.UpstreamRequestID != "a9922866-075d-9797-8eb0-7b72d5cbd528" {
+		t.Fatalf("upstream request id = %q", info.UpstreamRequestID)
 	}
 }
 

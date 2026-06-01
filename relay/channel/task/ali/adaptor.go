@@ -497,6 +497,9 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 		taskErr = service.TaskErrorWrapper(fmt.Errorf("task_id is empty"), "invalid_response", http.StatusInternalServerError)
 		return
 	}
+	if info != nil && info.TaskRelayInfo != nil {
+		info.TaskRelayInfo.UpstreamRequestID = aliResp.RequestID
+	}
 
 	// 转换为 OpenAI 格式响应
 	openAIResp := dto.NewOpenAIVideo()
