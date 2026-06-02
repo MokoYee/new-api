@@ -1,0 +1,265 @@
+name: Publish Docker image
+
+on:
+  push:
+    branches:
+      - "botapi-custom-v*"
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        description: "Branch, tag, or commit SHA to build"
+        required: false
+        type: string
+
+env:
+  IMAGE_NAME: ghcr.io/botsmart-ai/new-api
+
+jobs:
+  prepare:
+    name: Prepare image tags
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+
+    outputs:
+      base_tag: ${{ steps.version.outputs.base_tag }}
+      timestamp_tag: ${{ steps.version.outputs.timestamp_tag }}
+      sha_tag: ${{ steps.version.outputs.sha_tag }}
+      version_tag: ${{ steps.version.outputs.version_tag }}
+      image_tags: ${{ steps.version.outputs.image_tags }}
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.source_ref || github.ref }}
+          token: ${{ secrets.BOTSMART_CI_PAT }}
+
+      - name: Resolve image tags
+        id: version
+        env:
+          SOURCE_REF_INPUT: ${{ github.event.inputs.source_ref || '' }}
+        run: |
+          set -euo pipefail
+
+          SOURCE_REF="${SOURCE_REF_INPUT}"
+          if [ -z "${SOURCE_REF}" ]; then
+            SOURCE_REF="${GITHUB_REF_NAME}"
+          fi
+
+          REF_KIND="${GITHUB_REF_TYPE:-branch}"
+          RAW_REF="${SOURCE_REF#refs/heads/}"
+          RAW_REF="${RAW_REF#refs/tags/}"
+
+          if git show-ref --verify --quiet "refs/tags/${RAW_REF}"; then
+            REF_KIND="tag"
+          fi
+
+          SHORT_SHA="$(git rev-parse --short=8 HEAD)"
+          if printf '%s' "${RAW_REF}" | grep -Eq '^[0-9a-f]{7,40}$'; then
+            RAW_REF="commit-${SHORT_SHA}"
+            REF_KIND="commit"
+          fi
+
+          BASE_TAG="$(printf '%s' "${RAW_REF}" | sed -E 's#[^A-Za-z0-9_.-]+#-#g; s#^-+##; s#-+$##')"
+          if [ -z "${BASE_TAG}" ]; then
+            BASE_TAG="commit-${SHORT_SHA}"
+          fi
+          if [ "${#BASE_TAG}" -gt 95 ]; then
+            BASE_TAG="$(printf '%s' "${BASE_TAG}" | cut -c1-95)-${SHORT_SHA}"
+          fi
+
+          BUILD_TIMESTAMP="$(TZ=Asia/Shanghai date +'%Y%m%d-%H%M%S')"
+          TIMESTAMP_TAG="${BASE_TAG}-${BUILD_TIMESTAMP}"
+          SHA_TAG="${BASE_TAG}-${SHORT_SHA}"
+          VERSION_TAG="${BASE_TAG}"
+          if [ "${REF_KIND}" != "tag" ]; then
+            VERSION_TAG="${TIMESTAMP_TAG}"
+          fi
+
+          echo "base_tag=${BASE_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "timestamp_tag=${TIMESTAMP_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "sha_tag=${SHA_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version_tag=${VERSION_TAG}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "image_tags<<EOF"
+            echo "${BASE_TAG}"
+            echo "${TIMESTAMP_TAG}"
+            echo "${SHA_TAG}"
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
+
+          echo "### Image tags" >> "${GITHUB_STEP_SUMMARY}"
+          echo '```' >> "${GITHUB_STEP_SUMMARY}"
+          echo "${BASE_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${TIMESTAMP_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${SHA_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo '```' >> "${GITHUB_STEP_SUMMARY}"
+
+  build_single_arch:
+    name: Build and push amd64
+    needs: [prepare]
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      packages: write
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        with:
+          fetch-depth: 1
+          ref: ${{ github.event.inputs.source_ref || github.ref }}
+          token: ${{ secrets.BOTSMART_CI_PAT }}
+
+      - name: Write VERSION
+        run: |
+          echo "${{ needs.prepare.outputs.version_tag }}" > VERSION
+          echo "BASE_TAG=${{ needs.prepare.outputs.base_tag }}" >> "${GITHUB_ENV}"
+          echo "TIMESTAMP_TAG=${{ needs.prepare.outputs.timestamp_tag }}" >> "${GITHUB_ENV}"
+          echo "SHA_TAG=${{ needs.prepare.outputs.sha_tag }}" >> "${GITHUB_ENV}"
+          echo "Building ${IMAGE_NAME}:${{ needs.prepare.outputs.timestamp_tag }}"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.BOTSMART_CI_PAT }}
+
+      - name: Log in to Aliyun ACR
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        with:
+          registry: ${{ secrets.ALIYUN_REGISTRY }}
+          username: ${{ secrets.ALIYUN_USERNAME }}
+          password: ${{ secrets.ALIYUN_PASSWORD }}
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        with:
+          images: ${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value=${{ needs.prepare.outputs.base_tag }}
+            type=raw,value=${{ needs.prepare.outputs.timestamp_tag }}
+            type=raw,value=${{ needs.prepare.outputs.sha_tag }}
+
+      - name: Build and push image
+        id: build
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: |
+            ${{ env.IMAGE_NAME }}:${{ needs.prepare.outputs.base_tag }}
+            ${{ env.IMAGE_NAME }}:${{ needs.prepare.outputs.timestamp_tag }}
+            ${{ env.IMAGE_NAME }}:${{ needs.prepare.outputs.sha_tag }}
+            ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${{ needs.prepare.outputs.base_tag }}
+            ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${{ needs.prepare.outputs.timestamp_tag }}
+            ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${{ needs.prepare.outputs.sha_tag }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: false
+          sbom: false
+
+      - name: Image summary
+        run: |
+          echo "### Docker image digest (amd64)" >> "${GITHUB_STEP_SUMMARY}"
+          echo '```' >> "${GITHUB_STEP_SUMMARY}"
+          echo "${IMAGE_NAME}:${BASE_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${IMAGE_NAME}:${TIMESTAMP_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${IMAGE_NAME}:${SHA_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${BASE_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${TIMESTAMP_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${SHA_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${{ steps.build.outputs.digest }}" >> "${GITHUB_STEP_SUMMARY}"
+          echo '```' >> "${GITHUB_STEP_SUMMARY}"
+
+  cleanup_ghcr:
+    name: Keep latest 20 GHCR timestamp builds
+    needs: [build_single_arch]
+    runs-on: ubuntu-latest
+
+    permissions:
+      packages: write
+
+    steps:
+      - name: Delete old GHCR timestamp builds
+        env:
+          GH_TOKEN: ${{ secrets.BOTSMART_CI_PAT }}
+          PACKAGE_OWNER: ${{ github.repository_owner }}
+          PACKAGE_NAME: new-api
+          KEEP_BUILD_COUNT: "20"
+        run: |
+          set -euo pipefail
+
+          gh api --paginate --slurp \
+            "/orgs/${PACKAGE_OWNER}/packages/container/${PACKAGE_NAME}/versions?per_page=100" \
+            > versions.json
+
+          node <<'NODE'
+          const fs = require('fs');
+
+          const keepCount = Number(process.env.KEEP_BUILD_COUNT || '20');
+          const pages = JSON.parse(fs.readFileSync('versions.json', 'utf8'));
+          const versions = pages.flat();
+          const timestampPattern = /(?:^|-)(\d{8}-\d{6})(?:-amd64)?$/;
+          const releasePattern = /^v\d/;
+          const groups = new Map();
+
+          for (const version of versions) {
+            const tags = version.metadata?.container?.tags || [];
+            if (tags.some((tag) => releasePattern.test(tag))) {
+              continue;
+            }
+
+            const timestamps = new Set();
+            for (const tag of tags) {
+              const match = tag.match(timestampPattern);
+              if (match) {
+                timestamps.add(match[1]);
+              }
+            }
+
+            for (const timestamp of timestamps) {
+              if (!groups.has(timestamp)) {
+                groups.set(timestamp, new Set());
+              }
+              groups.get(timestamp).add(version.id);
+            }
+          }
+
+          const timestampsToDelete = [...groups.keys()]
+            .sort()
+            .reverse()
+            .slice(keepCount);
+          const versionIds = [
+            ...new Set(timestampsToDelete.flatMap((timestamp) => [...groups.get(timestamp)])),
+          ];
+
+          fs.writeFileSync('delete-version-ids.txt', versionIds.join('\n'));
+          console.log(`Found ${groups.size} timestamp build groups.`);
+          console.log(`Keeping latest ${keepCount}; deleting ${versionIds.length} package versions.`);
+          NODE
+
+          if [ ! -s delete-version-ids.txt ]; then
+            echo "No old GHCR timestamp builds to delete."
+            exit 0
+          fi
+
+          while IFS= read -r VERSION_ID; do
+            [ -n "${VERSION_ID}" ] || continue
+            gh api --method DELETE \
+              "/orgs/${PACKAGE_OWNER}/packages/container/${PACKAGE_NAME}/versions/${VERSION_ID}"
+            echo "Deleted GHCR package version ${VERSION_ID}"
+          done < delete-version-ids.txt
