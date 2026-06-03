@@ -25,7 +25,9 @@ export function applyFaviconToDom(url: string) {
     if (existing.length === 1 && existing[0].href === next) return
     const link = document.createElement('link')
     link.rel = 'icon'
-    link.href = url
+    // Use absolute href to avoid mismatch with the early-exit comparison above,
+    // which checks the resolved .href of the existing <link>.
+    link.href = next
     existing.forEach((l) => l.remove())
     document.head.appendChild(link)
   } catch {

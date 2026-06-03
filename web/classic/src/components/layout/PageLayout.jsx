@@ -114,9 +114,20 @@ const PageLayout = () => {
     }
     let logo = getLogo();
     if (logo) {
-      let linkElement = document.querySelector("link[rel~='icon']");
-      if (linkElement) {
+      // Replace ALL existing icon links. The served index.html may contain
+      // more than one (e.g. /logo.png and /favicon.ico); replacing only the
+      // first leaves the browser free to keep using the untouched .ico, so the
+      // configured logo never shows up in the browser tab.
+      let linkElements = document.querySelectorAll("link[rel~='icon']");
+      if (linkElements.length > 0) {
+        linkElements.forEach((linkElement) => {
+          linkElement.href = logo;
+        });
+      } else {
+        let linkElement = document.createElement('link');
+        linkElement.rel = 'icon';
         linkElement.href = logo;
+        document.head.appendChild(linkElement);
       }
     }
   }, []);
