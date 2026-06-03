@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/types"
@@ -91,6 +92,25 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		return
 	}
 	CloseResponseBodyGracefully(resp)
+
+	// 仅在 4xx + 开关开启时 stash 原始上游响应体与原始状态码，随 newApiErr 回流到错误
+	// 日志记录点。使用 defer + 命名返回值：本函数后续会在多个分支重新赋值 newApiErr
+	// （见下方 WithOpenAIError / NewOpenAIError 分支），defer 闭包按引用读取命名返回值，
+	// 故能落到最终返回的那个对象上。
+	// 注意：上面 io.ReadAll 失败的早退分支在此 defer 注册之前 return，不会 stash（无 body 可存），是预期行为。
+	// 记录原始 resp.StatusCode，而非 ResetStatusCode 重映射后的值——避免 4xx→5xx 映射后漏记。
+	if constant.ErrorLogEnabled && constant.ErrorLogDetailEnabled &&
+		resp.StatusCode >= 400 && resp.StatusCode < 500 {
+		stash := TruncateForErrorDetail(responseBody)
+		upstreamStatus := resp.StatusCode
+		defer func() {
+			if newApiErr != nil {
+				newApiErr.SetResponseBody(stash)
+				newApiErr.SetUpstreamStatusCode(upstreamStatus)
+			}
+		}()
+	}
+
 	var errResponse dto.GeneralErrorResponse
 	responseBodyText := string(responseBody)
 	responseBodyPreview := common.LocalLogPreview(responseBodyText)

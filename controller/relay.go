@@ -389,6 +389,23 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 			adminInfo["multi_key_index"] = common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex)
 		}
 		service.AppendChannelAffinityAdminInfo(c, adminInfo)
+		// 仅当上游原始状态码为 4xx + 开关开启时，记录请求体/请求头/上游响应体到 admin_info
+		// （仅管理员可见）。用 GetUpstreamStatusCode 而非 err.StatusCode：后者可能已被
+		// ResetStatusCode 按 status_code_mapping 重映射，导致与"上游 4xx"语义错配。
+		if constant.ErrorLogDetailEnabled && err != nil &&
+			err.GetUpstreamStatusCode() >= 400 && err.GetUpstreamStatusCode() < 500 {
+			detail := make(map[string]interface{})
+			if body, ok := service.ReadRequestBodyForErrorDetail(c); ok {
+				detail["request_body"] = body
+			}
+			if headers := service.SanitizeRequestHeadersForErrorDetail(c); len(headers) > 0 {
+				detail["request_headers"] = headers
+			}
+			if rb := err.GetResponseBody(); rb != "" {
+				detail["response_body"] = rb // stash 时已截断
+			}
+			adminInfo["error_detail"] = detail
+		}
 		other["admin_info"] = adminInfo
 		startTime := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
 		if startTime.IsZero() {

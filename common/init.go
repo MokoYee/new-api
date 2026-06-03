@@ -148,6 +148,11 @@ func initConstantEnv() {
 	constant.GenerateDefaultToken = GetEnvOrDefaultBool("GENERATE_DEFAULT_TOKEN", false)
 	// 是否启用错误日志
 	constant.ErrorLogEnabled = GetEnvOrDefaultBool("ERROR_LOG_ENABLED", false)
+	// 是否记录 4xx 错误详情（请求体/请求头/上游响应体）到 admin_info，默认关闭。
+	// 数据量大（base64 图片可达 MB 级）且含隐私，仅排障时开启。
+	constant.ErrorLogDetailEnabled = GetEnvOrDefaultBool("ERROR_LOG_DETAIL_ENABLED", false)
+	// 每块错误详情的字节上限，默认 32KB。
+	constant.ErrorLogDetailMaxBytes = GetEnvOrDefault("ERROR_LOG_DETAIL_MAX_BYTES", 32*1024)
 	// 任务轮询时查询的最大数量
 	constant.TaskQueryLimit = GetEnvOrDefault("TASK_QUERY_LIMIT", 1000)
 	// 异步任务超时时间（分钟），超过此时间未完成的任务将被标记为失败并退款。0 表示禁用。

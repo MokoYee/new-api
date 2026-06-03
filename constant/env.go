@@ -15,6 +15,8 @@ var NotifyLimitCount int
 var NotificationLimitDurationMinute int
 var GenerateDefaultToken bool
 var ErrorLogEnabled bool
+var ErrorLogDetailEnabled bool
+var ErrorLogDetailMaxBytes int
 var TaskQueryLimit int
 var TaskTimeoutMinutes int
 

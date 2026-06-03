@@ -96,6 +96,10 @@ type NewAPIError struct {
 	errorCode      ErrorCode
 	StatusCode     int
 	Metadata       json.RawMessage
+	// responseBody / upstreamStatusCode 仅由 RelayErrorHandler 在请求结束阶段同步写入一次
+	// （4xx + ErrorLogDetailEnabled 时），随后只读，禁止跨 goroutine 并发访问。
+	responseBody       string // 截断后的上游响应体
+	upstreamStatusCode int    // 上游原始状态码（ResetStatusCode 重映射前），0 表示未捕获
 }
 
 // Unwrap enables errors.Is / errors.As to work with NewAPIError by exposing the underlying error.
@@ -414,4 +418,39 @@ func IsRecordErrorLog(e *NewAPIError) bool {
 		return true
 	}
 	return *e.recordErrorLog
+}
+
+// SetResponseBody stashes the (already truncated) upstream response body so it
+// can be surfaced in the error log later. Safe to call on a nil receiver.
+func (e *NewAPIError) SetResponseBody(s string) {
+	if e == nil {
+		return
+	}
+	e.responseBody = s
+}
+
+// GetResponseBody returns the stashed upstream response body, or "" if none.
+func (e *NewAPIError) GetResponseBody() string {
+	if e == nil {
+		return ""
+	}
+	return e.responseBody
+}
+
+// SetUpstreamStatusCode records the original upstream status code (before any
+// status_code_mapping remap), used to gate error-detail capture on the real
+// upstream 4xx rather than the remapped client-facing code. Nil-safe.
+func (e *NewAPIError) SetUpstreamStatusCode(code int) {
+	if e == nil {
+		return
+	}
+	e.upstreamStatusCode = code
+}
+
+// GetUpstreamStatusCode returns the original upstream status code, or 0 if not captured.
+func (e *NewAPIError) GetUpstreamStatusCode() int {
+	if e == nil {
+		return 0
+	}
+	return e.upstreamStatusCode
 }
