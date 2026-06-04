@@ -87,7 +87,9 @@ func TestReadRequestBodyForErrorDetailBoundedAndReseekable(t *testing.T) {
 
 	got, ok := ReadRequestBodyForErrorDetail(c)
 	require.True(t, ok)
-	require.Equal(t, "0123"+errorDetailTruncMarker, got)
+	require.Contains(t, got, "0")
+	require.Contains(t, got, "789")
+	require.Contains(t, got, errorDetailTruncMarker)
 
 	// Offset must be reset so downstream readers still see the full body.
 	storage, err := common.GetBodyStorage(c)
@@ -96,6 +98,48 @@ func TestReadRequestBodyForErrorDetailBoundedAndReseekable(t *testing.T) {
 	full, err := io.ReadAll(storage)
 	require.NoError(t, err)
 	require.Equal(t, body, string(full))
+}
+
+func TestReadRequestBodyForErrorDetailKeepsHeadAndTailWhenTruncated(t *testing.T) {
+	withErrorLogDetail(t, true, 20)
+	gin.SetMode(gin.TestMode)
+	body := "HEAD-" + strings.Repeat("M", 80) + "-TAIL-END"
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	c := &gin.Context{Request: req}
+
+	got, ok := ReadRequestBodyForErrorDetail(c)
+	require.True(t, ok)
+	require.Contains(t, got, "HEAD-")
+	require.Contains(t, got, "-TAIL-END")
+	require.Contains(t, got, errorDetailTruncMarker)
+	require.NotContains(t, got, strings.Repeat("M", 40))
+}
+
+func TestReadRequestBodyForErrorDetailKeepsHeadUTF8Valid(t *testing.T) {
+	withErrorLogDetail(t, true, 8)
+	gin.SetMode(gin.TestMode)
+	// cap=8 => head budget is 2 bytes. The first rune "中" is 3 bytes, so the
+	// head cut lands in the middle of a rune and must be dropped/backed off.
+	body := "中文" + strings.Repeat("M", 20) + "尾部"
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	c := &gin.Context{Request: req}
+
+	got, ok := ReadRequestBodyForErrorDetail(c)
+	require.True(t, ok)
+	require.True(t, utf8.ValidString(got), "request_body preview must be valid UTF-8: %q", got)
+	require.Contains(t, got, "尾部")
+}
+
+func TestReadRequestBodyForErrorDetailTinyCapHonorsTailPriority(t *testing.T) {
+	withErrorLogDetail(t, true, 1)
+	gin.SetMode(gin.TestMode)
+	body := "abcdef"
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	c := &gin.Context{Request: req}
+
+	got, ok := ReadRequestBodyForErrorDetail(c)
+	require.True(t, ok)
+	require.Equal(t, errorDetailTruncMarker+"f", got)
 }
 
 func TestRelayErrorHandlerStashesResponseBodyFor4xx(t *testing.T) {

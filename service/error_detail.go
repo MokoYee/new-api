@@ -60,6 +60,78 @@ func truncateString(s string, capBytes int) string {
 	return s[:cut] + errorDetailTruncMarker
 }
 
+func splitHeadTailBudget(capBytes int) (int, int) {
+	if capBytes <= 1 {
+		return 0, 1
+	}
+	headBytes := capBytes / 4
+	tailBytes := capBytes - headBytes
+	return headBytes, tailBytes
+}
+
+func validUTF8Prefix(b []byte) string {
+	for len(b) > 0 && !utf8.Valid(b) {
+		b = b[:len(b)-1]
+	}
+	return string(b)
+}
+
+func validUTF8Suffix(b []byte, maxBytes int) string {
+	if len(b) <= maxBytes {
+		for len(b) > 0 && !utf8.Valid(b) {
+			b = b[1:]
+		}
+		return string(b)
+	}
+	start := len(b) - maxBytes
+	for start < len(b) && !utf8.Valid(b[start:]) {
+		start++
+	}
+	return string(b[start:])
+}
+
+func readRequestBodyHeadTail(storage common.BodyStorage, capBytes int) (string, error) {
+	size := storage.Size()
+	if size <= int64(capBytes) {
+		if _, err := storage.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+		data, err := io.ReadAll(storage)
+		if err != nil {
+			return "", err
+		}
+		return string(data), nil
+	}
+
+	headBytes, tailBytes := splitHeadTailBudget(capBytes)
+	head := []byte(nil)
+	if headBytes > 0 {
+		if _, err := storage.Seek(0, io.SeekStart); err != nil {
+			return "", err
+		}
+		var err error
+		head, err = io.ReadAll(io.LimitReader(storage, int64(headBytes)))
+		if err != nil {
+			return "", err
+		}
+	}
+
+	// 多读最多 3 字节，便于从 tail 起点回退/前进到合法 UTF-8 边界。
+	tailReadBytes := tailBytes + 3
+	if int64(tailReadBytes) > size {
+		tailReadBytes = int(size)
+	}
+	if _, err := storage.Seek(-int64(tailReadBytes), io.SeekEnd); err != nil {
+		return "", err
+	}
+	tail, err := io.ReadAll(storage)
+	if err != nil {
+		return "", err
+	}
+
+	return validUTF8Prefix(head) + errorDetailTruncMarker + validUTF8Suffix(tail, tailBytes), nil
+}
+
 // TruncateForErrorDetail truncates a raw upstream response body to the
 // configured byte cap. Used by RelayErrorHandler when stashing the body.
 func TruncateForErrorDetail(b []byte) string {
@@ -82,14 +154,13 @@ func ReadRequestBodyForErrorDetail(c *gin.Context) (string, bool) {
 		return "", false
 	}
 	capBytes := errorDetailMaxBytes()
-	// 多读 1 字节，使 truncateBytes 能判断是否发生截断，无需额外探测长度。
-	data, err := io.ReadAll(io.LimitReader(storage, int64(capBytes)+1))
+	body, err := readRequestBodyHeadTail(storage, capBytes)
 	// Always reset the offset so we don't perturb any downstream body reuse.
 	_, _ = storage.Seek(0, io.SeekStart)
 	if err != nil {
 		return "", false
 	}
-	return truncateBytes(data, capBytes), true
+	return body, true
 }
 
 // SanitizeRequestHeadersForErrorDetail returns the client request headers with
