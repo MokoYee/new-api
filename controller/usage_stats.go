@@ -343,7 +343,7 @@ func parseOptionalPositiveInt(c *gin.Context, key string) (int, error) {
 }
 
 func writeUsageStatsResponse(c *gin.Context, rows any, query model.UsageStatsQuery) {
-	latest, _ := model.GetLatestUsageStatsDate()
+	latest, _ := model.GetLatestSuccessfulUsageSummaryRunDate()
 	common.ApiSuccess(c, usageStatsResponse{
 		Items:        rows,
 		LatestDate:   latest,

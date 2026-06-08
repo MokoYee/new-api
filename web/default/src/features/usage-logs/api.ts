@@ -132,7 +132,8 @@ export async function getUsageStats(
 ): Promise<GetUsageStatsResponse> {
   const queryParams = buildQueryParams(params as Record<string, unknown>)
   const res = await api.get(
-    `${usageStatsEndpoint(reportType, isAdmin)}?${queryParams}`
+    `${usageStatsEndpoint(reportType, isAdmin)}?${queryParams}`,
+    { skipBusinessError: true, skipErrorHandler: true }
   )
   return res.data
 }

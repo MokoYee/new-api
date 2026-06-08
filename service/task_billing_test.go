@@ -47,6 +47,8 @@ func TestMain(m *testing.M) {
 		&model.Channel{},
 		&model.TopUp{},
 		&model.UserSubscription{},
+		&model.UsageDailyStats{},
+		&model.UsageSummaryRun{},
 	); err != nil {
 		panic("failed to migrate: " + err.Error())
 	}

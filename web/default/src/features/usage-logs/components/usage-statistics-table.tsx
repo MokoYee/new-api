@@ -99,11 +99,30 @@ export function UsageStatisticsTable() {
   const { data, isLoading, isFetching, refetch } = useQuery({
     queryKey: ['usage-statistics', effectiveReportType, params, isAdmin],
     queryFn: async () => {
-      const result = await getUsageStats(effectiveReportType, params, isAdmin)
-      if (!result?.success) {
-        toast.error(result?.message || t('Failed to load usage statistics'))
+      try {
+        const result = await getUsageStats(effectiveReportType, params, isAdmin)
+        if (!result?.success) {
+          toast.error(result?.message || t('Failed to load usage statistics'))
+        }
+        return result
+      } catch (error) {
+        const message =
+          error instanceof Error && error.message
+            ? error.message
+            : t('Failed to load usage statistics')
+        toast.error(message)
+        return {
+          success: false,
+          message,
+          data: {
+            items: [],
+            latest_date: '',
+            start_date: params.start_date || '',
+            end_date: params.end_date || '',
+            quota_per_unit: 0,
+          },
+        }
       }
-      return result
     },
     placeholderData: (previousData, previousQuery) => {
       if (previousQuery?.queryKey[1] === effectiveReportType) {
@@ -113,7 +132,8 @@ export function UsageStatisticsTable() {
     },
   })
 
-  const rows = (data?.data?.items || []) as UsageStatsRow[]
+  const loadFailed = data?.success === false
+  const rows = (loadFailed ? [] : data?.data?.items || []) as UsageStatsRow[]
   const columns = useUsageStatisticsColumns(effectiveReportType)
 
   const table = useReactTable({
@@ -166,7 +186,9 @@ export function UsageStatisticsTable() {
         onValueChange={(value) => setReportType(value as UsageStatsReportType)}
       >
         <SelectTrigger className='h-8'>
-          <SelectValue />
+          <SelectValue>
+            {t(getReportTypeLabel(effectiveReportType))}
+          </SelectValue>
         </SelectTrigger>
         <SelectContent>
           {reportTypes
@@ -194,7 +216,7 @@ export function UsageStatisticsTable() {
         }
       >
         <SelectTrigger className='h-8'>
-          <SelectValue />
+          <SelectValue>{t(getDatePresetLabel(filters.datePreset))}</SelectValue>
         </SelectTrigger>
         <SelectContent>
           {datePresets.map((preset) => (
@@ -377,8 +399,16 @@ export function UsageStatisticsTable() {
         columns={columns as ColumnDef<UsageStatsRow>[]}
         isLoading={isLoading}
         isFetching={isFetching}
-        emptyTitle={t('No Usage Statistics Found')}
-        emptyDescription={t('No data found for the selected range.')}
+        emptyTitle={
+          loadFailed
+            ? t('Failed to load usage statistics')
+            : t('No Usage Statistics Found')
+        }
+        emptyDescription={
+          loadFailed
+            ? data?.message || t('Please try again later.')
+            : t('No data found for the selected range.')
+        }
         skeletonKeyPrefix='usage-statistics-skeleton'
         tableClassName='overflow-x-auto'
         tableHeaderClassName='bg-muted/30 sticky top-0 z-10'

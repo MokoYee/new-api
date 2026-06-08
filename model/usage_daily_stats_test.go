@@ -66,3 +66,12 @@ func TestValidateUsageStatsQuery_RejectsRangeOverMaxAfterClamp(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "date range cannot exceed")
 }
+
+func TestUsageDailyStatsColumnsUseUnderscoreDurationNames(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+
+	assert.True(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write_5m_tokens"))
+	assert.True(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write_1h_tokens"))
+	assert.False(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write5m_tokens"))
+	assert.False(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write1h_tokens"))
+}

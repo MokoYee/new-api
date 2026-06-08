@@ -40,8 +40,8 @@ type UsageDailyStats struct {
 	TotalTokens          int64  `json:"total_tokens" gorm:"not null;default:0"`
 	CacheReadTokens      int64  `json:"cache_read_tokens" gorm:"not null;default:0"`
 	CacheWriteTokens     int64  `json:"cache_write_tokens" gorm:"not null;default:0"`
-	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens" gorm:"not null;default:0"`
-	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens" gorm:"not null;default:0"`
+	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens" gorm:"column:cache_write_5m_tokens;not null;default:0"`
+	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens" gorm:"column:cache_write_1h_tokens;not null;default:0"`
 	AudioInputTokens     int64  `json:"audio_input_tokens" gorm:"not null;default:0"`
 	AudioOutputTokens    int64  `json:"audio_output_tokens" gorm:"not null;default:0"`
 	ImageInputTokens     int64  `json:"image_input_tokens" gorm:"not null;default:0"`
@@ -95,8 +95,8 @@ type UsageChannelStats struct {
 	TotalTokens          int64  `json:"total_tokens"`
 	CacheReadTokens      int64  `json:"cache_read_tokens"`
 	CacheWriteTokens     int64  `json:"cache_write_tokens"`
-	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens"`
-	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens"`
+	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens" gorm:"column:cache_write_5m_tokens"`
+	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens" gorm:"column:cache_write_1h_tokens"`
 	AudioInputTokens     int64  `json:"audio_input_tokens"`
 	AudioOutputTokens    int64  `json:"audio_output_tokens"`
 	ImageInputTokens     int64  `json:"image_input_tokens"`
@@ -126,8 +126,8 @@ type UsageUserStats struct {
 	TotalTokens          int64  `json:"total_tokens"`
 	CacheReadTokens      int64  `json:"cache_read_tokens"`
 	CacheWriteTokens     int64  `json:"cache_write_tokens"`
-	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens"`
-	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens"`
+	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens" gorm:"column:cache_write_5m_tokens"`
+	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens" gorm:"column:cache_write_1h_tokens"`
 	AudioInputTokens     int64  `json:"audio_input_tokens"`
 	AudioOutputTokens    int64  `json:"audio_output_tokens"`
 	ImageInputTokens     int64  `json:"image_input_tokens"`
@@ -152,8 +152,8 @@ type UsageSummaryStats struct {
 	TotalTokens          int64  `json:"total_tokens"`
 	CacheReadTokens      int64  `json:"cache_read_tokens"`
 	CacheWriteTokens     int64  `json:"cache_write_tokens"`
-	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens"`
-	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens"`
+	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens" gorm:"column:cache_write_5m_tokens"`
+	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens" gorm:"column:cache_write_1h_tokens"`
 	AudioInputTokens     int64  `json:"audio_input_tokens"`
 	AudioOutputTokens    int64  `json:"audio_output_tokens"`
 	ImageInputTokens     int64  `json:"image_input_tokens"`
@@ -222,6 +222,20 @@ func GetLatestUsageStatsDate() (string, error) {
 		StatDate *string `gorm:"column:stat_date"`
 	}
 	err := DB.Model(&UsageDailyStats{}).Select("max(stat_date) as stat_date").Scan(&result).Error
+	if result.StatDate == nil {
+		return "", err
+	}
+	return *result.StatDate, err
+}
+
+func GetLatestSuccessfulUsageSummaryRunDate() (string, error) {
+	var result struct {
+		StatDate *string `gorm:"column:stat_date"`
+	}
+	err := DB.Model(&UsageSummaryRun{}).
+		Select("max(stat_date) as stat_date").
+		Where("status = ?", UsageSummaryStatusSuccess).
+		Scan(&result).Error
 	if result.StatDate == nil {
 		return "", err
 	}
