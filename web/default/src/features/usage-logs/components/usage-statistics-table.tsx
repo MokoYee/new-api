@@ -34,14 +34,6 @@ import { useIsAdmin } from '@/hooks/use-admin'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
-import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
@@ -64,12 +56,6 @@ import { ModelBadge } from './model-badge'
 import { useUsageLogsContext } from './usage-logs-provider'
 
 const reportTypes: UsageStatsReportType[] = ['summary', 'user', 'channel']
-
-function isUsageStatsReportType(
-  value: string | null
-): value is UsageStatsReportType {
-  return reportTypes.includes(value as UsageStatsReportType)
-}
 
 interface UsageStatsFilters {
   startTime?: Date
@@ -207,40 +193,45 @@ export function UsageStatisticsTable() {
     if (event.key === 'Enter') handleApply()
   }
 
-  const reportTypeItems = reportTypes
-    .filter((type) => isAdmin || type !== 'channel')
-    .map((type) => ({
-      value: type,
-      label: t(getReportTypeLabel(type, isAdmin)),
-    }))
-  const reportTypeLabel =
-    reportTypeItems.find((type) => type.value === effectiveReportType)?.label ??
-    t('Summary')
+  const reportTypeItems = useMemo(
+    () =>
+      reportTypes
+        .filter((type) => isAdmin || type !== 'channel')
+        .map((type) => ({
+          value: type,
+          label: t(getReportTypeLabel(type, isAdmin)),
+        })),
+    [isAdmin, t]
+  )
 
   const reportTypeFilter = (
-    <LogsFilterField>
-      <Select
-        items={reportTypeItems}
-        value={effectiveReportType}
-        onValueChange={(value) => {
-          if (isUsageStatsReportType(value)) setReportType(value)
-        }}
+    <LogsFilterField className='sm:min-w-[13rem]'>
+      <div
+        role='tablist'
+        aria-label={t('Report Type')}
+        className='border-border bg-muted inline-flex h-8 max-w-full items-center gap-0.5 rounded-lg border p-[3px] text-muted-foreground'
       >
-        <SelectTrigger className='h-8'>
-          <SelectValue>{reportTypeLabel}</SelectValue>
-        </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false}>
-          <SelectGroup>
-            {reportTypes
-              .filter((type) => isAdmin || type !== 'channel')
-              .map((type) => (
-                <SelectItem key={type} value={type}>
-                  {t(getReportTypeLabel(type, isAdmin))}
-                </SelectItem>
-              ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
+        {reportTypeItems.map((item) => {
+          const active = item.value === effectiveReportType
+          return (
+            <button
+              key={item.value}
+              type='button'
+              role='tab'
+              aria-selected={active}
+              className={cn(
+                'h-[calc(100%-1px)] shrink-0 rounded-md px-2 text-sm font-medium whitespace-nowrap transition-all focus-visible:ring-ring/50 focus-visible:ring-3 focus-visible:outline-none',
+                active
+                  ? 'bg-background text-foreground shadow-sm dark:border-input dark:bg-input/30'
+                  : 'hover:text-foreground'
+              )}
+              onClick={() => setReportType(item.value)}
+            >
+              {item.label}
+            </button>
+          )
+        })}
+      </div>
     </LogsFilterField>
   )
   const dateRangeFilter = (
@@ -367,8 +358,8 @@ export function UsageStatisticsTable() {
         table={table}
         primaryFilters={
           <>
-            {reportTypeFilter}
             {dateRangeFilter}
+            {reportTypeFilter}
             {modelFilter}
             {usernameFilter}
           </>
@@ -381,8 +372,8 @@ export function UsageStatisticsTable() {
         }
         mobilePinnedFilters={
           <>
-            {reportTypeFilter}
             {dateRangeFilter}
+            {reportTypeFilter}
           </>
         }
         mobileFilters={
@@ -423,7 +414,10 @@ export function UsageStatisticsTable() {
             : t('No data found for the selected range.')
         }
         skeletonKeyPrefix='usage-statistics-skeleton'
-        tableClassName='overflow-x-auto'
+        tableClassName={cn(
+          'overflow-x-auto',
+          '[&_[data-slot=table]]:text-[13px] [&_[data-slot=table]_td]:text-[13px] [&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]'
+        )}
         tableHeaderClassName='bg-muted/30 sticky top-0 z-10'
         toolbar={null}
         paginationInFooter={false}
@@ -468,7 +462,7 @@ function useUsageStatisticsColumns(
 ): ColumnDef<UsageStatsRow>[] {
   const { t } = useTranslation()
   const baseColumns: ColumnDef<UsageStatsRow>[] = [
-    textColumn('stat_date', t('Date'), 'w-[110px]'),
+    dateColumn(t('Date')),
   ]
 
   if (reportType === 'channel') {
@@ -636,12 +630,12 @@ function tokenUsageColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> 
     cell: ({ row }) => {
       const original = row.original
       return (
-        <div className='font-mono text-sm leading-5 tabular-nums'>
+        <div className='flex flex-col gap-0.5 font-mono text-xs tabular-nums'>
           <div className='font-medium'>
             {formatStatNumber(original.prompt_tokens)} /{' '}
             {formatStatNumber(original.completion_tokens)}
           </div>
-          <div className='text-muted-foreground text-xs'>
+          <div className='text-muted-foreground/70 text-[11px] [font-family:var(--font-body)]'>
             {t('Total Tokens')} {formatStatNumber(original.total_tokens)}
           </div>
         </div>
@@ -664,11 +658,11 @@ function cacheColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> {
         original.cache_write_5m_tokens > 0 || original.cache_write_1h_tokens > 0
 
       return (
-        <div className='font-mono text-sm leading-5 tabular-nums'>
-          <div className='text-muted-foreground text-xs'>
+        <div className='flex flex-col gap-0.5 font-mono text-xs tabular-nums'>
+          <div className='text-muted-foreground/70'>
             {t('Cache Read')} {formatStatNumber(original.cache_read_tokens)}
           </div>
-          <div className='text-muted-foreground text-xs'>
+          <div className='text-muted-foreground/70'>
             {t('Cache Write')}{' '}
             {formatStatNumber(
               hasTieredCache
@@ -681,6 +675,21 @@ function cacheColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> {
       )
     },
     meta: { label: t('Cache') },
+  }
+}
+
+function dateColumn(title: string): ColumnDef<UsageStatsRow> {
+  return {
+    accessorKey: 'stat_date',
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title={title} />
+    ),
+    cell: ({ row }) => (
+      <span className='font-mono text-xs tabular-nums'>
+        {String(row.getValue('stat_date') || '-')}
+      </span>
+    ),
+    meta: { label: title },
   }
 }
 
@@ -711,7 +720,11 @@ function numberColumn(key: string, title: string): ColumnDef<UsageStatsRow> {
     ),
     cell: ({ row }) => {
       const value = Number(row.getValue(key) || 0)
-      return <span className='font-mono'>{value.toLocaleString()}</span>
+      return (
+        <span className='font-mono text-xs tabular-nums'>
+          {value.toLocaleString()}
+        </span>
+      )
     },
     meta: { label: title },
   }
@@ -743,9 +756,9 @@ function quotaColumn(
           className={cn(
             'border-border/80 bg-muted/60 inline-flex h-6 w-fit items-center rounded-md border px-2 text-sm leading-none [font-family:var(--font-body)] font-semibold tabular-nums',
             resolvedTone === 'positive' &&
-              'border-success/25 bg-success/10 text-success',
+              'border-emerald-200/50 bg-emerald-50/35 text-emerald-700 dark:border-emerald-900/40 dark:bg-emerald-950/15 dark:text-emerald-300',
             resolvedTone === 'negative' &&
-              'border-destructive/25 bg-destructive/10 text-destructive',
+              'border-rose-200/50 bg-rose-50/35 text-rose-600 dark:border-rose-900/40 dark:bg-rose-950/15 dark:text-rose-300',
             resolvedTone === 'neutral' && 'text-foreground'
           )}
         >
