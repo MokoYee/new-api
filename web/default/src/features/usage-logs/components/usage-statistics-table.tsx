@@ -16,12 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMemo, useState, type KeyboardEvent } from 'react'
+import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   type ColumnDef,
   getCoreRowModel,
-  getPaginationRowModel,
   useReactTable,
 } from '@tanstack/react-table'
 import { Download, Eye, EyeOff } from 'lucide-react'
@@ -56,6 +55,8 @@ import { ModelBadge } from './model-badge'
 import { useUsageLogsContext } from './usage-logs-provider'
 
 const reportTypes: UsageStatsReportType[] = ['summary', 'user', 'channel']
+const emptyUsageStatsRows: UsageStatsRow[] = []
+const defaultUsageStatsPagination = { pageIndex: 0, pageSize: 20 }
 
 interface UsageStatsFilters {
   startTime?: Date
@@ -97,14 +98,23 @@ export function UsageStatisticsTable() {
   const [filters, setFilters] = useState<UsageStatsFilters>(defaultFilters)
   const [appliedFilters, setAppliedFilters] =
     useState<UsageStatsFilters>(defaultFilters)
+  const [pagination, setPagination] = useState(defaultUsageStatsPagination)
   const [exporting, setExporting] = useState(false)
 
   const effectiveReportType =
     !isAdmin && reportType === 'channel' ? 'summary' : reportType
 
-  const params = useMemo(
+  const baseParams = useMemo(
     () => buildUsageStatsParams(appliedFilters, isAdmin),
     [appliedFilters, isAdmin]
+  )
+  const params = useMemo(
+    () => ({
+      ...baseParams,
+      p: pagination.pageIndex + 1,
+      page_size: pagination.pageSize,
+    }),
+    [baseParams, pagination.pageIndex, pagination.pageSize]
   )
 
   const { data, isLoading, isFetching, refetch } = useQuery({
@@ -128,8 +138,8 @@ export function UsageStatisticsTable() {
           data: {
             items: [],
             latest_date: '',
-            start_date: params.start_date || '',
-            end_date: params.end_date || '',
+            start_date: baseParams.start_date || '',
+            end_date: baseParams.end_date || '',
             quota_per_unit: 0,
           },
         }
@@ -144,21 +154,40 @@ export function UsageStatisticsTable() {
   })
 
   const loadFailed = data?.success === false
-  const rows = (loadFailed ? [] : data?.data?.items || []) as UsageStatsRow[]
+  const rows = useMemo(
+    () =>
+      (loadFailed
+        ? emptyUsageStatsRows
+        : data?.data?.items || emptyUsageStatsRows) as UsageStatsRow[],
+    [data?.data?.items, loadFailed]
+  )
   const columns = useUsageStatisticsColumns(effectiveReportType, isAdmin)
+  const totalRows = loadFailed ? 0 : data?.data?.total || 0
+  const pageCount = Math.max(1, Math.ceil(totalRows / pagination.pageSize))
 
   const table = useReactTable({
     data: rows,
     columns: columns as ColumnDef<UsageStatsRow>[],
-    getCoreRowModel: getCoreRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    initialState: {
-      pagination: { pageIndex: 0, pageSize: 20 },
+    pageCount,
+    state: {
+      pagination,
     },
+    onPaginationChange: setPagination,
+    autoResetPageIndex: false,
+    getCoreRowModel: getCoreRowModel(),
+    manualPagination: true,
   })
+
+  useEffect(() => {
+    if (pagination.pageIndex <= pageCount - 1) return
+    setPagination((prev) =>
+      prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 }
+    )
+  }, [pageCount, pagination.pageIndex])
 
   const handleApply = () => {
     const shouldRefresh = usageStatsFiltersEqual(filters, appliedFilters)
+    setPagination((prev) => ({ ...prev, pageIndex: 0 }))
     setAppliedFilters(filters)
     if (shouldRefresh) {
       refetch().catch(() => undefined)
@@ -169,6 +198,7 @@ export function UsageStatisticsTable() {
     setReportType('summary')
     setFilters(defaultFilters)
     setAppliedFilters(defaultFilters)
+    setPagination(defaultUsageStatsPagination)
   }
 
   const handleExport = async () => {
@@ -178,7 +208,7 @@ export function UsageStatisticsTable() {
     }
     setExporting(true)
     try {
-      await downloadUsageStatsCsv(effectiveReportType, params, isAdmin)
+      await downloadUsageStatsCsv(effectiveReportType, baseParams, isAdmin)
     } catch (error) {
       toast.error(
         error instanceof Error && error.message
@@ -191,6 +221,12 @@ export function UsageStatisticsTable() {
   }
   const handleKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'Enter') handleApply()
+  }
+
+  const handleReportTypeChange = (nextType: UsageStatsReportType) => {
+    if (nextType === reportType) return
+    setPagination((prev) => ({ ...prev, pageIndex: 0 }))
+    setReportType(nextType)
   }
 
   const reportTypeItems = useMemo(
@@ -225,7 +261,7 @@ export function UsageStatisticsTable() {
                   ? 'bg-background text-foreground shadow-sm dark:border-input dark:bg-input/30'
                   : 'hover:text-foreground'
               )}
-              onClick={() => setReportType(item.value)}
+              onClick={() => handleReportTypeChange(item.value)}
             >
               {item.label}
             </button>
@@ -313,6 +349,7 @@ export function UsageStatisticsTable() {
   ) : null
   const advancedFilterCount = countUsageStatsAdvancedFilters(filters, isAdmin)
   const hasActiveFilters = !usageStatsFiltersEqual(filters, defaultFilters)
+  const showSensitiveToggle = isAdmin && effectiveReportType === 'user'
   const statsBar = (
     <div className='flex flex-wrap items-center gap-1.5'>
       {data?.data?.latest_date && (
@@ -322,24 +359,26 @@ export function UsageStatisticsTable() {
           copyable={false}
         />
       )}
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant='ghost'
-              size='icon'
-              onClick={() => setSensitiveVisible(!sensitiveVisible)}
-              aria-label={sensitiveVisible ? t('Hide') : t('Show')}
-              className='text-muted-foreground hover:text-foreground size-7'
-            />
-          }
-        >
-          {sensitiveVisible ? <Eye /> : <EyeOff />}
-        </TooltipTrigger>
-        <TooltipContent>
-          {sensitiveVisible ? t('Hide') : t('Show')}
-        </TooltipContent>
-      </Tooltip>
+      {showSensitiveToggle && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='ghost'
+                size='icon'
+                onClick={() => setSensitiveVisible(!sensitiveVisible)}
+                aria-label={sensitiveVisible ? t('Hide') : t('Show')}
+                className='text-muted-foreground hover:text-foreground size-7'
+              />
+            }
+          >
+            {sensitiveVisible ? <Eye /> : <EyeOff />}
+          </TooltipTrigger>
+          <TooltipContent>
+            {sensitiveVisible ? t('Hide') : t('Show')}
+          </TooltipContent>
+        </Tooltip>
+      )}
       <Button
         size='sm'
         variant='outline'
@@ -461,45 +500,42 @@ function useUsageStatisticsColumns(
   isAdmin: boolean
 ): ColumnDef<UsageStatsRow>[] {
   const { t } = useTranslation()
-  const baseColumns: ColumnDef<UsageStatsRow>[] = [
-    dateColumn(t('Date')),
-  ]
+  return useMemo(() => {
+    const baseColumns: ColumnDef<UsageStatsRow>[] = [dateColumn(t('Date'))]
 
-  if (reportType === 'channel') {
-    baseColumns.push(
-      channelColumn(t('Channel')),
-      modelColumn(t('Model'))
-    )
-  } else if (reportType === 'user') {
-    if (isAdmin) {
-      baseColumns.push(userColumn(t, isAdmin))
+    if (reportType === 'channel') {
+      baseColumns.push(channelColumn(t('Channel')), modelColumn(t('Model')))
+    } else if (reportType === 'user') {
+      if (isAdmin) {
+        baseColumns.push(userColumn(t, isAdmin))
+      }
+      baseColumns.push(
+        modelColumn(t('Model')),
+        textColumn('billing_source', t('Billing Source'))
+      )
     }
+
     baseColumns.push(
-      modelColumn(t('Model')),
-      textColumn('billing_source', t('Billing Source'))
+      numberColumn('request_count', t('Requests')),
+      tokenUsageColumn(t),
+      cacheColumn(t),
+      quotaColumn('gross_quota', t('Consumption'), 'positive'),
+      quotaColumn('refund_quota', t('Refund'), 'negative'),
+      quotaColumn('net_quota', t('Net Consumption'), (value) =>
+        value < 0 ? 'negative' : 'neutral'
+      )
     )
-  }
 
-  baseColumns.push(
-    numberColumn('request_count', t('Requests')),
-    tokenUsageColumn(t),
-    cacheColumn(t),
-    quotaColumn('gross_quota', t('Consumption'), 'positive'),
-    quotaColumn('refund_quota', t('Refund'), 'negative'),
-    quotaColumn('net_quota', t('Net Consumption'), (value) =>
-      value < 0 ? 'negative' : 'neutral'
-    )
-  )
+    if (reportType === 'summary') {
+      baseColumns.push(
+        numberColumn('active_user_count', t('Active Users')),
+        numberColumn('active_channel_count', t('Active Channels')),
+        numberColumn('active_model_count', t('Active Models'))
+      )
+    }
 
-  if (reportType === 'summary') {
-    baseColumns.push(
-      numberColumn('active_user_count', t('Active Users')),
-      numberColumn('active_channel_count', t('Active Channels')),
-      numberColumn('active_model_count', t('Active Models'))
-    )
-  }
-
-  return baseColumns
+    return baseColumns
+  }, [isAdmin, reportType, t])
 }
 
 function userColumn(

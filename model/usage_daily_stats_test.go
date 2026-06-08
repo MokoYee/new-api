@@ -75,3 +75,75 @@ func TestUsageDailyStatsColumnsUseUnderscoreDurationNames(t *testing.T) {
 	assert.False(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write5m_tokens"))
 	assert.False(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write1h_tokens"))
 }
+
+func TestGetUsageUserStatsPageCountsGroupedRows(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	truncateUsageDailyStatsForTest(t)
+
+	rows := []UsageDailyStats{
+		{
+			StatDate:         "2026-06-01",
+			UserId:           1,
+			UsernameSnapshot: "alice",
+			TokenId:          10,
+			ModelName:        "gpt-4.1",
+			BillingSource:    "default",
+			RequestCount:     1,
+			PromptTokens:     100,
+			CompletionTokens: 20,
+			TotalTokens:      120,
+			NetQuota:         1000,
+		},
+		{
+			StatDate:         "2026-06-01",
+			UserId:           1,
+			UsernameSnapshot: "alice",
+			TokenId:          11,
+			ModelName:        "gpt-4.1",
+			BillingSource:    "default",
+			RequestCount:     2,
+			PromptTokens:     200,
+			CompletionTokens: 40,
+			TotalTokens:      240,
+			NetQuota:         2000,
+		},
+		{
+			StatDate:         "2026-06-01",
+			UserId:           2,
+			UsernameSnapshot: "bob",
+			TokenId:          12,
+			ModelName:        "gpt-4.1-mini",
+			BillingSource:    "default",
+			RequestCount:     1,
+			PromptTokens:     50,
+			CompletionTokens: 10,
+			TotalTokens:      60,
+			NetQuota:         500,
+		},
+	}
+	require.NoError(t, DB.Create(&rows).Error)
+
+	query := UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-01",
+	}
+	stats, total, err := GetUsageUserStatsPage(query, 0, 1)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, total)
+	require.Len(t, stats, 1)
+	assert.Equal(t, 1, stats[0].UserId)
+	assert.EqualValues(t, 3, stats[0].RequestCount)
+	assert.EqualValues(t, 300, stats[0].PromptTokens)
+	assert.EqualValues(t, 60, stats[0].CompletionTokens)
+	assert.EqualValues(t, 360, stats[0].TotalTokens)
+	assert.EqualValues(t, 3000, stats[0].NetQuota)
+}
+
+func truncateUsageDailyStatsForTest(t *testing.T) {
+	t.Helper()
+	require.NoError(t, DB.Exec("DELETE FROM usage_daily_stats").Error)
+	t.Cleanup(func() {
+		_ = DB.Exec("DELETE FROM usage_daily_stats").Error
+	})
+}

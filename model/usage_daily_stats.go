@@ -234,6 +234,32 @@ func GetLatestSuccessfulUsageSummaryRunDate() (string, error) {
 
 func GetUsageChannelStats(query UsageStatsQuery) ([]UsageChannelStats, error) {
 	var rows []UsageChannelStats
+	tx, err := buildUsageChannelStatsQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.Find(&rows).Error
+	return rows, err
+}
+
+func GetUsageChannelStatsPage(query UsageStatsQuery, startIdx int, num int) ([]UsageChannelStats, int64, error) {
+	var rows []UsageChannelStats
+	total, err := countUsageStatsGroups(query,
+		"stat_date, channel_id, channel_name_snapshot, model_name, upstream_model_name",
+		"stat_date, channel_id, channel_name_snapshot, model_name, upstream_model_name",
+	)
+	if err != nil || total == 0 {
+		return rows, total, err
+	}
+	tx, err := buildUsageChannelStatsQuery(query)
+	if err != nil {
+		return nil, total, err
+	}
+	err = tx.Offset(startIdx).Limit(num).Find(&rows).Error
+	return rows, total, err
+}
+
+func buildUsageChannelStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
 	tx := DB.Model(&UsageDailyStats{}).
 		Select(`stat_date, channel_id, channel_name_snapshot as channel_name, model_name, upstream_model_name,
 sum(request_count) as request_count, sum(stream_count) as stream_count,
@@ -248,14 +274,38 @@ sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_respons
 	if err != nil {
 		return nil, err
 	}
-	err = tx.Group("stat_date, channel_id, channel_name_snapshot, model_name, upstream_model_name").
-		Order("stat_date desc, channel_id asc, model_name asc").
-		Find(&rows).Error
-	return rows, err
+	return tx.Group("stat_date, channel_id, channel_name_snapshot, model_name, upstream_model_name").
+		Order("stat_date desc, channel_id asc, model_name asc"), nil
 }
 
 func GetUsageUserStats(query UsageStatsQuery) ([]UsageUserStats, error) {
 	var rows []UsageUserStats
+	tx, err := buildUsageUserStatsQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.Find(&rows).Error
+	return rows, err
+}
+
+func GetUsageUserStatsPage(query UsageStatsQuery, startIdx int, num int) ([]UsageUserStats, int64, error) {
+	var rows []UsageUserStats
+	total, err := countUsageStatsGroups(query,
+		"stat_date, user_id, username_snapshot, model_name, upstream_model_name, billing_source",
+		"stat_date, user_id, username_snapshot, model_name, upstream_model_name, billing_source",
+	)
+	if err != nil || total == 0 {
+		return rows, total, err
+	}
+	tx, err := buildUsageUserStatsQuery(query)
+	if err != nil {
+		return nil, total, err
+	}
+	err = tx.Offset(startIdx).Limit(num).Find(&rows).Error
+	return rows, total, err
+}
+
+func buildUsageUserStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
 	tx := DB.Model(&UsageDailyStats{}).
 		Select(`stat_date, user_id, username_snapshot as username,
 model_name, upstream_model_name, billing_source,
@@ -271,14 +321,35 @@ sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_respons
 	if err != nil {
 		return nil, err
 	}
-	err = tx.Group("stat_date, user_id, username_snapshot, model_name, upstream_model_name, billing_source").
-		Order("stat_date desc, user_id asc, model_name asc").
-		Find(&rows).Error
-	return rows, err
+	return tx.Group("stat_date, user_id, username_snapshot, model_name, upstream_model_name, billing_source").
+		Order("stat_date desc, user_id asc, model_name asc"), nil
 }
 
 func GetUsageSummaryStats(query UsageStatsQuery) ([]UsageSummaryStats, error) {
 	var rows []UsageSummaryStats
+	tx, err := buildUsageSummaryStatsQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.Find(&rows).Error
+	return rows, err
+}
+
+func GetUsageSummaryStatsPage(query UsageStatsQuery, startIdx int, num int) ([]UsageSummaryStats, int64, error) {
+	var rows []UsageSummaryStats
+	total, err := countUsageStatsGroups(query, "stat_date", "stat_date")
+	if err != nil || total == 0 {
+		return rows, total, err
+	}
+	tx, err := buildUsageSummaryStatsQuery(query)
+	if err != nil {
+		return nil, total, err
+	}
+	err = tx.Offset(startIdx).Limit(num).Find(&rows).Error
+	return rows, total, err
+}
+
+func buildUsageSummaryStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
 	tx := DB.Model(&UsageDailyStats{}).
 		Select(`stat_date,
 sum(request_count) as request_count, sum(stream_count) as stream_count,
@@ -295,8 +366,18 @@ sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_respons
 	if err != nil {
 		return nil, err
 	}
-	err = tx.Group("stat_date").Order("stat_date desc").Find(&rows).Error
-	return rows, err
+	return tx.Group("stat_date").Order("stat_date desc"), nil
+}
+
+func countUsageStatsGroups(query UsageStatsQuery, groupSelect string, groupBy string) (int64, error) {
+	tx := DB.Model(&UsageDailyStats{}).Select(groupSelect)
+	tx, err := ApplyUsageStatsQuery(tx, query)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	err = DB.Table("(?) as usage_stats_groups", tx.Group(groupBy)).Count(&total).Error
+	return total, err
 }
 
 func RebuildUsageDailyStatsForDates(dates []time.Time, instanceId string) error {

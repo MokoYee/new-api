@@ -333,6 +333,8 @@ export interface UsageStatsParams {
   date_preset?: string
   start_date?: string
   end_date?: string
+  p?: number
+  page_size?: number
   channel_id?: number
   username?: string
   model_name?: string
@@ -393,6 +395,9 @@ export interface GetUsageStatsResponse<T = UsageStatsRow> {
   message?: string
   data?: {
     items: T[]
+    total?: number
+    page?: number
+    page_size?: number
     latest_date: string
     start_date: string
     end_date: string

@@ -15,6 +15,9 @@ import (
 
 type usageStatsResponse struct {
 	Items        any    `json:"items"`
+	Total        int64  `json:"total"`
+	Page         int    `json:"page"`
+	PageSize     int    `json:"page_size"`
 	LatestDate   string `json:"latest_date"`
 	StartDate    string `json:"start_date"`
 	EndDate      string `json:"end_date"`
@@ -27,12 +30,13 @@ func GetUsageChannelStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	rows, err := model.GetUsageChannelStats(query)
+	pageInfo := common.GetPageQuery(c)
+	rows, total, err := model.GetUsageChannelStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, rows, query)
+	writeUsageStatsResponse(c, rows, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportUsageChannelStats(c *gin.Context) {
@@ -88,12 +92,13 @@ func GetUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	rows, err := model.GetUsageUserStats(query)
+	pageInfo := common.GetPageQuery(c)
+	rows, total, err := model.GetUsageUserStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, rows, query)
+	writeUsageStatsResponse(c, rows, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportUsageUserStats(c *gin.Context) {
@@ -117,12 +122,13 @@ func GetSelfUsageUserStats(c *gin.Context) {
 		return
 	}
 	query.UserId = c.GetInt("id")
-	rows, err := model.GetUsageUserStats(query)
+	pageInfo := common.GetPageQuery(c)
+	rows, total, err := model.GetUsageUserStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, rows, query)
+	writeUsageStatsResponse(c, rows, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportSelfUsageUserStats(c *gin.Context) {
@@ -201,12 +207,13 @@ func GetUsageSummaryStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	rows, err := model.GetUsageSummaryStats(query)
+	pageInfo := common.GetPageQuery(c)
+	rows, total, err := model.GetUsageSummaryStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, rows, query)
+	writeUsageStatsResponse(c, rows, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportUsageSummaryStats(c *gin.Context) {
@@ -230,12 +237,13 @@ func GetSelfUsageSummaryStats(c *gin.Context) {
 		return
 	}
 	query.UserId = c.GetInt("id")
-	rows, err := model.GetUsageSummaryStats(query)
+	pageInfo := common.GetPageQuery(c)
+	rows, total, err := model.GetUsageSummaryStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, rows, query)
+	writeUsageStatsResponse(c, rows, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportSelfUsageSummaryStats(c *gin.Context) {
@@ -334,10 +342,13 @@ func parseOptionalPositiveInt(c *gin.Context, key string) (int, error) {
 	return value, nil
 }
 
-func writeUsageStatsResponse(c *gin.Context, rows any, query model.UsageStatsQuery) {
+func writeUsageStatsResponse(c *gin.Context, rows any, query model.UsageStatsQuery, total int64, page int, pageSize int) {
 	latest, _ := model.GetLatestSuccessfulUsageSummaryRunDate()
 	common.ApiSuccess(c, usageStatsResponse{
 		Items:        rows,
+		Total:        total,
+		Page:         page,
+		PageSize:     pageSize,
 		LatestDate:   latest,
 		StartDate:    query.StartDate,
 		EndDate:      query.EndDate,
