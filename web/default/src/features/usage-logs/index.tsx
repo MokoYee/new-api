@@ -30,11 +30,13 @@ import {
   useUsageLogsContext,
 } from './components/usage-logs-provider'
 import { UsageLogsTable } from './components/usage-logs-table'
+import { UsageStatisticsTable } from './components/usage-statistics-table'
 import {
   isUsageLogsSectionId,
   USAGE_LOGS_DEFAULT_SECTION,
   type UsageLogsSectionId,
 } from './section-registry'
+import type { LogCategory } from './types'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
 const TASK_LOG_SECTIONS = ['drawing', 'task'] as const
@@ -48,6 +50,9 @@ const SECTION_META: Record<UsageLogsSectionId, { titleKey: string }> = {
   },
   task: {
     titleKey: 'Task Logs',
+  },
+  statistics: {
+    titleKey: 'Usage Statistics',
   },
 }
 
@@ -104,9 +109,13 @@ function UsageLogsContent() {
   )
 
   const pageMeta =
-    activeCategory === 'common' ? SECTION_META.common : SECTION_META.task
+    activeCategory === 'common' || activeCategory === 'statistics'
+      ? SECTION_META[activeCategory]
+      : SECTION_META.task
   const showTaskSwitcher =
-    activeCategory !== 'common' && visibleSections.length > 1
+    activeCategory !== 'common' &&
+    activeCategory !== 'statistics' &&
+    visibleSections.length > 1
 
   return (
     <>
@@ -127,7 +136,11 @@ function UsageLogsContent() {
                 </TabsList>
               </Tabs>
             )}
-            <UsageLogsTable logCategory={activeCategory} />
+            {activeCategory === 'statistics' ? (
+              <UsageStatisticsTable />
+            ) : (
+              <UsageLogsTable logCategory={activeCategory as LogCategory} />
+            )}
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>

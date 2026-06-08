@@ -327,6 +327,88 @@ export interface GetTaskLogsParams {
   end_timestamp?: number
 }
 
+export type UsageStatsReportType = 'summary' | 'user' | 'channel'
+
+export interface UsageStatsParams {
+  date_preset?: string
+  start_date?: string
+  end_date?: string
+  channel_id?: number
+  user_id?: number
+  token_id?: number
+  model_name?: string
+  group_name?: string
+  billing_source?: string
+  is_stream?: boolean
+}
+
+export interface UsageStatsBaseRow {
+  stat_date: string
+  request_count: number
+  stream_count: number
+  prompt_tokens: number
+  completion_tokens: number
+  total_tokens: number
+  cache_read_tokens: number
+  cache_write_tokens: number
+  cache_write_5m_tokens: number
+  cache_write_1h_tokens: number
+  audio_input_tokens: number
+  audio_output_tokens: number
+  image_input_tokens: number
+  image_output_tokens: number
+  gross_quota: number
+  refund_quota: number
+  net_quota: number
+  use_time_sum: number
+  first_response_time_sum: number
+}
+
+export interface UsageChannelStatsRow extends UsageStatsBaseRow {
+  channel_id: number
+  channel_name: string
+  model_name: string
+  upstream_model_name: string
+  group_name: string
+  is_stream: boolean
+}
+
+export interface UsageUserStatsRow extends UsageStatsBaseRow {
+  user_id: number
+  username: string
+  token_id: number
+  token_name: string
+  model_name: string
+  upstream_model_name: string
+  group_name: string
+  billing_source: string
+  is_stream: boolean
+}
+
+export interface UsageSummaryStatsRow extends UsageStatsBaseRow {
+  active_user_count: number
+  active_token_count: number
+  active_channel_count: number
+  active_model_count: number
+}
+
+export type UsageStatsRow =
+  | UsageChannelStatsRow
+  | UsageUserStatsRow
+  | UsageSummaryStatsRow
+
+export interface GetUsageStatsResponse<T = UsageStatsRow> {
+  success: boolean
+  message?: string
+  data?: {
+    items: T[]
+    latest_date: string
+    start_date: string
+    end_date: string
+    quota_per_unit: number
+  }
+}
+
 // ============================================================================
 // Fetch Logs Configuration
 // ============================================================================

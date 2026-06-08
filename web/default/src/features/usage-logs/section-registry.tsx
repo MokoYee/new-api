@@ -37,6 +37,11 @@ const USAGE_LOGS_SECTIONS = [
     titleKey: 'Task Logs',
     build: () => null, // Content is rendered directly in the page component
   },
+  {
+    id: 'statistics',
+    titleKey: 'Usage Statistics',
+    build: () => null, // Content is rendered directly in the page component
+  },
 ] as const
 
 export type UsageLogsSectionId = (typeof USAGE_LOGS_SECTIONS)[number]['id']

@@ -1,0 +1,635 @@
+package model
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
+)
+
+const (
+	UsageSummaryStatusRunning = "running"
+	UsageSummaryStatusSuccess = "success"
+	UsageSummaryStatusFailed  = "failed"
+	usageStatsMaxRangeDays    = 120
+)
+
+type UsageDailyStats struct {
+	Id                   int64  `json:"id" gorm:"primaryKey;autoIncrement"`
+	StatDate             string `json:"stat_date" gorm:"type:varchar(10);not null;uniqueIndex:idx_usage_daily_stats_unique,priority:1;index:idx_usage_daily_stats_date;index:idx_usage_daily_stats_date_channel_model,priority:1;index:idx_usage_daily_stats_date_user_model,priority:1;index:idx_usage_daily_stats_date_model,priority:1"`
+	UserId               int    `json:"user_id" gorm:"not null;default:0;uniqueIndex:idx_usage_daily_stats_unique,priority:2;index:idx_usage_daily_stats_date_user_model,priority:2"`
+	UsernameSnapshot     string `json:"username_snapshot" gorm:"type:varchar(64);not null;default:''"`
+	TokenId              int    `json:"token_id" gorm:"not null;default:0;uniqueIndex:idx_usage_daily_stats_unique,priority:3"`
+	TokenNameSnapshot    string `json:"token_name_snapshot" gorm:"type:varchar(128);not null;default:''"`
+	ChannelId            int    `json:"channel_id" gorm:"not null;default:0;uniqueIndex:idx_usage_daily_stats_unique,priority:4;index:idx_usage_daily_stats_date_channel_model,priority:2"`
+	ChannelNameSnapshot  string `json:"channel_name_snapshot" gorm:"type:varchar(128);not null;default:''"`
+	ModelName            string `json:"model_name" gorm:"type:varchar(191);not null;default:'';uniqueIndex:idx_usage_daily_stats_unique,priority:5;index:idx_usage_daily_stats_date_channel_model,priority:3;index:idx_usage_daily_stats_date_user_model,priority:3;index:idx_usage_daily_stats_date_model,priority:2"`
+	UpstreamModelName    string `json:"upstream_model_name" gorm:"type:varchar(191);not null;default:'';uniqueIndex:idx_usage_daily_stats_unique,priority:6"`
+	GroupName            string `json:"group_name" gorm:"type:varchar(64);not null;default:'';uniqueIndex:idx_usage_daily_stats_unique,priority:7"`
+	BillingSource        string `json:"billing_source" gorm:"type:varchar(32);not null;default:'';uniqueIndex:idx_usage_daily_stats_unique,priority:8"`
+	IsStream             bool   `json:"is_stream" gorm:"not null;default:false;uniqueIndex:idx_usage_daily_stats_unique,priority:9"`
+	RequestCount         int64  `json:"request_count" gorm:"not null;default:0"`
+	StreamCount          int64  `json:"stream_count" gorm:"not null;default:0"`
+	PromptTokens         int64  `json:"prompt_tokens" gorm:"not null;default:0"`
+	CompletionTokens     int64  `json:"completion_tokens" gorm:"not null;default:0"`
+	TotalTokens          int64  `json:"total_tokens" gorm:"not null;default:0"`
+	CacheReadTokens      int64  `json:"cache_read_tokens" gorm:"not null;default:0"`
+	CacheWriteTokens     int64  `json:"cache_write_tokens" gorm:"not null;default:0"`
+	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens" gorm:"not null;default:0"`
+	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens" gorm:"not null;default:0"`
+	AudioInputTokens     int64  `json:"audio_input_tokens" gorm:"not null;default:0"`
+	AudioOutputTokens    int64  `json:"audio_output_tokens" gorm:"not null;default:0"`
+	ImageInputTokens     int64  `json:"image_input_tokens" gorm:"not null;default:0"`
+	ImageOutputTokens    int64  `json:"image_output_tokens" gorm:"not null;default:0"`
+	GrossQuota           int64  `json:"gross_quota" gorm:"not null;default:0"`
+	RefundQuota          int64  `json:"refund_quota" gorm:"not null;default:0"`
+	NetQuota             int64  `json:"net_quota" gorm:"not null;default:0"`
+	UseTimeSum           int64  `json:"use_time_sum" gorm:"not null;default:0"`
+	FirstResponseTimeSum int64  `json:"first_response_time_sum" gorm:"not null;default:0"`
+	CreatedAt            int64  `json:"created_at" gorm:"bigint"`
+	UpdatedAt            int64  `json:"updated_at" gorm:"bigint"`
+}
+
+type UsageSummaryRun struct {
+	Id           int64  `json:"id" gorm:"primaryKey;autoIncrement"`
+	StatDate     string `json:"stat_date" gorm:"type:varchar(10);not null;uniqueIndex"`
+	Status       string `json:"status" gorm:"type:varchar(16);not null;default:''"`
+	StartedAt    int64  `json:"started_at" gorm:"bigint;not null;default:0"`
+	FinishedAt   int64  `json:"finished_at" gorm:"bigint;not null;default:0"`
+	ErrorMessage string `json:"error_message" gorm:"type:text"`
+	InstanceId   string `json:"instance_id" gorm:"type:varchar(128);not null;default:''"`
+	CreatedAt    int64  `json:"created_at" gorm:"bigint"`
+	UpdatedAt    int64  `json:"updated_at" gorm:"bigint"`
+}
+
+type UsageStatsQuery struct {
+	StartDate       string
+	EndDate         string
+	ChannelId       int
+	UserId          int
+	TokenId         int
+	ModelName       string
+	GroupName       string
+	BillingSource   string
+	IsStream        *bool
+	NoCompletedDays bool
+}
+
+type UsageChannelStats struct {
+	StatDate             string `json:"stat_date"`
+	ChannelId            int    `json:"channel_id"`
+	ChannelName          string `json:"channel_name"`
+	ModelName            string `json:"model_name"`
+	UpstreamModelName    string `json:"upstream_model_name"`
+	GroupName            string `json:"group_name"`
+	IsStream             bool   `json:"is_stream"`
+	RequestCount         int64  `json:"request_count"`
+	StreamCount          int64  `json:"stream_count"`
+	PromptTokens         int64  `json:"prompt_tokens"`
+	CompletionTokens     int64  `json:"completion_tokens"`
+	TotalTokens          int64  `json:"total_tokens"`
+	CacheReadTokens      int64  `json:"cache_read_tokens"`
+	CacheWriteTokens     int64  `json:"cache_write_tokens"`
+	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens"`
+	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens"`
+	AudioInputTokens     int64  `json:"audio_input_tokens"`
+	AudioOutputTokens    int64  `json:"audio_output_tokens"`
+	ImageInputTokens     int64  `json:"image_input_tokens"`
+	ImageOutputTokens    int64  `json:"image_output_tokens"`
+	GrossQuota           int64  `json:"gross_quota"`
+	RefundQuota          int64  `json:"refund_quota"`
+	NetQuota             int64  `json:"net_quota"`
+	UseTimeSum           int64  `json:"use_time_sum"`
+	FirstResponseTimeSum int64  `json:"first_response_time_sum"`
+}
+
+type UsageUserStats struct {
+	StatDate             string `json:"stat_date"`
+	UserId               int    `json:"user_id"`
+	Username             string `json:"username"`
+	TokenId              int    `json:"token_id"`
+	TokenName            string `json:"token_name"`
+	ModelName            string `json:"model_name"`
+	UpstreamModelName    string `json:"upstream_model_name"`
+	GroupName            string `json:"group_name"`
+	BillingSource        string `json:"billing_source"`
+	IsStream             bool   `json:"is_stream"`
+	RequestCount         int64  `json:"request_count"`
+	StreamCount          int64  `json:"stream_count"`
+	PromptTokens         int64  `json:"prompt_tokens"`
+	CompletionTokens     int64  `json:"completion_tokens"`
+	TotalTokens          int64  `json:"total_tokens"`
+	CacheReadTokens      int64  `json:"cache_read_tokens"`
+	CacheWriteTokens     int64  `json:"cache_write_tokens"`
+	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens"`
+	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens"`
+	AudioInputTokens     int64  `json:"audio_input_tokens"`
+	AudioOutputTokens    int64  `json:"audio_output_tokens"`
+	ImageInputTokens     int64  `json:"image_input_tokens"`
+	ImageOutputTokens    int64  `json:"image_output_tokens"`
+	GrossQuota           int64  `json:"gross_quota"`
+	RefundQuota          int64  `json:"refund_quota"`
+	NetQuota             int64  `json:"net_quota"`
+	UseTimeSum           int64  `json:"use_time_sum"`
+	FirstResponseTimeSum int64  `json:"first_response_time_sum"`
+}
+
+type UsageSummaryStats struct {
+	StatDate             string `json:"stat_date"`
+	RequestCount         int64  `json:"request_count"`
+	StreamCount          int64  `json:"stream_count"`
+	ActiveUserCount      int64  `json:"active_user_count"`
+	ActiveTokenCount     int64  `json:"active_token_count"`
+	ActiveChannelCount   int64  `json:"active_channel_count"`
+	ActiveModelCount     int64  `json:"active_model_count"`
+	PromptTokens         int64  `json:"prompt_tokens"`
+	CompletionTokens     int64  `json:"completion_tokens"`
+	TotalTokens          int64  `json:"total_tokens"`
+	CacheReadTokens      int64  `json:"cache_read_tokens"`
+	CacheWriteTokens     int64  `json:"cache_write_tokens"`
+	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens"`
+	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens"`
+	AudioInputTokens     int64  `json:"audio_input_tokens"`
+	AudioOutputTokens    int64  `json:"audio_output_tokens"`
+	ImageInputTokens     int64  `json:"image_input_tokens"`
+	ImageOutputTokens    int64  `json:"image_output_tokens"`
+	GrossQuota           int64  `json:"gross_quota"`
+	RefundQuota          int64  `json:"refund_quota"`
+	NetQuota             int64  `json:"net_quota"`
+	UseTimeSum           int64  `json:"use_time_sum"`
+	FirstResponseTimeSum int64  `json:"first_response_time_sum"`
+}
+
+type usageLogOtherStats struct {
+	UpstreamModelName    string  `json:"upstream_model_name"`
+	BillingSource        string  `json:"billing_source"`
+	CacheReadTokens      int64   `json:"cache_tokens"`
+	CacheWriteTokens     int64   `json:"cache_creation_tokens"`
+	CacheWrite5mTokens   int64   `json:"cache_creation_tokens_5m"`
+	CacheWrite1hTokens   int64   `json:"cache_creation_tokens_1h"`
+	AudioInputTokens     int64   `json:"audio_input"`
+	AudioOutputTokens    int64   `json:"audio_output"`
+	ImageInputTokens     int64   `json:"image_input"`
+	ImageOutputTokens    int64   `json:"image_output"`
+	FirstResponseTimeRaw float64 `json:"frt"`
+}
+
+func todayDateString() string {
+	return time.Now().Format("2006-01-02")
+}
+
+func ApplyUsageStatsQuery(tx *gorm.DB, query UsageStatsQuery) *gorm.DB {
+	if query.NoCompletedDays {
+		return tx.Where("1 = 0")
+	}
+	if strings.TrimSpace(query.StartDate) != "" {
+		tx = tx.Where("stat_date >= ?", strings.TrimSpace(query.StartDate))
+	}
+	if strings.TrimSpace(query.EndDate) != "" {
+		tx = tx.Where("stat_date <= ?", strings.TrimSpace(query.EndDate))
+	}
+	if query.ChannelId > 0 {
+		tx = tx.Where("channel_id = ?", query.ChannelId)
+	}
+	if query.UserId > 0 {
+		tx = tx.Where("user_id = ?", query.UserId)
+	}
+	if query.TokenId > 0 {
+		tx = tx.Where("token_id = ?", query.TokenId)
+	}
+	if strings.TrimSpace(query.ModelName) != "" {
+		tx = tx.Where("model_name = ?", strings.TrimSpace(query.ModelName))
+	}
+	if strings.TrimSpace(query.GroupName) != "" {
+		tx = tx.Where("group_name = ?", strings.TrimSpace(query.GroupName))
+	}
+	if strings.TrimSpace(query.BillingSource) != "" {
+		tx = tx.Where("billing_source = ?", strings.TrimSpace(query.BillingSource))
+	}
+	if query.IsStream != nil {
+		tx = tx.Where("is_stream = ?", *query.IsStream)
+	}
+	return tx
+}
+
+func GetLatestUsageStatsDate() (string, error) {
+	var result struct {
+		StatDate *string `gorm:"column:stat_date"`
+	}
+	err := DB.Model(&UsageDailyStats{}).Select("max(stat_date) as stat_date").Scan(&result).Error
+	if result.StatDate == nil {
+		return "", err
+	}
+	return *result.StatDate, err
+}
+
+func GetUsageChannelStats(query UsageStatsQuery) ([]UsageChannelStats, error) {
+	var rows []UsageChannelStats
+	tx := DB.Model(&UsageDailyStats{}).
+		Select(`stat_date, channel_id, channel_name_snapshot as channel_name, model_name, upstream_model_name, group_name, is_stream,
+sum(request_count) as request_count, sum(stream_count) as stream_count,
+sum(prompt_tokens) as prompt_tokens, sum(completion_tokens) as completion_tokens, sum(total_tokens) as total_tokens,
+sum(cache_read_tokens) as cache_read_tokens, sum(cache_write_tokens) as cache_write_tokens,
+sum(cache_write_5m_tokens) as cache_write_5m_tokens, sum(cache_write_1h_tokens) as cache_write_1h_tokens,
+sum(audio_input_tokens) as audio_input_tokens, sum(audio_output_tokens) as audio_output_tokens,
+sum(image_input_tokens) as image_input_tokens, sum(image_output_tokens) as image_output_tokens,
+sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
+sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_response_time_sum`)
+	tx = ApplyUsageStatsQuery(tx, query)
+	err := tx.Group("stat_date, channel_id, channel_name_snapshot, model_name, upstream_model_name, group_name, is_stream").
+		Order("stat_date desc, channel_id asc, model_name asc").
+		Find(&rows).Error
+	return rows, err
+}
+
+func GetUsageUserStats(query UsageStatsQuery) ([]UsageUserStats, error) {
+	var rows []UsageUserStats
+	tx := DB.Model(&UsageDailyStats{}).
+		Select(`stat_date, user_id, username_snapshot as username, token_id, token_name_snapshot as token_name,
+model_name, upstream_model_name, group_name, billing_source, is_stream,
+sum(request_count) as request_count, sum(stream_count) as stream_count,
+sum(prompt_tokens) as prompt_tokens, sum(completion_tokens) as completion_tokens, sum(total_tokens) as total_tokens,
+sum(cache_read_tokens) as cache_read_tokens, sum(cache_write_tokens) as cache_write_tokens,
+sum(cache_write_5m_tokens) as cache_write_5m_tokens, sum(cache_write_1h_tokens) as cache_write_1h_tokens,
+sum(audio_input_tokens) as audio_input_tokens, sum(audio_output_tokens) as audio_output_tokens,
+sum(image_input_tokens) as image_input_tokens, sum(image_output_tokens) as image_output_tokens,
+sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
+sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_response_time_sum`)
+	tx = ApplyUsageStatsQuery(tx, query)
+	err := tx.Group("stat_date, user_id, username_snapshot, token_id, token_name_snapshot, model_name, upstream_model_name, group_name, billing_source, is_stream").
+		Order("stat_date desc, user_id asc, model_name asc").
+		Find(&rows).Error
+	return rows, err
+}
+
+func GetUsageSummaryStats(query UsageStatsQuery) ([]UsageSummaryStats, error) {
+	var rows []UsageSummaryStats
+	tx := DB.Model(&UsageDailyStats{}).
+		Select(`stat_date,
+sum(request_count) as request_count, sum(stream_count) as stream_count,
+count(distinct user_id) as active_user_count, count(distinct token_id) as active_token_count,
+count(distinct channel_id) as active_channel_count, count(distinct model_name) as active_model_count,
+sum(prompt_tokens) as prompt_tokens, sum(completion_tokens) as completion_tokens, sum(total_tokens) as total_tokens,
+sum(cache_read_tokens) as cache_read_tokens, sum(cache_write_tokens) as cache_write_tokens,
+sum(cache_write_5m_tokens) as cache_write_5m_tokens, sum(cache_write_1h_tokens) as cache_write_1h_tokens,
+sum(audio_input_tokens) as audio_input_tokens, sum(audio_output_tokens) as audio_output_tokens,
+sum(image_input_tokens) as image_input_tokens, sum(image_output_tokens) as image_output_tokens,
+sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
+sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_response_time_sum`)
+	tx = ApplyUsageStatsQuery(tx, query)
+	err := tx.Group("stat_date").Order("stat_date desc").Find(&rows).Error
+	return rows, err
+}
+
+func RebuildUsageDailyStatsForDates(dates []time.Time, instanceId string) error {
+	normalized := normalizeUsageStatDates(dates)
+	for _, date := range normalized {
+		if err := RebuildUsageDailyStatsForDate(date, instanceId); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func RebuildUsageDailyStatsForDate(date time.Time, instanceId string) error {
+	statDate := date.Format("2006-01-02")
+	now := common.GetTimestamp()
+	if err := upsertUsageSummaryRun(statDate, UsageSummaryStatusRunning, now, 0, "", instanceId); err != nil {
+		return err
+	}
+	if err := rebuildUsageDailyStatsForDate(date); err != nil {
+		_ = upsertUsageSummaryRun(statDate, UsageSummaryStatusFailed, now, common.GetTimestamp(), err.Error(), instanceId)
+		return err
+	}
+	return upsertUsageSummaryRun(statDate, UsageSummaryStatusSuccess, now, common.GetTimestamp(), "", instanceId)
+}
+
+func rebuildUsageDailyStatsForDate(date time.Time) error {
+	start := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.Local)
+	end := start.AddDate(0, 0, 1)
+	statDate := start.Format("2006-01-02")
+
+	logs, err := findUsageLogsForDailyStats(start.Unix(), end.Unix())
+	if err != nil {
+		return err
+	}
+	channelNames, err := getUsageDailyStatsChannelNames(logs)
+	if err != nil {
+		return err
+	}
+	rows := aggregateUsageDailyStats(statDate, logs, channelNames)
+	now := common.GetTimestamp()
+	for i := range rows {
+		rows[i].CreatedAt = now
+		rows[i].UpdatedAt = now
+	}
+
+	return DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error; err != nil {
+			return err
+		}
+		if len(rows) == 0 {
+			return nil
+		}
+		return tx.CreateInBatches(rows, 500).Error
+	})
+}
+
+func findUsageLogsForDailyStats(startUnix, endUnix int64) ([]Log, error) {
+	var logs []Log
+	err := LOG_DB.Model(&Log{}).
+		Select([]string{
+			"id",
+			"user_id",
+			"username",
+			"created_at",
+			"type",
+			"prompt_tokens",
+			"completion_tokens",
+			"quota",
+			"use_time",
+			"is_stream",
+			"channel_id",
+			"token_id",
+			"token_name",
+			"model_name",
+			logGroupCol,
+			"other",
+		}).
+		Where("created_at >= ? AND created_at < ?", startUnix, endUnix).
+		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
+		Order("id asc").
+		Find(&logs).Error
+	return logs, err
+}
+
+func aggregateUsageDailyStats(statDate string, logs []Log, channelNames map[int]string) []UsageDailyStats {
+	type statsKey struct {
+		UserId            int
+		TokenId           int
+		ChannelId         int
+		ModelName         string
+		UpstreamModelName string
+		GroupName         string
+		BillingSource     string
+		IsStream          bool
+	}
+
+	stats := make(map[statsKey]*UsageDailyStats)
+	for _, log := range logs {
+		other := parseUsageLogOtherStats(log.Other)
+		groupName := strings.TrimSpace(log.Group)
+		upstreamModelName := strings.TrimSpace(other.UpstreamModelName)
+		billingSource := strings.TrimSpace(other.BillingSource)
+		key := statsKey{
+			UserId:            log.UserId,
+			TokenId:           log.TokenId,
+			ChannelId:         log.ChannelId,
+			ModelName:         emptyIfNil(log.ModelName),
+			UpstreamModelName: upstreamModelName,
+			GroupName:         groupName,
+			BillingSource:     billingSource,
+			IsStream:          log.IsStream,
+		}
+		row, ok := stats[key]
+		if !ok {
+			row = &UsageDailyStats{
+				StatDate:            statDate,
+				UserId:              log.UserId,
+				UsernameSnapshot:    emptyIfNil(log.Username),
+				TokenId:             log.TokenId,
+				TokenNameSnapshot:   emptyIfNil(log.TokenName),
+				ChannelId:           log.ChannelId,
+				ChannelNameSnapshot: channelNames[log.ChannelId],
+				ModelName:           key.ModelName,
+				UpstreamModelName:   upstreamModelName,
+				GroupName:           groupName,
+				BillingSource:       billingSource,
+				IsStream:            log.IsStream,
+			}
+			stats[key] = row
+		}
+
+		if log.Type == LogTypeConsume {
+			row.RequestCount++
+			if log.IsStream {
+				row.StreamCount++
+			}
+			row.PromptTokens += int64(log.PromptTokens)
+			row.CompletionTokens += int64(log.CompletionTokens)
+			row.TotalTokens += int64(log.PromptTokens + log.CompletionTokens)
+			row.CacheReadTokens += other.CacheReadTokens
+			row.CacheWriteTokens += other.CacheWriteTokens
+			row.CacheWrite5mTokens += other.CacheWrite5mTokens
+			row.CacheWrite1hTokens += other.CacheWrite1hTokens
+			row.AudioInputTokens += other.AudioInputTokens
+			row.AudioOutputTokens += other.AudioOutputTokens
+			row.ImageInputTokens += other.ImageInputTokens
+			row.ImageOutputTokens += other.ImageOutputTokens
+			row.UseTimeSum += int64(log.UseTime)
+			if other.FirstResponseTimeRaw > 0 {
+				row.FirstResponseTimeSum += int64(math.Round(other.FirstResponseTimeRaw))
+			}
+		}
+		quota := int64(log.Quota)
+		if quota < 0 {
+			quota = -quota
+		}
+		if log.Type == LogTypeRefund {
+			row.RefundQuota += quota
+			row.NetQuota -= quota
+		} else {
+			row.GrossQuota += int64(log.Quota)
+			row.NetQuota += int64(log.Quota)
+		}
+	}
+
+	rows := make([]UsageDailyStats, 0, len(stats))
+	for _, row := range stats {
+		rows = append(rows, *row)
+	}
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].UserId != rows[j].UserId {
+			return rows[i].UserId < rows[j].UserId
+		}
+		if rows[i].ChannelId != rows[j].ChannelId {
+			return rows[i].ChannelId < rows[j].ChannelId
+		}
+		if rows[i].ModelName != rows[j].ModelName {
+			return rows[i].ModelName < rows[j].ModelName
+		}
+		return rows[i].TokenId < rows[j].TokenId
+	})
+	return rows
+}
+
+func parseUsageLogOtherStats(other string) usageLogOtherStats {
+	if strings.TrimSpace(other) == "" {
+		return usageLogOtherStats{}
+	}
+	var parsed usageLogOtherStats
+	if err := common.UnmarshalJsonStr(other, &parsed); err != nil {
+		return usageLogOtherStats{}
+	}
+	return parsed
+}
+
+func getUsageDailyStatsChannelNames(logs []Log) (map[int]string, error) {
+	channelIds := make(map[int]struct{})
+	for _, log := range logs {
+		if log.ChannelId > 0 {
+			channelIds[log.ChannelId] = struct{}{}
+		}
+	}
+	if len(channelIds) == 0 {
+		return map[int]string{}, nil
+	}
+	ids := make([]int, 0, len(channelIds))
+	for id := range channelIds {
+		ids = append(ids, id)
+	}
+	var channels []struct {
+		Id   int    `gorm:"column:id"`
+		Name string `gorm:"column:name"`
+	}
+	if err := DB.Table("channels").Select([]string{"id", "name"}).Where("id IN ?", ids).Find(&channels).Error; err != nil {
+		return nil, err
+	}
+	result := make(map[int]string, len(channels))
+	for _, channel := range channels {
+		result[channel.Id] = channel.Name
+	}
+	return result, nil
+}
+
+func upsertUsageSummaryRun(statDate, status string, startedAt, finishedAt int64, errMsg, instanceId string) error {
+	now := common.GetTimestamp()
+	var existing UsageSummaryRun
+	err := DB.Where("stat_date = ?", statDate).First(&existing).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		run := UsageSummaryRun{
+			StatDate:     statDate,
+			Status:       status,
+			StartedAt:    startedAt,
+			FinishedAt:   finishedAt,
+			ErrorMessage: errMsg,
+			InstanceId:   instanceId,
+			CreatedAt:    now,
+			UpdatedAt:    now,
+		}
+		return DB.Create(&run).Error
+	}
+	updates := map[string]interface{}{
+		"status":        status,
+		"started_at":    startedAt,
+		"finished_at":   finishedAt,
+		"error_message": errMsg,
+		"instance_id":   instanceId,
+		"updated_at":    now,
+	}
+	return DB.Model(&UsageSummaryRun{}).Where("stat_date = ?", statDate).Updates(updates).Error
+}
+
+func normalizeUsageStatDates(dates []time.Time) []time.Time {
+	seen := make(map[string]time.Time)
+	now := time.Now()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	for _, date := range dates {
+		normalized := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.Local)
+		if !normalized.Before(today) {
+			continue
+		}
+		seen[normalized.Format("2006-01-02")] = normalized
+	}
+	keys := make([]string, 0, len(seen))
+	for key := range seen {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	result := make([]time.Time, 0, len(keys))
+	for _, key := range keys {
+		result = append(result, seen[key])
+	}
+	return result
+}
+
+func emptyIfNil(value string) string {
+	return strings.TrimSpace(value)
+}
+
+func UsageStatsDateRangeFromPreset(preset string) (string, string) {
+	now := time.Now()
+	yesterday := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local).AddDate(0, 0, -1)
+	switch strings.TrimSpace(preset) {
+	case "recent7":
+		return yesterday.AddDate(0, 0, -6).Format("2006-01-02"), yesterday.Format("2006-01-02")
+	case "this_month":
+		start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+		return start.Format("2006-01-02"), yesterday.Format("2006-01-02")
+	case "last_month":
+		thisMonth := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
+		start := thisMonth.AddDate(0, -1, 0)
+		end := thisMonth.AddDate(0, 0, -1)
+		return start.Format("2006-01-02"), end.Format("2006-01-02")
+	default:
+		return yesterday.AddDate(0, 0, -29).Format("2006-01-02"), yesterday.Format("2006-01-02")
+	}
+}
+
+func ValidateUsageStatsQuery(query UsageStatsQuery) (UsageStatsQuery, error) {
+	query.StartDate = strings.TrimSpace(query.StartDate)
+	query.EndDate = strings.TrimSpace(query.EndDate)
+	if query.StartDate == "" && query.EndDate == "" {
+		query.StartDate, query.EndDate = UsageStatsDateRangeFromPreset("recent30")
+	}
+	needDefaultStart := query.StartDate == ""
+	if query.EndDate == "" {
+		query.EndDate = todayDateString()
+	}
+	rawEnd, err := time.ParseInLocation("2006-01-02", query.EndDate, time.Local)
+	if err != nil {
+		return query, fmt.Errorf("invalid end_date")
+	}
+	if needDefaultStart {
+		query.StartDate = rawEnd.AddDate(0, 0, -usageStatsMaxRangeDays+1).Format("2006-01-02")
+	}
+	start, err := time.ParseInLocation("2006-01-02", query.StartDate, time.Local)
+	if err != nil {
+		return query, fmt.Errorf("invalid start_date")
+	}
+	if start.After(rawEnd) {
+		return query, fmt.Errorf("start_date cannot be later than end_date")
+	}
+	end := rawEnd
+	today := time.Date(time.Now().Year(), time.Now().Month(), time.Now().Day(), 0, 0, 0, 0, time.Local)
+	if !end.Before(today) {
+		end = today.AddDate(0, 0, -1)
+	}
+	if needDefaultStart {
+		query.StartDate = end.AddDate(0, 0, -usageStatsMaxRangeDays+1).Format("2006-01-02")
+		start, err = time.ParseInLocation("2006-01-02", query.StartDate, time.Local)
+		if err != nil {
+			return query, fmt.Errorf("invalid start_date")
+		}
+	}
+	if start.After(end) {
+		query.StartDate = start.Format("2006-01-02")
+		query.EndDate = end.Format("2006-01-02")
+		query.NoCompletedDays = true
+		return query, nil
+	}
+	if int(end.Sub(start).Hours()/24)+1 > usageStatsMaxRangeDays {
+		return query, fmt.Errorf("date range cannot exceed %d days", usageStatsMaxRangeDays)
+	}
+	query.StartDate = start.Format("2006-01-02")
+	query.EndDate = end.Format("2006-01-02")
+	return query, nil
+}

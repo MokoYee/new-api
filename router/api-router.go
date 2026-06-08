@@ -346,6 +346,20 @@ func SetApiRouter(router *gin.Engine) {
 			taskRoute.GET("/", middleware.AdminAuth(), controller.GetAllTask)
 		}
 
+		usageStatsRoute := apiRouter.Group("/usage-stats")
+		{
+			usageStatsRoute.GET("/channel", middleware.AdminAuth(), controller.GetUsageChannelStats)
+			usageStatsRoute.GET("/channel/export", middleware.AdminAuth(), controller.ExportUsageChannelStats)
+			usageStatsRoute.GET("/user", middleware.AdminAuth(), controller.GetUsageUserStats)
+			usageStatsRoute.GET("/user/export", middleware.AdminAuth(), controller.ExportUsageUserStats)
+			usageStatsRoute.GET("/summary", middleware.AdminAuth(), controller.GetUsageSummaryStats)
+			usageStatsRoute.GET("/summary/export", middleware.AdminAuth(), controller.ExportUsageSummaryStats)
+			usageStatsRoute.GET("/self/user", middleware.UserAuth(), controller.GetSelfUsageUserStats)
+			usageStatsRoute.GET("/self/user/export", middleware.UserAuth(), controller.ExportSelfUsageUserStats)
+			usageStatsRoute.GET("/self/summary", middleware.UserAuth(), controller.GetSelfUsageSummaryStats)
+			usageStatsRoute.GET("/self/summary/export", middleware.UserAuth(), controller.ExportSelfUsageSummaryStats)
+		}
+
 		vendorRoute := apiRouter.Group("/vendors")
 		vendorRoute.Use(middleware.AdminAuth())
 		{

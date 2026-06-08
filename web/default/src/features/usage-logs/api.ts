@@ -25,6 +25,12 @@ import type {
   GetLogStatsResponse,
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
+  GetUsageStatsResponse,
+  UsageChannelStatsRow,
+  UsageStatsParams,
+  UsageStatsReportType,
+  UsageSummaryStatsRow,
+  UsageUserStatsRow,
   UserInfo,
 } from './types'
 
@@ -109,3 +115,84 @@ export const getAllTaskLogs = (params: GetTaskLogsParams) =>
 
 export const getUserTaskLogs = (params: GetTaskLogsParams) =>
   fetchLogs('/api/task', params, false)
+
+// ============================================================================
+// Usage Statistics API
+// ============================================================================
+
+function usageStatsEndpoint(reportType: UsageStatsReportType, isAdmin: boolean) {
+  if (isAdmin) return `/api/usage-stats/${reportType}`
+  return `/api/usage-stats/self/${reportType}`
+}
+
+export async function getUsageStats(
+  reportType: UsageStatsReportType,
+  params: UsageStatsParams,
+  isAdmin: boolean
+): Promise<GetUsageStatsResponse> {
+  const queryParams = buildQueryParams(params as Record<string, unknown>)
+  const res = await api.get(
+    `${usageStatsEndpoint(reportType, isAdmin)}?${queryParams}`
+  )
+  return res.data
+}
+
+export function getUsageStatsExportUrl(
+  reportType: UsageStatsReportType,
+  params: UsageStatsParams,
+  isAdmin: boolean
+) {
+  const queryParams = buildQueryParams(params as Record<string, unknown>)
+  return `${usageStatsEndpoint(reportType, isAdmin)}/export?${queryParams}`
+}
+
+export async function downloadUsageStatsCsv(
+  reportType: UsageStatsReportType,
+  params: UsageStatsParams,
+  isAdmin: boolean
+): Promise<void> {
+  const res = await api.get(getUsageStatsExportUrl(reportType, params, isAdmin), {
+    responseType: 'blob',
+  })
+  const blob = res.data as Blob
+  const contentType = getHeaderString(res.headers['content-type'])
+
+  if (contentType.includes('application/json')) {
+    const payload = JSON.parse(await blob.text()) as {
+      success?: boolean
+      message?: string
+    }
+    throw new Error(payload.message || '')
+  }
+
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download =
+    getDownloadFilename(getHeaderString(res.headers['content-disposition'])) ||
+    `usage-statistics-${Date.now()}.csv`
+  document.body.appendChild(anchor)
+  anchor.click()
+  anchor.remove()
+  URL.revokeObjectURL(url)
+}
+
+function getHeaderString(value: unknown): string {
+  return typeof value === 'string' ? value : ''
+}
+
+function getDownloadFilename(contentDisposition?: string): string {
+  if (!contentDisposition) return ''
+  const utf8Match = contentDisposition.match(/filename\*=UTF-8''([^;]+)/i)
+  if (utf8Match?.[1]) {
+    return decodeURIComponent(utf8Match[1].replace(/"/g, ''))
+  }
+  const match = contentDisposition.match(/filename="?([^";]+)"?/i)
+  return match?.[1] || ''
+}
+
+export type {
+  UsageChannelStatsRow,
+  UsageSummaryStatsRow,
+  UsageUserStatsRow,
+}
