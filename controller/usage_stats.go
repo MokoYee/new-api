@@ -47,20 +47,16 @@ func ExportUsageChannelStats(c *gin.Context) {
 		return
 	}
 	writeCSV(c, "usage-channel-stats", []string{
-		"日期", "渠道ID", "渠道名称", "模型", "上游模型", "分组", "流式", "请求次数", "输入Token", "输出Token", "总Token",
+		"日期", "渠道名称", "模型", "上游模型", "请求次数", "输入Token", "输出Token", "总Token",
 		"缓存读取Token", "缓存写入Token", "缓存写入5m Token", "缓存写入1h Token", "音频输入Token", "音频输出Token",
 		"图片输入Token", "图片输出Token", "下游消费额度", "下游消费金额", "退款额度", "净消费额度", "净消费金额",
-		"平均耗时", "平均首包时间",
 	}, func(w *csv.Writer) error {
 		for _, row := range rows {
 			if err := w.Write([]string{
 				row.StatDate,
-				strconv.Itoa(row.ChannelId),
-				row.ChannelName,
+				displayNameOrId(row.ChannelName, row.ChannelId),
 				row.ModelName,
 				row.UpstreamModelName,
-				row.GroupName,
-				formatBoolCN(row.IsStream),
 				formatInt64(row.RequestCount),
 				formatInt64(row.PromptTokens),
 				formatInt64(row.CompletionTokens),
@@ -78,8 +74,6 @@ func ExportUsageChannelStats(c *gin.Context) {
 				formatInt64(row.RefundQuota),
 				formatInt64(row.NetQuota),
 				formatQuotaAmount(row.NetQuota),
-				formatAverageSeconds(row.UseTimeSum, row.RequestCount),
-				formatAverageMilliseconds(row.FirstResponseTimeSum, row.StreamCount),
 			}); err != nil {
 				return err
 			}
@@ -113,7 +107,7 @@ func ExportUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	writeUserStatsCSV(c, rows)
+	writeUserStatsCSV(c, rows, true)
 }
 
 func GetSelfUsageUserStats(c *gin.Context) {
@@ -143,52 +137,62 @@ func ExportSelfUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	writeUserStatsCSV(c, rows)
+	writeUserStatsCSV(c, rows, false)
 }
 
-func writeUserStatsCSV(c *gin.Context, rows []model.UsageUserStats) {
-	writeCSV(c, "usage-user-stats", []string{
-		"日期", "用户ID", "用户名", "令牌ID", "令牌名称", "模型", "上游模型", "分组", "计费来源", "流式",
+func writeUserStatsCSV(c *gin.Context, rows []model.UsageUserStats, includeUser bool) {
+	header := []string{
+		"日期", "模型", "上游模型", "计费来源",
 		"请求次数", "输入Token", "输出Token", "总Token", "缓存读取Token", "缓存写入Token", "缓存写入5m Token", "缓存写入1h Token",
 		"音频输入Token", "音频输出Token", "图片输入Token", "图片输出Token", "下游消费额度", "下游消费金额",
 		"退款额度", "净消费额度", "净消费金额", "平均单次消费金额",
-	}, func(w *csv.Writer) error {
+	}
+	if includeUser {
+		header = append([]string{"日期", "用户名"}, header[1:]...)
+	}
+	writeCSV(c, "usage-user-stats", header, func(w *csv.Writer) error {
 		for _, row := range rows {
-			if err := w.Write([]string{
-				row.StatDate,
-				strconv.Itoa(row.UserId),
-				row.Username,
-				strconv.Itoa(row.TokenId),
-				row.TokenName,
-				row.ModelName,
-				row.UpstreamModelName,
-				row.GroupName,
-				row.BillingSource,
-				formatBoolCN(row.IsStream),
-				formatInt64(row.RequestCount),
-				formatInt64(row.PromptTokens),
-				formatInt64(row.CompletionTokens),
-				formatInt64(row.TotalTokens),
-				formatInt64(row.CacheReadTokens),
-				formatInt64(row.CacheWriteTokens),
-				formatInt64(row.CacheWrite5mTokens),
-				formatInt64(row.CacheWrite1hTokens),
-				formatInt64(row.AudioInputTokens),
-				formatInt64(row.AudioOutputTokens),
-				formatInt64(row.ImageInputTokens),
-				formatInt64(row.ImageOutputTokens),
-				formatInt64(row.GrossQuota),
-				formatQuotaAmount(row.GrossQuota),
-				formatInt64(row.RefundQuota),
-				formatInt64(row.NetQuota),
-				formatQuotaAmount(row.NetQuota),
-				formatAverageQuotaAmount(row.NetQuota, row.RequestCount),
-			}); err != nil {
+			record := buildUserStatsCSVRecord(row, includeUser)
+			if err := w.Write(record); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool) []string {
+	record := []string{
+		row.StatDate,
+		row.ModelName,
+		row.UpstreamModelName,
+		row.BillingSource,
+		formatInt64(row.RequestCount),
+		formatInt64(row.PromptTokens),
+		formatInt64(row.CompletionTokens),
+		formatInt64(row.TotalTokens),
+		formatInt64(row.CacheReadTokens),
+		formatInt64(row.CacheWriteTokens),
+		formatInt64(row.CacheWrite5mTokens),
+		formatInt64(row.CacheWrite1hTokens),
+		formatInt64(row.AudioInputTokens),
+		formatInt64(row.AudioOutputTokens),
+		formatInt64(row.ImageInputTokens),
+		formatInt64(row.ImageOutputTokens),
+		formatInt64(row.GrossQuota),
+		formatQuotaAmount(row.GrossQuota),
+		formatInt64(row.RefundQuota),
+		formatInt64(row.NetQuota),
+		formatQuotaAmount(row.NetQuota),
+		formatAverageQuotaAmount(row.NetQuota, row.RequestCount),
+	}
+	if includeUser {
+		return append(
+			[]string{row.StatDate, displayNameOrId(row.Username, row.UserId)},
+			record[1:]...,
+		)
+	}
+	return record
 }
 
 func GetUsageSummaryStats(c *gin.Context) {
@@ -253,7 +257,7 @@ func writeSummaryStatsCSV(c *gin.Context, rows []model.UsageSummaryStats) {
 	writeCSV(c, "usage-summary-stats", []string{
 		"日期", "请求次数", "输入Token", "输出Token", "总Token", "缓存读取Token", "缓存写入Token", "缓存写入5m Token",
 		"缓存写入1h Token", "音频输入Token", "音频输出Token", "图片输入Token", "图片输出Token", "总消费额度",
-		"总消费金额", "退款额度", "净消费额度", "净消费金额", "活跃用户数", "活跃令牌数", "活跃渠道数", "活跃模型数",
+		"总消费金额", "退款额度", "净消费额度", "净消费金额", "活跃用户数", "活跃渠道数", "活跃模型数",
 		"平均单次消费金额",
 	}, func(w *csv.Writer) error {
 		for _, row := range rows {
@@ -277,7 +281,6 @@ func writeSummaryStatsCSV(c *gin.Context, rows []model.UsageSummaryStats) {
 				formatInt64(row.NetQuota),
 				formatQuotaAmount(row.NetQuota),
 				formatInt64(row.ActiveUserCount),
-				formatInt64(row.ActiveTokenCount),
 				formatInt64(row.ActiveChannelCount),
 				formatInt64(row.ActiveModelCount),
 				formatAverageQuotaAmount(row.NetQuota, row.RequestCount),
@@ -312,20 +315,9 @@ func parseUsageStatsQuery(c *gin.Context, self bool) (model.UsageStatsQuery, err
 		if err != nil {
 			return query, err
 		}
-		tokenId, err := parseOptionalPositiveInt(c, "token_id")
-		if err != nil {
-			return query, err
-		}
 		query.ChannelId = channelId
 		query.UserId = userId
-		query.TokenId = tokenId
-	}
-	if raw := strings.TrimSpace(c.Query("is_stream")); raw != "" {
-		parsed, err := strconv.ParseBool(raw)
-		if err != nil {
-			return query, fmt.Errorf("invalid is_stream")
-		}
-		query.IsStream = &parsed
+		query.Username = c.Query("username")
 	}
 	return model.ValidateUsageStatsQuery(query)
 }
@@ -367,11 +359,15 @@ func writeCSV(c *gin.Context, name string, header []string, writeRows func(*csv.
 	writer.Flush()
 }
 
-func formatBoolCN(value bool) string {
-	if value {
-		return "是"
+func displayNameOrId(name string, id int) string {
+	trimmed := strings.TrimSpace(name)
+	if trimmed != "" {
+		return trimmed
 	}
-	return "否"
+	if id > 0 {
+		return fmt.Sprintf("#%d", id)
+	}
+	return ""
 }
 
 func formatInt64(value int64) string {
@@ -390,18 +386,4 @@ func formatAverageQuotaAmount(quota int64, count int64) string {
 		return "0.000000"
 	}
 	return fmt.Sprintf("%.6f", float64(quota)/float64(count)/common.QuotaPerUnit)
-}
-
-func formatAverageSeconds(sum int64, count int64) string {
-	if count <= 0 {
-		return "0.000"
-	}
-	return fmt.Sprintf("%.3f", float64(sum)/float64(count))
-}
-
-func formatAverageMilliseconds(sum int64, count int64) string {
-	if count <= 0 {
-		return "0"
-	}
-	return fmt.Sprintf("%.0f", float64(sum)/float64(count))
 }

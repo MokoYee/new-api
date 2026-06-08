@@ -334,12 +334,10 @@ export interface UsageStatsParams {
   start_date?: string
   end_date?: string
   channel_id?: number
-  user_id?: number
-  token_id?: number
+  username?: string
   model_name?: string
   group_name?: string
   billing_source?: string
-  is_stream?: boolean
 }
 
 export interface UsageStatsBaseRow {
@@ -369,25 +367,18 @@ export interface UsageChannelStatsRow extends UsageStatsBaseRow {
   channel_name: string
   model_name: string
   upstream_model_name: string
-  group_name: string
-  is_stream: boolean
 }
 
 export interface UsageUserStatsRow extends UsageStatsBaseRow {
   user_id: number
   username: string
-  token_id: number
-  token_name: string
   model_name: string
   upstream_model_name: string
-  group_name: string
   billing_source: string
-  is_stream: boolean
 }
 
 export interface UsageSummaryStatsRow extends UsageStatsBaseRow {
   active_user_count: number
-  active_token_count: number
   active_channel_count: number
   active_model_count: number
 }

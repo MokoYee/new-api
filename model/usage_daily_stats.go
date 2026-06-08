@@ -72,11 +72,10 @@ type UsageStatsQuery struct {
 	EndDate         string
 	ChannelId       int
 	UserId          int
-	TokenId         int
+	Username        string
 	ModelName       string
 	GroupName       string
 	BillingSource   string
-	IsStream        *bool
 	NoCompletedDays bool
 }
 
@@ -86,8 +85,6 @@ type UsageChannelStats struct {
 	ChannelName          string `json:"channel_name"`
 	ModelName            string `json:"model_name"`
 	UpstreamModelName    string `json:"upstream_model_name"`
-	GroupName            string `json:"group_name"`
-	IsStream             bool   `json:"is_stream"`
 	RequestCount         int64  `json:"request_count"`
 	StreamCount          int64  `json:"stream_count"`
 	PromptTokens         int64  `json:"prompt_tokens"`
@@ -112,13 +109,9 @@ type UsageUserStats struct {
 	StatDate             string `json:"stat_date"`
 	UserId               int    `json:"user_id"`
 	Username             string `json:"username"`
-	TokenId              int    `json:"token_id"`
-	TokenName            string `json:"token_name"`
 	ModelName            string `json:"model_name"`
 	UpstreamModelName    string `json:"upstream_model_name"`
-	GroupName            string `json:"group_name"`
 	BillingSource        string `json:"billing_source"`
-	IsStream             bool   `json:"is_stream"`
 	RequestCount         int64  `json:"request_count"`
 	StreamCount          int64  `json:"stream_count"`
 	PromptTokens         int64  `json:"prompt_tokens"`
@@ -144,7 +137,6 @@ type UsageSummaryStats struct {
 	RequestCount         int64  `json:"request_count"`
 	StreamCount          int64  `json:"stream_count"`
 	ActiveUserCount      int64  `json:"active_user_count"`
-	ActiveTokenCount     int64  `json:"active_token_count"`
 	ActiveChannelCount   int64  `json:"active_channel_count"`
 	ActiveModelCount     int64  `json:"active_model_count"`
 	PromptTokens         int64  `json:"prompt_tokens"`
@@ -183,9 +175,9 @@ func todayDateString() string {
 	return time.Now().Format("2006-01-02")
 }
 
-func ApplyUsageStatsQuery(tx *gorm.DB, query UsageStatsQuery) *gorm.DB {
+func ApplyUsageStatsQuery(tx *gorm.DB, query UsageStatsQuery) (*gorm.DB, error) {
 	if query.NoCompletedDays {
-		return tx.Where("1 = 0")
+		return tx.Where("1 = 0"), nil
 	}
 	if strings.TrimSpace(query.StartDate) != "" {
 		tx = tx.Where("stat_date >= ?", strings.TrimSpace(query.StartDate))
@@ -199,11 +191,12 @@ func ApplyUsageStatsQuery(tx *gorm.DB, query UsageStatsQuery) *gorm.DB {
 	if query.UserId > 0 {
 		tx = tx.Where("user_id = ?", query.UserId)
 	}
-	if query.TokenId > 0 {
-		tx = tx.Where("token_id = ?", query.TokenId)
+	var err error
+	if tx, err = applyExplicitLogTextFilter(tx, "model_name", strings.TrimSpace(query.ModelName)); err != nil {
+		return nil, err
 	}
-	if strings.TrimSpace(query.ModelName) != "" {
-		tx = tx.Where("model_name = ?", strings.TrimSpace(query.ModelName))
+	if tx, err = applyExplicitLogTextFilter(tx, "username_snapshot", strings.TrimSpace(query.Username)); err != nil {
+		return nil, err
 	}
 	if strings.TrimSpace(query.GroupName) != "" {
 		tx = tx.Where("group_name = ?", strings.TrimSpace(query.GroupName))
@@ -211,10 +204,7 @@ func ApplyUsageStatsQuery(tx *gorm.DB, query UsageStatsQuery) *gorm.DB {
 	if strings.TrimSpace(query.BillingSource) != "" {
 		tx = tx.Where("billing_source = ?", strings.TrimSpace(query.BillingSource))
 	}
-	if query.IsStream != nil {
-		tx = tx.Where("is_stream = ?", *query.IsStream)
-	}
-	return tx
+	return tx, nil
 }
 
 func GetLatestUsageStatsDate() (string, error) {
@@ -245,7 +235,7 @@ func GetLatestSuccessfulUsageSummaryRunDate() (string, error) {
 func GetUsageChannelStats(query UsageStatsQuery) ([]UsageChannelStats, error) {
 	var rows []UsageChannelStats
 	tx := DB.Model(&UsageDailyStats{}).
-		Select(`stat_date, channel_id, channel_name_snapshot as channel_name, model_name, upstream_model_name, group_name, is_stream,
+		Select(`stat_date, channel_id, channel_name_snapshot as channel_name, model_name, upstream_model_name,
 sum(request_count) as request_count, sum(stream_count) as stream_count,
 sum(prompt_tokens) as prompt_tokens, sum(completion_tokens) as completion_tokens, sum(total_tokens) as total_tokens,
 sum(cache_read_tokens) as cache_read_tokens, sum(cache_write_tokens) as cache_write_tokens,
@@ -254,8 +244,11 @@ sum(audio_input_tokens) as audio_input_tokens, sum(audio_output_tokens) as audio
 sum(image_input_tokens) as image_input_tokens, sum(image_output_tokens) as image_output_tokens,
 sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
 sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_response_time_sum`)
-	tx = ApplyUsageStatsQuery(tx, query)
-	err := tx.Group("stat_date, channel_id, channel_name_snapshot, model_name, upstream_model_name, group_name, is_stream").
+	tx, err := ApplyUsageStatsQuery(tx, query)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.Group("stat_date, channel_id, channel_name_snapshot, model_name, upstream_model_name").
 		Order("stat_date desc, channel_id asc, model_name asc").
 		Find(&rows).Error
 	return rows, err
@@ -264,8 +257,8 @@ sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_respons
 func GetUsageUserStats(query UsageStatsQuery) ([]UsageUserStats, error) {
 	var rows []UsageUserStats
 	tx := DB.Model(&UsageDailyStats{}).
-		Select(`stat_date, user_id, username_snapshot as username, token_id, token_name_snapshot as token_name,
-model_name, upstream_model_name, group_name, billing_source, is_stream,
+		Select(`stat_date, user_id, username_snapshot as username,
+model_name, upstream_model_name, billing_source,
 sum(request_count) as request_count, sum(stream_count) as stream_count,
 sum(prompt_tokens) as prompt_tokens, sum(completion_tokens) as completion_tokens, sum(total_tokens) as total_tokens,
 sum(cache_read_tokens) as cache_read_tokens, sum(cache_write_tokens) as cache_write_tokens,
@@ -274,8 +267,11 @@ sum(audio_input_tokens) as audio_input_tokens, sum(audio_output_tokens) as audio
 sum(image_input_tokens) as image_input_tokens, sum(image_output_tokens) as image_output_tokens,
 sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
 sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_response_time_sum`)
-	tx = ApplyUsageStatsQuery(tx, query)
-	err := tx.Group("stat_date, user_id, username_snapshot, token_id, token_name_snapshot, model_name, upstream_model_name, group_name, billing_source, is_stream").
+	tx, err := ApplyUsageStatsQuery(tx, query)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.Group("stat_date, user_id, username_snapshot, model_name, upstream_model_name, billing_source").
 		Order("stat_date desc, user_id asc, model_name asc").
 		Find(&rows).Error
 	return rows, err
@@ -286,7 +282,7 @@ func GetUsageSummaryStats(query UsageStatsQuery) ([]UsageSummaryStats, error) {
 	tx := DB.Model(&UsageDailyStats{}).
 		Select(`stat_date,
 sum(request_count) as request_count, sum(stream_count) as stream_count,
-count(distinct user_id) as active_user_count, count(distinct token_id) as active_token_count,
+count(distinct user_id) as active_user_count,
 count(distinct channel_id) as active_channel_count, count(distinct model_name) as active_model_count,
 sum(prompt_tokens) as prompt_tokens, sum(completion_tokens) as completion_tokens, sum(total_tokens) as total_tokens,
 sum(cache_read_tokens) as cache_read_tokens, sum(cache_write_tokens) as cache_write_tokens,
@@ -295,8 +291,11 @@ sum(audio_input_tokens) as audio_input_tokens, sum(audio_output_tokens) as audio
 sum(image_input_tokens) as image_input_tokens, sum(image_output_tokens) as image_output_tokens,
 sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
 sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_response_time_sum`)
-	tx = ApplyUsageStatsQuery(tx, query)
-	err := tx.Group("stat_date").Order("stat_date desc").Find(&rows).Error
+	tx, err := ApplyUsageStatsQuery(tx, query)
+	if err != nil {
+		return nil, err
+	}
+	err = tx.Group("stat_date").Order("stat_date desc").Find(&rows).Error
 	return rows, err
 }
 
