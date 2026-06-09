@@ -53,8 +53,8 @@ import {
   LogsFilterInput,
   LogsFilterToolbar,
 } from './logs-filter-toolbar'
-import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
 import { ModelBadge } from './model-badge'
+import { UsageStatsDateRangePicker } from './usage-stats-date-range-picker'
 import { useUsageLogsContext } from './usage-logs-provider'
 
 const reportTypes: UsageStatsReportType[] = ['summary', 'user', 'channel']
@@ -307,8 +307,9 @@ export function UsageStatisticsTable() {
     </LogsFilterField>
   )
   const dateRangeFilter = (
-    <LogsFilterField wide>
-      <CompactDateTimeRangePicker
+    <LogsFilterField className='sm:max-w-[17rem]'>
+      <UsageStatsDateRangePicker
+        className='sm:max-w-[17rem]'
         start={filters.startTime}
         end={filters.endTime}
         onChange={({ start, end }) => {
