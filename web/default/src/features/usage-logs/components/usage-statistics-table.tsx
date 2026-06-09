@@ -387,6 +387,22 @@ export function UsageStatisticsTable() {
   ) : null
   const primaryChannelFilter =
     showChannelFilter ? channelFilter : null
+  const reportFilters =
+    effectiveReportType === 'summary' ? (
+      <>
+        {modelFilter}
+        {usernameFilter}
+        {primaryChannelFilter}
+        {tokenNameFilter}
+      </>
+    ) : (
+      <>
+        {modelFilter}
+        {primaryChannelFilter}
+        {usernameFilter}
+        {tokenNameFilter}
+      </>
+    )
   const hasActiveFilters = !usageStatsFiltersEqual(
     filters,
     defaultFilters,
@@ -447,10 +463,7 @@ export function UsageStatisticsTable() {
           <>
             {dateRangeFilter}
             {reportTypeFilter}
-            {modelFilter}
-            {primaryChannelFilter}
-            {usernameFilter}
-            {tokenNameFilter}
+            {reportFilters}
           </>
         }
         advancedFilters={null}
@@ -462,10 +475,7 @@ export function UsageStatisticsTable() {
         }
         mobileFilters={
           <>
-            {modelFilter}
-            {primaryChannelFilter}
-            {usernameFilter}
-            {tokenNameFilter}
+            {reportFilters}
           </>
         }
         stats={statsBar}
