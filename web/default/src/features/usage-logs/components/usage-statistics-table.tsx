@@ -65,7 +65,6 @@ interface UsageStatsFilters {
   startTime?: Date
   endTime?: Date
   modelName: string
-  groupName: string
   channelId: string
   username: string
   tokenName: string
@@ -77,12 +76,10 @@ interface UsageStatsReportConfig {
   showAdvancedChannelFilter: boolean
   showUsernameFilter: boolean
   showTokenNameFilter: boolean
-  showGroupFilter: boolean
   showVolumeTotals: boolean
   includeChannelParam: boolean
   includeUsernameParam: boolean
   includeTokenNameParam: boolean
-  includeGroupNameParam: boolean
 }
 
 function getDefaultUsageStatsFilters(): UsageStatsFilters {
@@ -99,7 +96,6 @@ function getDefaultUsageStatsFilters(): UsageStatsFilters {
     startTime: start,
     endTime: yesterday,
     modelName: '',
-    groupName: '',
     channelId: '',
     username: '',
     tokenName: '',
@@ -340,21 +336,6 @@ export function UsageStatisticsTable() {
       />
     </LogsFilterField>
   )
-  const groupFilter = (
-    <LogsFilterField>
-      <LogsFilterInput
-        placeholder={t('Group')}
-        value={filters.groupName}
-        onKeyDown={handleKeyDown}
-        onChange={(event) =>
-          setFilters((prev) => ({
-            ...prev,
-            groupName: event.target.value,
-          }))
-        }
-      />
-    </LogsFilterField>
-  )
   const showChannelFilter =
     reportConfig.showPrimaryChannelFilter ||
     reportConfig.showAdvancedChannelFilter
@@ -410,7 +391,6 @@ export function UsageStatisticsTable() {
     reportConfig.showPrimaryChannelFilter ? channelFilter : null
   const hasAdvancedFilterControls =
     reportConfig.showTokenNameFilter ||
-    reportConfig.showGroupFilter ||
     reportConfig.showAdvancedChannelFilter
   const advancedFilterCount = countUsageStatsAdvancedFilters(
     filters,
@@ -485,7 +465,6 @@ export function UsageStatisticsTable() {
           hasAdvancedFilterControls ? (
             <>
               {tokenNameFilter}
-              {reportConfig.showGroupFilter ? groupFilter : null}
               {advancedChannelFilter}
             </>
           ) : null
@@ -502,7 +481,6 @@ export function UsageStatisticsTable() {
             {primaryChannelFilter}
             {usernameFilter}
             {tokenNameFilter}
-            {reportConfig.showGroupFilter ? groupFilter : null}
             {advancedChannelFilter}
           </>
         }
@@ -561,7 +539,6 @@ function usageStatsFiltersEqual(
     sameDate(left.startTime, right.startTime) &&
     sameDate(left.endTime, right.endTime) &&
     left.modelName === right.modelName &&
-    (!config.includeGroupNameParam || left.groupName === right.groupName) &&
     (!config.includeChannelParam || left.channelId === right.channelId) &&
     (!config.includeUsernameParam || left.username === right.username) &&
     (!config.includeTokenNameParam || left.tokenName === right.tokenName)
@@ -664,7 +641,6 @@ function countUsageStatsAdvancedFilters(
   config: UsageStatsReportConfig
 ) {
   return (
-    Number(config.showGroupFilter && filters.groupName !== '') +
     Number(config.showTokenNameFilter && filters.tokenName !== '') +
     (config.showAdvancedChannelFilter
       ? Number(filters.channelId !== '')
@@ -1138,9 +1114,6 @@ function buildUsageStatsParams(
     end_date: formatUsageStatsDate(filters.endTime),
     model_name: filters.modelName || undefined,
   }
-  if (config.includeGroupNameParam) {
-    params.group_name = filters.groupName || undefined
-  }
   if (config.includeChannelParam) {
     params.channel_id = toNumber(filters.channelId)
   }
@@ -1157,16 +1130,10 @@ function getUsageStatsReportConfig(
   reportType: UsageStatsReportType,
   isAdmin: boolean
 ): UsageStatsReportConfig {
-  const adminCommon = {
-    showGroupFilter: isAdmin,
-    includeGroupNameParam: isAdmin,
-  }
-
   switch (reportType) {
     case 'channel':
       return {
         reportType,
-        ...adminCommon,
         showPrimaryChannelFilter: isAdmin,
         showAdvancedChannelFilter: false,
         showUsernameFilter: false,
@@ -1179,7 +1146,6 @@ function getUsageStatsReportConfig(
     case 'user':
       return {
         reportType,
-        ...adminCommon,
         showPrimaryChannelFilter: false,
         showAdvancedChannelFilter: false,
         showUsernameFilter: isAdmin,
@@ -1192,7 +1158,6 @@ function getUsageStatsReportConfig(
     default:
       return {
         reportType,
-        ...adminCommon,
         showPrimaryChannelFilter: false,
         showAdvancedChannelFilter: isAdmin,
         showUsernameFilter: isAdmin,

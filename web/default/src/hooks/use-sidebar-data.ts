@@ -89,16 +89,16 @@ export function useSidebarData(): SidebarData {
             icon: FileText,
           },
           {
-            title: t('Usage Statistics'),
-            url: '/usage-logs/statistics',
-            icon: BarChart3,
-          },
-          {
             title: t('Task Logs'),
             url: '/usage-logs/task',
             activeUrls: ['/usage-logs/drawing'],
             configUrls: ['/usage-logs/drawing', '/usage-logs/task'],
             icon: ListTodo,
+          },
+          {
+            title: t('Usage Statistics'),
+            url: '/usage-logs/statistics',
+            icon: BarChart3,
           },
         ],
       },
