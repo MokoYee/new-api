@@ -4547,6 +4547,8 @@
     "Zhipu": "智谱",
     "Zhipu V4": "智谱 V4",
     "Zoom": "缩放",
-    "Main Tokens": "主 Token"
+    "Main Tokens": "主 Token",
+    "Extended Usage Statistics": "扩展用量统计",
+    "Allow this user to view organization-wide usage statistics.": "允许该用户查看组织范围内的用量统计。"
   }
 }

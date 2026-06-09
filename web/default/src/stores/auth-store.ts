@@ -21,6 +21,7 @@ import { create } from 'zustand'
 export type UserPermissions = {
   sidebar_settings?: boolean
   sidebar_modules?: Record<string, unknown>
+  analytics_scope?: boolean
 }
 
 export interface AuthUser {

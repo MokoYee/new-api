@@ -31,6 +31,7 @@ import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatCompactNumber, formatLogQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useIsAdmin } from '@/hooks/use-admin'
+import { useAuthStore } from '@/stores/auth-store'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -109,6 +110,9 @@ function getDefaultUsageStatsFilters(): UsageStatsFilters {
 export function UsageStatisticsTable() {
   const { t } = useTranslation()
   const isAdmin = useIsAdmin()
+  const canViewAllUsageStatistics = useAuthStore(
+    (state) => state.auth.user?.permissions?.analytics_scope === true
+  )
   const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
   const [defaultFilters] = useState<UsageStatsFilters>(() =>
     getDefaultUsageStatsFilters()
@@ -125,10 +129,11 @@ export function UsageStatisticsTable() {
   const [exporting, setExporting] = useState(false)
 
   const effectiveReportType =
-    !isAdmin && reportType === 'channel' ? 'summary' : reportType
+    !canViewAllUsageStatistics && reportType === 'channel' ? 'summary' : reportType
   const reportConfig = useMemo(
-    () => getUsageStatsReportConfig(effectiveReportType, isAdmin),
-    [effectiveReportType, isAdmin]
+    () =>
+      getUsageStatsReportConfig(effectiveReportType, canViewAllUsageStatistics),
+    [canViewAllUsageStatistics, effectiveReportType]
   )
 
   const baseParams = useMemo(
@@ -145,10 +150,19 @@ export function UsageStatisticsTable() {
   )
 
   const { data, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ['usage-statistics', effectiveReportType, params, isAdmin],
+    queryKey: [
+      'usage-statistics',
+      effectiveReportType,
+      params,
+      canViewAllUsageStatistics,
+    ],
     queryFn: async () => {
       try {
-        const result = await getUsageStats(effectiveReportType, params, isAdmin)
+        const result = await getUsageStats(
+          effectiveReportType,
+          params,
+          canViewAllUsageStatistics
+        )
         if (!result?.success) {
           toast.error(result?.message || t('Failed to load usage statistics'))
         }
@@ -188,7 +202,11 @@ export function UsageStatisticsTable() {
         : data?.data?.items || emptyUsageStatsRows) as UsageStatsRow[],
     [data?.data?.items, loadFailed]
   )
-  const columns = useUsageStatisticsColumns(effectiveReportType, isAdmin)
+  const columns = useUsageStatisticsColumns(
+    effectiveReportType,
+    canViewAllUsageStatistics,
+    isAdmin
+  )
   const totalRows = loadFailed ? 0 : data?.data?.total || 0
   const pageCount = Math.max(1, Math.ceil(totalRows / pagination.pageSize))
 
@@ -241,7 +259,11 @@ export function UsageStatisticsTable() {
     }
     setExporting(true)
     try {
-      await downloadUsageStatsCsv(effectiveReportType, baseParams, isAdmin)
+      await downloadUsageStatsCsv(
+        effectiveReportType,
+        baseParams,
+        canViewAllUsageStatistics
+      )
     } catch (error) {
       toast.error(
         error instanceof Error && error.message
@@ -272,12 +294,12 @@ export function UsageStatisticsTable() {
   const reportTypeItems = useMemo(
     () =>
       reportTypes
-        .filter((type) => isAdmin || type !== 'channel')
+        .filter((type) => canViewAllUsageStatistics || type !== 'channel')
         .map((type) => ({
           value: type,
-          label: t(getReportTypeLabel(type, isAdmin)),
+          label: t(getReportTypeLabel(type, canViewAllUsageStatistics)),
         })),
-    [isAdmin, t]
+    [canViewAllUsageStatistics, t]
   )
 
   const reportTypeFilter = (
@@ -658,7 +680,8 @@ function formatStatsBadgeValue(
 
 function useUsageStatisticsColumns(
   reportType: UsageStatsReportType,
-  isAdmin: boolean
+  canViewAll: boolean,
+  canOpenUserDialog: boolean
 ): ColumnDef<UsageStatsRow>[] {
   const { t } = useTranslation()
   return useMemo(() => {
@@ -667,8 +690,8 @@ function useUsageStatisticsColumns(
     if (reportType === 'channel') {
       baseColumns.push(channelColumn(t('Channel')), modelColumn(t('Model')))
     } else if (reportType === 'user') {
-      if (isAdmin) {
-        baseColumns.push(userColumn(t, isAdmin))
+      if (canViewAll) {
+        baseColumns.push(userColumn(t, canOpenUserDialog))
       }
       baseColumns.push(
         tokenColumn(t),
@@ -689,7 +712,7 @@ function useUsageStatisticsColumns(
     )
 
     if (reportType === 'summary') {
-      if (isAdmin) {
+      if (canViewAll) {
         baseColumns.push(
           numberColumn('active_user_count', t('Active Users'), 104),
           numberColumn('active_channel_count', t('Active Channels'), 112)
@@ -701,12 +724,12 @@ function useUsageStatisticsColumns(
     }
 
     return baseColumns
-  }, [isAdmin, reportType, t])
+  }, [canOpenUserDialog, canViewAll, reportType, t])
 }
 
 function userColumn(
   t: (key: string) => string,
-  isAdmin: boolean
+  canOpenUserDialog: boolean
 ): ColumnDef<UsageStatsRow> {
   return {
     id: 'user',
@@ -781,7 +804,7 @@ function userColumn(
         </>
       )
 
-      if (isAdmin && userId > 0) {
+      if (canOpenUserDialog && userId > 0) {
         return (
           <button
             type='button'
@@ -1168,19 +1191,19 @@ function buildUsageStatsParams(
 
 function getUsageStatsReportConfig(
   reportType: UsageStatsReportType,
-  isAdmin: boolean
+  canViewAll: boolean
 ): UsageStatsReportConfig {
   switch (reportType) {
     case 'channel':
       return {
         reportType,
-        showPrimaryChannelFilter: isAdmin,
+        showPrimaryChannelFilter: canViewAll,
         showAdvancedChannelFilter: false,
         showUsernameFilter: false,
         showUserRemarkFilter: false,
         showTokenNameFilter: false,
         showVolumeTotals: true,
-        includeChannelParam: isAdmin,
+        includeChannelParam: canViewAll,
         includeUsernameParam: false,
         includeUserRemarkParam: false,
         includeTokenNameParam: false,
@@ -1190,26 +1213,26 @@ function getUsageStatsReportConfig(
         reportType,
         showPrimaryChannelFilter: false,
         showAdvancedChannelFilter: false,
-        showUsernameFilter: isAdmin,
-        showUserRemarkFilter: isAdmin,
+        showUsernameFilter: canViewAll,
+        showUserRemarkFilter: canViewAll,
         showTokenNameFilter: true,
         showVolumeTotals: true,
         includeChannelParam: false,
-        includeUsernameParam: isAdmin,
-        includeUserRemarkParam: isAdmin,
+        includeUsernameParam: canViewAll,
+        includeUserRemarkParam: canViewAll,
         includeTokenNameParam: true,
       }
     default:
       return {
         reportType,
         showPrimaryChannelFilter: false,
-        showAdvancedChannelFilter: isAdmin,
-        showUsernameFilter: isAdmin,
+        showAdvancedChannelFilter: canViewAll,
+        showUsernameFilter: canViewAll,
         showUserRemarkFilter: false,
         showTokenNameFilter: false,
         showVolumeTotals: false,
-        includeChannelParam: isAdmin,
-        includeUsernameParam: isAdmin,
+        includeChannelParam: canViewAll,
+        includeUsernameParam: canViewAll,
         includeUserRemarkParam: false,
         includeTokenNameParam: false,
       }
@@ -1229,12 +1252,12 @@ function formatUsageStatsDate(date?: Date) {
   return `${year}-${month}-${day}`
 }
 
-function getReportTypeLabel(type: UsageStatsReportType, isAdmin: boolean) {
+function getReportTypeLabel(type: UsageStatsReportType, canViewAll: boolean) {
   switch (type) {
     case 'channel':
       return 'Channel Usage'
     case 'user':
-      return isAdmin ? 'User Usage' : 'Usage'
+      return canViewAll ? 'User Usage' : 'Usage'
     default:
       return 'Summary'
   }

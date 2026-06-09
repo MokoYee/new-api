@@ -348,12 +348,12 @@ func SetApiRouter(router *gin.Engine) {
 
 		usageStatsRoute := apiRouter.Group("/usage-stats")
 		{
-			usageStatsRoute.GET("/channel", middleware.AdminAuth(), controller.GetUsageChannelStats)
-			usageStatsRoute.GET("/channel/export", middleware.AdminAuth(), controller.ExportUsageChannelStats)
-			usageStatsRoute.GET("/user", middleware.AdminAuth(), controller.GetUsageUserStats)
-			usageStatsRoute.GET("/user/export", middleware.AdminAuth(), controller.ExportUsageUserStats)
-			usageStatsRoute.GET("/summary", middleware.AdminAuth(), controller.GetUsageSummaryStats)
-			usageStatsRoute.GET("/summary/export", middleware.AdminAuth(), controller.ExportUsageSummaryStats)
+			usageStatsRoute.GET("/channel", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.GetUsageChannelStats)
+			usageStatsRoute.GET("/channel/export", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.ExportUsageChannelStats)
+			usageStatsRoute.GET("/user", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.GetUsageUserStats)
+			usageStatsRoute.GET("/user/export", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.ExportUsageUserStats)
+			usageStatsRoute.GET("/summary", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.GetUsageSummaryStats)
+			usageStatsRoute.GET("/summary/export", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.ExportUsageSummaryStats)
 			usageStatsRoute.GET("/self/user", middleware.UserAuth(), controller.GetSelfUsageUserStats)
 			usageStatsRoute.GET("/self/user/export", middleware.UserAuth(), controller.ExportSelfUsageUserStats)
 			usageStatsRoute.GET("/self/summary", middleware.UserAuth(), controller.GetSelfUsageSummaryStats)

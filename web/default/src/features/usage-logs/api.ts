@@ -120,19 +120,22 @@ export const getUserTaskLogs = (params: GetTaskLogsParams) =>
 // Usage Statistics API
 // ============================================================================
 
-function usageStatsEndpoint(reportType: UsageStatsReportType, isAdmin: boolean) {
-  if (isAdmin) return `/api/usage-stats/${reportType}`
+function usageStatsEndpoint(
+  reportType: UsageStatsReportType,
+  canViewAll: boolean
+) {
+  if (canViewAll) return `/api/usage-stats/${reportType}`
   return `/api/usage-stats/self/${reportType}`
 }
 
 export async function getUsageStats(
   reportType: UsageStatsReportType,
   params: UsageStatsParams,
-  isAdmin: boolean
+  canViewAll: boolean
 ): Promise<GetUsageStatsResponse> {
   const queryParams = buildQueryParams(params as Record<string, unknown>)
   const res = await api.get(
-    `${usageStatsEndpoint(reportType, isAdmin)}?${queryParams}`,
+    `${usageStatsEndpoint(reportType, canViewAll)}?${queryParams}`,
     { skipBusinessError: true, skipErrorHandler: true }
   )
   return res.data
@@ -141,22 +144,25 @@ export async function getUsageStats(
 export function getUsageStatsExportUrl(
   reportType: UsageStatsReportType,
   params: UsageStatsParams,
-  isAdmin: boolean
+  canViewAll: boolean
 ) {
   const queryParams = buildQueryParams(params as Record<string, unknown>)
-  return `${usageStatsEndpoint(reportType, isAdmin)}/export?${queryParams}`
+  return `${usageStatsEndpoint(reportType, canViewAll)}/export?${queryParams}`
 }
 
 export async function downloadUsageStatsCsv(
   reportType: UsageStatsReportType,
   params: UsageStatsParams,
-  isAdmin: boolean
+  canViewAll: boolean
 ): Promise<void> {
-  const res = await api.get(getUsageStatsExportUrl(reportType, params, isAdmin), {
-    responseType: 'blob',
-    skipBusinessError: true,
-    skipErrorHandler: true,
-  })
+  const res = await api.get(
+    getUsageStatsExportUrl(reportType, params, canViewAll),
+    {
+      responseType: 'blob',
+      skipBusinessError: true,
+      skipErrorHandler: true,
+    }
+  )
   const blob = res.data as Blob
   const contentType = getHeaderString(res.headers['content-type'])
 

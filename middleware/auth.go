@@ -179,6 +179,25 @@ func AdminAuth() func(c *gin.Context) {
 	}
 }
 
+func AnalyticsScopeAuth() func(c *gin.Context) {
+	return func(c *gin.Context) {
+		if c.GetInt("role") >= common.RoleAdminUser {
+			c.Next()
+			return
+		}
+		userSetting, err := model.GetUserSetting(c.GetInt("id"), false)
+		if err != nil || userSetting.AnalyticsScope != "all" {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege),
+			})
+			c.Abort()
+			return
+		}
+		c.Next()
+	}
+}
+
 func RootAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		authHelper(c, common.RoleRootUser)

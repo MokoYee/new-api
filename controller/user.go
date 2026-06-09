@@ -30,6 +30,19 @@ type LoginRequest struct {
 	Password string `json:"password"`
 }
 
+const analyticsScopeAll = "all"
+
+type updateUserRequest struct {
+	Id             int    `json:"id"`
+	Username       string `json:"username"`
+	Password       string `json:"password"`
+	DisplayName    string `json:"display_name"`
+	Role           int    `json:"role"`
+	Group          string `json:"group"`
+	Remark         string `json:"remark"`
+	AnalyticsScope string `json:"analytics_scope"`
+}
+
 func Login(c *gin.Context) {
 	if !common.PasswordLoginEnabled {
 		common.ApiErrorI18n(c, i18n.MsgUserPasswordLoginDisabled)
@@ -90,6 +103,60 @@ func Login(c *gin.Context) {
 	setupLogin(&user, c)
 }
 
+func hasAnalyticsAllScope(userRole int, userSetting dto.UserSetting) bool {
+	return userRole >= common.RoleAdminUser || userSetting.AnalyticsScope == analyticsScopeAll
+}
+
+func sanitizeUserSettingForSelf(setting string) string {
+	if strings.TrimSpace(setting) == "" {
+		return ""
+	}
+	config := map[string]interface{}{}
+	if err := common.UnmarshalJsonStr(setting, &config); err != nil {
+		common.SysLog("failed to unmarshal sanitized user setting: " + err.Error())
+		return setting
+	}
+	if _, exists := config["analytics_scope"]; !exists {
+		return setting
+	}
+	delete(config, "analytics_scope")
+	settingBytes, err := common.Marshal(config)
+	if err != nil {
+		common.SysLog("failed to marshal sanitized user setting: " + err.Error())
+		return ""
+	}
+	return string(settingBytes)
+}
+
+func calculateUserPermissions(userRole int, userSetting dto.UserSetting) map[string]interface{} {
+	permissions := map[string]interface{}{
+		"analytics_scope": hasAnalyticsAllScope(userRole, userSetting),
+	}
+
+	// 根据用户角色计算权限
+	if userRole == common.RoleRootUser {
+		// 超级管理员不需要边栏设置功能
+		permissions["sidebar_settings"] = false
+		permissions["sidebar_modules"] = map[string]interface{}{}
+	} else if userRole == common.RoleAdminUser {
+		// 管理员可以设置边栏，但不包含系统设置功能
+		permissions["sidebar_settings"] = true
+		permissions["sidebar_modules"] = map[string]interface{}{
+			"admin": map[string]interface{}{
+				"setting": false, // 管理员不能访问系统设置
+			},
+		}
+	} else {
+		// 普通用户只能设置个人功能，不包含管理员区域
+		permissions["sidebar_settings"] = true
+		permissions["sidebar_modules"] = map[string]interface{}{
+			"admin": false, // 普通用户不能访问管理员区域
+		}
+	}
+
+	return permissions
+}
+
 // setup session & cookies and then return user info
 func setupLogin(user *model.User, c *gin.Context) {
 	model.UpdateUserLastLoginAt(user.Id)
@@ -104,16 +171,19 @@ func setupLogin(user *model.User, c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserSessionSaveFailed)
 		return
 	}
+	userSetting := user.GetSetting()
 	c.JSON(http.StatusOK, gin.H{
 		"message": "",
 		"success": true,
 		"data": map[string]any{
-			"id":           user.Id,
-			"username":     user.Username,
-			"display_name": user.DisplayName,
-			"role":         user.Role,
-			"status":       user.Status,
-			"group":        user.Group,
+			"id":              user.Id,
+			"username":        user.Username,
+			"display_name":    user.DisplayName,
+			"role":            user.Role,
+			"status":          user.Status,
+			"group":           user.Group,
+			"permissions":     calculateUserPermissions(user.Role, userSetting),
+			"sidebar_modules": userSetting.SidebarModules,
 		},
 	})
 }
@@ -296,6 +366,9 @@ func GetUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionSameLevel)
 		return
 	}
+	if user.Role == common.RoleCommonUser {
+		user.AnalyticsScope = user.GetSetting().AnalyticsScope
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
@@ -403,11 +476,9 @@ func GetSelf(c *gin.Context) {
 	// Hide admin remarks: set to empty to trigger omitempty tag, ensuring the remark field is not included in JSON returned to regular users
 	user.Remark = ""
 
-	// 计算用户权限信息
-	permissions := calculateUserPermissions(userRole)
-
 	// 获取用户设置并提取sidebar_modules
 	userSetting := user.GetSetting()
+	permissions := calculateUserPermissions(userRole, userSetting)
 
 	// 构建响应数据，包含用户信息和权限
 	responseData := map[string]interface{}{
@@ -432,7 +503,7 @@ func GetSelf(c *gin.Context) {
 		"aff_history_quota": user.AffHistoryQuota,
 		"inviter_id":        user.InviterId,
 		"linux_do_id":       user.LinuxDOId,
-		"setting":           user.Setting,
+		"setting":           sanitizeUserSettingForSelf(user.Setting),
 		"stripe_customer":   user.StripeCustomer,
 		"sidebar_modules":   userSetting.SidebarModules, // 正确提取sidebar_modules字段
 		"permissions":       permissions,                // 新增权限字段
@@ -444,34 +515,6 @@ func GetSelf(c *gin.Context) {
 		"data":    responseData,
 	})
 	return
-}
-
-// 计算用户权限的辅助函数
-func calculateUserPermissions(userRole int) map[string]interface{} {
-	permissions := map[string]interface{}{}
-
-	// 根据用户角色计算权限
-	if userRole == common.RoleRootUser {
-		// 超级管理员不需要边栏设置功能
-		permissions["sidebar_settings"] = false
-		permissions["sidebar_modules"] = map[string]interface{}{}
-	} else if userRole == common.RoleAdminUser {
-		// 管理员可以设置边栏，但不包含系统设置功能
-		permissions["sidebar_settings"] = true
-		permissions["sidebar_modules"] = map[string]interface{}{
-			"admin": map[string]interface{}{
-				"setting": false, // 管理员不能访问系统设置
-			},
-		}
-	} else {
-		// 普通用户只能设置个人功能，不包含管理员区域
-		permissions["sidebar_settings"] = true
-		permissions["sidebar_modules"] = map[string]interface{}{
-			"admin": false, // 普通用户不能访问管理员区域
-		}
-	}
-
-	return permissions
 }
 
 // 根据用户角色生成默认的边栏配置
@@ -564,11 +607,20 @@ func GetUserModels(c *gin.Context) {
 }
 
 func UpdateUser(c *gin.Context) {
-	var updatedUser model.User
-	err := json.NewDecoder(c.Request.Body).Decode(&updatedUser)
-	if err != nil || updatedUser.Id == 0 {
+	var req updateUserRequest
+	err := json.NewDecoder(c.Request.Body).Decode(&req)
+	if err != nil || req.Id == 0 {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
+	}
+	updatedUser := model.User{
+		Id:          req.Id,
+		Username:    req.Username,
+		Password:    req.Password,
+		DisplayName: req.DisplayName,
+		Role:        req.Role,
+		Group:       req.Group,
+		Remark:      req.Remark,
 	}
 	if updatedUser.Password == "" {
 		updatedUser.Password = "$I_LOVE_U" // make Validator happy :)
@@ -594,8 +646,13 @@ func UpdateUser(c *gin.Context) {
 	if updatedUser.Password == "$I_LOVE_U" {
 		updatedUser.Password = "" // rollback to what it should be
 	}
+	updatedUser.Role = originUser.Role
 	updatePassword := updatedUser.Password != ""
 	if err := updatedUser.Edit(updatePassword); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := updateUserAnalyticsScope(updatedUser.Id, req.AnalyticsScope); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -604,6 +661,21 @@ func UpdateUser(c *gin.Context) {
 		"message": "",
 	})
 	return
+}
+
+func updateUserAnalyticsScope(userId int, analyticsScope string) error {
+	user, err := model.GetUserById(userId, true)
+	if err != nil {
+		return err
+	}
+	userSetting := user.GetSetting()
+	if user.Role == common.RoleCommonUser && analyticsScope == analyticsScopeAll {
+		userSetting.AnalyticsScope = analyticsScopeAll
+	} else {
+		userSetting.AnalyticsScope = ""
+	}
+	user.SetSetting(userSetting)
+	return user.Update(false)
 }
 
 func AdminClearUserBinding(c *gin.Context) {
