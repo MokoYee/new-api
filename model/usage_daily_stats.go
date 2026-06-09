@@ -73,6 +73,7 @@ type UsageStatsQuery struct {
 	ChannelId       int
 	UserId          int
 	Username        string
+	UserRemark      string
 	TokenName       string
 	ModelName       string
 	GroupName       string
@@ -110,6 +111,7 @@ type UsageUserStats struct {
 	StatDate             string `json:"stat_date"`
 	UserId               int    `json:"user_id"`
 	Username             string `json:"username"`
+	UserRemark           string `json:"user_remark"`
 	TokenId              int    `json:"token_id"`
 	TokenName            string `json:"token_name"`
 	ModelName            string `json:"model_name"`
@@ -234,6 +236,31 @@ func ApplyUsageStatsQuery(tx *gorm.DB, query UsageStatsQuery) (*gorm.DB, error) 
 	return tx, nil
 }
 
+func applyUsageUserStatsQuery(tx *gorm.DB, query UsageStatsQuery) (*gorm.DB, error) {
+	var err error
+	if tx, err = ApplyUsageStatsQuery(tx, query); err != nil {
+		return nil, err
+	}
+	return applyUsageStatsUserRemarkFilter(tx, query.UserRemark)
+}
+
+func applyUsageStatsUserRemarkFilter(tx *gorm.DB, value string) (*gorm.DB, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return tx, nil
+	}
+	pattern := escapeUsageStatsLikeContainsPattern(value)
+	userIdSubQuery := DB.Model(&User{}).Select("id").Where("remark LIKE ? ESCAPE '!'", pattern)
+	return tx.Where("user_id IN (?)", userIdSubQuery), nil
+}
+
+func escapeUsageStatsLikeContainsPattern(value string) string {
+	value = strings.ReplaceAll(value, "!", "!!")
+	value = strings.ReplaceAll(value, "%", "!%")
+	value = strings.ReplaceAll(value, `_`, `!_`)
+	return "%" + value + "%"
+}
+
 func GetLatestUsageStatsDate() (string, error) {
 	var result struct {
 		StatDate *string `gorm:"column:stat_date"`
@@ -311,13 +338,18 @@ func GetUsageUserStats(query UsageStatsQuery) ([]UsageUserStats, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = tx.Find(&rows).Error
-	return rows, err
+	if err = tx.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if err = fillUsageUserStatsRemarks(rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
 }
 
 func GetUsageUserStatsPage(query UsageStatsQuery, startIdx int, num int) ([]UsageUserStats, int64, error) {
 	var rows []UsageUserStats
-	total, err := countUsageStatsGroups(query,
+	total, err := countUsageUserStatsGroups(query,
 		"stat_date, user_id, token_id, model_name, upstream_model_name, billing_source",
 		"stat_date, user_id, token_id, model_name, upstream_model_name, billing_source",
 	)
@@ -328,8 +360,13 @@ func GetUsageUserStatsPage(query UsageStatsQuery, startIdx int, num int) ([]Usag
 	if err != nil {
 		return nil, total, err
 	}
-	err = tx.Offset(startIdx).Limit(num).Find(&rows).Error
-	return rows, total, err
+	if err = tx.Offset(startIdx).Limit(num).Find(&rows).Error; err != nil {
+		return nil, total, err
+	}
+	if err = fillUsageUserStatsRemarks(rows); err != nil {
+		return nil, total, err
+	}
+	return rows, total, nil
 }
 
 func buildUsageUserStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
@@ -344,12 +381,54 @@ sum(audio_input_tokens) as audio_input_tokens, sum(audio_output_tokens) as audio
 sum(image_input_tokens) as image_input_tokens, sum(image_output_tokens) as image_output_tokens,
 sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
 sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_response_time_sum`)
-	tx, err := ApplyUsageStatsQuery(tx, query)
+	tx, err := applyUsageUserStatsQuery(tx, query)
 	if err != nil {
 		return nil, err
 	}
 	return tx.Group("stat_date, user_id, token_id, model_name, upstream_model_name, billing_source").
 		Order("stat_date desc, user_id asc, token_id asc, model_name asc"), nil
+}
+
+func fillUsageUserStatsRemarks(rows []UsageUserStats) error {
+	userIds := make([]int, 0)
+	seen := make(map[int]struct{})
+	for _, row := range rows {
+		if row.UserId <= 0 {
+			continue
+		}
+		if _, ok := seen[row.UserId]; ok {
+			continue
+		}
+		seen[row.UserId] = struct{}{}
+		userIds = append(userIds, row.UserId)
+	}
+	if len(userIds) == 0 {
+		return nil
+	}
+	var users []struct {
+		Id     int    `gorm:"column:id"`
+		Remark string `gorm:"column:remark"`
+	}
+	if err := DB.Model(&User{}).Select("id, remark").Where("id IN ?", userIds).Find(&users).Error; err != nil {
+		return err
+	}
+	remarks := make(map[int]string, len(users))
+	for _, user := range users {
+		remarks[user.Id] = user.Remark
+	}
+	for i := range rows {
+		rows[i].UserRemark = remarks[rows[i].UserId]
+	}
+	return nil
+}
+
+func GetUsageUserStatsTotals(query UsageStatsQuery) (*UsageStatsTotals, error) {
+	tx := buildUsageStatsTotalsQuery()
+	tx, err := applyUsageUserStatsQuery(tx, query)
+	if err != nil {
+		return nil, err
+	}
+	return scanUsageStatsTotals(tx)
 }
 
 func GetUsageSummaryStats(query UsageStatsQuery) ([]UsageSummaryStats, error) {
@@ -397,8 +476,16 @@ sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_respons
 }
 
 func GetUsageStatsTotals(query UsageStatsQuery) (*UsageStatsTotals, error) {
-	var totals UsageStatsTotals
-	tx := DB.Model(&UsageDailyStats{}).
+	tx := buildUsageStatsTotalsQuery()
+	tx, err := ApplyUsageStatsQuery(tx, query)
+	if err != nil {
+		return nil, err
+	}
+	return scanUsageStatsTotals(tx)
+}
+
+func buildUsageStatsTotalsQuery() *gorm.DB {
+	return DB.Model(&UsageDailyStats{}).
 		Select(`coalesce(sum(request_count), 0) as request_count,
 coalesce(sum(stream_count), 0) as stream_count,
 coalesce(sum(prompt_tokens), 0) as prompt_tokens,
@@ -417,10 +504,10 @@ coalesce(sum(refund_quota), 0) as refund_quota,
 coalesce(sum(net_quota), 0) as net_quota,
 coalesce(sum(use_time_sum), 0) as use_time_sum,
 coalesce(sum(first_response_time_sum), 0) as first_response_time_sum`)
-	tx, err := ApplyUsageStatsQuery(tx, query)
-	if err != nil {
-		return nil, err
-	}
+}
+
+func scanUsageStatsTotals(tx *gorm.DB) (*UsageStatsTotals, error) {
+	var totals UsageStatsTotals
 	if err := tx.Scan(&totals).Error; err != nil {
 		return nil, err
 	}
@@ -430,6 +517,17 @@ coalesce(sum(first_response_time_sum), 0) as first_response_time_sum`)
 func countUsageStatsGroups(query UsageStatsQuery, groupSelect string, groupBy string) (int64, error) {
 	tx := DB.Model(&UsageDailyStats{}).Select(groupSelect)
 	tx, err := ApplyUsageStatsQuery(tx, query)
+	if err != nil {
+		return 0, err
+	}
+	var total int64
+	err = DB.Table("(?) as usage_stats_groups", tx.Group(groupBy)).Count(&total).Error
+	return total, err
+}
+
+func countUsageUserStatsGroups(query UsageStatsQuery, groupSelect string, groupBy string) (int64, error) {
+	tx := DB.Model(&UsageDailyStats{}).Select(groupSelect)
+	tx, err := applyUsageUserStatsQuery(tx, query)
 	if err != nil {
 		return 0, err
 	}

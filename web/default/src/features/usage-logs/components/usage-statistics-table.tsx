@@ -67,6 +67,7 @@ interface UsageStatsFilters {
   modelName: string
   channelId: string
   username: string
+  userRemark: string
   tokenName: string
 }
 
@@ -75,10 +76,12 @@ interface UsageStatsReportConfig {
   showPrimaryChannelFilter: boolean
   showAdvancedChannelFilter: boolean
   showUsernameFilter: boolean
+  showUserRemarkFilter: boolean
   showTokenNameFilter: boolean
   showVolumeTotals: boolean
   includeChannelParam: boolean
   includeUsernameParam: boolean
+  includeUserRemarkParam: boolean
   includeTokenNameParam: boolean
 }
 
@@ -98,6 +101,7 @@ function getDefaultUsageStatsFilters(): UsageStatsFilters {
     modelName: '',
     channelId: '',
     username: '',
+    userRemark: '',
     tokenName: '',
   }
 }
@@ -386,6 +390,22 @@ export function UsageStatisticsTable() {
       />
     </LogsFilterField>
   ) : null
+  const userRemarkFilter = reportConfig.showUserRemarkFilter ? (
+    <LogsFilterField>
+      <LogsFilterInput
+        placeholder={t('User Remark')}
+        value={filters.userRemark}
+        onKeyDown={handleKeyDown}
+        onChange={(event) =>
+          setFilters((prev) => ({
+            ...prev,
+            userRemark: event.target.value,
+          }))
+        }
+      />
+    </LogsFilterField>
+  ) : null
+  const advancedFilters = userRemarkFilter
   const primaryChannelFilter =
     showChannelFilter ? channelFilter : null
   const reportFilters =
@@ -408,6 +428,9 @@ export function UsageStatisticsTable() {
     filters,
     defaultFilters,
     reportConfig
+  )
+  const advancedFilterCount = Number(
+    reportConfig.showUserRemarkFilter && filters.userRemark !== ''
   )
   const canReset = hasActiveFilters || effectiveReportType !== 'summary'
   const totals = loadFailed ? undefined : data?.data?.totals
@@ -467,7 +490,7 @@ export function UsageStatisticsTable() {
             {reportFilters}
           </>
         }
-        advancedFilters={null}
+        advancedFilters={advancedFilters}
         mobilePinnedFilters={
           <>
             {dateRangeFilter}
@@ -477,15 +500,17 @@ export function UsageStatisticsTable() {
         mobileFilters={
           <>
             {reportFilters}
+            {advancedFilters}
           </>
         }
         stats={statsBar}
         hasActiveFilters={canReset}
-        hasAdvancedActiveFilters={false}
-        advancedFilterCount={0}
+        hasAdvancedActiveFilters={advancedFilterCount > 0}
+        advancedFilterCount={advancedFilterCount}
         mobileFilterCount={
           Number(filters.modelName !== '') +
           Number(reportConfig.showUsernameFilter && filters.username !== '') +
+          advancedFilterCount +
           Number(showChannelFilter && filters.channelId !== '') +
           Number(reportConfig.showTokenNameFilter && filters.tokenName !== '')
         }
@@ -534,6 +559,8 @@ function usageStatsFiltersEqual(
     left.modelName === right.modelName &&
     (!config.includeChannelParam || left.channelId === right.channelId) &&
     (!config.includeUsernameParam || left.username === right.username) &&
+    (!config.includeUserRemarkParam ||
+      left.userRemark === right.userRemark) &&
     (!config.includeTokenNameParam || left.tokenName === right.tokenName)
   )
 }
@@ -692,15 +719,18 @@ function userColumn(
         useUsageLogsContext()
       const original = row.original
       const username = 'username' in original ? original.username : ''
+      const userRemark =
+        'user_remark' in original ? original.user_remark?.trim() || '' : ''
       const userId = 'user_id' in original ? original.user_id : 0
       const displayName = username || (userId > 0 ? `#${userId}` : '-')
       const maskedName = sensitiveVisible ? displayName : '••••'
+      const maskedRemark = sensitiveVisible ? userRemark : '••••'
       const nameNode = (
         <TooltipProvider delay={300}>
           <Tooltip>
             <TooltipTrigger
               render={
-                <span className='text-muted-foreground block max-w-[120px] truncate text-sm hover:underline' />
+                <span className='text-muted-foreground block max-w-[140px] truncate text-sm hover:underline' />
               }
             >
               {maskedName}
@@ -711,6 +741,24 @@ function userColumn(
           </Tooltip>
         </TooltipProvider>
       )
+      const remarkNode = userRemark ? (
+        <TooltipProvider delay={300}>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span className='text-muted-foreground/65 block max-w-[140px] truncate text-xs leading-snug' />
+              }
+            >
+              {maskedRemark}
+            </TooltipTrigger>
+            {sensitiveVisible && userRemark.length > 14 && (
+              <TooltipContent side='top' className='max-w-xs break-all'>
+                {userRemark}
+              </TooltipContent>
+            )}
+          </Tooltip>
+        </TooltipProvider>
+      ) : null
       const content = (
         <>
           <Avatar className='ring-border/60 size-6 ring-1 max-sm:hidden'>
@@ -726,7 +774,10 @@ function userColumn(
               {sensitiveVisible ? getUserAvatarFallback(displayName) : '•'}
             </AvatarFallback>
           </Avatar>
-          {nameNode}
+          <span className='flex min-w-0 flex-col gap-0.5'>
+            {nameNode}
+            {remarkNode}
+          </span>
         </>
       )
 
@@ -734,7 +785,7 @@ function userColumn(
         return (
           <button
             type='button'
-            className='flex items-center gap-1.5 text-left'
+            className='flex min-w-0 items-center gap-1.5 text-left'
             onClick={(e) => {
               e.stopPropagation()
               setSelectedUserId(userId)
@@ -746,10 +797,10 @@ function userColumn(
         )
       }
 
-      return <div className='flex items-center gap-1.5'>{content}</div>
+      return <div className='flex min-w-0 items-center gap-1.5'>{content}</div>
     },
     meta: { label: t('User') },
-    size: 150,
+    size: 170,
   }
 }
 
@@ -1106,6 +1157,9 @@ function buildUsageStatsParams(
   if (config.includeUsernameParam) {
     params.username = filters.username || undefined
   }
+  if (config.includeUserRemarkParam) {
+    params.user_remark = filters.userRemark || undefined
+  }
   if (config.includeTokenNameParam) {
     params.token_name = filters.tokenName || undefined
   }
@@ -1123,10 +1177,12 @@ function getUsageStatsReportConfig(
         showPrimaryChannelFilter: isAdmin,
         showAdvancedChannelFilter: false,
         showUsernameFilter: false,
+        showUserRemarkFilter: false,
         showTokenNameFilter: false,
         showVolumeTotals: true,
         includeChannelParam: isAdmin,
         includeUsernameParam: false,
+        includeUserRemarkParam: false,
         includeTokenNameParam: false,
       }
     case 'user':
@@ -1135,10 +1191,12 @@ function getUsageStatsReportConfig(
         showPrimaryChannelFilter: false,
         showAdvancedChannelFilter: false,
         showUsernameFilter: isAdmin,
+        showUserRemarkFilter: isAdmin,
         showTokenNameFilter: true,
         showVolumeTotals: true,
         includeChannelParam: false,
         includeUsernameParam: isAdmin,
+        includeUserRemarkParam: isAdmin,
         includeTokenNameParam: true,
       }
     default:
@@ -1147,10 +1205,12 @@ function getUsageStatsReportConfig(
         showPrimaryChannelFilter: false,
         showAdvancedChannelFilter: isAdmin,
         showUsernameFilter: isAdmin,
+        showUserRemarkFilter: false,
         showTokenNameFilter: false,
         showVolumeTotals: false,
         includeChannelParam: isAdmin,
         includeUsernameParam: isAdmin,
+        includeUserRemarkParam: false,
         includeTokenNameParam: false,
       }
   }

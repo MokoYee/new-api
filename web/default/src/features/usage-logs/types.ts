@@ -337,6 +337,7 @@ export interface UsageStatsParams {
   page_size?: number
   channel_id?: number
   username?: string
+  user_remark?: string
   token_name?: string
   model_name?: string
   group_name?: string
@@ -377,6 +378,7 @@ export interface UsageChannelStatsRow extends UsageStatsBaseRow {
 export interface UsageUserStatsRow extends UsageStatsBaseRow {
   user_id: number
   username: string
+  user_remark?: string
   token_id: number
   token_name: string
   model_name: string

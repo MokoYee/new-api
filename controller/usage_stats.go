@@ -130,7 +130,7 @@ func GetUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	totals, err := model.GetUsageStatsTotals(query)
+	totals, err := model.GetUsageUserStatsTotals(query)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -172,6 +172,7 @@ func GetSelfUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	clearUsageUserStatsRemarks(rows)
 	writeUsageStatsResponse(c, rows, totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
@@ -199,7 +200,7 @@ func writeUserStatsCSV(c *gin.Context, rows []model.UsageUserStats, includeUser 
 		"退款金额", "净消费金额", "平均单次消费金额",
 	}
 	if includeUser {
-		header = append([]string{"日期", "用户名"}, header[1:]...)
+		header = append([]string{"日期", "用户名", "用户备注"}, header[1:]...)
 	}
 	writeCSV(c, "usage-user-stats", header, func(w *csv.Writer) error {
 		for _, row := range rows {
@@ -238,7 +239,7 @@ func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool) []strin
 	}
 	if includeUser {
 		return append(
-			[]string{row.StatDate, displayNameOrId(row.Username, row.UserId)},
+			[]string{row.StatDate, displayNameOrId(row.Username, row.UserId), row.UserRemark},
 			record[1:]...,
 		)
 	}
@@ -388,6 +389,7 @@ func parseUsageStatsQuery(c *gin.Context, self bool) (model.UsageStatsQuery, err
 		query.ChannelId = channelId
 		query.UserId = userId
 		query.Username = c.Query("username")
+		query.UserRemark = c.Query("user_remark")
 	}
 	return model.ValidateUsageStatsQuery(query)
 }
@@ -407,6 +409,7 @@ func parseOptionalPositiveInt(c *gin.Context, key string) (int, error) {
 func usageChannelStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.UserId = 0
 	query.Username = ""
+	query.UserRemark = ""
 	query.TokenName = ""
 	return query
 }
@@ -418,7 +421,14 @@ func usageUserStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 
 func usageSummaryStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.TokenName = ""
+	query.UserRemark = ""
 	return query
+}
+
+func clearUsageUserStatsRemarks(rows []model.UsageUserStats) {
+	for i := range rows {
+		rows[i].UserRemark = ""
+	}
 }
 
 func buildSelfUsageSummaryStatsRows(rows []model.UsageSummaryStats) []usageSelfSummaryStats {
