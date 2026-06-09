@@ -662,9 +662,13 @@ function useUsageStatisticsColumns(
     )
 
     if (reportType === 'summary') {
+      if (isAdmin) {
+        baseColumns.push(
+          numberColumn('active_user_count', t('Active Users'), 104),
+          numberColumn('active_channel_count', t('Active Channels'), 112)
+        )
+      }
       baseColumns.push(
-        numberColumn('active_user_count', t('Active Users'), 104),
-        numberColumn('active_channel_count', t('Active Channels'), 112),
         numberColumn('active_model_count', t('Active Models'), 104)
       )
     }

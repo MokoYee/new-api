@@ -385,8 +385,8 @@ export interface UsageUserStatsRow extends UsageStatsBaseRow {
 }
 
 export interface UsageSummaryStatsRow extends UsageStatsBaseRow {
-  active_user_count: number
-  active_channel_count: number
+  active_user_count?: number
+  active_channel_count?: number
   active_model_count: number
 }
 

@@ -25,6 +25,29 @@ type usageStatsResponse struct {
 	QuotaPerUnit int64  `json:"quota_per_unit"`
 }
 
+type usageSelfSummaryStats struct {
+	StatDate             string `json:"stat_date"`
+	RequestCount         int64  `json:"request_count"`
+	StreamCount          int64  `json:"stream_count"`
+	ActiveModelCount     int64  `json:"active_model_count"`
+	PromptTokens         int64  `json:"prompt_tokens"`
+	CompletionTokens     int64  `json:"completion_tokens"`
+	TotalTokens          int64  `json:"total_tokens"`
+	CacheReadTokens      int64  `json:"cache_read_tokens"`
+	CacheWriteTokens     int64  `json:"cache_write_tokens"`
+	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens"`
+	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens"`
+	AudioInputTokens     int64  `json:"audio_input_tokens"`
+	AudioOutputTokens    int64  `json:"audio_output_tokens"`
+	ImageInputTokens     int64  `json:"image_input_tokens"`
+	ImageOutputTokens    int64  `json:"image_output_tokens"`
+	GrossQuota           int64  `json:"gross_quota"`
+	RefundQuota          int64  `json:"refund_quota"`
+	NetQuota             int64  `json:"net_quota"`
+	UseTimeSum           int64  `json:"use_time_sum"`
+	FirstResponseTimeSum int64  `json:"first_response_time_sum"`
+}
+
 func GetUsageChannelStats(c *gin.Context) {
 	query, err := parseUsageStatsQuery(c, false)
 	if err != nil {
@@ -277,7 +300,7 @@ func GetSelfUsageSummaryStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, rows, totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
+	writeUsageStatsResponse(c, buildSelfUsageSummaryStatsRows(rows), totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportSelfUsageSummaryStats(c *gin.Context) {
@@ -396,6 +419,35 @@ func usageUserStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 func usageSummaryStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.TokenName = ""
 	return query
+}
+
+func buildSelfUsageSummaryStatsRows(rows []model.UsageSummaryStats) []usageSelfSummaryStats {
+	result := make([]usageSelfSummaryStats, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, usageSelfSummaryStats{
+			StatDate:             row.StatDate,
+			RequestCount:         row.RequestCount,
+			StreamCount:          row.StreamCount,
+			ActiveModelCount:     row.ActiveModelCount,
+			PromptTokens:         row.PromptTokens,
+			CompletionTokens:     row.CompletionTokens,
+			TotalTokens:          row.TotalTokens,
+			CacheReadTokens:      row.CacheReadTokens,
+			CacheWriteTokens:     row.CacheWriteTokens,
+			CacheWrite5mTokens:   row.CacheWrite5mTokens,
+			CacheWrite1hTokens:   row.CacheWrite1hTokens,
+			AudioInputTokens:     row.AudioInputTokens,
+			AudioOutputTokens:    row.AudioOutputTokens,
+			ImageInputTokens:     row.ImageInputTokens,
+			ImageOutputTokens:    row.ImageOutputTokens,
+			GrossQuota:           row.GrossQuota,
+			RefundQuota:          row.RefundQuota,
+			NetQuota:             row.NetQuota,
+			UseTimeSum:           row.UseTimeSum,
+			FirstResponseTimeSum: row.FirstResponseTimeSum,
+		})
+	}
+	return result
 }
 
 func writeUsageStatsResponse(c *gin.Context, rows any, totals any, query model.UsageStatsQuery, total int64, page int, pageSize int) {
