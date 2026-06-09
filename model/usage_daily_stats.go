@@ -73,6 +73,7 @@ type UsageStatsQuery struct {
 	ChannelId       int
 	UserId          int
 	Username        string
+	TokenName       string
 	ModelName       string
 	GroupName       string
 	BillingSource   string
@@ -109,6 +110,8 @@ type UsageUserStats struct {
 	StatDate             string `json:"stat_date"`
 	UserId               int    `json:"user_id"`
 	Username             string `json:"username"`
+	TokenId              int    `json:"token_id"`
+	TokenName            string `json:"token_name"`
 	ModelName            string `json:"model_name"`
 	UpstreamModelName    string `json:"upstream_model_name"`
 	BillingSource        string `json:"billing_source"`
@@ -157,6 +160,27 @@ type UsageSummaryStats struct {
 	FirstResponseTimeSum int64  `json:"first_response_time_sum"`
 }
 
+type UsageStatsTotals struct {
+	RequestCount         int64 `json:"request_count"`
+	StreamCount          int64 `json:"stream_count"`
+	PromptTokens         int64 `json:"prompt_tokens"`
+	CompletionTokens     int64 `json:"completion_tokens"`
+	TotalTokens          int64 `json:"total_tokens"`
+	CacheReadTokens      int64 `json:"cache_read_tokens"`
+	CacheWriteTokens     int64 `json:"cache_write_tokens"`
+	CacheWrite5mTokens   int64 `json:"cache_write_5m_tokens" gorm:"column:cache_write_5m_tokens"`
+	CacheWrite1hTokens   int64 `json:"cache_write_1h_tokens" gorm:"column:cache_write_1h_tokens"`
+	AudioInputTokens     int64 `json:"audio_input_tokens"`
+	AudioOutputTokens    int64 `json:"audio_output_tokens"`
+	ImageInputTokens     int64 `json:"image_input_tokens"`
+	ImageOutputTokens    int64 `json:"image_output_tokens"`
+	GrossQuota           int64 `json:"gross_quota"`
+	RefundQuota          int64 `json:"refund_quota"`
+	NetQuota             int64 `json:"net_quota"`
+	UseTimeSum           int64 `json:"use_time_sum"`
+	FirstResponseTimeSum int64 `json:"first_response_time_sum"`
+}
+
 type usageLogOtherStats struct {
 	UpstreamModelName    string  `json:"upstream_model_name"`
 	BillingSource        string  `json:"billing_source"`
@@ -196,6 +220,9 @@ func ApplyUsageStatsQuery(tx *gorm.DB, query UsageStatsQuery) (*gorm.DB, error) 
 		return nil, err
 	}
 	if tx, err = applyExplicitLogTextFilter(tx, "username_snapshot", strings.TrimSpace(query.Username)); err != nil {
+		return nil, err
+	}
+	if tx, err = applyExplicitLogTextFilter(tx, "token_name_snapshot", strings.TrimSpace(query.TokenName)); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(query.GroupName) != "" {
@@ -245,8 +272,8 @@ func GetUsageChannelStats(query UsageStatsQuery) ([]UsageChannelStats, error) {
 func GetUsageChannelStatsPage(query UsageStatsQuery, startIdx int, num int) ([]UsageChannelStats, int64, error) {
 	var rows []UsageChannelStats
 	total, err := countUsageStatsGroups(query,
-		"stat_date, channel_id, channel_name_snapshot, model_name, upstream_model_name",
-		"stat_date, channel_id, channel_name_snapshot, model_name, upstream_model_name",
+		"stat_date, channel_id, model_name, upstream_model_name",
+		"stat_date, channel_id, model_name, upstream_model_name",
 	)
 	if err != nil || total == 0 {
 		return rows, total, err
@@ -261,7 +288,7 @@ func GetUsageChannelStatsPage(query UsageStatsQuery, startIdx int, num int) ([]U
 
 func buildUsageChannelStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
 	tx := DB.Model(&UsageDailyStats{}).
-		Select(`stat_date, channel_id, channel_name_snapshot as channel_name, model_name, upstream_model_name,
+		Select(`stat_date, channel_id, max(channel_name_snapshot) as channel_name, model_name, upstream_model_name,
 sum(request_count) as request_count, sum(stream_count) as stream_count,
 sum(prompt_tokens) as prompt_tokens, sum(completion_tokens) as completion_tokens, sum(total_tokens) as total_tokens,
 sum(cache_read_tokens) as cache_read_tokens, sum(cache_write_tokens) as cache_write_tokens,
@@ -274,7 +301,7 @@ sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_respons
 	if err != nil {
 		return nil, err
 	}
-	return tx.Group("stat_date, channel_id, channel_name_snapshot, model_name, upstream_model_name").
+	return tx.Group("stat_date, channel_id, model_name, upstream_model_name").
 		Order("stat_date desc, channel_id asc, model_name asc"), nil
 }
 
@@ -291,8 +318,8 @@ func GetUsageUserStats(query UsageStatsQuery) ([]UsageUserStats, error) {
 func GetUsageUserStatsPage(query UsageStatsQuery, startIdx int, num int) ([]UsageUserStats, int64, error) {
 	var rows []UsageUserStats
 	total, err := countUsageStatsGroups(query,
-		"stat_date, user_id, username_snapshot, model_name, upstream_model_name, billing_source",
-		"stat_date, user_id, username_snapshot, model_name, upstream_model_name, billing_source",
+		"stat_date, user_id, token_id, model_name, upstream_model_name, billing_source",
+		"stat_date, user_id, token_id, model_name, upstream_model_name, billing_source",
 	)
 	if err != nil || total == 0 {
 		return rows, total, err
@@ -307,8 +334,8 @@ func GetUsageUserStatsPage(query UsageStatsQuery, startIdx int, num int) ([]Usag
 
 func buildUsageUserStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
 	tx := DB.Model(&UsageDailyStats{}).
-		Select(`stat_date, user_id, username_snapshot as username,
-model_name, upstream_model_name, billing_source,
+		Select(`stat_date, user_id, max(username_snapshot) as username,
+token_id, max(token_name_snapshot) as token_name, model_name, upstream_model_name, billing_source,
 sum(request_count) as request_count, sum(stream_count) as stream_count,
 sum(prompt_tokens) as prompt_tokens, sum(completion_tokens) as completion_tokens, sum(total_tokens) as total_tokens,
 sum(cache_read_tokens) as cache_read_tokens, sum(cache_write_tokens) as cache_write_tokens,
@@ -321,8 +348,8 @@ sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_respons
 	if err != nil {
 		return nil, err
 	}
-	return tx.Group("stat_date, user_id, username_snapshot, model_name, upstream_model_name, billing_source").
-		Order("stat_date desc, user_id asc, model_name asc"), nil
+	return tx.Group("stat_date, user_id, token_id, model_name, upstream_model_name, billing_source").
+		Order("stat_date desc, user_id asc, token_id asc, model_name asc"), nil
 }
 
 func GetUsageSummaryStats(query UsageStatsQuery) ([]UsageSummaryStats, error) {
@@ -367,6 +394,37 @@ sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_respons
 		return nil, err
 	}
 	return tx.Group("stat_date").Order("stat_date desc"), nil
+}
+
+func GetUsageStatsTotals(query UsageStatsQuery) (*UsageStatsTotals, error) {
+	var totals UsageStatsTotals
+	tx := DB.Model(&UsageDailyStats{}).
+		Select(`coalesce(sum(request_count), 0) as request_count,
+coalesce(sum(stream_count), 0) as stream_count,
+coalesce(sum(prompt_tokens), 0) as prompt_tokens,
+coalesce(sum(completion_tokens), 0) as completion_tokens,
+coalesce(sum(total_tokens), 0) as total_tokens,
+coalesce(sum(cache_read_tokens), 0) as cache_read_tokens,
+coalesce(sum(cache_write_tokens), 0) as cache_write_tokens,
+coalesce(sum(cache_write_5m_tokens), 0) as cache_write_5m_tokens,
+coalesce(sum(cache_write_1h_tokens), 0) as cache_write_1h_tokens,
+coalesce(sum(audio_input_tokens), 0) as audio_input_tokens,
+coalesce(sum(audio_output_tokens), 0) as audio_output_tokens,
+coalesce(sum(image_input_tokens), 0) as image_input_tokens,
+coalesce(sum(image_output_tokens), 0) as image_output_tokens,
+coalesce(sum(gross_quota), 0) as gross_quota,
+coalesce(sum(refund_quota), 0) as refund_quota,
+coalesce(sum(net_quota), 0) as net_quota,
+coalesce(sum(use_time_sum), 0) as use_time_sum,
+coalesce(sum(first_response_time_sum), 0) as first_response_time_sum`)
+	tx, err := ApplyUsageStatsQuery(tx, query)
+	if err != nil {
+		return nil, err
+	}
+	if err := tx.Scan(&totals).Error; err != nil {
+		return nil, err
+	}
+	return &totals, nil
 }
 
 func countUsageStatsGroups(query UsageStatsQuery, groupSelect string, groupBy string) (int64, error) {

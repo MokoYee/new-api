@@ -15,6 +15,7 @@ import (
 
 type usageStatsResponse struct {
 	Items        any    `json:"items"`
+	Totals       any    `json:"totals,omitempty"`
 	Total        int64  `json:"total"`
 	Page         int    `json:"page"`
 	PageSize     int    `json:"page_size"`
@@ -30,13 +31,19 @@ func GetUsageChannelStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	query = usageChannelStatsQuery(query)
 	pageInfo := common.GetPageQuery(c)
 	rows, total, err := model.GetUsageChannelStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, rows, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
+	totals, err := model.GetUsageStatsTotals(query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	writeUsageStatsResponse(c, rows, totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportUsageChannelStats(c *gin.Context) {
@@ -45,6 +52,7 @@ func ExportUsageChannelStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	query = usageChannelStatsQuery(query)
 	rows, err := model.GetUsageChannelStats(query)
 	if err != nil {
 		common.ApiError(c, err)
@@ -92,13 +100,19 @@ func GetUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	query = usageUserStatsQuery(query)
 	pageInfo := common.GetPageQuery(c)
 	rows, total, err := model.GetUsageUserStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, rows, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
+	totals, err := model.GetUsageStatsTotals(query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	writeUsageStatsResponse(c, rows, totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportUsageUserStats(c *gin.Context) {
@@ -107,6 +121,7 @@ func ExportUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	query = usageUserStatsQuery(query)
 	rows, err := model.GetUsageUserStats(query)
 	if err != nil {
 		common.ApiError(c, err)
@@ -122,13 +137,19 @@ func GetSelfUsageUserStats(c *gin.Context) {
 		return
 	}
 	query.UserId = c.GetInt("id")
+	query = usageUserStatsQuery(query)
 	pageInfo := common.GetPageQuery(c)
 	rows, total, err := model.GetUsageUserStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, rows, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
+	totals, err := model.GetUsageStatsTotals(query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	writeUsageStatsResponse(c, rows, totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportSelfUsageUserStats(c *gin.Context) {
@@ -138,6 +159,7 @@ func ExportSelfUsageUserStats(c *gin.Context) {
 		return
 	}
 	query.UserId = c.GetInt("id")
+	query = usageUserStatsQuery(query)
 	rows, err := model.GetUsageUserStats(query)
 	if err != nil {
 		common.ApiError(c, err)
@@ -148,7 +170,7 @@ func ExportSelfUsageUserStats(c *gin.Context) {
 
 func writeUserStatsCSV(c *gin.Context, rows []model.UsageUserStats, includeUser bool) {
 	header := []string{
-		"日期", "模型", "上游模型", "计费来源",
+		"日期", "令牌名称", "模型", "上游模型", "计费来源",
 		"请求次数", "输入Token", "输出Token", "总Token", "缓存读取Token", "缓存写入Token", "缓存写入5m Token", "缓存写入1h Token",
 		"音频输入Token", "音频输出Token", "图片输入Token", "图片输出Token", "下游消费额度", "下游消费金额",
 		"退款额度", "净消费额度", "净消费金额", "平均单次消费金额",
@@ -170,9 +192,10 @@ func writeUserStatsCSV(c *gin.Context, rows []model.UsageUserStats, includeUser 
 func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool) []string {
 	record := []string{
 		row.StatDate,
+		displayNameOrId(row.TokenName, row.TokenId),
 		row.ModelName,
 		row.UpstreamModelName,
-		row.BillingSource,
+		formatBillingSource(row.BillingSource),
 		formatInt64(row.RequestCount),
 		formatInt64(row.PromptTokens),
 		formatInt64(row.CompletionTokens),
@@ -207,13 +230,19 @@ func GetUsageSummaryStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	query = usageSummaryStatsQuery(query)
 	pageInfo := common.GetPageQuery(c)
 	rows, total, err := model.GetUsageSummaryStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, rows, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
+	totals, err := model.GetUsageStatsTotals(query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	writeUsageStatsResponse(c, rows, totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportUsageSummaryStats(c *gin.Context) {
@@ -222,6 +251,7 @@ func ExportUsageSummaryStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	query = usageSummaryStatsQuery(query)
 	rows, err := model.GetUsageSummaryStats(query)
 	if err != nil {
 		common.ApiError(c, err)
@@ -237,13 +267,19 @@ func GetSelfUsageSummaryStats(c *gin.Context) {
 		return
 	}
 	query.UserId = c.GetInt("id")
+	query = usageSummaryStatsQuery(query)
 	pageInfo := common.GetPageQuery(c)
 	rows, total, err := model.GetUsageSummaryStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, rows, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
+	totals, err := model.GetUsageStatsTotals(query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	writeUsageStatsResponse(c, rows, totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportSelfUsageSummaryStats(c *gin.Context) {
@@ -253,6 +289,7 @@ func ExportSelfUsageSummaryStats(c *gin.Context) {
 		return
 	}
 	query.UserId = c.GetInt("id")
+	query = usageSummaryStatsQuery(query)
 	rows, err := model.GetUsageSummaryStats(query)
 	if err != nil {
 		common.ApiError(c, err)
@@ -310,6 +347,7 @@ func parseUsageStatsQuery(c *gin.Context, self bool) (model.UsageStatsQuery, err
 	query := model.UsageStatsQuery{
 		StartDate:     startDate,
 		EndDate:       endDate,
+		TokenName:     c.Query("token_name"),
 		ModelName:     c.Query("model_name"),
 		GroupName:     c.Query("group_name"),
 		BillingSource: c.Query("billing_source"),
@@ -342,10 +380,28 @@ func parseOptionalPositiveInt(c *gin.Context, key string) (int, error) {
 	return value, nil
 }
 
-func writeUsageStatsResponse(c *gin.Context, rows any, query model.UsageStatsQuery, total int64, page int, pageSize int) {
+func usageChannelStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
+	query.UserId = 0
+	query.Username = ""
+	query.TokenName = ""
+	return query
+}
+
+func usageUserStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
+	query.ChannelId = 0
+	return query
+}
+
+func usageSummaryStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
+	query.TokenName = ""
+	return query
+}
+
+func writeUsageStatsResponse(c *gin.Context, rows any, totals any, query model.UsageStatsQuery, total int64, page int, pageSize int) {
 	latest, _ := model.GetLatestSuccessfulUsageSummaryRunDate()
 	common.ApiSuccess(c, usageStatsResponse{
 		Items:        rows,
+		Totals:       totals,
 		Total:        total,
 		Page:         page,
 		PageSize:     pageSize,
@@ -397,4 +453,17 @@ func formatAverageQuotaAmount(quota int64, count int64) string {
 		return "0.000000"
 	}
 	return fmt.Sprintf("%.6f", float64(quota)/float64(count)/common.QuotaPerUnit)
+}
+
+func formatBillingSource(source string) string {
+	switch strings.TrimSpace(source) {
+	case "wallet":
+		return "余额"
+	case "subscription":
+		return "订阅"
+	case "", "default":
+		return "默认"
+	default:
+		return source
+	}
 }

@@ -82,43 +82,46 @@ func TestGetUsageUserStatsPageCountsGroupedRows(t *testing.T) {
 
 	rows := []UsageDailyStats{
 		{
-			StatDate:         "2026-06-01",
-			UserId:           1,
-			UsernameSnapshot: "alice",
-			TokenId:          10,
-			ModelName:        "gpt-4.1",
-			BillingSource:    "default",
-			RequestCount:     1,
-			PromptTokens:     100,
-			CompletionTokens: 20,
-			TotalTokens:      120,
-			NetQuota:         1000,
+			StatDate:          "2026-06-01",
+			UserId:            1,
+			UsernameSnapshot:  "alice",
+			TokenId:           10,
+			TokenNameSnapshot: "alice-main",
+			ModelName:         "gpt-4.1",
+			BillingSource:     "default",
+			RequestCount:      1,
+			PromptTokens:      100,
+			CompletionTokens:  20,
+			TotalTokens:       120,
+			NetQuota:          1000,
 		},
 		{
-			StatDate:         "2026-06-01",
-			UserId:           1,
-			UsernameSnapshot: "alice",
-			TokenId:          11,
-			ModelName:        "gpt-4.1",
-			BillingSource:    "default",
-			RequestCount:     2,
-			PromptTokens:     200,
-			CompletionTokens: 40,
-			TotalTokens:      240,
-			NetQuota:         2000,
+			StatDate:          "2026-06-01",
+			UserId:            1,
+			UsernameSnapshot:  "alice",
+			TokenId:           11,
+			TokenNameSnapshot: "alice-report",
+			ModelName:         "gpt-4.1",
+			BillingSource:     "default",
+			RequestCount:      2,
+			PromptTokens:      200,
+			CompletionTokens:  40,
+			TotalTokens:       240,
+			NetQuota:          2000,
 		},
 		{
-			StatDate:         "2026-06-01",
-			UserId:           2,
-			UsernameSnapshot: "bob",
-			TokenId:          12,
-			ModelName:        "gpt-4.1-mini",
-			BillingSource:    "default",
-			RequestCount:     1,
-			PromptTokens:     50,
-			CompletionTokens: 10,
-			TotalTokens:      60,
-			NetQuota:         500,
+			StatDate:          "2026-06-01",
+			UserId:            2,
+			UsernameSnapshot:  "bob",
+			TokenId:           12,
+			TokenNameSnapshot: "bob-main",
+			ModelName:         "gpt-4.1-mini",
+			BillingSource:     "default",
+			RequestCount:      1,
+			PromptTokens:      50,
+			CompletionTokens:  10,
+			TotalTokens:       60,
+			NetQuota:          500,
 		},
 	}
 	require.NoError(t, DB.Create(&rows).Error)
@@ -130,14 +133,30 @@ func TestGetUsageUserStatsPageCountsGroupedRows(t *testing.T) {
 	stats, total, err := GetUsageUserStatsPage(query, 0, 1)
 
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, total)
+	assert.EqualValues(t, 3, total)
 	require.Len(t, stats, 1)
 	assert.Equal(t, 1, stats[0].UserId)
-	assert.EqualValues(t, 3, stats[0].RequestCount)
-	assert.EqualValues(t, 300, stats[0].PromptTokens)
-	assert.EqualValues(t, 60, stats[0].CompletionTokens)
-	assert.EqualValues(t, 360, stats[0].TotalTokens)
-	assert.EqualValues(t, 3000, stats[0].NetQuota)
+	assert.Equal(t, 10, stats[0].TokenId)
+	assert.Equal(t, "alice-main", stats[0].TokenName)
+	assert.EqualValues(t, 1, stats[0].RequestCount)
+	assert.EqualValues(t, 100, stats[0].PromptTokens)
+	assert.EqualValues(t, 20, stats[0].CompletionTokens)
+	assert.EqualValues(t, 120, stats[0].TotalTokens)
+	assert.EqualValues(t, 1000, stats[0].NetQuota)
+
+	tokenQuery := UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-01",
+		TokenName: "alice-report",
+	}
+	tokenStats, tokenTotal, err := GetUsageUserStatsPage(tokenQuery, 0, 10)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, tokenTotal)
+	require.Len(t, tokenStats, 1)
+	assert.Equal(t, 11, tokenStats[0].TokenId)
+	assert.Equal(t, "alice-report", tokenStats[0].TokenName)
+	assert.EqualValues(t, 2, tokenStats[0].RequestCount)
 }
 
 func truncateUsageDailyStatsForTest(t *testing.T) {

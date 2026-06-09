@@ -337,6 +337,7 @@ export interface UsageStatsParams {
   page_size?: number
   channel_id?: number
   username?: string
+  token_name?: string
   model_name?: string
   group_name?: string
   billing_source?: string
@@ -364,6 +365,8 @@ export interface UsageStatsBaseRow {
   first_response_time_sum: number
 }
 
+export type UsageStatsTotals = Omit<UsageStatsBaseRow, 'stat_date'>
+
 export interface UsageChannelStatsRow extends UsageStatsBaseRow {
   channel_id: number
   channel_name: string
@@ -374,6 +377,8 @@ export interface UsageChannelStatsRow extends UsageStatsBaseRow {
 export interface UsageUserStatsRow extends UsageStatsBaseRow {
   user_id: number
   username: string
+  token_id: number
+  token_name: string
   model_name: string
   upstream_model_name: string
   billing_source: string
@@ -402,6 +407,7 @@ export interface GetUsageStatsResponse<T = UsageStatsRow> {
     start_date: string
     end_date: string
     quota_per_unit: number
+    totals?: UsageStatsTotals
   }
 }
 

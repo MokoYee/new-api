@@ -20,14 +20,15 @@ import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   type ColumnDef,
+  type ColumnVisibilityState,
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { Download, Eye, EyeOff } from 'lucide-react'
+import { Download, Eye, EyeOff, KeyRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
-import { formatLogQuota } from '@/lib/format'
+import { formatCompactNumber, formatLogQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useIsAdmin } from '@/hooks/use-admin'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
@@ -45,6 +46,7 @@ import type {
   UsageStatsParams,
   UsageStatsReportType,
   UsageStatsRow,
+  UsageStatsTotals,
 } from '../types'
 import {
   LogsFilterField,
@@ -66,6 +68,21 @@ interface UsageStatsFilters {
   groupName: string
   channelId: string
   username: string
+  tokenName: string
+}
+
+interface UsageStatsReportConfig {
+  reportType: UsageStatsReportType
+  showPrimaryChannelFilter: boolean
+  showAdvancedChannelFilter: boolean
+  showUsernameFilter: boolean
+  showTokenNameFilter: boolean
+  showGroupFilter: boolean
+  showChannelExtraTotals: boolean
+  includeChannelParam: boolean
+  includeUsernameParam: boolean
+  includeTokenNameParam: boolean
+  includeGroupNameParam: boolean
 }
 
 function getDefaultUsageStatsFilters(): UsageStatsFilters {
@@ -85,6 +102,7 @@ function getDefaultUsageStatsFilters(): UsageStatsFilters {
     groupName: '',
     channelId: '',
     username: '',
+    tokenName: '',
   }
 }
 
@@ -100,14 +118,22 @@ export function UsageStatisticsTable() {
   const [appliedFilters, setAppliedFilters] =
     useState<UsageStatsFilters>(defaultFilters)
   const [pagination, setPagination] = useState(defaultUsageStatsPagination)
+  const [columnVisibility, setColumnVisibility] =
+    useState<ColumnVisibilityState>({
+      billing_source: false,
+    })
   const [exporting, setExporting] = useState(false)
 
   const effectiveReportType =
     !isAdmin && reportType === 'channel' ? 'summary' : reportType
+  const reportConfig = useMemo(
+    () => getUsageStatsReportConfig(effectiveReportType, isAdmin),
+    [effectiveReportType, isAdmin]
+  )
 
   const baseParams = useMemo(
-    () => buildUsageStatsParams(appliedFilters, isAdmin),
-    [appliedFilters, isAdmin]
+    () => buildUsageStatsParams(appliedFilters, reportConfig),
+    [appliedFilters, reportConfig]
   )
   const params = useMemo(
     () => ({
@@ -172,8 +198,10 @@ export function UsageStatisticsTable() {
     pageCount,
     state: {
       pagination,
+      columnVisibility,
     },
     onPaginationChange: setPagination,
+    onColumnVisibilityChange: setColumnVisibility,
     autoResetPageIndex: false,
     getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
@@ -187,7 +215,11 @@ export function UsageStatisticsTable() {
   }, [pageCount, pagination.pageIndex])
 
   const handleApply = () => {
-    const shouldRefresh = usageStatsFiltersEqual(filters, appliedFilters)
+    const shouldRefresh = usageStatsFiltersEqual(
+      filters,
+      appliedFilters,
+      reportConfig
+    )
     setPagination((prev) => ({ ...prev, pageIndex: 0 }))
     setAppliedFilters(filters)
     if (shouldRefresh) {
@@ -227,6 +259,8 @@ export function UsageStatisticsTable() {
   const handleReportTypeChange = (nextType: UsageStatsReportType) => {
     if (nextType === reportType) return
     setPagination((prev) => ({ ...prev, pageIndex: 0 }))
+    setFilters(defaultFilters)
+    setAppliedFilters(defaultFilters)
     setReportType(nextType)
   }
 
@@ -316,7 +350,41 @@ export function UsageStatisticsTable() {
       />
     </LogsFilterField>
   )
-  const usernameFilter = isAdmin ? (
+  const showChannelFilter =
+    reportConfig.showPrimaryChannelFilter ||
+    reportConfig.showAdvancedChannelFilter
+  const channelFilter = showChannelFilter ? (
+    <LogsFilterField>
+      <LogsFilterInput
+        placeholder={t('Channel ID')}
+        value={filters.channelId}
+        onKeyDown={handleKeyDown}
+        onChange={(event) =>
+          setFilters((prev) => ({
+            ...prev,
+            channelId: event.target.value,
+          }))
+        }
+      />
+    </LogsFilterField>
+  ) : null
+  const tokenNameFilter =
+    reportConfig.showTokenNameFilter ? (
+      <LogsFilterField>
+        <LogsFilterInput
+          placeholder={t('Token Name')}
+          value={filters.tokenName}
+          onKeyDown={handleKeyDown}
+          onChange={(event) =>
+            setFilters((prev) => ({
+              ...prev,
+              tokenName: event.target.value,
+            }))
+          }
+        />
+      </LogsFilterField>
+    ) : null
+  const usernameFilter = reportConfig.showUsernameFilter ? (
     <LogsFilterField>
       <LogsFilterInput
         placeholder={t('Username')}
@@ -331,26 +399,25 @@ export function UsageStatisticsTable() {
       />
     </LogsFilterField>
   ) : null
-  const adminFilters = isAdmin ? (
-    <>
-      <LogsFilterField>
-        <LogsFilterInput
-          placeholder={t('Channel ID')}
-          value={filters.channelId}
-          onKeyDown={handleKeyDown}
-          onChange={(event) =>
-            setFilters((prev) => ({
-              ...prev,
-              channelId: event.target.value,
-            }))
-          }
-        />
-      </LogsFilterField>
-    </>
-  ) : null
-  const advancedFilterCount = countUsageStatsAdvancedFilters(filters, isAdmin)
-  const hasActiveFilters = !usageStatsFiltersEqual(filters, defaultFilters)
-  const showSensitiveToggle = isAdmin && effectiveReportType === 'user'
+  const advancedChannelFilter =
+    reportConfig.showAdvancedChannelFilter ? channelFilter : null
+  const primaryChannelFilter =
+    reportConfig.showPrimaryChannelFilter ? channelFilter : null
+  const hasAdvancedFilterControls =
+    reportConfig.showTokenNameFilter ||
+    reportConfig.showGroupFilter ||
+    reportConfig.showAdvancedChannelFilter
+  const advancedFilterCount = countUsageStatsAdvancedFilters(
+    filters,
+    reportConfig
+  )
+  const hasActiveFilters = !usageStatsFiltersEqual(
+    filters,
+    defaultFilters,
+    reportConfig
+  )
+  const canReset = hasActiveFilters || effectiveReportType !== 'summary'
+  const totals = loadFailed ? undefined : data?.data?.totals
   const statsBar = (
     <div className='flex flex-wrap items-center gap-1.5'>
       {data?.data?.latest_date && (
@@ -360,26 +427,30 @@ export function UsageStatisticsTable() {
           copyable={false}
         />
       )}
-      {showSensitiveToggle && (
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant='ghost'
-                size='icon'
-                onClick={() => setSensitiveVisible(!sensitiveVisible)}
-                aria-label={sensitiveVisible ? t('Hide') : t('Show')}
-                className='text-muted-foreground hover:text-foreground size-7'
-              />
-            }
-          >
-            {sensitiveVisible ? <Eye /> : <EyeOff />}
-          </TooltipTrigger>
-          <TooltipContent>
-            {sensitiveVisible ? t('Hide') : t('Show')}
-          </TooltipContent>
-        </Tooltip>
-      )}
+      <UsageStatsTotalsBadges
+        totals={totals}
+        loading={isFetching}
+        showExtra={reportConfig.showChannelExtraTotals}
+        visible={sensitiveVisible}
+      />
+      <Tooltip>
+        <TooltipTrigger
+          render={
+            <Button
+              variant='ghost'
+              size='icon'
+              onClick={() => setSensitiveVisible(!sensitiveVisible)}
+              aria-label={sensitiveVisible ? t('Hide') : t('Show')}
+              className='text-muted-foreground hover:text-foreground size-7'
+            />
+          }
+        >
+          {sensitiveVisible ? <Eye /> : <EyeOff />}
+        </TooltipTrigger>
+        <TooltipContent>
+          {sensitiveVisible ? t('Hide') : t('Show')}
+        </TooltipContent>
+      </Tooltip>
       <Button
         size='sm'
         variant='outline'
@@ -398,6 +469,7 @@ export function UsageStatisticsTable() {
         table={table}
         primaryFilters={
           <>
+            {primaryChannelFilter}
             {dateRangeFilter}
             {reportTypeFilter}
             {modelFilter}
@@ -405,13 +477,17 @@ export function UsageStatisticsTable() {
           </>
         }
         advancedFilters={
-          <>
-            {isAdmin ? groupFilter : null}
-            {adminFilters}
-          </>
+          hasAdvancedFilterControls ? (
+            <>
+              {tokenNameFilter}
+              {reportConfig.showGroupFilter ? groupFilter : null}
+              {advancedChannelFilter}
+            </>
+          ) : null
         }
         mobilePinnedFilters={
           <>
+            {primaryChannelFilter}
             {dateRangeFilter}
             {reportTypeFilter}
           </>
@@ -420,17 +496,21 @@ export function UsageStatisticsTable() {
           <>
             {modelFilter}
             {usernameFilter}
-            {isAdmin ? groupFilter : null}
-            {adminFilters}
+            {tokenNameFilter}
+            {reportConfig.showGroupFilter ? groupFilter : null}
+            {advancedChannelFilter}
           </>
         }
         stats={statsBar}
-        hasActiveFilters={hasActiveFilters}
+        hasActiveFilters={canReset}
         hasAdvancedActiveFilters={advancedFilterCount > 0}
         advancedFilterCount={advancedFilterCount}
         mobileFilterCount={
           Number(filters.modelName !== '') +
-          Number(isAdmin && filters.username !== '') +
+          Number(reportConfig.showUsernameFilter && filters.username !== '') +
+          Number(
+            reportConfig.showPrimaryChannelFilter && filters.channelId !== ''
+          ) +
           advancedFilterCount
         }
         onReset={handleReset}
@@ -461,6 +541,7 @@ export function UsageStatisticsTable() {
         tableHeaderClassName='bg-muted/30 sticky top-0 z-10'
         toolbar={null}
         paginationInFooter={false}
+        applyHeaderSize
       />
     </div>
   )
@@ -468,15 +549,17 @@ export function UsageStatisticsTable() {
 
 function usageStatsFiltersEqual(
   left: UsageStatsFilters,
-  right: UsageStatsFilters
+  right: UsageStatsFilters,
+  config: UsageStatsReportConfig
 ) {
   return (
     sameDate(left.startTime, right.startTime) &&
     sameDate(left.endTime, right.endTime) &&
     left.modelName === right.modelName &&
-    left.groupName === right.groupName &&
-    left.channelId === right.channelId &&
-    left.username === right.username
+    (!config.includeGroupNameParam || left.groupName === right.groupName) &&
+    (!config.includeChannelParam || left.channelId === right.channelId) &&
+    (!config.includeUsernameParam || left.username === right.username) &&
+    (!config.includeTokenNameParam || left.tokenName === right.tokenName)
   )
 }
 
@@ -484,13 +567,101 @@ function sameDate(left?: Date, right?: Date) {
   return (left?.getTime() ?? 0) === (right?.getTime() ?? 0)
 }
 
+function UsageStatsTotalsBadges(props: {
+  totals?: UsageStatsTotals
+  loading: boolean
+  showExtra: boolean
+  visible: boolean
+}) {
+  const { t } = useTranslation()
+  const totals = props.totals
+  const cacheWrite5m = totals?.cache_write_5m_tokens || 0
+  const cacheWrite1h = totals?.cache_write_1h_tokens || 0
+  const hasTieredCache = cacheWrite5m > 0 || cacheWrite1h > 0
+  const cacheWriteTokens = hasTieredCache
+    ? cacheWrite5m + cacheWrite1h
+    : totals?.cache_write_tokens || 0
+  const cacheTokens = (totals?.cache_read_tokens || 0) + cacheWriteTokens
+
+  return (
+    <>
+      <UsageStatsTotalBadge
+        label={t('Usage')}
+        value={formatStatsBadgeValue(
+          props.loading,
+          props.visible,
+          formatLogQuota(totals?.net_quota || 0)
+        )}
+        accent='bg-sky-500/70'
+      />
+      {props.showExtra && (
+        <>
+          <UsageStatsTotalBadge
+            label={t('Count')}
+            value={formatStatsBadgeValue(
+              props.loading,
+              props.visible,
+              formatCompactNumber(totals?.request_count || 0)
+            )}
+            accent='bg-rose-500/65'
+          />
+          <UsageStatsTotalBadge
+            label={t('Tokens')}
+            value={formatStatsBadgeValue(
+              props.loading,
+              props.visible,
+              formatCompactNumber(totals?.total_tokens || 0)
+            )}
+            accent='bg-slate-400/70'
+          />
+          <UsageStatsTotalBadge
+            label={t('Cache')}
+            value={formatStatsBadgeValue(
+              props.loading,
+              props.visible,
+              formatCompactNumber(cacheTokens)
+            )}
+            accent='bg-amber-500/70'
+          />
+        </>
+      )}
+    </>
+  )
+}
+
+function UsageStatsTotalBadge(props: {
+  label: string
+  value: string | number
+  accent: string
+}) {
+  return (
+    <span className='border-border/60 bg-muted/25 inline-flex h-7 items-center gap-2 rounded-md border px-2.5 text-xs shadow-xs'>
+      <span className={cn('h-3.5 w-0.5 rounded-full', props.accent)} />
+      <span className='text-muted-foreground'>{props.label}</span>
+      <span className='text-foreground/85 font-mono font-semibold tabular-nums'>
+        {props.value}
+      </span>
+    </span>
+  )
+}
+
+function formatStatsBadgeValue(
+  loading: boolean,
+  visible: boolean,
+  value: string
+) {
+  if (loading) return '...'
+  return visible ? value : '••••'
+}
+
 function countUsageStatsAdvancedFilters(
   filters: UsageStatsFilters,
-  isAdmin: boolean
+  config: UsageStatsReportConfig
 ) {
   return (
-    Number(isAdmin && filters.groupName !== '') +
-    (isAdmin
+    Number(config.showGroupFilter && filters.groupName !== '') +
+    Number(config.showTokenNameFilter && filters.tokenName !== '') +
+    (config.showAdvancedChannelFilter
       ? Number(filters.channelId !== '')
       : 0)
   )
@@ -511,17 +682,18 @@ function useUsageStatisticsColumns(
         baseColumns.push(userColumn(t, isAdmin))
       }
       baseColumns.push(
+        tokenColumn(t),
         modelColumn(t('Model')),
-        textColumn('billing_source', t('Billing Source'))
+        billingSourceColumn(t)
       )
     }
 
     baseColumns.push(
-      numberColumn('request_count', t('Requests')),
+      numberColumn('request_count', t('Requests'), 76),
       tokenUsageColumn(t),
       cacheColumn(t),
-      quotaColumn('gross_quota', t('Consumption'), 'positive'),
-      quotaColumn('refund_quota', t('Refund'), 'negative'),
+      quotaColumn('gross_quota', t('Consumption'), 'positive', 112),
+      quotaColumn('refund_quota', t('Refund'), 'negative', 96),
       quotaColumn('net_quota', t('Net Consumption'), (value) =>
         value < 0 ? 'negative' : 'neutral'
       )
@@ -529,9 +701,9 @@ function useUsageStatisticsColumns(
 
     if (reportType === 'summary') {
       baseColumns.push(
-        numberColumn('active_user_count', t('Active Users')),
-        numberColumn('active_channel_count', t('Active Channels')),
-        numberColumn('active_model_count', t('Active Models'))
+        numberColumn('active_user_count', t('Active Users'), 104),
+        numberColumn('active_channel_count', t('Active Channels'), 112),
+        numberColumn('active_model_count', t('Active Models'), 104)
       )
     }
 
@@ -611,6 +783,51 @@ function userColumn(
       return <div className='flex items-center gap-1.5'>{content}</div>
     },
     meta: { label: t('User') },
+    size: 150,
+  }
+}
+
+function tokenColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> {
+  return {
+    id: 'token_name',
+    accessorFn: (row) => ('token_name' in row ? row.token_name : ''),
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title={t('Token')} />
+    ),
+    cell: function UsageStatsTokenCell({ row }) {
+      const { sensitiveVisible } = useUsageLogsContext()
+      const original = row.original
+      const tokenId = 'token_id' in original ? original.token_id : 0
+      const tokenName = 'token_name' in original ? original.token_name : ''
+      const displayName = tokenName || (tokenId > 0 ? `#${tokenId}` : '')
+      if (!displayName) {
+        return <span className='text-muted-foreground/60 text-xs'>-</span>
+      }
+
+      return (
+        <TooltipProvider delay={300}>
+          <Tooltip>
+            <TooltipTrigger render={<div className='max-w-[180px]' />}>
+              <StatusBadge
+                label={sensitiveVisible ? displayName : '••••'}
+                icon={KeyRound}
+                copyText={sensitiveVisible ? displayName : undefined}
+                size='sm'
+                showDot={false}
+                className='border-border/60 bg-muted/30 text-foreground h-6 max-w-full gap-1.5 overflow-hidden rounded-md border px-2 py-0.5 [font-family:var(--font-body)]'
+              />
+            </TooltipTrigger>
+            {sensitiveVisible && displayName.length > 16 && (
+              <TooltipContent side='top' className='max-w-xs break-all'>
+                {displayName}
+              </TooltipContent>
+            )}
+          </Tooltip>
+        </TooltipProvider>
+      )
+    },
+    meta: { label: t('Token') },
+    size: 170,
   }
 }
 
@@ -651,6 +868,7 @@ function channelColumn(title: string): ColumnDef<UsageStatsRow> {
       )
     },
     meta: { label: title },
+    size: 170,
   }
 }
 
@@ -674,12 +892,13 @@ function modelColumn(title: string): ColumnDef<UsageStatsRow> {
           : undefined
 
       return (
-        <div className='flex w-fit max-w-[190px] flex-col gap-0.5'>
+        <div className='flex min-w-[220px] max-w-[360px] flex-col gap-0.5'>
           <ModelBadge modelName={modelName} actualModel={actualModel} />
         </div>
       )
     },
     meta: { label: title },
+    size: 320,
   }
 }
 
@@ -705,6 +924,7 @@ function tokenUsageColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> 
       )
     },
     meta: { label: t('Tokens') },
+    size: 138,
   }
 }
 
@@ -738,6 +958,7 @@ function cacheColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> {
       )
     },
     meta: { label: t('Cache') },
+    size: 126,
   }
 }
 
@@ -753,43 +974,98 @@ function dateColumn(title: string): ColumnDef<UsageStatsRow> {
       </span>
     ),
     meta: { label: title },
+    size: 104,
   }
 }
 
-function textColumn(
+function billingSourceColumn(
+  t: (key: string) => string
+): ColumnDef<UsageStatsRow> {
+  return {
+    id: 'billing_source',
+    accessorFn: (row) => ('billing_source' in row ? row.billing_source : ''),
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title={t('Deduction Source')} />
+    ),
+    cell: ({ row }) => {
+      const source = String(row.getValue('billing_source') || '').trim()
+      const sourceMeta = getBillingSourceMeta(source, t)
+      if (!sourceMeta) {
+        return <span className='text-muted-foreground/60 text-xs'>-</span>
+      }
+      return (
+        <StatusBadge
+          label={sourceMeta.label}
+          copyable={false}
+          showDot={false}
+          size='sm'
+          className={cn(
+            'border-border/60 bg-muted/40 h-6 rounded-md border px-2 [font-family:var(--font-body)]',
+            sourceMeta.className
+          )}
+        />
+      )
+    },
+    meta: { label: t('Deduction Source') },
+    size: 88,
+  }
+}
+
+function getBillingSourceMeta(
+  source: string,
+  t: (key: string) => string
+) {
+  switch (source) {
+    case 'wallet':
+      return {
+        label: t('Balance'),
+        className: 'text-muted-foreground',
+      }
+    case 'subscription':
+      return {
+        label: t('Subscription'),
+        className:
+          'border-sky-200/50 bg-sky-50/35 text-sky-700 dark:border-sky-900/40 dark:bg-sky-950/15 dark:text-sky-300',
+      }
+    case 'default':
+      return {
+        label: t('Default'),
+        className: 'text-muted-foreground',
+      }
+    case '':
+      return null
+    default:
+      return {
+        label: source,
+        className: 'text-muted-foreground',
+      }
+  }
+}
+
+function numberColumn(
   key: string,
   title: string,
-  className?: string
+  size = 96
 ): ColumnDef<UsageStatsRow> {
   return {
     accessorKey: key,
     header: ({ column }) => (
-      <DataTableColumnHeader column={column} title={title} />
-    ),
-    cell: ({ row }) => (
-      <div className={className || 'max-w-[180px] truncate'}>
-        {String(row.getValue(key) || '-')}
-      </div>
-    ),
-    meta: { label: title },
-  }
-}
-
-function numberColumn(key: string, title: string): ColumnDef<UsageStatsRow> {
-  return {
-    accessorKey: key,
-    header: ({ column }) => (
-      <DataTableColumnHeader column={column} title={title} />
+      <DataTableColumnHeader
+        column={column}
+        title={title}
+        className='justify-end text-right'
+      />
     ),
     cell: ({ row }) => {
       const value = Number(row.getValue(key) || 0)
       return (
-        <span className='font-mono text-xs tabular-nums'>
+        <span className='block w-full text-right font-mono text-xs tabular-nums'>
           {value.toLocaleString()}
         </span>
       )
     },
     meta: { label: title },
+    size,
   }
 }
 
@@ -803,7 +1079,8 @@ type QuotaToneResolver = QuotaTone | ((value: number) => QuotaTone)
 function quotaColumn(
   key: string,
   title: string,
-  tone: QuotaToneResolver
+  tone: QuotaToneResolver,
+  size = 120
 ): ColumnDef<UsageStatsRow> {
   return {
     accessorKey: key,
@@ -833,6 +1110,7 @@ function quotaColumn(
       )
     },
     meta: { label: title },
+    size,
   }
 }
 
@@ -848,19 +1126,78 @@ function splitQuotaDisplay(value: string): { prefix: string; amount: string } {
 
 function buildUsageStatsParams(
   filters: UsageStatsFilters,
-  isAdmin: boolean
+  config: UsageStatsReportConfig
 ): UsageStatsParams {
   const params: UsageStatsParams = {
     start_date: formatUsageStatsDate(filters.startTime),
     end_date: formatUsageStatsDate(filters.endTime),
     model_name: filters.modelName || undefined,
-    group_name: filters.groupName || undefined,
   }
-  if (isAdmin) {
+  if (config.includeGroupNameParam) {
+    params.group_name = filters.groupName || undefined
+  }
+  if (config.includeChannelParam) {
     params.channel_id = toNumber(filters.channelId)
+  }
+  if (config.includeUsernameParam) {
     params.username = filters.username || undefined
   }
+  if (config.includeTokenNameParam) {
+    params.token_name = filters.tokenName || undefined
+  }
   return params
+}
+
+function getUsageStatsReportConfig(
+  reportType: UsageStatsReportType,
+  isAdmin: boolean
+): UsageStatsReportConfig {
+  const adminCommon = {
+    showGroupFilter: isAdmin,
+    includeGroupNameParam: isAdmin,
+  }
+
+  switch (reportType) {
+    case 'channel':
+      return {
+        reportType,
+        ...adminCommon,
+        showPrimaryChannelFilter: isAdmin,
+        showAdvancedChannelFilter: false,
+        showUsernameFilter: false,
+        showTokenNameFilter: false,
+        showChannelExtraTotals: true,
+        includeChannelParam: isAdmin,
+        includeUsernameParam: false,
+        includeTokenNameParam: false,
+      }
+    case 'user':
+      return {
+        reportType,
+        ...adminCommon,
+        showPrimaryChannelFilter: false,
+        showAdvancedChannelFilter: false,
+        showUsernameFilter: isAdmin,
+        showTokenNameFilter: true,
+        showChannelExtraTotals: false,
+        includeChannelParam: false,
+        includeUsernameParam: isAdmin,
+        includeTokenNameParam: true,
+      }
+    default:
+      return {
+        reportType,
+        ...adminCommon,
+        showPrimaryChannelFilter: false,
+        showAdvancedChannelFilter: isAdmin,
+        showUsernameFilter: isAdmin,
+        showTokenNameFilter: false,
+        showChannelExtraTotals: false,
+        includeChannelParam: isAdmin,
+        includeUsernameParam: isAdmin,
+        includeTokenNameParam: false,
+      }
+  }
 }
 
 function toNumber(value: string) {
