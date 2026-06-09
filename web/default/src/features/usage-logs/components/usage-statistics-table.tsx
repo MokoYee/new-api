@@ -385,17 +385,8 @@ export function UsageStatisticsTable() {
       />
     </LogsFilterField>
   ) : null
-  const advancedChannelFilter =
-    reportConfig.showAdvancedChannelFilter ? channelFilter : null
   const primaryChannelFilter =
-    reportConfig.showPrimaryChannelFilter ? channelFilter : null
-  const hasAdvancedFilterControls =
-    reportConfig.showTokenNameFilter ||
-    reportConfig.showAdvancedChannelFilter
-  const advancedFilterCount = countUsageStatsAdvancedFilters(
-    filters,
-    reportConfig
-  )
+    showChannelFilter ? channelFilter : null
   const hasActiveFilters = !usageStatsFiltersEqual(
     filters,
     defaultFilters,
@@ -459,16 +450,10 @@ export function UsageStatisticsTable() {
             {modelFilter}
             {primaryChannelFilter}
             {usernameFilter}
+            {tokenNameFilter}
           </>
         }
-        advancedFilters={
-          hasAdvancedFilterControls ? (
-            <>
-              {tokenNameFilter}
-              {advancedChannelFilter}
-            </>
-          ) : null
-        }
+        advancedFilters={null}
         mobilePinnedFilters={
           <>
             {dateRangeFilter}
@@ -481,20 +466,17 @@ export function UsageStatisticsTable() {
             {primaryChannelFilter}
             {usernameFilter}
             {tokenNameFilter}
-            {advancedChannelFilter}
           </>
         }
         stats={statsBar}
         hasActiveFilters={canReset}
-        hasAdvancedActiveFilters={advancedFilterCount > 0}
-        advancedFilterCount={advancedFilterCount}
+        hasAdvancedActiveFilters={false}
+        advancedFilterCount={0}
         mobileFilterCount={
           Number(filters.modelName !== '') +
           Number(reportConfig.showUsernameFilter && filters.username !== '') +
-          Number(
-            reportConfig.showPrimaryChannelFilter && filters.channelId !== ''
-          ) +
-          advancedFilterCount
+          Number(showChannelFilter && filters.channelId !== '') +
+          Number(reportConfig.showTokenNameFilter && filters.tokenName !== '')
         }
         onReset={handleReset}
         onSearch={handleApply}
@@ -634,18 +616,6 @@ function formatStatsBadgeValue(
 ) {
   if (loading) return '...'
   return visible ? value : '••••'
-}
-
-function countUsageStatsAdvancedFilters(
-  filters: UsageStatsFilters,
-  config: UsageStatsReportConfig
-) {
-  return (
-    Number(config.showTokenNameFilter && filters.tokenName !== '') +
-    (config.showAdvancedChannelFilter
-      ? Number(filters.channelId !== '')
-      : 0)
-  )
 }
 
 function useUsageStatisticsColumns(
@@ -819,7 +789,8 @@ function channelColumn(title: string): ColumnDef<UsageStatsRow> {
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={title} />
     ),
-    cell: ({ row }) => {
+    cell: function UsageStatsChannelCell({ row }) {
+      const { sensitiveVisible } = useUsageLogsContext()
       const original = row.original
       const channelId = 'channel_id' in original ? original.channel_id : 0
       const channelName =
@@ -842,7 +813,7 @@ function channelColumn(title: string): ColumnDef<UsageStatsRow> {
           ) : null}
           {channelName && (
             <span className='text-muted-foreground/70 truncate [font-family:var(--font-body)] !text-xs'>
-              {channelName}
+              {sensitiveVisible ? channelName : '••••'}
             </span>
           )}
         </div>
