@@ -1,11 +1,14 @@
 package controller
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,4 +36,58 @@ func TestBuildSelfUsageSummaryStatsRowsHidesSystemScopeCounts(t *testing.T) {
 	assert.NotContains(t, body, "active_channel_count")
 	assert.True(t, strings.Contains(body, "active_model_count"))
 	assert.True(t, strings.Contains(body, "request_count"))
+}
+
+func TestParseUsageStatsGroupByKeepsDetailDefault(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name         string
+		rawQuery     string
+		defaultValue string
+		want         string
+	}{
+		{
+			name:         "empty keeps detail compatibility",
+			defaultValue: model.UsageStatsGroupByUser,
+			want:         model.UsageStatsGroupByDetail,
+		},
+		{
+			name:         "invalid keeps detail compatibility",
+			rawQuery:     "group_by=channel",
+			defaultValue: model.UsageStatsGroupByUser,
+			want:         model.UsageStatsGroupByDetail,
+		},
+		{
+			name:         "date is shared",
+			rawQuery:     "group_by=date",
+			defaultValue: model.UsageStatsGroupByUser,
+			want:         model.UsageStatsGroupByDate,
+		},
+		{
+			name:         "user is accepted only for user stats",
+			rawQuery:     "group_by=user",
+			defaultValue: model.UsageStatsGroupByUser,
+			want:         model.UsageStatsGroupByUser,
+		},
+		{
+			name:         "channel is accepted only for channel stats",
+			rawQuery:     "group_by=channel",
+			defaultValue: model.UsageStatsGroupByChannel,
+			want:         model.UsageStatsGroupByChannel,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := &gin.Context{}
+			target := "/api/usage-stats/user"
+			if tt.rawQuery != "" {
+				target += "?" + tt.rawQuery
+			}
+			ctx.Request = httptest.NewRequest(http.MethodGet, target, nil)
+
+			assert.Equal(t, tt.want, parseUsageStatsGroupBy(ctx, tt.defaultValue))
+		})
+	}
 }

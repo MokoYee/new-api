@@ -4549,6 +4549,11 @@
     "Zoom": "缩放",
     "Main Tokens": "主 Token",
     "Extended Usage Statistics": "扩展用量统计",
-    "Allow this user to view organization-wide usage statistics.": "允许该用户查看组织范围内的用量统计。"
+    "Allow this user to view organization-wide usage statistics.": "允许该用户查看组织范围内的用量统计。",
+    "By User": "按用户",
+    "By Date": "按日",
+    "By Channel": "按渠道",
+    "Detail": "明细",
+    "Dimension": "维度"
   }
 }

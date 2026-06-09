@@ -16,6 +16,10 @@ const (
 	UsageSummaryStatusRunning = "running"
 	UsageSummaryStatusSuccess = "success"
 	UsageSummaryStatusFailed  = "failed"
+	UsageStatsGroupByDetail   = "detail"
+	UsageStatsGroupByDate     = "date"
+	UsageStatsGroupByUser     = "user"
+	UsageStatsGroupByChannel  = "channel"
 	usageStatsMaxRangeDays    = 120
 )
 
@@ -78,6 +82,7 @@ type UsageStatsQuery struct {
 	ModelName       string
 	GroupName       string
 	BillingSource   string
+	GroupBy         string
 	NoCompletedDays bool
 }
 
@@ -298,10 +303,8 @@ func GetUsageChannelStats(query UsageStatsQuery) ([]UsageChannelStats, error) {
 
 func GetUsageChannelStatsPage(query UsageStatsQuery, startIdx int, num int) ([]UsageChannelStats, int64, error) {
 	var rows []UsageChannelStats
-	total, err := countUsageStatsGroups(query,
-		"stat_date, channel_id, model_name, upstream_model_name",
-		"stat_date, channel_id, model_name, upstream_model_name",
-	)
+	groupSelect, groupBy := usageChannelStatsGroupFields(query.GroupBy)
+	total, err := countUsageStatsGroups(query, groupSelect, groupBy)
 	if err != nil || total == 0 {
 		return rows, total, err
 	}
@@ -314,22 +317,42 @@ func GetUsageChannelStatsPage(query UsageStatsQuery, startIdx int, num int) ([]U
 }
 
 func buildUsageChannelStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
+	dimensionSelect, groupBy, orderBy := usageChannelStatsSelectFields(query.GroupBy)
 	tx := DB.Model(&UsageDailyStats{}).
-		Select(`stat_date, channel_id, max(channel_name_snapshot) as channel_name, model_name, upstream_model_name,
-sum(request_count) as request_count, sum(stream_count) as stream_count,
-sum(prompt_tokens) as prompt_tokens, sum(completion_tokens) as completion_tokens, sum(total_tokens) as total_tokens,
-sum(cache_read_tokens) as cache_read_tokens, sum(cache_write_tokens) as cache_write_tokens,
-sum(cache_write_5m_tokens) as cache_write_5m_tokens, sum(cache_write_1h_tokens) as cache_write_1h_tokens,
-sum(audio_input_tokens) as audio_input_tokens, sum(audio_output_tokens) as audio_output_tokens,
-sum(image_input_tokens) as image_input_tokens, sum(image_output_tokens) as image_output_tokens,
-sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
-sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_response_time_sum`)
+		Select(dimensionSelect + usageStatsAggregateSelect())
 	tx, err := ApplyUsageStatsQuery(tx, query)
 	if err != nil {
 		return nil, err
 	}
-	return tx.Group("stat_date, channel_id, model_name, upstream_model_name").
-		Order("stat_date desc, channel_id asc, model_name asc"), nil
+	return tx.Group(groupBy).Order(orderBy), nil
+}
+
+func usageChannelStatsGroupFields(groupBy string) (string, string) {
+	switch groupBy {
+	case UsageStatsGroupByDate:
+		return "stat_date", "stat_date"
+	case UsageStatsGroupByChannel:
+		return "channel_id", "channel_id"
+	default:
+		return "stat_date, channel_id, model_name, upstream_model_name", "stat_date, channel_id, model_name, upstream_model_name"
+	}
+}
+
+func usageChannelStatsSelectFields(groupBy string) (string, string, string) {
+	switch groupBy {
+	case UsageStatsGroupByDate:
+		return "stat_date, 0 as channel_id, '' as channel_name, '' as model_name, '' as upstream_model_name,",
+			"stat_date",
+			"stat_date desc"
+	case UsageStatsGroupByChannel:
+		return "'' as stat_date, channel_id, max(channel_name_snapshot) as channel_name, '' as model_name, '' as upstream_model_name,",
+			"channel_id",
+			"channel_id asc"
+	default:
+		return "stat_date, channel_id, max(channel_name_snapshot) as channel_name, model_name, upstream_model_name,",
+			"stat_date, channel_id, model_name, upstream_model_name",
+			"stat_date desc, channel_id asc, model_name asc"
+	}
 }
 
 func GetUsageUserStats(query UsageStatsQuery) ([]UsageUserStats, error) {
@@ -349,10 +372,8 @@ func GetUsageUserStats(query UsageStatsQuery) ([]UsageUserStats, error) {
 
 func GetUsageUserStatsPage(query UsageStatsQuery, startIdx int, num int) ([]UsageUserStats, int64, error) {
 	var rows []UsageUserStats
-	total, err := countUsageUserStatsGroups(query,
-		"stat_date, user_id, token_id, model_name, upstream_model_name, billing_source",
-		"stat_date, user_id, token_id, model_name, upstream_model_name, billing_source",
-	)
+	groupSelect, groupBy := usageUserStatsGroupFields(query.GroupBy)
+	total, err := countUsageUserStatsGroups(query, groupSelect, groupBy)
 	if err != nil || total == 0 {
 		return rows, total, err
 	}
@@ -370,23 +391,54 @@ func GetUsageUserStatsPage(query UsageStatsQuery, startIdx int, num int) ([]Usag
 }
 
 func buildUsageUserStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
+	dimensionSelect, groupBy, orderBy := usageUserStatsSelectFields(query.GroupBy)
 	tx := DB.Model(&UsageDailyStats{}).
-		Select(`stat_date, user_id, max(username_snapshot) as username,
-token_id, max(token_name_snapshot) as token_name, model_name, upstream_model_name, billing_source,
-sum(request_count) as request_count, sum(stream_count) as stream_count,
+		Select(dimensionSelect + usageStatsAggregateSelect())
+	tx, err := applyUsageUserStatsQuery(tx, query)
+	if err != nil {
+		return nil, err
+	}
+	return tx.Group(groupBy).Order(orderBy), nil
+}
+
+func usageUserStatsGroupFields(groupBy string) (string, string) {
+	switch groupBy {
+	case UsageStatsGroupByDate:
+		return "stat_date", "stat_date"
+	case UsageStatsGroupByUser:
+		return "user_id", "user_id"
+	default:
+		return "stat_date, user_id, token_id, model_name, upstream_model_name, billing_source",
+			"stat_date, user_id, token_id, model_name, upstream_model_name, billing_source"
+	}
+}
+
+func usageUserStatsSelectFields(groupBy string) (string, string, string) {
+	switch groupBy {
+	case UsageStatsGroupByDate:
+		return "stat_date, 0 as user_id, '' as username, 0 as token_id, '' as token_name, '' as model_name, '' as upstream_model_name, '' as billing_source,",
+			"stat_date",
+			"stat_date desc"
+	case UsageStatsGroupByUser:
+		return "'' as stat_date, user_id, max(username_snapshot) as username, 0 as token_id, '' as token_name, '' as model_name, '' as upstream_model_name, '' as billing_source,",
+			"user_id",
+			"user_id asc"
+	default:
+		return "stat_date, user_id, max(username_snapshot) as username, token_id, max(token_name_snapshot) as token_name, model_name, upstream_model_name, billing_source,",
+			"stat_date, user_id, token_id, model_name, upstream_model_name, billing_source",
+			"stat_date desc, user_id asc, token_id asc, model_name asc"
+	}
+}
+
+func usageStatsAggregateSelect() string {
+	return `sum(request_count) as request_count, sum(stream_count) as stream_count,
 sum(prompt_tokens) as prompt_tokens, sum(completion_tokens) as completion_tokens, sum(total_tokens) as total_tokens,
 sum(cache_read_tokens) as cache_read_tokens, sum(cache_write_tokens) as cache_write_tokens,
 sum(cache_write_5m_tokens) as cache_write_5m_tokens, sum(cache_write_1h_tokens) as cache_write_1h_tokens,
 sum(audio_input_tokens) as audio_input_tokens, sum(audio_output_tokens) as audio_output_tokens,
 sum(image_input_tokens) as image_input_tokens, sum(image_output_tokens) as image_output_tokens,
 sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
-sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_response_time_sum`)
-	tx, err := applyUsageUserStatsQuery(tx, query)
-	if err != nil {
-		return nil, err
-	}
-	return tx.Group("stat_date, user_id, token_id, model_name, upstream_model_name, billing_source").
-		Order("stat_date desc, user_id asc, token_id asc, model_name asc"), nil
+sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_response_time_sum`
 }
 
 func fillUsageUserStatsRemarks(rows []UsageUserStats) error {

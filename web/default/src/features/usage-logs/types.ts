@@ -328,6 +328,7 @@ export interface GetTaskLogsParams {
 }
 
 export type UsageStatsReportType = 'summary' | 'user' | 'channel'
+export type UsageStatsGroupBy = 'detail' | 'date' | 'user' | 'channel'
 
 export interface UsageStatsParams {
   date_preset?: string
@@ -342,6 +343,7 @@ export interface UsageStatsParams {
   model_name?: string
   group_name?: string
   billing_source?: string
+  group_by?: UsageStatsGroupBy
 }
 
 export interface UsageStatsBaseRow {

@@ -35,6 +35,14 @@ import { useAuthStore } from '@/stores/auth-store'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -44,6 +52,7 @@ import { DataTableColumnHeader, DataTablePage } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
 import { downloadUsageStatsCsv, getUsageStats } from '../api'
 import type {
+  UsageStatsGroupBy,
   UsageStatsParams,
   UsageStatsReportType,
   UsageStatsRow,
@@ -59,8 +68,12 @@ import { UsageStatsDateRangePicker } from './usage-stats-date-range-picker'
 import { useUsageLogsContext } from './usage-logs-provider'
 
 const reportTypes: UsageStatsReportType[] = ['summary', 'user', 'channel']
+const usageStatsGroupByDetail: UsageStatsGroupBy = 'detail'
 const emptyUsageStatsRows: UsageStatsRow[] = []
 const defaultUsageStatsPagination = { pageIndex: 0, pageSize: 20 }
+const defaultUsageStatsColumnVisibility: ColumnVisibilityState = {
+  billing_source: false,
+}
 
 interface UsageStatsFilters {
   startTime?: Date
@@ -118,27 +131,41 @@ export function UsageStatisticsTable() {
     getDefaultUsageStatsFilters()
   )
   const [reportType, setReportType] = useState<UsageStatsReportType>('summary')
+  const [groupBy, setGroupBy] = useState<UsageStatsGroupBy>(
+    usageStatsGroupByDetail
+  )
   const [filters, setFilters] = useState<UsageStatsFilters>(defaultFilters)
   const [appliedFilters, setAppliedFilters] =
     useState<UsageStatsFilters>(defaultFilters)
   const [pagination, setPagination] = useState(defaultUsageStatsPagination)
   const [columnVisibility, setColumnVisibility] =
-    useState<ColumnVisibilityState>({
-      billing_source: false,
-    })
+    useState<ColumnVisibilityState>(defaultUsageStatsColumnVisibility)
   const [exporting, setExporting] = useState(false)
 
   const effectiveReportType =
     !canViewAllUsageStatistics && reportType === 'channel' ? 'summary' : reportType
+  const effectiveGroupBy = getEffectiveUsageStatsGroupBy(
+    effectiveReportType,
+    groupBy,
+    canViewAllUsageStatistics
+  )
   const reportConfig = useMemo(
     () =>
       getUsageStatsReportConfig(effectiveReportType, canViewAllUsageStatistics),
     [canViewAllUsageStatistics, effectiveReportType]
   )
+  const canUseGroupBy =
+    canViewAllUsageStatistics &&
+    (effectiveReportType === 'user' || effectiveReportType === 'channel')
 
   const baseParams = useMemo(
-    () => buildUsageStatsParams(appliedFilters, reportConfig),
-    [appliedFilters, reportConfig]
+    () =>
+      buildUsageStatsParams(
+        appliedFilters,
+        reportConfig,
+        canUseGroupBy ? effectiveGroupBy : undefined
+      ),
+    [appliedFilters, canUseGroupBy, effectiveGroupBy, reportConfig]
   )
   const params = useMemo(
     () => ({
@@ -153,6 +180,7 @@ export function UsageStatisticsTable() {
     queryKey: [
       'usage-statistics',
       effectiveReportType,
+      effectiveGroupBy,
       params,
       canViewAllUsageStatistics,
     ],
@@ -187,7 +215,10 @@ export function UsageStatisticsTable() {
       }
     },
     placeholderData: (previousData, previousQuery) => {
-      if (previousQuery?.queryKey[1] === effectiveReportType) {
+      if (
+        previousQuery?.queryKey[1] === effectiveReportType &&
+        previousQuery?.queryKey[2] === effectiveGroupBy
+      ) {
         return previousData
       }
       return undefined
@@ -204,6 +235,7 @@ export function UsageStatisticsTable() {
   )
   const columns = useUsageStatisticsColumns(
     effectiveReportType,
+    effectiveGroupBy,
     canViewAllUsageStatistics,
     isAdmin
   )
@@ -221,6 +253,7 @@ export function UsageStatisticsTable() {
     onPaginationChange: setPagination,
     onColumnVisibilityChange: setColumnVisibility,
     autoResetPageIndex: false,
+    enableSorting: false,
     getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
   })
@@ -247,9 +280,11 @@ export function UsageStatisticsTable() {
 
   const handleReset = () => {
     setReportType('summary')
+    setGroupBy(usageStatsGroupByDetail)
     setFilters(defaultFilters)
     setAppliedFilters(defaultFilters)
     setPagination(defaultUsageStatsPagination)
+    setColumnVisibility(defaultUsageStatsColumnVisibility)
   }
 
   const handleExport = async () => {
@@ -288,7 +323,18 @@ export function UsageStatisticsTable() {
     setPagination((prev) => ({ ...prev, pageIndex: 0 }))
     setFilters(nextFilters)
     setAppliedFilters(nextFilters)
+    setGroupBy(
+      getDefaultUsageStatsGroupBy(nextType, canViewAllUsageStatistics)
+    )
+    setColumnVisibility(defaultUsageStatsColumnVisibility)
     setReportType(nextType)
+  }
+
+  const handleGroupByChange = (nextGroupBy: UsageStatsGroupBy) => {
+    if (nextGroupBy === effectiveGroupBy) return
+    setPagination((prev) => ({ ...prev, pageIndex: 0 }))
+    setColumnVisibility(defaultUsageStatsColumnVisibility)
+    setGroupBy(nextGroupBy)
   }
 
   const reportTypeItems = useMemo(
@@ -332,6 +378,49 @@ export function UsageStatisticsTable() {
       </div>
     </LogsFilterField>
   )
+  const groupByItems = useMemo(
+    () =>
+      getUsageStatsGroupByItems(effectiveReportType, canViewAllUsageStatistics)
+        .map((item) => ({
+          value: item.value,
+          label: t(item.label),
+        })),
+    [canViewAllUsageStatistics, effectiveReportType, t]
+  )
+  const groupByFilter =
+    groupByItems.length > 0 ? (
+      <LogsFilterField className='sm:min-w-[9rem]'>
+        <Select
+          items={groupByItems}
+          value={effectiveGroupBy}
+          onValueChange={(value) => {
+            if (
+              value !== null &&
+              isUsageStatsGroupByValue(value) &&
+              groupByItems.some((item) => item.value === value)
+            ) {
+              handleGroupByChange(value)
+            }
+          }}
+        >
+          <SelectTrigger aria-label={t('Dimension')}>
+            <SelectValue>
+              {groupByItems.find((item) => item.value === effectiveGroupBy)
+                ?.label ?? t('Dimension')}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent alignItemWithTrigger={false}>
+            <SelectGroup>
+              {groupByItems.map((item) => (
+                <SelectItem key={item.value} value={item.value}>
+                  {item.label}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+      </LogsFilterField>
+    ) : null
   const dateRangeFilter = (
     <LogsFilterField className='sm:max-w-[17rem]'>
       <UsageStatsDateRangePicker
@@ -509,6 +598,7 @@ export function UsageStatisticsTable() {
           <>
             {dateRangeFilter}
             {reportTypeFilter}
+            {groupByFilter}
             {reportFilters}
           </>
         }
@@ -517,6 +607,7 @@ export function UsageStatisticsTable() {
           <>
             {dateRangeFilter}
             {reportTypeFilter}
+            {groupByFilter}
           </>
         }
         mobileFilters={
@@ -542,6 +633,7 @@ export function UsageStatisticsTable() {
       />
 
       <DataTablePage
+        key={`${effectiveReportType}:${effectiveGroupBy}`}
         table={table}
         columns={columns as ColumnDef<UsageStatsRow>[]}
         isLoading={isLoading}
@@ -697,24 +789,35 @@ function formatUsageStatsTokenTotal(value: number | null | undefined) {
 
 function useUsageStatisticsColumns(
   reportType: UsageStatsReportType,
+  groupBy: UsageStatsGroupBy,
   canViewAll: boolean,
   canOpenUserDialog: boolean
 ): ColumnDef<UsageStatsRow>[] {
   const { t } = useTranslation()
   return useMemo(() => {
-    const baseColumns: ColumnDef<UsageStatsRow>[] = [dateColumn(t('Date'))]
+    const baseColumns: ColumnDef<UsageStatsRow>[] = []
+    if (shouldShowUsageStatsDateColumn(reportType, groupBy, canViewAll)) {
+      baseColumns.push(dateColumn(t('Date')))
+    }
 
     if (reportType === 'channel') {
-      baseColumns.push(channelColumn(t('Channel')), modelColumn(t('Model')))
+      if (groupBy === 'channel' || groupBy === 'detail') {
+        baseColumns.push(channelColumn(t('Channel')))
+      }
+      if (groupBy === 'detail') {
+        baseColumns.push(modelColumn(t('Model')))
+      }
     } else if (reportType === 'user') {
-      if (canViewAll) {
+      if (canViewAll && (groupBy === 'user' || groupBy === 'detail')) {
         baseColumns.push(userColumn(t, canOpenUserDialog))
       }
-      baseColumns.push(
-        tokenColumn(t),
-        modelColumn(t('Model')),
-        billingSourceColumn(t)
-      )
+      if (groupBy === 'detail') {
+        baseColumns.push(
+          tokenColumn(t),
+          modelColumn(t('Model')),
+          billingSourceColumn(t)
+        )
+      }
     }
 
     baseColumns.push(
@@ -741,7 +844,17 @@ function useUsageStatisticsColumns(
     }
 
     return baseColumns
-  }, [canOpenUserDialog, canViewAll, reportType, t])
+  }, [canOpenUserDialog, canViewAll, groupBy, reportType, t])
+}
+
+function shouldShowUsageStatsDateColumn(
+  reportType: UsageStatsReportType,
+  groupBy: UsageStatsGroupBy,
+  canViewAll: boolean
+) {
+  if (reportType === 'summary') return true
+  if (!canViewAll) return true
+  return groupBy === 'date' || groupBy === 'detail'
 }
 
 function userColumn(
@@ -1184,12 +1297,16 @@ function splitQuotaDisplay(value: string): { prefix: string; amount: string } {
 
 function buildUsageStatsParams(
   filters: UsageStatsFilters,
-  config: UsageStatsReportConfig
+  config: UsageStatsReportConfig,
+  groupBy?: UsageStatsGroupBy
 ): UsageStatsParams {
   const params: UsageStatsParams = {
     start_date: formatUsageStatsDate(filters.startTime),
     end_date: formatUsageStatsDate(filters.endTime),
     model_name: filters.modelName || undefined,
+  }
+  if (groupBy) {
+    params.group_by = groupBy
   }
   if (config.includeChannelParam) {
     params.channel_id = toNumber(filters.channelId)
@@ -1204,6 +1321,60 @@ function buildUsageStatsParams(
     params.token_name = filters.tokenName || undefined
   }
   return params
+}
+
+function getEffectiveUsageStatsGroupBy(
+  reportType: UsageStatsReportType,
+  groupBy: UsageStatsGroupBy,
+  canViewAll: boolean
+): UsageStatsGroupBy {
+  if (!canViewAll) return usageStatsGroupByDetail
+  const allowed = getUsageStatsGroupByItems(reportType, canViewAll).map(
+    (item) => item.value
+  )
+  if (allowed.includes(groupBy)) return groupBy
+  return getDefaultUsageStatsGroupBy(reportType, canViewAll)
+}
+
+function getDefaultUsageStatsGroupBy(
+  reportType: UsageStatsReportType,
+  canViewAll: boolean
+): UsageStatsGroupBy {
+  if (!canViewAll) return usageStatsGroupByDetail
+  if (reportType === 'user') return 'user'
+  if (reportType === 'channel') return 'channel'
+  return usageStatsGroupByDetail
+}
+
+function getUsageStatsGroupByItems(
+  reportType: UsageStatsReportType,
+  canViewAll: boolean
+): Array<{ value: UsageStatsGroupBy; label: string }> {
+  if (!canViewAll) return []
+  if (reportType === 'user') {
+    return [
+      { value: 'user', label: 'By User' },
+      { value: 'date', label: 'By Date' },
+      { value: 'detail', label: 'Detail' },
+    ]
+  }
+  if (reportType === 'channel') {
+    return [
+      { value: 'channel', label: 'By Channel' },
+      { value: 'date', label: 'By Date' },
+      { value: 'detail', label: 'Detail' },
+    ]
+  }
+  return []
+}
+
+function isUsageStatsGroupByValue(value: string): value is UsageStatsGroupBy {
+  return (
+    value === 'detail' ||
+    value === 'date' ||
+    value === 'user' ||
+    value === 'channel'
+  )
 }
 
 function getUsageStatsReportConfig(

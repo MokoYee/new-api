@@ -54,6 +54,7 @@ func GetUsageChannelStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	query.GroupBy = parseUsageStatsGroupBy(c, model.UsageStatsGroupByChannel)
 	query = usageChannelStatsQuery(query)
 	pageInfo := common.GetPageQuery(c)
 	rows, total, err := model.GetUsageChannelStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
@@ -75,46 +76,69 @@ func ExportUsageChannelStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	query.GroupBy = parseUsageStatsGroupBy(c, model.UsageStatsGroupByChannel)
 	query = usageChannelStatsQuery(query)
 	rows, err := model.GetUsageChannelStats(query)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeCSV(c, "usage-channel-stats", []string{
-		"日期", "渠道名称", "模型", "上游模型", "请求次数", "输入Token", "输出Token", "总Token",
-		"缓存读取Token", "缓存写入Token", "缓存写入5m Token", "缓存写入1h Token", "音频输入Token", "音频输出Token",
-		"图片输入Token", "图片输出Token", "下游消费额度", "下游消费金额", "退款额度", "净消费额度", "净消费金额",
-	}, func(w *csv.Writer) error {
+	writeCSV(c, "usage-channel-stats", buildChannelStatsCSVHeader(query.GroupBy), func(w *csv.Writer) error {
 		for _, row := range rows {
-			if err := w.Write([]string{
-				row.StatDate,
-				displayNameOrId(row.ChannelName, row.ChannelId),
-				row.ModelName,
-				row.UpstreamModelName,
-				formatInt64(row.RequestCount),
-				formatInt64(row.PromptTokens),
-				formatInt64(row.CompletionTokens),
-				formatInt64(row.TotalTokens),
-				formatInt64(row.CacheReadTokens),
-				formatInt64(row.CacheWriteTokens),
-				formatInt64(row.CacheWrite5mTokens),
-				formatInt64(row.CacheWrite1hTokens),
-				formatInt64(row.AudioInputTokens),
-				formatInt64(row.AudioOutputTokens),
-				formatInt64(row.ImageInputTokens),
-				formatInt64(row.ImageOutputTokens),
-				formatInt64(row.GrossQuota),
-				formatQuotaAmount(row.GrossQuota),
-				formatInt64(row.RefundQuota),
-				formatInt64(row.NetQuota),
-				formatQuotaAmount(row.NetQuota),
-			}); err != nil {
+			if err := w.Write(buildChannelStatsCSVRecord(row, query.GroupBy)); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func buildChannelStatsCSVHeader(groupBy string) []string {
+	header := []string{}
+	switch groupBy {
+	case model.UsageStatsGroupByDate:
+		header = append(header, "日期")
+	case model.UsageStatsGroupByChannel:
+		header = append(header, "渠道名称")
+	default:
+		header = append(header, "日期", "渠道名称", "模型", "上游模型")
+	}
+	return append(header,
+		"请求次数", "输入Token", "输出Token", "总Token",
+		"缓存读取Token", "缓存写入Token", "缓存写入5m Token", "缓存写入1h Token", "音频输入Token", "音频输出Token",
+		"图片输入Token", "图片输出Token", "下游消费额度", "下游消费金额", "退款额度", "净消费额度", "净消费金额",
+	)
+}
+
+func buildChannelStatsCSVRecord(row model.UsageChannelStats, groupBy string) []string {
+	record := []string{}
+	switch groupBy {
+	case model.UsageStatsGroupByDate:
+		record = append(record, row.StatDate)
+	case model.UsageStatsGroupByChannel:
+		record = append(record, displayNameOrId(row.ChannelName, row.ChannelId))
+	default:
+		record = append(record, row.StatDate, displayNameOrId(row.ChannelName, row.ChannelId), row.ModelName, row.UpstreamModelName)
+	}
+	return append(record,
+		formatInt64(row.RequestCount),
+		formatInt64(row.PromptTokens),
+		formatInt64(row.CompletionTokens),
+		formatInt64(row.TotalTokens),
+		formatInt64(row.CacheReadTokens),
+		formatInt64(row.CacheWriteTokens),
+		formatInt64(row.CacheWrite5mTokens),
+		formatInt64(row.CacheWrite1hTokens),
+		formatInt64(row.AudioInputTokens),
+		formatInt64(row.AudioOutputTokens),
+		formatInt64(row.ImageInputTokens),
+		formatInt64(row.ImageOutputTokens),
+		formatInt64(row.GrossQuota),
+		formatQuotaAmount(row.GrossQuota),
+		formatInt64(row.RefundQuota),
+		formatInt64(row.NetQuota),
+		formatQuotaAmount(row.NetQuota),
+	)
 }
 
 func GetUsageUserStats(c *gin.Context) {
@@ -123,6 +147,7 @@ func GetUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	query.GroupBy = parseUsageStatsGroupBy(c, model.UsageStatsGroupByUser)
 	query = usageUserStatsQuery(query)
 	pageInfo := common.GetPageQuery(c)
 	rows, total, err := model.GetUsageUserStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
@@ -144,13 +169,14 @@ func ExportUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	query.GroupBy = parseUsageStatsGroupBy(c, model.UsageStatsGroupByUser)
 	query = usageUserStatsQuery(query)
 	rows, err := model.GetUsageUserStats(query)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUserStatsCSV(c, rows, true)
+	writeUserStatsCSV(c, rows, true, query.GroupBy)
 }
 
 func GetSelfUsageUserStats(c *gin.Context) {
@@ -189,22 +215,14 @@ func ExportSelfUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	writeUserStatsCSV(c, rows, false)
+	writeUserStatsCSV(c, rows, false, model.UsageStatsGroupByDetail)
 }
 
-func writeUserStatsCSV(c *gin.Context, rows []model.UsageUserStats, includeUser bool) {
-	header := []string{
-		"日期", "令牌名称", "模型", "上游模型", "计费来源",
-		"请求次数", "输入Token", "输出Token", "总Token", "缓存读取Token", "缓存写入Token", "缓存写入5m Token", "缓存写入1h Token",
-		"音频输入Token", "音频输出Token", "图片输入Token", "图片输出Token", "用户消费金额",
-		"退款金额", "净消费金额", "平均单次消费金额",
-	}
-	if includeUser {
-		header = append([]string{"日期", "用户名", "用户备注"}, header[1:]...)
-	}
+func writeUserStatsCSV(c *gin.Context, rows []model.UsageUserStats, includeUser bool, groupBy string) {
+	header := buildUserStatsCSVHeader(includeUser, groupBy)
 	writeCSV(c, "usage-user-stats", header, func(w *csv.Writer) error {
 		for _, row := range rows {
-			record := buildUserStatsCSVRecord(row, includeUser)
+			record := buildUserStatsCSVRecord(row, includeUser, groupBy)
 			if err := w.Write(record); err != nil {
 				return err
 			}
@@ -213,13 +231,42 @@ func writeUserStatsCSV(c *gin.Context, rows []model.UsageUserStats, includeUser 
 	})
 }
 
-func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool) []string {
-	record := []string{
-		row.StatDate,
-		displayNameOrId(row.TokenName, row.TokenId),
-		row.ModelName,
-		row.UpstreamModelName,
-		formatBillingSource(row.BillingSource),
+func buildUserStatsCSVHeader(includeUser bool, groupBy string) []string {
+	header := []string{}
+	switch groupBy {
+	case model.UsageStatsGroupByDate:
+		header = append(header, "日期")
+	case model.UsageStatsGroupByUser:
+		header = append(header, "用户名", "用户备注")
+	default:
+		header = append(header, "日期")
+		if includeUser {
+			header = append(header, "用户名", "用户备注")
+		}
+		header = append(header, "令牌名称", "模型", "上游模型", "计费来源")
+	}
+	return append(header,
+		"请求次数", "输入Token", "输出Token", "总Token", "缓存读取Token", "缓存写入Token", "缓存写入5m Token", "缓存写入1h Token",
+		"音频输入Token", "音频输出Token", "图片输入Token", "图片输出Token", "用户消费金额",
+		"退款金额", "净消费金额", "平均单次消费金额",
+	)
+}
+
+func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool, groupBy string) []string {
+	record := []string{}
+	switch groupBy {
+	case model.UsageStatsGroupByDate:
+		record = append(record, row.StatDate)
+	case model.UsageStatsGroupByUser:
+		record = append(record, displayNameOrId(row.Username, row.UserId), row.UserRemark)
+	default:
+		record = append(record, row.StatDate)
+		if includeUser {
+			record = append(record, displayNameOrId(row.Username, row.UserId), row.UserRemark)
+		}
+		record = append(record, displayNameOrId(row.TokenName, row.TokenId), row.ModelName, row.UpstreamModelName, formatBillingSource(row.BillingSource))
+	}
+	return append(record,
 		formatInt64(row.RequestCount),
 		formatInt64(row.PromptTokens),
 		formatInt64(row.CompletionTokens),
@@ -236,14 +283,7 @@ func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool) []strin
 		formatQuotaAmount(row.RefundQuota),
 		formatQuotaAmount(row.NetQuota),
 		formatAverageQuotaAmount(row.NetQuota, row.RequestCount),
-	}
-	if includeUser {
-		return append(
-			[]string{row.StatDate, displayNameOrId(row.Username, row.UserId), row.UserRemark},
-			record[1:]...,
-		)
-	}
-	return record
+	)
 }
 
 func GetUsageSummaryStats(c *gin.Context) {
@@ -404,6 +444,24 @@ func parseOptionalPositiveInt(c *gin.Context, key string) (int, error) {
 		return 0, fmt.Errorf("invalid %s", key)
 	}
 	return value, nil
+}
+
+func parseUsageStatsGroupBy(c *gin.Context, scopedGroupBy string) string {
+	switch strings.TrimSpace(c.Query("group_by")) {
+	case model.UsageStatsGroupByDetail:
+		return model.UsageStatsGroupByDetail
+	case model.UsageStatsGroupByDate:
+		return model.UsageStatsGroupByDate
+	case model.UsageStatsGroupByUser:
+		if scopedGroupBy == model.UsageStatsGroupByUser {
+			return model.UsageStatsGroupByUser
+		}
+	case model.UsageStatsGroupByChannel:
+		if scopedGroupBy == model.UsageStatsGroupByChannel {
+			return model.UsageStatsGroupByChannel
+		}
+	}
+	return model.UsageStatsGroupByDetail
 }
 
 func usageChannelStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
