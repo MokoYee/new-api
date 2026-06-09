@@ -78,7 +78,7 @@ interface UsageStatsReportConfig {
   showUsernameFilter: boolean
   showTokenNameFilter: boolean
   showGroupFilter: boolean
-  showChannelExtraTotals: boolean
+  showVolumeTotals: boolean
   includeChannelParam: boolean
   includeUsernameParam: boolean
   includeTokenNameParam: boolean
@@ -258,9 +258,14 @@ export function UsageStatisticsTable() {
 
   const handleReportTypeChange = (nextType: UsageStatsReportType) => {
     if (nextType === reportType) return
+    const nextFilters = {
+      ...defaultFilters,
+      startTime: filters.startTime,
+      endTime: filters.endTime,
+    }
     setPagination((prev) => ({ ...prev, pageIndex: 0 }))
-    setFilters(defaultFilters)
-    setAppliedFilters(defaultFilters)
+    setFilters(nextFilters)
+    setAppliedFilters(nextFilters)
     setReportType(nextType)
   }
 
@@ -427,12 +432,6 @@ export function UsageStatisticsTable() {
           copyable={false}
         />
       )}
-      <UsageStatsTotalsBadges
-        totals={totals}
-        loading={isFetching}
-        showExtra={reportConfig.showChannelExtraTotals}
-        visible={sensitiveVisible}
-      />
       <Tooltip>
         <TooltipTrigger
           render={
@@ -451,6 +450,12 @@ export function UsageStatisticsTable() {
           {sensitiveVisible ? t('Hide') : t('Show')}
         </TooltipContent>
       </Tooltip>
+      <UsageStatsTotalsBadges
+        totals={totals}
+        loading={isFetching}
+        showExtra={reportConfig.showVolumeTotals}
+        visible={sensitiveVisible}
+      />
       <Button
         size='sm'
         variant='outline'
@@ -469,10 +474,10 @@ export function UsageStatisticsTable() {
         table={table}
         primaryFilters={
           <>
-            {primaryChannelFilter}
             {dateRangeFilter}
             {reportTypeFilter}
             {modelFilter}
+            {primaryChannelFilter}
             {usernameFilter}
           </>
         }
@@ -487,7 +492,6 @@ export function UsageStatisticsTable() {
         }
         mobilePinnedFilters={
           <>
-            {primaryChannelFilter}
             {dateRangeFilter}
             {reportTypeFilter}
           </>
@@ -495,6 +499,7 @@ export function UsageStatisticsTable() {
         mobileFilters={
           <>
             {modelFilter}
+            {primaryChannelFilter}
             {usernameFilter}
             {tokenNameFilter}
             {reportConfig.showGroupFilter ? groupFilter : null}
@@ -606,7 +611,7 @@ function UsageStatsTotalsBadges(props: {
             accent='bg-rose-500/65'
           />
           <UsageStatsTotalBadge
-            label={t('Tokens')}
+            label={t('Main Tokens')}
             value={formatStatsBadgeValue(
               props.loading,
               props.visible,
@@ -689,7 +694,7 @@ function useUsageStatisticsColumns(
     }
 
     baseColumns.push(
-      numberColumn('request_count', t('Requests'), 76),
+      numberColumn('request_count', t('Requests'), 96),
       tokenUsageColumn(t),
       cacheColumn(t),
       quotaColumn('gross_quota', t('Consumption'), 'positive', 112),
@@ -848,7 +853,7 @@ function channelColumn(title: string): ColumnDef<UsageStatsRow> {
       }
 
       return (
-        <div className='flex max-w-[160px] flex-col gap-0.5'>
+        <div className='flex w-[120px] max-w-[120px] flex-col gap-0.5'>
           {channelId > 0 ? (
             <StatusBadge
               label={`#${channelId}`}
@@ -868,7 +873,7 @@ function channelColumn(title: string): ColumnDef<UsageStatsRow> {
       )
     },
     meta: { label: title },
-    size: 170,
+    size: 132,
   }
 }
 
@@ -892,13 +897,13 @@ function modelColumn(title: string): ColumnDef<UsageStatsRow> {
           : undefined
 
       return (
-        <div className='flex min-w-[220px] max-w-[360px] flex-col gap-0.5'>
+        <div className='flex w-[240px] max-w-[240px] flex-col gap-0.5'>
           <ModelBadge modelName={modelName} actualModel={actualModel} />
         </div>
       )
     },
     meta: { label: title },
-    size: 320,
+    size: 260,
   }
 }
 
@@ -1053,13 +1058,13 @@ function numberColumn(
       <DataTableColumnHeader
         column={column}
         title={title}
-        className='justify-end text-right'
+        className='justify-start text-left'
       />
     ),
     cell: ({ row }) => {
       const value = Number(row.getValue(key) || 0)
       return (
-        <span className='block w-full text-right font-mono text-xs tabular-nums'>
+        <span className='block min-w-[4.5rem] whitespace-nowrap text-left font-mono text-xs tabular-nums'>
           {value.toLocaleString()}
         </span>
       )
@@ -1166,7 +1171,7 @@ function getUsageStatsReportConfig(
         showAdvancedChannelFilter: false,
         showUsernameFilter: false,
         showTokenNameFilter: false,
-        showChannelExtraTotals: true,
+        showVolumeTotals: true,
         includeChannelParam: isAdmin,
         includeUsernameParam: false,
         includeTokenNameParam: false,
@@ -1179,7 +1184,7 @@ function getUsageStatsReportConfig(
         showAdvancedChannelFilter: false,
         showUsernameFilter: isAdmin,
         showTokenNameFilter: true,
-        showChannelExtraTotals: false,
+        showVolumeTotals: true,
         includeChannelParam: false,
         includeUsernameParam: isAdmin,
         includeTokenNameParam: true,
@@ -1192,7 +1197,7 @@ function getUsageStatsReportConfig(
         showAdvancedChannelFilter: isAdmin,
         showUsernameFilter: isAdmin,
         showTokenNameFilter: false,
-        showChannelExtraTotals: false,
+        showVolumeTotals: false,
         includeChannelParam: isAdmin,
         includeUsernameParam: isAdmin,
         includeTokenNameParam: false,
