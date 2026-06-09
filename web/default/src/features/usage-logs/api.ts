@@ -154,6 +154,8 @@ export async function downloadUsageStatsCsv(
 ): Promise<void> {
   const res = await api.get(getUsageStatsExportUrl(reportType, params, isAdmin), {
     responseType: 'blob',
+    skipBusinessError: true,
+    skipErrorHandler: true,
   })
   const blob = res.data as Blob
   const contentType = getHeaderString(res.headers['content-type'])

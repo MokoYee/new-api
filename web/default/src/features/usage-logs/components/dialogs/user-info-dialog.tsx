@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import { useCallback, useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
 import { formatQuota, formatCompactNumber } from '@/lib/format'
 import {
   Dialog,
@@ -50,17 +49,18 @@ export function UserInfoDialog({
   const fetchUserInfo = useCallback(
     async (id: number) => {
       setIsLoading(true)
+      setUserInfo(null)
       try {
         const result = await getUserInfo(id)
         if (result.success) {
           setUserInfo(result.data || null)
         } else {
-          toast.error(result.message || t('Failed to fetch user information'))
+          setUserInfo(null)
         }
       } catch (error) {
         // eslint-disable-next-line no-console
         console.error('Failed to fetch user info:', error)
-        toast.error(t('Failed to fetch user information'))
+        setUserInfo(null)
       } finally {
         setIsLoading(false)
       }
@@ -71,6 +71,8 @@ export function UserInfoDialog({
   useEffect(() => {
     if (open && userId) {
       fetchUserInfo(userId)
+    } else if (!open) {
+      setUserInfo(null)
     }
   }, [open, userId, fetchUserInfo])
 

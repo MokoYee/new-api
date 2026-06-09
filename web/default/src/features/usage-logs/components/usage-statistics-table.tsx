@@ -35,6 +35,7 @@ import { Button } from '@/components/ui/button'
 import {
   Tooltip,
   TooltipContent,
+  TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { DataTableColumnHeader, DataTablePage } from '@/components/data-table'
@@ -556,6 +557,22 @@ function userColumn(
       const userId = 'user_id' in original ? original.user_id : 0
       const displayName = username || (userId > 0 ? `#${userId}` : '-')
       const maskedName = sensitiveVisible ? displayName : '••••'
+      const nameNode = (
+        <TooltipProvider delay={300}>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span className='text-muted-foreground block max-w-[120px] truncate text-sm hover:underline' />
+              }
+            >
+              {maskedName}
+            </TooltipTrigger>
+            {sensitiveVisible && displayName.length > 12 && (
+              <TooltipContent side='top'>{displayName}</TooltipContent>
+            )}
+          </Tooltip>
+        </TooltipProvider>
+      )
       const content = (
         <>
           <Avatar className='ring-border/60 size-6 ring-1 max-sm:hidden'>
@@ -571,11 +588,7 @@ function userColumn(
               {sensitiveVisible ? getUserAvatarFallback(displayName) : '•'}
             </AvatarFallback>
           </Avatar>
-          <span className='min-w-0'>
-            <span className='block max-w-[120px] truncate text-sm font-medium'>
-              {maskedName}
-            </span>
-          </span>
+          {nameNode}
         </>
       )
 
@@ -613,13 +626,27 @@ function channelColumn(title: string): ColumnDef<UsageStatsRow> {
       const channelId = 'channel_id' in original ? original.channel_id : 0
       const channelName =
         'channel_name' in original ? original.channel_name : ''
-      const display = channelName || (channelId > 0 ? `#${channelId}` : '-')
+      if (!channelId && !channelName) {
+        return <span className='text-muted-foreground/60 text-xs'>-</span>
+      }
 
       return (
-        <div className='flex min-w-0 flex-col gap-0.5'>
-          <span className='max-w-[160px] truncate text-sm font-medium'>
-            {display}
-          </span>
+        <div className='flex max-w-[160px] flex-col gap-0.5'>
+          {channelId > 0 ? (
+            <StatusBadge
+              label={`#${channelId}`}
+              autoColor={String(channelId)}
+              copyText={String(channelId)}
+              size='sm'
+              showDot={false}
+              className='font-mono'
+            />
+          ) : null}
+          {channelName && (
+            <span className='text-muted-foreground/70 truncate [font-family:var(--font-body)] !text-xs'>
+              {channelName}
+            </span>
+          )}
         </div>
       )
     },
