@@ -28,7 +28,7 @@ import { Download, Eye, EyeOff, KeyRound } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
-import { formatCompactNumber, formatLogQuota } from '@/lib/format'
+import { formatLogQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useIsAdmin } from '@/hooks/use-admin'
 import { useAuthStore } from '@/stores/auth-store'
@@ -634,7 +634,7 @@ function UsageStatsTotalsBadges(props: {
             value={formatStatsBadgeValue(
               props.loading,
               props.visible,
-              formatCompactNumber(totals?.total_tokens || 0)
+              formatUsageStatsTokenTotal(totals?.total_tokens || 0)
             )}
             accent='bg-slate-400/70'
           />
@@ -643,7 +643,7 @@ function UsageStatsTotalsBadges(props: {
             value={formatStatsBadgeValue(
               props.loading,
               props.visible,
-              formatCompactNumber(cacheTokens)
+              formatUsageStatsTokenTotal(cacheTokens)
             )}
             accent='bg-amber-500/70'
           />
@@ -676,6 +676,23 @@ function formatStatsBadgeValue(
 ) {
   if (loading) return '...'
   return visible ? value : '••••'
+}
+
+function formatUsageStatsTokenTotal(value: number | null | undefined) {
+  if (value == null || Number.isNaN(value)) return '-'
+  const absValue = Math.abs(value)
+  const units = ['', 'K', 'M', 'B', 'T', 'P']
+  let scaled = absValue
+  let unitIndex = 0
+
+  while (scaled >= 1000 && unitIndex < units.length - 1) {
+    scaled /= 1000
+    unitIndex += 1
+  }
+
+  const sign = value < 0 ? '-' : ''
+  if (unitIndex === 0) return `${sign}${Math.round(scaled).toLocaleString()}`
+  return `${sign}${scaled.toFixed(2)}${units[unitIndex]}`
 }
 
 function useUsageStatisticsColumns(
