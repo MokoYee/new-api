@@ -576,7 +576,7 @@ function UsageStatsTotalsBadges(props: {
             value={formatStatsBadgeValue(
               props.loading,
               props.visible,
-              formatCompactNumber(totals?.request_count || 0)
+              formatStatNumber(totals?.request_count || 0)
             )}
             accent='bg-rose-500/65'
           />
