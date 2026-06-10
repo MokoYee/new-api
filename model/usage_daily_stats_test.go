@@ -136,13 +136,13 @@ func TestGetUsageUserStatsPageCountsGroupedRows(t *testing.T) {
 	assert.EqualValues(t, 3, total)
 	require.Len(t, stats, 1)
 	assert.Equal(t, 1, stats[0].UserId)
-	assert.Equal(t, 10, stats[0].TokenId)
-	assert.Equal(t, "alice-main", stats[0].TokenName)
-	assert.EqualValues(t, 1, stats[0].RequestCount)
-	assert.EqualValues(t, 100, stats[0].PromptTokens)
-	assert.EqualValues(t, 20, stats[0].CompletionTokens)
-	assert.EqualValues(t, 120, stats[0].TotalTokens)
-	assert.EqualValues(t, 1000, stats[0].NetQuota)
+	assert.Equal(t, 11, stats[0].TokenId)
+	assert.Equal(t, "alice-report", stats[0].TokenName)
+	assert.EqualValues(t, 2, stats[0].RequestCount)
+	assert.EqualValues(t, 200, stats[0].PromptTokens)
+	assert.EqualValues(t, 40, stats[0].CompletionTokens)
+	assert.EqualValues(t, 240, stats[0].TotalTokens)
+	assert.EqualValues(t, 2000, stats[0].NetQuota)
 
 	tokenQuery := UsageStatsQuery{
 		StartDate: "2026-06-01",
@@ -157,6 +157,36 @@ func TestGetUsageUserStatsPageCountsGroupedRows(t *testing.T) {
 	assert.Equal(t, 11, tokenStats[0].TokenId)
 	assert.Equal(t, "alice-report", tokenStats[0].TokenName)
 	assert.EqualValues(t, 2, tokenStats[0].RequestCount)
+}
+
+func TestUsageStatsOrderByUsesAllowListedSort(t *testing.T) {
+	orderBy := usageStatsOrderBy(UsageStatsQuery{
+		GroupBy:   UsageStatsGroupByDetail,
+		SortBy:    UsageStatsSortByRequests,
+		SortOrder: UsageStatsSortOrderAsc,
+	}, "stat_date desc, request_count desc, net_quota desc")
+
+	assert.Equal(t, "request_count asc, stat_date desc, net_quota desc", orderBy)
+}
+
+func TestUsageStatsOrderByRejectsInvalidSort(t *testing.T) {
+	orderBy := usageStatsOrderBy(UsageStatsQuery{
+		GroupBy:   UsageStatsGroupByDetail,
+		SortBy:    "net_quota desc; drop table usage_daily_stats",
+		SortOrder: UsageStatsSortOrderAsc,
+	}, "stat_date desc, net_quota desc")
+
+	assert.Equal(t, "stat_date desc, net_quota desc", orderBy)
+}
+
+func TestUsageStatsOrderByRejectsDateSortForNonDateGroup(t *testing.T) {
+	orderBy := usageStatsOrderBy(UsageStatsQuery{
+		GroupBy:   UsageStatsGroupByUser,
+		SortBy:    UsageStatsSortByDate,
+		SortOrder: UsageStatsSortOrderAsc,
+	}, "net_quota desc, user_id asc")
+
+	assert.Equal(t, "net_quota desc, user_id asc", orderBy)
 }
 
 func truncateUsageDailyStatsForTest(t *testing.T) {

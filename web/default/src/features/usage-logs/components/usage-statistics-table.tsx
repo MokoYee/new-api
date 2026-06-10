@@ -21,6 +21,8 @@ import { useQuery } from '@tanstack/react-query'
 import {
   type ColumnDef,
   type ColumnVisibilityState,
+  type OnChangeFn,
+  type SortingState,
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
@@ -56,6 +58,8 @@ import type {
   UsageStatsParams,
   UsageStatsReportType,
   UsageStatsRow,
+  UsageStatsSortBy,
+  UsageStatsSortOrder,
   UsageStatsTotals,
 } from '../types'
 import {
@@ -73,6 +77,13 @@ const emptyUsageStatsRows: UsageStatsRow[] = []
 const defaultUsageStatsPagination = { pageIndex: 0, pageSize: 20 }
 const defaultUsageStatsColumnVisibility: ColumnVisibilityState = {
   billing_source: false,
+}
+const usageStatsSortableColumnMap: Record<string, UsageStatsSortBy> = {
+  stat_date: 'date',
+  request_count: 'request_count',
+  tokens: 'total_tokens',
+  cache_tokens: 'cache_tokens',
+  net_quota: 'net_quota',
 }
 
 interface UsageStatsFilters {
@@ -140,6 +151,9 @@ export function UsageStatisticsTable() {
   const [pagination, setPagination] = useState(defaultUsageStatsPagination)
   const [columnVisibility, setColumnVisibility] =
     useState<ColumnVisibilityState>(defaultUsageStatsColumnVisibility)
+  const [sorting, setSorting] = useState<SortingState>(() =>
+    getDefaultUsageStatsSorting('summary', usageStatsGroupByDetail, false)
+  )
   const [exporting, setExporting] = useState(false)
 
   const effectiveReportType =
@@ -163,9 +177,10 @@ export function UsageStatisticsTable() {
       buildUsageStatsParams(
         appliedFilters,
         reportConfig,
-        canUseGroupBy ? effectiveGroupBy : undefined
+        canUseGroupBy ? effectiveGroupBy : undefined,
+        sorting
       ),
-    [appliedFilters, canUseGroupBy, effectiveGroupBy, reportConfig]
+    [appliedFilters, canUseGroupBy, effectiveGroupBy, reportConfig, sorting]
   )
   const params = useMemo(
     () => ({
@@ -245,18 +260,37 @@ export function UsageStatisticsTable() {
   const table = useReactTable({
     data: rows,
     columns: columns as ColumnDef<UsageStatsRow>[],
+    defaultColumn: {
+      enableSorting: false,
+    },
     pageCount,
     state: {
       pagination,
       columnVisibility,
+      sorting,
     },
     onPaginationChange: setPagination,
     onColumnVisibilityChange: setColumnVisibility,
+    onSortingChange: handleSortingChange,
     autoResetPageIndex: false,
-    enableSorting: false,
     getCoreRowModel: getCoreRowModel(),
     manualPagination: true,
+    manualSorting: true,
+    enableMultiSort: false,
   })
+
+  function handleSortingChange(updater: Parameters<OnChangeFn<SortingState>>[0]) {
+    setSorting((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater
+      return normalizeUsageStatsSorting(
+        next,
+        effectiveReportType,
+        effectiveGroupBy,
+        canViewAllUsageStatistics
+      )
+    })
+    setPagination((prev) => ({ ...prev, pageIndex: 0 }))
+  }
 
   useEffect(() => {
     if (pagination.pageIndex <= pageCount - 1) return
@@ -285,6 +319,13 @@ export function UsageStatisticsTable() {
     setAppliedFilters(defaultFilters)
     setPagination(defaultUsageStatsPagination)
     setColumnVisibility(defaultUsageStatsColumnVisibility)
+    setSorting(
+      getDefaultUsageStatsSorting(
+        'summary',
+        usageStatsGroupByDetail,
+        canViewAllUsageStatistics
+      )
+    )
   }
 
   const handleExport = async () => {
@@ -327,6 +368,13 @@ export function UsageStatisticsTable() {
       getDefaultUsageStatsGroupBy(nextType, canViewAllUsageStatistics)
     )
     setColumnVisibility(defaultUsageStatsColumnVisibility)
+    setSorting(
+      getDefaultUsageStatsSorting(
+        nextType,
+        getDefaultUsageStatsGroupBy(nextType, canViewAllUsageStatistics),
+        canViewAllUsageStatistics
+      )
+    )
     setReportType(nextType)
   }
 
@@ -334,6 +382,13 @@ export function UsageStatisticsTable() {
     if (nextGroupBy === effectiveGroupBy) return
     setPagination((prev) => ({ ...prev, pageIndex: 0 }))
     setColumnVisibility(defaultUsageStatsColumnVisibility)
+    setSorting(
+      getDefaultUsageStatsSorting(
+        effectiveReportType,
+        nextGroupBy,
+        canViewAllUsageStatistics
+      )
+    )
     setGroupBy(nextGroupBy)
   }
 
@@ -540,10 +595,19 @@ export function UsageStatisticsTable() {
     defaultFilters,
     reportConfig
   )
+  const hasCustomSorting = !usageStatsSortingEqual(
+    sorting,
+    getDefaultUsageStatsSorting(
+      effectiveReportType,
+      effectiveGroupBy,
+      canViewAllUsageStatistics
+    )
+  )
   const advancedFilterCount = Number(
     reportConfig.showUserRemarkFilter && filters.userRemark !== ''
   )
-  const canReset = hasActiveFilters || effectiveReportType !== 'summary'
+  const canReset =
+    hasActiveFilters || hasCustomSorting || effectiveReportType !== 'summary'
   const totals = loadFailed ? undefined : data?.data?.totals
   const statsBar = (
     <div className='flex flex-wrap items-center gap-1.5'>
@@ -681,6 +745,16 @@ function usageStatsFiltersEqual(
 
 function sameDate(left?: Date, right?: Date) {
   return (left?.getTime() ?? 0) === (right?.getTime() ?? 0)
+}
+
+function usageStatsSortingEqual(left: SortingState, right: SortingState) {
+  return (
+    left.length === right.length &&
+    left.every(
+      (item, index) =>
+        item.id === right[index]?.id && item.desc === right[index]?.desc
+    )
+  )
 }
 
 function UsageStatsTotalsBadges(props: {
@@ -1077,6 +1151,7 @@ function tokenUsageColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> 
   return {
     id: 'tokens',
     accessorFn: (row) => row.total_tokens,
+    enableSorting: true,
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={t('Tokens')} />
     ),
@@ -1103,6 +1178,7 @@ function cacheColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> {
   return {
     id: 'cache_tokens',
     accessorFn: (row) => row.cache_read_tokens + row.cache_write_tokens,
+    enableSorting: true,
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={t('Cache')} />
     ),
@@ -1136,6 +1212,7 @@ function cacheColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> {
 function dateColumn(title: string): ColumnDef<UsageStatsRow> {
   return {
     accessorKey: 'stat_date',
+    enableSorting: true,
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={title} />
     ),
@@ -1220,6 +1297,7 @@ function numberColumn(
 ): ColumnDef<UsageStatsRow> {
   return {
     accessorKey: key,
+    enableSorting: key === 'request_count',
     header: ({ column }) => (
       <DataTableColumnHeader
         column={column}
@@ -1255,6 +1333,7 @@ function quotaColumn(
 ): ColumnDef<UsageStatsRow> {
   return {
     accessorKey: key,
+    enableSorting: key === 'net_quota',
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={title} />
     ),
@@ -1298,12 +1377,18 @@ function splitQuotaDisplay(value: string): { prefix: string; amount: string } {
 function buildUsageStatsParams(
   filters: UsageStatsFilters,
   config: UsageStatsReportConfig,
-  groupBy?: UsageStatsGroupBy
+  groupBy?: UsageStatsGroupBy,
+  sorting?: SortingState
 ): UsageStatsParams {
   const params: UsageStatsParams = {
     start_date: formatUsageStatsDate(filters.startTime),
     end_date: formatUsageStatsDate(filters.endTime),
     model_name: filters.modelName || undefined,
+  }
+  const sortParam = getUsageStatsSortParam(sorting)
+  if (sortParam) {
+    params.sort_by = sortParam.sortBy
+    params.sort_order = sortParam.sortOrder
   }
   if (groupBy) {
     params.group_by = groupBy
@@ -1321,6 +1406,73 @@ function buildUsageStatsParams(
     params.token_name = filters.tokenName || undefined
   }
   return params
+}
+
+function getUsageStatsSortParam(
+  sorting?: SortingState
+): { sortBy: UsageStatsSortBy; sortOrder: UsageStatsSortOrder } | undefined {
+  const sort = sorting?.[0]
+  if (!sort) return undefined
+  const sortBy = usageStatsSortableColumnMap[sort.id]
+  if (!sortBy) return undefined
+  return {
+    sortBy,
+    sortOrder: sort.desc ? 'desc' : 'asc',
+  }
+}
+
+function normalizeUsageStatsSorting(
+  sorting: SortingState,
+  reportType: UsageStatsReportType,
+  groupBy: UsageStatsGroupBy,
+  canViewAll: boolean
+): SortingState {
+  const sort = sorting[0]
+  if (!sort) {
+    return getDefaultUsageStatsSorting(reportType, groupBy, canViewAll)
+  }
+  const allowedColumns = getUsageStatsSortableColumns(
+    reportType,
+    groupBy,
+    canViewAll
+  )
+  if (!allowedColumns.has(sort.id)) {
+    return getDefaultUsageStatsSorting(reportType, groupBy, canViewAll)
+  }
+  return [{ id: sort.id, desc: Boolean(sort.desc) }]
+}
+
+function getDefaultUsageStatsSorting(
+  reportType: UsageStatsReportType,
+  groupBy: UsageStatsGroupBy,
+  canViewAll: boolean
+): SortingState {
+  if (
+    canViewAll &&
+    (reportType === 'user' || reportType === 'channel') &&
+    groupBy !== usageStatsGroupByDetail &&
+    groupBy !== 'date'
+  ) {
+    return [{ id: 'net_quota', desc: true }]
+  }
+  return [{ id: 'stat_date', desc: true }]
+}
+
+function getUsageStatsSortableColumns(
+  reportType: UsageStatsReportType,
+  groupBy: UsageStatsGroupBy,
+  canViewAll: boolean
+) {
+  const columns = new Set<string>([
+    'request_count',
+    'tokens',
+    'cache_tokens',
+    'net_quota',
+  ])
+  if (shouldShowUsageStatsDateColumn(reportType, groupBy, canViewAll)) {
+    columns.add('stat_date')
+  }
+  return columns
 }
 
 function getEffectiveUsageStatsGroupBy(
@@ -1354,14 +1506,12 @@ function getUsageStatsGroupByItems(
   if (reportType === 'user') {
     return [
       { value: 'user', label: 'By User' },
-      { value: 'date', label: 'By Date' },
       { value: 'detail', label: 'Detail' },
     ]
   }
   if (reportType === 'channel') {
     return [
       { value: 'channel', label: 'By Channel' },
-      { value: 'date', label: 'By Date' },
       { value: 'detail', label: 'Detail' },
     ]
   }

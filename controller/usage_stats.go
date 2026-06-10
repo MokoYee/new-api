@@ -416,6 +416,8 @@ func parseUsageStatsQuery(c *gin.Context, self bool) (model.UsageStatsQuery, err
 		ModelName:     c.Query("model_name"),
 		GroupName:     c.Query("group_name"),
 		BillingSource: c.Query("billing_source"),
+		SortBy:        c.Query("sort_by"),
+		SortOrder:     c.Query("sort_order"),
 	}
 	if !self {
 		channelId, err := parseOptionalPositiveInt(c, "channel_id")

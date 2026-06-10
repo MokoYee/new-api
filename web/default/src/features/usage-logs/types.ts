@@ -329,6 +329,13 @@ export interface GetTaskLogsParams {
 
 export type UsageStatsReportType = 'summary' | 'user' | 'channel'
 export type UsageStatsGroupBy = 'detail' | 'date' | 'user' | 'channel'
+export type UsageStatsSortBy =
+  | 'date'
+  | 'net_quota'
+  | 'request_count'
+  | 'total_tokens'
+  | 'cache_tokens'
+export type UsageStatsSortOrder = 'asc' | 'desc'
 
 export interface UsageStatsParams {
   date_preset?: string
@@ -344,6 +351,8 @@ export interface UsageStatsParams {
   group_name?: string
   billing_source?: string
   group_by?: UsageStatsGroupBy
+  sort_by?: UsageStatsSortBy
+  sort_order?: UsageStatsSortOrder
 }
 
 export interface UsageStatsBaseRow {

@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -36,6 +37,24 @@ func TestBuildSelfUsageSummaryStatsRowsHidesSystemScopeCounts(t *testing.T) {
 	assert.NotContains(t, body, "active_channel_count")
 	assert.True(t, strings.Contains(body, "active_model_count"))
 	assert.True(t, strings.Contains(body, "request_count"))
+}
+
+func TestParseUsageStatsQueryKeepsSortParams(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	yesterday := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
+	ctx := &gin.Context{}
+	ctx.Request = httptest.NewRequest(
+		http.MethodGet,
+		"/api/usage-stats/user?start_date="+yesterday+"&end_date="+yesterday+"&sort_by=net_quota&sort_order=asc",
+		nil,
+	)
+
+	query, err := parseUsageStatsQuery(ctx, false)
+
+	require.NoError(t, err)
+	assert.Equal(t, model.UsageStatsSortByNetQuota, query.SortBy)
+	assert.Equal(t, model.UsageStatsSortOrderAsc, query.SortOrder)
 }
 
 func TestParseUsageStatsGroupByKeepsDetailDefault(t *testing.T) {

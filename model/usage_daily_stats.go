@@ -20,6 +20,13 @@ const (
 	UsageStatsGroupByDate     = "date"
 	UsageStatsGroupByUser     = "user"
 	UsageStatsGroupByChannel  = "channel"
+	UsageStatsSortByDate      = "date"
+	UsageStatsSortByNetQuota  = "net_quota"
+	UsageStatsSortByRequests  = "request_count"
+	UsageStatsSortByTokens    = "total_tokens"
+	UsageStatsSortByCache     = "cache_tokens"
+	UsageStatsSortOrderAsc    = "asc"
+	UsageStatsSortOrderDesc   = "desc"
 	usageStatsMaxRangeDays    = 120
 )
 
@@ -83,6 +90,8 @@ type UsageStatsQuery struct {
 	GroupName       string
 	BillingSource   string
 	GroupBy         string
+	SortBy          string
+	SortOrder       string
 	NoCompletedDays bool
 }
 
@@ -317,14 +326,14 @@ func GetUsageChannelStatsPage(query UsageStatsQuery, startIdx int, num int) ([]U
 }
 
 func buildUsageChannelStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
-	dimensionSelect, groupBy, orderBy := usageChannelStatsSelectFields(query.GroupBy)
+	dimensionSelect, groupBy := usageChannelStatsSelectFields(query.GroupBy)
 	tx := DB.Model(&UsageDailyStats{}).
 		Select(dimensionSelect + usageStatsAggregateSelect())
 	tx, err := ApplyUsageStatsQuery(tx, query)
 	if err != nil {
 		return nil, err
 	}
-	return tx.Group(groupBy).Order(orderBy), nil
+	return tx.Group(groupBy).Order(usageStatsOrderBy(query, usageChannelStatsDefaultOrderBy(query.GroupBy))), nil
 }
 
 func usageChannelStatsGroupFields(groupBy string) (string, string) {
@@ -338,20 +347,28 @@ func usageChannelStatsGroupFields(groupBy string) (string, string) {
 	}
 }
 
-func usageChannelStatsSelectFields(groupBy string) (string, string, string) {
+func usageChannelStatsSelectFields(groupBy string) (string, string) {
 	switch groupBy {
 	case UsageStatsGroupByDate:
 		return "stat_date, 0 as channel_id, '' as channel_name, '' as model_name, '' as upstream_model_name,",
-			"stat_date",
-			"stat_date desc"
+			"stat_date"
 	case UsageStatsGroupByChannel:
 		return "'' as stat_date, channel_id, max(channel_name_snapshot) as channel_name, '' as model_name, '' as upstream_model_name,",
-			"channel_id",
-			"channel_id asc"
+			"channel_id"
 	default:
 		return "stat_date, channel_id, max(channel_name_snapshot) as channel_name, model_name, upstream_model_name,",
-			"stat_date, channel_id, model_name, upstream_model_name",
-			"stat_date desc, channel_id asc, model_name asc"
+			"stat_date, channel_id, model_name, upstream_model_name"
+	}
+}
+
+func usageChannelStatsDefaultOrderBy(groupBy string) string {
+	switch groupBy {
+	case UsageStatsGroupByDate:
+		return "stat_date desc"
+	case UsageStatsGroupByChannel:
+		return "net_quota desc, channel_id asc"
+	default:
+		return "stat_date desc, net_quota desc, channel_id asc, model_name asc"
 	}
 }
 
@@ -391,14 +408,14 @@ func GetUsageUserStatsPage(query UsageStatsQuery, startIdx int, num int) ([]Usag
 }
 
 func buildUsageUserStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
-	dimensionSelect, groupBy, orderBy := usageUserStatsSelectFields(query.GroupBy)
+	dimensionSelect, groupBy := usageUserStatsSelectFields(query.GroupBy)
 	tx := DB.Model(&UsageDailyStats{}).
 		Select(dimensionSelect + usageStatsAggregateSelect())
 	tx, err := applyUsageUserStatsQuery(tx, query)
 	if err != nil {
 		return nil, err
 	}
-	return tx.Group(groupBy).Order(orderBy), nil
+	return tx.Group(groupBy).Order(usageStatsOrderBy(query, usageUserStatsDefaultOrderBy(query.GroupBy))), nil
 }
 
 func usageUserStatsGroupFields(groupBy string) (string, string) {
@@ -413,20 +430,28 @@ func usageUserStatsGroupFields(groupBy string) (string, string) {
 	}
 }
 
-func usageUserStatsSelectFields(groupBy string) (string, string, string) {
+func usageUserStatsSelectFields(groupBy string) (string, string) {
 	switch groupBy {
 	case UsageStatsGroupByDate:
 		return "stat_date, 0 as user_id, '' as username, 0 as token_id, '' as token_name, '' as model_name, '' as upstream_model_name, '' as billing_source,",
-			"stat_date",
-			"stat_date desc"
+			"stat_date"
 	case UsageStatsGroupByUser:
 		return "'' as stat_date, user_id, max(username_snapshot) as username, 0 as token_id, '' as token_name, '' as model_name, '' as upstream_model_name, '' as billing_source,",
-			"user_id",
-			"user_id asc"
+			"user_id"
 	default:
 		return "stat_date, user_id, max(username_snapshot) as username, token_id, max(token_name_snapshot) as token_name, model_name, upstream_model_name, billing_source,",
-			"stat_date, user_id, token_id, model_name, upstream_model_name, billing_source",
-			"stat_date desc, user_id asc, token_id asc, model_name asc"
+			"stat_date, user_id, token_id, model_name, upstream_model_name, billing_source"
+	}
+}
+
+func usageUserStatsDefaultOrderBy(groupBy string) string {
+	switch groupBy {
+	case UsageStatsGroupByDate:
+		return "stat_date desc"
+	case UsageStatsGroupByUser:
+		return "net_quota desc, user_id asc"
+	default:
+		return "stat_date desc, net_quota desc, user_id asc, token_id asc, model_name asc"
 	}
 }
 
@@ -524,7 +549,72 @@ sum(use_time_sum) as use_time_sum, sum(first_response_time_sum) as first_respons
 	if err != nil {
 		return nil, err
 	}
-	return tx.Group("stat_date").Order("stat_date desc"), nil
+	return tx.Group("stat_date").Order(usageStatsOrderBy(query, "stat_date desc")), nil
+}
+
+func usageStatsOrderBy(query UsageStatsQuery, defaultOrderBy string) string {
+	sortExpr := usageStatsSortExpression(query.SortBy, query.GroupBy)
+	if sortExpr == "" {
+		return defaultOrderBy
+	}
+	stableOrderBy := usageStatsDropOrderTerm(defaultOrderBy, sortExpr)
+	if stableOrderBy == "" {
+		return fmt.Sprintf("%s %s", sortExpr, usageStatsSortOrder(query.SortOrder))
+	}
+	return fmt.Sprintf("%s %s, %s", sortExpr, usageStatsSortOrder(query.SortOrder), stableOrderBy)
+}
+
+func usageStatsSortExpression(sortBy string, groupBy string) string {
+	switch strings.TrimSpace(sortBy) {
+	case UsageStatsSortByDate:
+		if groupBy == UsageStatsGroupByDate || groupBy == UsageStatsGroupByDetail || groupBy == "" {
+			return "stat_date"
+		}
+	case UsageStatsSortByNetQuota:
+		return "net_quota"
+	case UsageStatsSortByRequests:
+		return "request_count"
+	case UsageStatsSortByTokens:
+		return "total_tokens"
+	case UsageStatsSortByCache:
+		return "sum(cache_read_tokens) + case when sum(cache_write_5m_tokens) + sum(cache_write_1h_tokens) > 0 then sum(cache_write_5m_tokens) + sum(cache_write_1h_tokens) else sum(cache_write_tokens) end"
+	}
+	return ""
+}
+
+func usageStatsSortOrder(sortOrder string) string {
+	if strings.TrimSpace(strings.ToLower(sortOrder)) == UsageStatsSortOrderAsc {
+		return UsageStatsSortOrderAsc
+	}
+	return UsageStatsSortOrderDesc
+}
+
+func usageStatsDropOrderTerm(orderBy string, expr string) string {
+	terms := strings.Split(orderBy, ",")
+	kept := make([]string, 0, len(terms))
+	for _, term := range terms {
+		normalized := strings.TrimSpace(term)
+		if normalized == "" {
+			continue
+		}
+		if strings.EqualFold(usageStatsOrderTermExpression(normalized), expr) {
+			continue
+		}
+		kept = append(kept, normalized)
+	}
+	return strings.Join(kept, ", ")
+}
+
+func usageStatsOrderTermExpression(term string) string {
+	fields := strings.Fields(term)
+	if len(fields) == 0 {
+		return ""
+	}
+	last := strings.ToLower(fields[len(fields)-1])
+	if last == UsageStatsSortOrderAsc || last == UsageStatsSortOrderDesc {
+		fields = fields[:len(fields)-1]
+	}
+	return strings.Join(fields, " ")
 }
 
 func GetUsageStatsTotals(query UsageStatsQuery) (*UsageStatsTotals, error) {
