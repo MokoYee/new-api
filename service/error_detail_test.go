@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -56,6 +57,8 @@ func TestErrorDetailMaxBytesFallback(t *testing.T) {
 	constant.ErrorLogDetailMaxBytes = 0
 	require.Equal(t, errorDetailDefaultMaxBytes, errorDetailMaxBytes())
 	constant.ErrorLogDetailMaxBytes = -5
+	require.Equal(t, errorDetailDefaultMaxBytes, errorDetailMaxBytes())
+	constant.ErrorLogDetailMaxBytes = errorDetailMaxConfiguredBytes + 1
 	require.Equal(t, errorDetailDefaultMaxBytes, errorDetailMaxBytes())
 }
 
@@ -113,6 +116,57 @@ func TestReadRequestBodyForErrorDetailKeepsHeadAndTailWhenTruncated(t *testing.T
 	require.Contains(t, got, "-TAIL-END")
 	require.Contains(t, got, errorDetailTruncMarker)
 	require.NotContains(t, got, strings.Repeat("M", 40))
+}
+
+func TestReadRequestBodyForErrorDetailPreservesJSONStructureAndTruncatesLongFields(t *testing.T) {
+	withErrorLogDetail(t, true, 1024)
+	gin.SetMode(gin.TestMode)
+	longContent := "BEGIN-" + strings.Repeat("用户输入", 200) + "-END"
+	body := `{"model":"gpt-test","messages":[{"role":"user","content":"` + longContent + `"}],"stream":true,"stream_options":{"include_usage":true}}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	c := &gin.Context{Request: req}
+
+	got, ok := ReadRequestBodyForErrorDetail(c)
+	require.True(t, ok)
+	require.True(t, utf8.ValidString(got), "request_body preview must be valid UTF-8: %q", got)
+	require.Contains(t, got, `"model":"gpt-test"`)
+	require.Contains(t, got, `"messages"`)
+	require.Contains(t, got, `"stream_options"`)
+	require.Contains(t, got, "BEGIN-")
+	require.Contains(t, got, "-END")
+	require.Contains(t, got, "...[truncated ")
+	require.LessOrEqual(t, len(got), 1024+len(errorDetailTruncMarker))
+}
+
+func TestReadRequestBodyForErrorDetailTruncatesLongJSONArray(t *testing.T) {
+	withErrorLogDetail(t, true, 512)
+	gin.SetMode(gin.TestMode)
+	items := make([]string, 0, 20)
+	for i := 0; i < 20; i++ {
+		items = append(items, `{"role":"user","content":"item-`+strconv.Itoa(i)+`"}`)
+	}
+	body := `{"messages":[` + strings.Join(items, ",") + `],"model":"gpt-test"}`
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	c := &gin.Context{Request: req}
+
+	got, ok := ReadRequestBodyForErrorDetail(c)
+	require.True(t, ok)
+	require.Contains(t, got, `"_omitted_items"`)
+	require.Contains(t, got, "item-0")
+	require.Contains(t, got, "item-19")
+}
+
+func TestReadRequestBodyForErrorDetailCapsNestedJSONDepth(t *testing.T) {
+	withErrorLogDetail(t, true, 4096)
+	gin.SetMode(gin.TestMode)
+	body := strings.Repeat(`{"a":`, errorDetailMaxJSONPreviewDepth+8) + `"leaf"` + strings.Repeat(`}`, errorDetailMaxJSONPreviewDepth+8)
+	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
+	c := &gin.Context{Request: req}
+
+	got, ok := ReadRequestBodyForErrorDetail(c)
+	require.True(t, ok)
+	require.True(t, utf8.ValidString(got), "request_body preview must be valid UTF-8: %q", got)
+	require.Contains(t, got, errorDetailTruncMarker)
 }
 
 func TestReadRequestBodyForErrorDetailKeepsHeadUTF8Valid(t *testing.T) {

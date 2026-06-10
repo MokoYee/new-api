@@ -1,11 +1,13 @@
 package model
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -48,6 +50,12 @@ func InitOptionMap() {
 	common.OptionMap["AutomaticDisableChannelEnabled"] = strconv.FormatBool(common.AutomaticDisableChannelEnabled)
 	common.OptionMap["AutomaticEnableChannelEnabled"] = strconv.FormatBool(common.AutomaticEnableChannelEnabled)
 	common.OptionMap["LogConsumeEnabled"] = strconv.FormatBool(common.LogConsumeEnabled)
+	if _, err := parseErrorLogDetailMaxBytes(strconv.Itoa(constant.ErrorLogDetailMaxBytes)); err != nil {
+		constant.ErrorLogDetailMaxBytes = 32 * 1024
+	}
+	common.OptionMap["ErrorLogEnabled"] = strconv.FormatBool(constant.ErrorLogEnabled)
+	common.OptionMap["ErrorLogDetailEnabled"] = strconv.FormatBool(constant.ErrorLogDetailEnabled)
+	common.OptionMap["ErrorLogDetailMaxBytes"] = strconv.Itoa(constant.ErrorLogDetailMaxBytes)
 	common.OptionMap["DisplayInCurrencyEnabled"] = strconv.FormatBool(common.DisplayInCurrencyEnabled)
 	common.OptionMap["DisplayTokenStatEnabled"] = strconv.FormatBool(common.DisplayTokenStatEnabled)
 	common.OptionMap["DrawingEnabled"] = strconv.FormatBool(common.DrawingEnabled)
@@ -194,6 +202,24 @@ func loadOptionsFromDatabase() {
 	}
 }
 
+func parseErrorLogDetailMaxBytes(value string) (int, error) {
+	intValue, parseErr := strconv.Atoi(strings.TrimSpace(value))
+	if parseErr != nil || intValue < 1024 || intValue > 1048576 {
+		return 0, fmt.Errorf("error log detail max bytes must be between 1024 and 1048576")
+	}
+	return intValue, nil
+}
+
+func validateOptionValue(key string, value string) error {
+	switch key {
+	case "ErrorLogDetailMaxBytes":
+		_, err := parseErrorLogDetailMaxBytes(value)
+		return err
+	default:
+		return nil
+	}
+}
+
 func SyncOptions(frequency int) {
 	for {
 		time.Sleep(time.Duration(frequency) * time.Second)
@@ -203,6 +229,9 @@ func SyncOptions(frequency int) {
 }
 
 func UpdateOption(key string, value string) error {
+	if err := validateOptionValue(key, value); err != nil {
+		return err
+	}
 	// Save to database first
 	option := Option{
 		Key: key,
@@ -226,6 +255,11 @@ func UpdateOption(key string, value string) error {
 func UpdateOptionsBulk(values map[string]string) error {
 	if len(values) == 0 {
 		return nil
+	}
+	for k, v := range values {
+		if err := validateOptionValue(k, v); err != nil {
+			return err
+		}
 	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		for k, v := range values {
@@ -306,6 +340,10 @@ func updateOptionMap(key string, value string) (err error) {
 			common.AutomaticEnableChannelEnabled = boolValue
 		case "LogConsumeEnabled":
 			common.LogConsumeEnabled = boolValue
+		case "ErrorLogEnabled":
+			constant.ErrorLogEnabled = boolValue
+		case "ErrorLogDetailEnabled":
+			constant.ErrorLogDetailEnabled = boolValue
 		case "DisplayInCurrencyEnabled":
 			// 兼容旧字段：同步到新配置 general_setting.quota_display_type（运行时生效）
 			// true -> USD, false -> TOKENS
@@ -560,6 +598,14 @@ func updateOptionMap(key string, value string) (err error) {
 		err = operation_setting.AutomaticRetryStatusCodesFromString(value)
 	case "StreamCacheQueueLength":
 		setting.StreamCacheQueueLength, _ = strconv.Atoi(value)
+	case "ErrorLogDetailMaxBytes":
+		intValue, parseErr := parseErrorLogDetailMaxBytes(value)
+		if parseErr != nil {
+			common.OptionMap[key] = strconv.Itoa(constant.ErrorLogDetailMaxBytes)
+			err = parseErr
+		} else {
+			constant.ErrorLogDetailMaxBytes = intValue
+		}
 	case "PayMethods":
 		err = operation_setting.UpdatePayMethodsByJsonString(value)
 	case "WaffoPayMethods":

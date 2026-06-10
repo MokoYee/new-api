@@ -295,6 +295,15 @@ func UpdateOption(c *gin.Context) {
 			})
 			return
 		}
+	case "ErrorLogDetailMaxBytes":
+		maxBytes, parseErr := strconv.Atoi(strings.TrimSpace(option.Value.(string)))
+		if parseErr != nil || maxBytes < 1024 || maxBytes > 1048576 {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "排障详情截断上限必须在 1024 到 1048576 字节之间",
+			})
+			return
+		}
 	case "console_setting.api_info":
 		err = console_setting.ValidateConsoleSettings(option.Value.(string), "ApiInfo")
 		if err != nil {

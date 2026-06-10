@@ -4546,6 +4546,14 @@
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
-    "Main Tokens": "Token chính"
+    "Main Tokens": "Token chính",
+    "Error log diagnostics": "Chẩn đoán nhật ký lỗi",
+    "Capture extra context for failed upstream requests only when troubleshooting.": "Chỉ ghi thêm ngữ cảnh cho các yêu cầu upstream thất bại khi cần xử lý sự cố.",
+    "Record error logs": "Ghi nhật ký lỗi",
+    "Write failed upstream requests into error logs.": "Ghi các yêu cầu upstream thất bại vào nhật ký lỗi.",
+    "Record upstream 4xx diagnostics": "Ghi chẩn đoán upstream 4xx",
+    "When upstream returns 4xx, store a structured request preview, sanitized request headers, and upstream response body in admin-only error log details. This may contain sensitive content; enable it only while troubleshooting.": "Khi upstream trả về 4xx, lưu bản xem trước yêu cầu có cấu trúc, header yêu cầu đã khử nhạy cảm và thân phản hồi upstream vào chi tiết nhật ký lỗi chỉ dành cho quản trị viên. Nội dung có thể chứa dữ liệu nhạy cảm; chỉ bật khi xử lý sự cố.",
+    "Diagnostics detail byte limit": "Giới hạn byte chi tiết chẩn đoán",
+    "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "Số byte tối đa giữ lại cho mỗi bản xem trước thân yêu cầu, giá trị header yêu cầu hoặc thân phản hồi upstream. Mặc định là 32768."
   }
 }

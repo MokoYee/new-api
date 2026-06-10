@@ -4546,6 +4546,14 @@
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
-    "Main Tokens": "Jetons principaux"
+    "Main Tokens": "Jetons principaux",
+    "Error log diagnostics": "Diagnostics des journaux d’erreur",
+    "Capture extra context for failed upstream requests only when troubleshooting.": "Capturez du contexte supplémentaire pour les requêtes amont échouées uniquement pendant le dépannage.",
+    "Record error logs": "Enregistrer les journaux d’erreur",
+    "Write failed upstream requests into error logs.": "Écrit les requêtes amont échouées dans les journaux d’erreur.",
+    "Record upstream 4xx diagnostics": "Enregistrer les diagnostics 4xx amont",
+    "When upstream returns 4xx, store a structured request preview, sanitized request headers, and upstream response body in admin-only error log details. This may contain sensitive content; enable it only while troubleshooting.": "Lorsque l’amont renvoie un 4xx, stocke un aperçu structuré de la requête, les en-têtes nettoyés et le corps de réponse amont dans les détails du journal d’erreur réservés aux administrateurs. Peut contenir des données sensibles ; à activer uniquement pendant le dépannage.",
+    "Diagnostics detail byte limit": "Limite en octets des détails de diagnostic",
+    "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "Nombre maximal d’octets conservés pour chaque aperçu de corps de requête, valeur d’en-tête ou corps de réponse amont. Valeur par défaut : 32768."
   }
 }

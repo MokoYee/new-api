@@ -4546,6 +4546,14 @@
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
     "Zoom": "Zoom",
-    "Main Tokens": "Основные токены"
+    "Main Tokens": "Основные токены",
+    "Error log diagnostics": "Диагностика журналов ошибок",
+    "Capture extra context for failed upstream requests only when troubleshooting.": "Записывайте дополнительный контекст неудачных upstream-запросов только на время диагностики.",
+    "Record error logs": "Записывать журналы ошибок",
+    "Write failed upstream requests into error logs.": "Записывает неудачные upstream-запросы в журналы ошибок.",
+    "Record upstream 4xx diagnostics": "Записывать диагностику upstream 4xx",
+    "When upstream returns 4xx, store a structured request preview, sanitized request headers, and upstream response body in admin-only error log details. This may contain sensitive content; enable it only while troubleshooting.": "Когда upstream возвращает 4xx, сохраняет структурированный предпросмотр запроса, очищенные заголовки и тело ответа upstream в деталях журнала ошибок, доступных только администраторам. Может содержать чувствительные данные; включайте только на время диагностики.",
+    "Diagnostics detail byte limit": "Лимит байтов для деталей диагностики",
+    "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "Максимальное число байтов для предпросмотра тела запроса, значения заголовка или тела ответа upstream. По умолчанию 32768."
   }
 }

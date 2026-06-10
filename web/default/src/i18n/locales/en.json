@@ -4553,6 +4553,14 @@
     "By User": "By User",
     "By Channel": "By Channel",
     "Detail": "Detail",
-    "Dimension": "Dimension"
+    "Dimension": "Dimension",
+    "Error log diagnostics": "Error log diagnostics",
+    "Capture extra context for failed upstream requests only when troubleshooting.": "Capture extra context for failed upstream requests only when troubleshooting.",
+    "Record error logs": "Record error logs",
+    "Write failed upstream requests into error logs.": "Write failed upstream requests into error logs.",
+    "Record upstream 4xx diagnostics": "Record upstream 4xx diagnostics",
+    "When upstream returns 4xx, store a structured request preview, sanitized request headers, and upstream response body in admin-only error log details. This may contain sensitive content; enable it only while troubleshooting.": "When upstream returns 4xx, store a structured request preview, sanitized request headers, and upstream response body in admin-only error log details. This may contain sensitive content; enable it only while troubleshooting.",
+    "Diagnostics detail byte limit": "Diagnostics detail byte limit",
+    "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768."
   }
 }

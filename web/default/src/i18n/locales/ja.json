@@ -4546,6 +4546,14 @@
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V 4",
     "Zoom": "ズーム",
-    "Main Tokens": "主トークン"
+    "Main Tokens": "主トークン",
+    "Error log diagnostics": "エラーログ診断",
+    "Capture extra context for failed upstream requests only when troubleshooting.": "トラブルシュート時のみ、失敗した上流リクエストの追加コンテキストを記録します。",
+    "Record error logs": "エラーログを記録",
+    "Write failed upstream requests into error logs.": "失敗した上流リクエストをエラーログに書き込みます。",
+    "Record upstream 4xx diagnostics": "上流 4xx 診断を記録",
+    "When upstream returns 4xx, store a structured request preview, sanitized request headers, and upstream response body in admin-only error log details. This may contain sensitive content; enable it only while troubleshooting.": "上流が 4xx を返した場合、構造化されたリクエストプレビュー、サニタイズ済みリクエストヘッダー、上流レスポンス本文を管理者専用のエラーログ詳細に保存します。機密情報を含む可能性があるため、トラブルシュート時のみ有効にしてください。",
+    "Diagnostics detail byte limit": "診断詳細のバイト上限",
+    "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "各リクエスト本文プレビュー、リクエストヘッダー値、上流レスポンス本文に保持する最大バイト数。既定値は 32768 です。"
   }
 }
