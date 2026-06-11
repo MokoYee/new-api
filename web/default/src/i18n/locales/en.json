@@ -2860,6 +2860,7 @@
     "Password Login": "Password Login",
     "Password must be at least 8 characters": "Password must be at least 8 characters",
     "Password must be at least 8 characters long": "Password must be at least 8 characters long",
+    "Password must be between 8 and 20 characters": "Password must be between 8 and 20 characters",
     "Password Registration": "Password Registration",
     "Password reset and copied to clipboard: {{password}}": "Password reset and copied to clipboard: {{password}}",
     "Password reset: {{password}}": "Password reset: {{password}}",
@@ -4561,6 +4562,8 @@
     "Record upstream 4xx diagnostics": "Record upstream 4xx diagnostics",
     "When upstream returns 4xx, store a structured request preview, sanitized request headers, and upstream response body in admin-only error log details. This may contain sensitive content; enable it only while troubleshooting.": "When upstream returns 4xx, store a structured request preview, sanitized request headers, and upstream response body in admin-only error log details. This may contain sensitive content; enable it only while troubleshooting.",
     "Diagnostics detail byte limit": "Diagnostics detail byte limit",
-    "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768."
+    "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.",
+    "Generate random password": "Generate random password",
+    "Random password generated": "Random password generated"
   }
 }

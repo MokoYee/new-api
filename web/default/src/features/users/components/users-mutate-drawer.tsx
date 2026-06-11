@@ -20,7 +20,7 @@ import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useQuery } from '@tanstack/react-query'
-import { Pencil } from 'lucide-react'
+import { Pencil, RefreshCw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { getCurrencyDisplay, getCurrencyLabel } from '@/lib/currency'
@@ -46,6 +46,11 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 import {
   Sheet,
   SheetClose,
@@ -80,6 +85,51 @@ type UsersMutateDrawerProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   currentRow?: User
+}
+
+const RANDOM_PASSWORD_LENGTH = 16
+const RANDOM_PASSWORD_GROUPS = [
+  'ABCDEFGHJKLMNPQRSTUVWXYZ',
+  'abcdefghijkmnopqrstuvwxyz',
+  '23456789',
+  '!@#$%^&*',
+] as const
+const RANDOM_PASSWORD_CHARS = RANDOM_PASSWORD_GROUPS.join('')
+
+function charAtRandom(chars: string) {
+  return chars.charAt(randomIndex(chars.length))
+}
+
+function randomIndex(max: number) {
+  if (max <= 0) return 0
+  const cryptoApi = globalThis.crypto
+  if (!cryptoApi?.getRandomValues) {
+    return Math.floor(Math.random() * max)
+  }
+  const bytes = new Uint32Array(1)
+  const limit = Math.floor(0x100000000 / max) * max
+  do {
+    cryptoApi.getRandomValues(bytes)
+  } while (bytes[0] >= limit)
+  return bytes[0] % max
+}
+
+function shuffleCharacters(chars: string[]) {
+  for (let i = chars.length - 1; i > 0; i--) {
+    const j = randomIndex(i + 1)
+    const current = chars[i]
+    chars[i] = chars[j]
+    chars[j] = current
+  }
+  return chars
+}
+
+function generateRandomPassword() {
+  const chars = RANDOM_PASSWORD_GROUPS.map(charAtRandom)
+  while (chars.length < RANDOM_PASSWORD_LENGTH) {
+    chars.push(charAtRandom(RANDOM_PASSWORD_CHARS))
+  }
+  return shuffleCharacters(chars).join('')
 }
 
 export function UsersMutateDrawer({
@@ -128,6 +178,17 @@ export function UsersMutateDrawer({
 
   const currentQuotaRaw = form.watch('quota_dollars') || 0
   const currentRole = form.watch('role')
+
+  const handleGeneratePassword = () => {
+    const password = generateRandomPassword()
+    form.setValue('password', password, {
+      shouldDirty: true,
+      shouldTouch: true,
+      shouldValidate: true,
+    })
+    form.clearErrors('password')
+    toast.success(t('Random password generated'))
+  }
 
   const onSubmit = async (data: UserFormValues) => {
     if (!isUpdate) {
@@ -300,17 +361,42 @@ export function UsersMutateDrawer({
                   render={({ field }) => (
                     <FormItem>
                       <FormLabel>{t('Password')}</FormLabel>
-                      <FormControl>
-                        <Input
-                          {...field}
-                          type='password'
-                          placeholder={
-                            isUpdate
-                              ? t('Leave empty to keep unchanged')
-                              : t('Enter password (min 8 characters)')
-                          }
-                        />
-                      </FormControl>
+                      <div className='flex gap-2'>
+                        <FormControl>
+                          <Input
+                            {...field}
+                            type={isUpdate ? 'password' : 'text'}
+                            autoComplete='new-password'
+                            className='flex-1'
+                            placeholder={
+                              isUpdate
+                                ? t('Leave empty to keep unchanged')
+                                : t('Enter password (min 8 characters)')
+                            }
+                          />
+                        </FormControl>
+                        {!isUpdate && (
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <Button
+                                  type='button'
+                                  variant='outline'
+                                  size='icon'
+                                  className='shrink-0'
+                                  onClick={handleGeneratePassword}
+                                  aria-label={t('Generate random password')}
+                                />
+                              }
+                            >
+                              <RefreshCw className='h-4 w-4' />
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {t('Generate random password')}
+                            </TooltipContent>
+                          </Tooltip>
+                        )}
+                      </div>
                       <FormMessage />
                     </FormItem>
                   )}

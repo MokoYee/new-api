@@ -2860,6 +2860,7 @@
     "Password Login": "密码登录",
     "Password must be at least 8 characters": "密码必须至少 8 个字符",
     "Password must be at least 8 characters long": "密码必须至少 8 个字符长",
+    "Password must be between 8 and 20 characters": "密码长度必须在 8 到 20 个字符之间",
     "Password Registration": "密码注册",
     "Password reset and copied to clipboard: {{password}}": "密码已重置并复制到剪贴板：{{password}}",
     "Password reset: {{password}}": "密码已重置：{{password}}",
@@ -4561,6 +4562,8 @@
     "Record upstream 4xx diagnostics": "记录上游 4xx 排障详情",
     "When upstream returns 4xx, store a structured request preview, sanitized request headers, and upstream response body in admin-only error log details. This may contain sensitive content; enable it only while troubleshooting.": "当上游返回 4xx 时，将结构化请求预览、脱敏请求头和上游响应体写入仅管理员可见的错误日志详情。可能包含敏感内容，建议仅在排障时开启。",
     "Diagnostics detail byte limit": "排障详情截断上限",
-    "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "每个请求体预览、请求头值或上游响应体最多保留的字节数。默认 32768。"
+    "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "每个请求体预览、请求头值或上游响应体最多保留的字节数。默认 32768。",
+    "Generate random password": "生成随机密码",
+    "Random password generated": "已生成随机密码"
   }
 }
