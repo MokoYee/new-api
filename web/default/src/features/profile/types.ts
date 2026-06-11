@@ -81,6 +81,8 @@ export interface UserProfile {
   telegram_id?: string
   /** LinuxDO ID (OAuth) */
   linux_do_id?: string
+  /** 是否需要先修改密码 */
+  password_reset_required?: boolean
 }
 
 /**

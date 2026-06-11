@@ -640,6 +640,7 @@
     "Change": "更改",
     "Change language": "更改语言",
     "Change Password": "更改密码",
+    "Change password required": "需要修改密码",
     "Change To": "更改为",
     "Changes are written to the settings draft on save.": "保存后会写入设置草稿。",
     "Changing...": "修改中...",
@@ -4564,6 +4565,10 @@
     "Diagnostics detail byte limit": "排障详情截断上限",
     "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "每个请求体预览、请求头值或上游响应体最多保留的字节数。默认 32768。",
     "Generate random password": "生成随机密码",
-    "Random password generated": "已生成随机密码"
+    "Random password generated": "已生成随机密码",
+    "Require password change": "要求修改密码",
+    "Recommended when sending the initial password by email.": "通过邮件发送初始密码时建议开启。",
+    "Ask the user to change password on the next console login.": "要求用户下次登录控制台时修改密码。",
+    "For account security, please change your password before continuing.": "为了账户安全，请先修改密码后再继续使用。"
   }
 }

@@ -33,14 +33,23 @@ type LoginRequest struct {
 const analyticsScopeAll = "all"
 
 type updateUserRequest struct {
-	Id             int    `json:"id"`
-	Username       string `json:"username"`
-	Password       string `json:"password"`
-	DisplayName    string `json:"display_name"`
-	Role           int    `json:"role"`
-	Group          string `json:"group"`
-	Remark         string `json:"remark"`
-	AnalyticsScope string `json:"analytics_scope"`
+	Id                    int    `json:"id"`
+	Username              string `json:"username"`
+	Password              string `json:"password"`
+	DisplayName           string `json:"display_name"`
+	Role                  int    `json:"role"`
+	Group                 string `json:"group"`
+	Remark                string `json:"remark"`
+	AnalyticsScope        string `json:"analytics_scope"`
+	PasswordResetRequired *bool  `json:"password_reset_required"`
+}
+
+type createUserRequest struct {
+	Username              string `json:"username"`
+	Password              string `json:"password"`
+	DisplayName           string `json:"display_name"`
+	Role                  int    `json:"role"`
+	PasswordResetRequired *bool  `json:"password_reset_required"`
 }
 
 func Login(c *gin.Context) {
@@ -176,14 +185,15 @@ func setupLogin(user *model.User, c *gin.Context) {
 		"message": "",
 		"success": true,
 		"data": map[string]any{
-			"id":              user.Id,
-			"username":        user.Username,
-			"display_name":    user.DisplayName,
-			"role":            user.Role,
-			"status":          user.Status,
-			"group":           user.Group,
-			"permissions":     calculateUserPermissions(user.Role, userSetting),
-			"sidebar_modules": userSetting.SidebarModules,
+			"id":                      user.Id,
+			"username":                user.Username,
+			"display_name":            user.DisplayName,
+			"role":                    user.Role,
+			"status":                  user.Status,
+			"group":                   user.Group,
+			"password_reset_required": user.PasswordResetRequired,
+			"permissions":             calculateUserPermissions(user.Role, userSetting),
+			"sidebar_modules":         userSetting.SidebarModules,
 		},
 	})
 }
@@ -482,31 +492,32 @@ func GetSelf(c *gin.Context) {
 
 	// 构建响应数据，包含用户信息和权限
 	responseData := map[string]interface{}{
-		"id":                user.Id,
-		"username":          user.Username,
-		"display_name":      user.DisplayName,
-		"role":              user.Role,
-		"status":            user.Status,
-		"email":             user.Email,
-		"github_id":         user.GitHubId,
-		"discord_id":        user.DiscordId,
-		"oidc_id":           user.OidcId,
-		"wechat_id":         user.WeChatId,
-		"telegram_id":       user.TelegramId,
-		"group":             user.Group,
-		"quota":             user.Quota,
-		"used_quota":        user.UsedQuota,
-		"request_count":     user.RequestCount,
-		"aff_code":          user.AffCode,
-		"aff_count":         user.AffCount,
-		"aff_quota":         user.AffQuota,
-		"aff_history_quota": user.AffHistoryQuota,
-		"inviter_id":        user.InviterId,
-		"linux_do_id":       user.LinuxDOId,
-		"setting":           sanitizeUserSettingForSelf(user.Setting),
-		"stripe_customer":   user.StripeCustomer,
-		"sidebar_modules":   userSetting.SidebarModules, // 正确提取sidebar_modules字段
-		"permissions":       permissions,                // 新增权限字段
+		"id":                      user.Id,
+		"username":                user.Username,
+		"display_name":            user.DisplayName,
+		"role":                    user.Role,
+		"status":                  user.Status,
+		"email":                   user.Email,
+		"github_id":               user.GitHubId,
+		"discord_id":              user.DiscordId,
+		"oidc_id":                 user.OidcId,
+		"wechat_id":               user.WeChatId,
+		"telegram_id":             user.TelegramId,
+		"group":                   user.Group,
+		"quota":                   user.Quota,
+		"used_quota":              user.UsedQuota,
+		"request_count":           user.RequestCount,
+		"aff_code":                user.AffCode,
+		"aff_count":               user.AffCount,
+		"aff_quota":               user.AffQuota,
+		"aff_history_quota":       user.AffHistoryQuota,
+		"inviter_id":              user.InviterId,
+		"linux_do_id":             user.LinuxDOId,
+		"setting":                 sanitizeUserSettingForSelf(user.Setting),
+		"stripe_customer":         user.StripeCustomer,
+		"sidebar_modules":         userSetting.SidebarModules, // 正确提取sidebar_modules字段
+		"permissions":             permissions,                // 新增权限字段
+		"password_reset_required": user.PasswordResetRequired,
 	}
 
 	c.JSON(http.StatusOK, gin.H{
@@ -651,6 +662,12 @@ func UpdateUser(c *gin.Context) {
 	if err := updatedUser.Edit(updatePassword); err != nil {
 		common.ApiError(c, err)
 		return
+	}
+	if req.PasswordResetRequired != nil {
+		if err := model.UpdateUserPasswordResetRequired(updatedUser.Id, *req.PasswordResetRequired); err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	}
 	if err := updateUserAnalyticsScope(updatedUser.Id, req.AnalyticsScope); err != nil {
 		common.ApiError(c, err)
@@ -820,6 +837,12 @@ func UpdateSelf(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	if updatePassword {
+		if err := model.UpdateUserPasswordResetRequired(cleanUser.Id, false); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
 
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
@@ -898,12 +921,18 @@ func DeleteSelf(c *gin.Context) {
 }
 
 func CreateUser(c *gin.Context) {
-	var user model.User
-	err := json.NewDecoder(c.Request.Body).Decode(&user)
-	user.Username = strings.TrimSpace(user.Username)
-	if err != nil || user.Username == "" || user.Password == "" {
+	var req createUserRequest
+	err := json.NewDecoder(c.Request.Body).Decode(&req)
+	req.Username = strings.TrimSpace(req.Username)
+	if err != nil || req.Username == "" || req.Password == "" {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
+	}
+	user := model.User{
+		Username:    req.Username,
+		Password:    req.Password,
+		DisplayName: req.DisplayName,
+		Role:        req.Role,
 	}
 	if err := common.Validate.Struct(&user); err != nil {
 		common.ApiErrorI18n(c, i18n.MsgUserInputInvalid, map[string]any{"Error": err.Error()})
@@ -912,6 +941,10 @@ func CreateUser(c *gin.Context) {
 	if user.DisplayName == "" {
 		user.DisplayName = user.Username
 	}
+	passwordResetRequired := true
+	if req.PasswordResetRequired != nil {
+		passwordResetRequired = *req.PasswordResetRequired
+	}
 	myRole := c.GetInt("role")
 	if user.Role >= myRole {
 		common.ApiErrorI18n(c, i18n.MsgUserCannotCreateHigherLevel)
@@ -919,10 +952,11 @@ func CreateUser(c *gin.Context) {
 	}
 	// Even for admin users, we cannot fully trust them!
 	cleanUser := model.User{
-		Username:    user.Username,
-		Password:    user.Password,
-		DisplayName: user.DisplayName,
-		Role:        user.Role, // 保持管理员设置的角色
+		Username:              user.Username,
+		Password:              user.Password,
+		DisplayName:           user.DisplayName,
+		Role:                  user.Role, // 保持管理员设置的角色
+		PasswordResetRequired: passwordResetRequired,
 	}
 	if err := cleanUser.Insert(0); err != nil {
 		common.ApiError(c, err)

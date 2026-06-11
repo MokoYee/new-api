@@ -34,6 +34,7 @@ export const userFormSchema = z.object({
   group: z.string().optional(),
   remark: z.string().optional(),
   analytics_scope: z.boolean().optional(),
+  password_reset_required: z.boolean().optional(),
 })
 
 export type UserFormValues = z.infer<typeof userFormSchema>
@@ -51,6 +52,7 @@ export const USER_FORM_DEFAULT_VALUES: UserFormValues = {
   group: DEFAULT_GROUP,
   remark: '',
   analytics_scope: false,
+  password_reset_required: true,
 }
 
 // ============================================================================
@@ -68,6 +70,7 @@ export function transformFormDataToPayload(
     username: data.username,
     display_name: data.display_name || data.username,
     password: data.password || undefined,
+    password_reset_required: data.password_reset_required ?? false,
   }
 
   // For create: only send required fields
@@ -97,5 +100,6 @@ export function transformUserToFormDefaults(user: User): UserFormValues {
     group: user.group || DEFAULT_GROUP,
     remark: user.remark || '',
     analytics_scope: user.analytics_scope === 'all',
+    password_reset_required: user.password_reset_required ?? false,
   }
 }

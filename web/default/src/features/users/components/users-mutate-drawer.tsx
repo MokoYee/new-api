@@ -401,6 +401,34 @@ export function UsersMutateDrawer({
                     </FormItem>
                   )}
                 />
+
+                <FormField
+                  control={form.control}
+                  name='password_reset_required'
+                  render={({ field }) => (
+                    <FormItem className='flex flex-row items-center justify-between gap-3 rounded-lg border p-3'>
+                      <div className='space-y-0.5'>
+                        <FormLabel>{t('Require password change')}</FormLabel>
+                        <FormDescription>
+                          {isUpdate
+                            ? t(
+                                'Ask the user to change password on the next console login.'
+                              )
+                            : t(
+                                'Recommended when sending the initial password by email.'
+                              )}
+                        </FormDescription>
+                      </div>
+                      <FormControl>
+                        <Switch
+                          className='shrink-0'
+                          checked={field.value ?? false}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
               </SideDrawerSection>
 
               {/* Group & Quota Settings (Update only) */}

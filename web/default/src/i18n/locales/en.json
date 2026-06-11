@@ -640,6 +640,7 @@
     "Change": "Change",
     "Change language": "Change language",
     "Change Password": "Change Password",
+    "Change password required": "Change password required",
     "Change To": "Change To",
     "Changes are written to the settings draft on save.": "Changes are written to the settings draft on save.",
     "Changing...": "Changing...",
@@ -4564,6 +4565,10 @@
     "Diagnostics detail byte limit": "Diagnostics detail byte limit",
     "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.",
     "Generate random password": "Generate random password",
-    "Random password generated": "Random password generated"
+    "Random password generated": "Random password generated",
+    "Require password change": "Require password change",
+    "Recommended when sending the initial password by email.": "Recommended when sending the initial password by email.",
+    "Ask the user to change password on the next console login.": "Ask the user to change password on the next console login.",
+    "For account security, please change your password before continuing.": "For account security, please change your password before continuing."
   }
 }

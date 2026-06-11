@@ -41,12 +41,16 @@ interface ChangePasswordDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   username: string
+  forceChange?: boolean
+  onPasswordChanged?: () => void | Promise<void>
 }
 
 export function ChangePasswordDialog({
   open,
   onOpenChange,
   username,
+  forceChange = false,
+  onPasswordChanged,
 }: ChangePasswordDialogProps) {
   const { t } = useTranslation()
   const [loading, setLoading] = useState(false)
@@ -98,6 +102,7 @@ export function ChangePasswordDialog({
 
       if (response.success) {
         toast.success(t('Password changed successfully'))
+        await onPasswordChanged?.()
         onOpenChange(false)
         setFormData({
           originalPassword: '',
@@ -115,14 +120,28 @@ export function ChangePasswordDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className='sm:max-w-md'>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (forceChange && !nextOpen) return
+        onOpenChange(nextOpen)
+      }}
+    >
+      <DialogContent className='sm:max-w-md' showCloseButton={!forceChange}>
         <form onSubmit={handleSubmit}>
           <DialogHeader>
-            <DialogTitle>{t('Change Password')}</DialogTitle>
+            <DialogTitle>
+              {forceChange
+                ? t('Change password required')
+                : t('Change Password')}
+            </DialogTitle>
             <DialogDescription>
-              {t('Update your password for account:')}{' '}
-              <strong>{username}</strong>
+              {forceChange
+                ? t(
+                    'For account security, please change your password before continuing.'
+                  )
+                : t('Update your password for account:')}{' '}
+              {!forceChange && <strong>{username}</strong>}
             </DialogDescription>
           </DialogHeader>
 
@@ -175,14 +194,16 @@ export function ChangePasswordDialog({
           </div>
 
           <DialogFooter>
-            <Button
-              type='button'
-              variant='outline'
-              onClick={() => onOpenChange(false)}
-              disabled={loading}
-            >
-              {t('Cancel')}
-            </Button>
+            {!forceChange && (
+              <Button
+                type='button'
+                variant='outline'
+                onClick={() => onOpenChange(false)}
+                disabled={loading}
+              >
+                {t('Cancel')}
+              </Button>
+            )}
             <Button type='submit' disabled={loading}>
               {loading && <Loader2 className='mr-2 h-4 w-4 animate-spin' />}
               {loading ? t('Changing...') : t('Change Password')}

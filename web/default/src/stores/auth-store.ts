@@ -49,6 +49,7 @@ export interface AuthUser {
   stripe_customer?: string
   sidebar_modules?: string
   permissions?: UserPermissions
+  password_reset_required?: boolean
 }
 
 interface AuthState {
