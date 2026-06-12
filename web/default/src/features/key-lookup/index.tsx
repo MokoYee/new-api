@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  ChevronLeft,
+  ChevronRight,
   CheckCircle2,
   Copy,
   Eye,
@@ -71,12 +73,11 @@ import { Turnstile } from '@/components/turnstile'
 import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import {
   formatLogQuota,
-  formatNumber,
   formatTimestampToDate,
   formatTokens,
   formatUseTime,
 } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { cn, getPageNumbers } from '@/lib/utils'
 import { useStatus } from '@/hooks/use-status'
 import { queryKeyUsage } from './api'
 import type { KeyLookupData, KeyLookupLog } from './types'
@@ -241,52 +242,12 @@ function KeyInfoPanel({
   )
 }
 
-function SummaryPanel({ data }: { data: KeyLookupData }) {
-  const { t } = useTranslation()
-  const summary = data.summary
-
-  return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('Recent usage summary')}</CardTitle>
-        <CardDescription>
-          {t('Calculated from the latest 100 usage records.')}
-        </CardDescription>
-      </CardHeader>
-      <CardContent>
-        <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-5'>
-          <MetricCard
-            label={t('Requests')}
-            value={formatNumber(summary.request_count)}
-          />
-          <MetricCard
-            label={t('Total Tokens')}
-            value={formatTokens(summary.total_tokens)}
-          />
-          <MetricCard
-            label={t('Cache')}
-            value={formatTokens(summary.cache_tokens)}
-          />
-          <MetricCard
-            label={t('Cache Write')}
-            value={formatTokens(summary.cache_write_tokens)}
-          />
-          <MetricCard
-            label={t('Usage')}
-            value={formatLogQuota(summary.net_quota)}
-            accent='warning'
-          />
-        </div>
-      </CardContent>
-    </Card>
-  )
-}
-
 function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
   const { t } = useTranslation()
   const [page, setPage] = useState(1)
   const totalPages = Math.max(1, Math.ceil(logs.length / PAGE_SIZE))
   const currentPage = Math.min(page, totalPages)
+  const pageNumbers = getPageNumbers(currentPage, totalPages)
   const visibleLogs = useMemo(
     () => logs.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
     [currentPage, logs]
@@ -321,29 +282,39 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
         </CardDescription>
       </CardHeader>
       <CardContent className='space-y-3'>
-        <div className='rounded-lg border'>
-          <Table>
-            <TableHeader>
+        <div className='overflow-hidden rounded-lg border'>
+          <Table className='table-fixed text-[13px] [&_td]:text-[13px] [&_td_*]:text-[13px] [&_th]:text-[13px] [&_th_*]:text-[13px]'>
+            <TableHeader className='bg-muted/30'>
               <TableRow>
-                <TableHead>{t('Time')}</TableHead>
-                <TableHead>{t('Model')}</TableHead>
-                <TableHead className='text-right'>{t('Prompt')}</TableHead>
-                <TableHead className='text-right'>{t('Completion')}</TableHead>
-                <TableHead className='text-right'>{t('Cache')}</TableHead>
-                <TableHead className='text-right'>{t('Usage')}</TableHead>
-                <TableHead className='text-right'>{t('Duration')}</TableHead>
-                <TableHead>{t('Detail')}</TableHead>
+                <TableHead className='w-[156px]'>{t('Time')}</TableHead>
+                <TableHead className='w-[150px]'>{t('Model')}</TableHead>
+                <TableHead className='w-[86px] text-right'>
+                  {t('Prompt')}
+                </TableHead>
+                <TableHead className='w-[86px] text-right'>
+                  {t('Completion')}
+                </TableHead>
+                <TableHead className='w-[86px] text-right'>
+                  {t('Cache')}
+                </TableHead>
+                <TableHead className='w-[112px] text-right'>
+                  {t('Usage')}
+                </TableHead>
+                <TableHead className='w-[78px] text-right'>
+                  {t('Duration')}
+                </TableHead>
+                <TableHead className='w-[170px]'>{t('Detail')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {visibleLogs.map((log, index) => (
                 <TableRow key={`${log.created_at}-${index}`}>
-                  <TableCell className='text-muted-foreground whitespace-nowrap'>
+                  <TableCell className='text-muted-foreground py-2 whitespace-nowrap'>
                     {formatTimestampToDate(log.created_at)}
                   </TableCell>
-                  <TableCell>
-                    <div className='flex min-w-[180px] items-center gap-2'>
-                      <span className='truncate font-medium'>
+                  <TableCell className='py-2'>
+                    <div className='flex max-w-[150px] min-w-0 items-center gap-2'>
+                      <span className='truncate font-semibold'>
                         {log.model_name || '-'}
                       </span>
                       {log.type === 6 && (
@@ -353,24 +324,24 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className='text-right'>
+                  <TableCell className='py-2 text-right'>
                     {formatTokens(log.prompt_tokens)}
                   </TableCell>
-                  <TableCell className='text-right'>
+                  <TableCell className='py-2 text-right'>
                     {formatTokens(log.completion_tokens)}
                   </TableCell>
-                  <TableCell className='text-right'>
+                  <TableCell className='py-2 text-right'>
                     {formatTokens(
                       getCacheReadTokens(log) + getCacheWriteTokens(log)
                     )}
                   </TableCell>
-                  <TableCell className='text-right font-medium'>
+                  <TableCell className='py-2 text-right font-semibold'>
                     {formatLogQuota(log.quota)}
                   </TableCell>
-                  <TableCell className='text-right'>
+                  <TableCell className='py-2 text-right'>
                     {formatUseTime(log.use_time || 0)}
                   </TableCell>
-                  <TableCell className='max-w-[280px]'>
+                  <TableCell className='py-2'>
                     <div className='truncate text-muted-foreground'>
                       {log.detail || log.request_path || '-'}
                     </div>
@@ -387,22 +358,44 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
               total: totalPages,
             })}
           </div>
-          <div className='flex items-center gap-2'>
+          <div className='flex items-center gap-1.5'>
             <Button
               variant='outline'
-              size='sm'
+              className='size-8 p-0'
               disabled={currentPage <= 1}
               onClick={() => setPage((v) => Math.max(1, v - 1))}
             >
-              {t('Previous')}
+              <span className='sr-only'>{t('Go to previous page')}</span>
+              <ChevronLeft className='size-4' />
             </Button>
+            {pageNumbers.map((pageNumber, index) =>
+              pageNumber === '...' ? (
+                <span
+                  key={`${pageNumber}-${index}`}
+                  className='text-muted-foreground px-1 text-sm'
+                >
+                  ...
+                </span>
+              ) : (
+                <Button
+                  key={pageNumber}
+                  variant={currentPage === pageNumber ? 'default' : 'outline'}
+                  className='h-8 min-w-8 px-2'
+                  onClick={() => setPage(pageNumber as number)}
+                >
+                  <span className='sr-only'>Go to page {pageNumber}</span>
+                  {pageNumber}
+                </Button>
+              )
+            )}
             <Button
               variant='outline'
-              size='sm'
+              className='size-8 p-0'
               disabled={currentPage >= totalPages}
               onClick={() => setPage((v) => Math.min(totalPages, v + 1))}
             >
-              {t('Next')}
+              <span className='sr-only'>{t('Go to next page')}</span>
+              <ChevronRight className='size-4' />
             </Button>
           </div>
         </div>
@@ -625,7 +618,6 @@ export function KeyLookup() {
               onToggleHidden={() => setResultKeyHidden((v) => !v)}
               onCopy={handleCopyInfo}
             />
-            <SummaryPanel data={data} />
             <LogsTable logs={data.logs} />
           </div>
         ) : (
