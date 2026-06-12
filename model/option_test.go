@@ -33,6 +33,22 @@ func TestUpdateOptionMapUpdatesErrorLogSettings(t *testing.T) {
 	require.Equal(t, "65536", common.OptionMap["ErrorLogDetailMaxBytes"])
 }
 
+func TestUpdateOptionMapUpdatesTurnstileKeyLookupEnabled(t *testing.T) {
+	oldMap := common.OptionMap
+	oldEnabled := common.TurnstileKeyLookupEnabled
+	t.Cleanup(func() {
+		common.OptionMap = oldMap
+		common.TurnstileKeyLookupEnabled = oldEnabled
+	})
+	common.OptionMap = map[string]string{}
+	common.TurnstileKeyLookupEnabled = false
+
+	require.NoError(t, updateOptionMap("TurnstileKeyLookupEnabled", "true"))
+
+	require.True(t, common.TurnstileKeyLookupEnabled)
+	require.Equal(t, strconv.FormatBool(true), common.OptionMap["TurnstileKeyLookupEnabled"])
+}
+
 func TestUpdateOptionMapRejectsInvalidErrorLogDetailMaxBytes(t *testing.T) {
 	oldMap := common.OptionMap
 	oldMaxBytes := constant.ErrorLogDetailMaxBytes

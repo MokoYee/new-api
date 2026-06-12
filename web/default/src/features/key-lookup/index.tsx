@@ -416,7 +416,9 @@ export function KeyLookup() {
   const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
   const submittingRef = useRef(false)
 
-  const turnstileEnabled = Boolean(status?.turnstile_check)
+  const turnstileEnabled = Boolean(
+    status?.turnstile_key_lookup_check ?? status?.turnstile_check
+  )
   const turnstileSiteKey = String(status?.turnstile_site_key || '')
 
   const submitLookup = useCallback(
@@ -467,7 +469,7 @@ export function KeyLookup() {
     if (statusLoading || !status) {
       return
     }
-    if (status?.turnstile_check && !turnstileSiteKey) {
+    if (turnstileEnabled && !turnstileSiteKey) {
       toast.error(t('Turnstile is enabled but site key is empty.'))
       return
     }
@@ -479,7 +481,6 @@ export function KeyLookup() {
   }, [
     key,
     status,
-    status?.turnstile_check,
     statusLoading,
     t,
     turnstileEnabled,

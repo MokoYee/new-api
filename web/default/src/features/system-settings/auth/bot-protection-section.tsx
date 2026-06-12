@@ -43,6 +43,7 @@ import { useUpdateOption } from '../hooks/use-update-option'
 
 const botProtectionSchema = z.object({
   TurnstileCheckEnabled: z.boolean(),
+  TurnstileKeyLookupEnabled: z.boolean(),
   TurnstileSiteKey: z.string().optional(),
   TurnstileSecretKey: z.string().optional(),
 })
@@ -73,8 +74,17 @@ export function BotProtectionSection({
       ([key, value]) =>
         value !== defaultValues[key as keyof BotProtectionFormValues]
     )
+    const orderedUpdates = updates.sort(([leftKey], [rightKey]) => {
+      const priority: Record<string, number> = {
+        TurnstileSiteKey: 0,
+        TurnstileSecretKey: 1,
+        TurnstileCheckEnabled: 2,
+        TurnstileKeyLookupEnabled: 3,
+      }
+      return (priority[leftKey] ?? 99) - (priority[rightKey] ?? 99)
+    })
 
-    for (const [key, value] of updates) {
+    for (const [key, value] of orderedUpdates) {
       await updateOption.mutateAsync({ key, value: value ?? '' })
     }
   }
@@ -96,7 +106,30 @@ export function BotProtectionSection({
                   <FormLabel>{t('Enable Turnstile')}</FormLabel>
                   <FormDescription>
                     {t(
-                      'Protect login and registration with Cloudflare Turnstile'
+                      'Protect login, registration, password recovery, check-in, and key lookup with Cloudflare Turnstile.'
+                    )}
+                  </FormDescription>
+                </SettingsSwitchContent>
+                <FormControl>
+                  <Switch
+                    checked={field.value}
+                    onCheckedChange={field.onChange}
+                  />
+                </FormControl>
+              </SettingsSwitchItem>
+            )}
+          />
+
+          <FormField
+            control={form.control}
+            name='TurnstileKeyLookupEnabled'
+            render={({ field }) => (
+              <SettingsSwitchItem>
+                <SettingsSwitchContent>
+                  <FormLabel>{t('Enable Turnstile for key lookup')}</FormLabel>
+                  <FormDescription>
+                    {t(
+                      'Protect only the public key lookup page when the global Turnstile switch is off.'
                     )}
                   </FormDescription>
                 </SettingsSwitchContent>

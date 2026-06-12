@@ -83,7 +83,7 @@ type turnstileVerifyResponse struct {
 }
 
 func verifyTurnstileOnce(c *gin.Context, token string) error {
-	if !common.TurnstileCheckEnabled {
+	if !common.TurnstileCheckEnabled && !common.TurnstileKeyLookupEnabled {
 		return errors.New("Turnstile 校验未启用")
 	}
 	if strings.TrimSpace(token) == "" {

@@ -111,6 +111,7 @@ export interface SystemStatus {
     wechat_account_qrcode_image_url?: string
     WeChatAccountQRCodeImageURL?: string
     turnstile_check?: boolean
+    turnstile_key_lookup_check?: boolean
     turnstile_site_key?: string
     email_verification?: boolean
     self_use_mode_enabled?: boolean
@@ -154,6 +155,7 @@ export interface SystemStatus {
   wechat_account_qrcode_image_url?: string
   WeChatAccountQRCodeImageURL?: string
   turnstile_check?: boolean
+  turnstile_key_lookup_check?: boolean
   turnstile_site_key?: string
   email_verification?: boolean
   self_use_mode_enabled?: boolean

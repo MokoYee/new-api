@@ -73,13 +73,16 @@ func TestNormalizeLookupKey(t *testing.T) {
 
 func TestQueryKeyUsageRequiresTurnstileTokenWhenEnabled(t *testing.T) {
 	previousEnabled := common.TurnstileCheckEnabled
+	previousKeyLookupEnabled := common.TurnstileKeyLookupEnabled
 	previousSiteKey := common.TurnstileSiteKey
 	previousSecret := common.TurnstileSecretKey
 	common.TurnstileCheckEnabled = true
+	common.TurnstileKeyLookupEnabled = false
 	common.TurnstileSiteKey = "test-site"
 	common.TurnstileSecretKey = "test-secret"
 	t.Cleanup(func() {
 		common.TurnstileCheckEnabled = previousEnabled
+		common.TurnstileKeyLookupEnabled = previousKeyLookupEnabled
 		common.TurnstileSiteKey = previousSiteKey
 		common.TurnstileSecretKey = previousSecret
 	})
@@ -99,9 +102,12 @@ func TestQueryKeyUsageRequiresTurnstileTokenWhenEnabled(t *testing.T) {
 
 func TestQueryKeyUsageRejectsWhenTurnstileDisabled(t *testing.T) {
 	previousEnabled := common.TurnstileCheckEnabled
+	previousKeyLookupEnabled := common.TurnstileKeyLookupEnabled
 	common.TurnstileCheckEnabled = false
+	common.TurnstileKeyLookupEnabled = false
 	t.Cleanup(func() {
 		common.TurnstileCheckEnabled = previousEnabled
+		common.TurnstileKeyLookupEnabled = previousKeyLookupEnabled
 	})
 
 	ctx, recorder := newKeyLookupContext(t, map[string]string{"key": "sk-test"})
@@ -117,10 +123,40 @@ func TestQueryKeyUsageRejectsWhenTurnstileDisabled(t *testing.T) {
 	}
 }
 
+func TestQueryKeyUsageRequiresTurnstileTokenWhenKeyLookupEnabled(t *testing.T) {
+	previousEnabled := common.TurnstileCheckEnabled
+	previousKeyLookupEnabled := common.TurnstileKeyLookupEnabled
+	previousSiteKey := common.TurnstileSiteKey
+	previousSecret := common.TurnstileSecretKey
+	common.TurnstileCheckEnabled = false
+	common.TurnstileKeyLookupEnabled = true
+	common.TurnstileSiteKey = "test-site"
+	common.TurnstileSecretKey = "test-secret"
+	t.Cleanup(func() {
+		common.TurnstileCheckEnabled = previousEnabled
+		common.TurnstileKeyLookupEnabled = previousKeyLookupEnabled
+		common.TurnstileSiteKey = previousSiteKey
+		common.TurnstileSecretKey = previousSecret
+	})
+
+	ctx, recorder := newKeyLookupContext(t, map[string]string{"key": "sk-test"})
+
+	QueryKeyUsage(ctx)
+
+	response := decodeKeyLookupResponse(t, recorder)
+	if response.Success {
+		t.Fatalf("expected turnstile validation failure")
+	}
+	if !strings.Contains(response.Message, "Turnstile token") {
+		t.Fatalf("expected turnstile error message, got %q", response.Message)
+	}
+}
+
 func TestQueryKeyUsageReturnsLatest100Records(t *testing.T) {
 	db := setupKeyLookupControllerTestDB(t)
 
 	previousEnabled := common.TurnstileCheckEnabled
+	previousKeyLookupEnabled := common.TurnstileKeyLookupEnabled
 	previousSiteKey := common.TurnstileSiteKey
 	previousSecret := common.TurnstileSecretKey
 	previousVerifyURL := turnstileVerifyURL
@@ -135,12 +171,14 @@ func TestQueryKeyUsageReturnsLatest100Records(t *testing.T) {
 		_, _ = w.Write([]byte(`{"success":true}`))
 	}))
 	common.TurnstileCheckEnabled = true
+	common.TurnstileKeyLookupEnabled = false
 	common.TurnstileSiteKey = "test-site"
 	common.TurnstileSecretKey = "test-secret"
 	turnstileVerifyURL = verifyServer.URL
 	t.Cleanup(func() {
 		verifyServer.Close()
 		common.TurnstileCheckEnabled = previousEnabled
+		common.TurnstileKeyLookupEnabled = previousKeyLookupEnabled
 		common.TurnstileSiteKey = previousSiteKey
 		common.TurnstileSecretKey = previousSecret
 		turnstileVerifyURL = previousVerifyURL
