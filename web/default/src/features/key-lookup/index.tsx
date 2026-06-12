@@ -60,6 +60,7 @@ import {
   InputGroupInput,
 } from '@/components/ui/input-group'
 import { Spinner } from '@/components/ui/spinner'
+import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import {
   Table,
   TableBody,
@@ -77,10 +78,15 @@ import {
 } from '@/lib/format'
 import { cn, getPageNumbers } from '@/lib/utils'
 import { useStatus } from '@/hooks/use-status'
+import { ModelBadge } from '@/features/usage-logs/components/model-badge'
+import { getResponseTimeColor } from '@/features/usage-logs/lib/format'
 import { queryKeyUsage } from './api'
 import type { KeyLookupData, KeyLookupLog } from './types'
 
 const PAGE_SIZE = 10
+const LOG_TYPE_CONSUME = 2
+const LOG_TYPE_ERROR = 5
+const LOG_TYPE_REFUND = 6
 
 function statusLabel(status: number, t: (key: string) => string) {
   switch (status) {
@@ -122,6 +128,42 @@ function getCacheWriteTokens(log: KeyLookupLog) {
     return (log.cache_write_5m_tokens || 0) + (log.cache_write_1h_tokens || 0)
   }
   return log.cache_write_tokens || 0
+}
+
+function getLogTypeMeta(type: number, t: (key: string) => string) {
+  switch (type) {
+    case LOG_TYPE_CONSUME:
+      return {
+        label: t('Consume'),
+        variant: 'green' as StatusBadgeProps['variant'],
+      }
+    case LOG_TYPE_REFUND:
+      return {
+        label: t('Refund'),
+        variant: 'blue' as StatusBadgeProps['variant'],
+      }
+    case LOG_TYPE_ERROR:
+      return {
+        label: t('Error'),
+        variant: 'red' as StatusBadgeProps['variant'],
+      }
+    default:
+      return {
+        label: t('Unknown'),
+        variant: 'neutral' as StatusBadgeProps['variant'],
+      }
+  }
+}
+
+function getLogRowTint(type: number) {
+  switch (type) {
+    case LOG_TYPE_ERROR:
+      return 'bg-rose-50/40 dark:bg-rose-950/20'
+    case LOG_TYPE_REFUND:
+      return 'bg-blue-50/30 dark:bg-blue-950/15'
+    default:
+      return ''
+  }
 }
 
 function MetricCard(props: {
@@ -219,11 +261,28 @@ function KeyInfoPanel({ data }: { data: KeyLookupData }) {
   )
 }
 
-function TokenNumber({ value }: { value: number }) {
+function TokensCell({ log }: { log: KeyLookupLog }) {
+  const { t } = useTranslation()
+  const cacheTotal = getCacheReadTokens(log) + getCacheWriteTokens(log)
+  const hasPrimaryTokens = log.prompt_tokens > 0 || log.completion_tokens > 0
+
+  if (!hasPrimaryTokens && cacheTotal === 0) {
+    return <span className='text-muted-foreground/40 text-xs'>-</span>
+  }
+
   return (
-    <span className='font-mono text-xs font-medium tabular-nums'>
-      {formatTokens(value)}
-    </span>
+    <div className='flex min-w-0 flex-col gap-0.5'>
+      {hasPrimaryTokens && (
+        <span className='font-mono text-xs font-medium tabular-nums'>
+          {formatTokens(log.prompt_tokens)} / {formatTokens(log.completion_tokens)}
+        </span>
+      )}
+      {cacheTotal > 0 && (
+        <span className='text-muted-foreground/60 truncate text-xs'>
+          {t('Cache')} {formatTokens(cacheTotal)}
+        </span>
+      )}
+    </div>
   )
 }
 
@@ -236,10 +295,29 @@ function QuotaPill({ value }: { value: number }) {
 }
 
 function DurationPill({ value }: { value: number }) {
+  const variant = getResponseTimeColor(value || 0, 0)
+  const timingBgMap: Record<string, string> = {
+    success:
+      'border border-emerald-200/40 bg-emerald-50/35 dark:border-emerald-900/40 dark:bg-emerald-950/15',
+    warning:
+      'border border-amber-200/45 bg-amber-50/35 dark:border-amber-900/40 dark:bg-amber-950/15',
+    danger:
+      'border border-rose-200/50 bg-rose-50/35 dark:border-rose-900/40 dark:bg-rose-950/15',
+    neutral:
+      'border border-border/60 bg-muted/30 dark:border-border/40 dark:bg-muted/20',
+  }
+
   return (
-    <span className='border-border/70 bg-muted/45 inline-flex h-6 w-fit items-center rounded-md border px-2 font-mono text-xs tabular-nums'>
-      {formatUseTime(value || 0)}
-    </span>
+    <StatusBadge
+      label={formatUseTime(value || 0)}
+      variant={variant as StatusBadgeProps['variant']}
+      size='sm'
+      copyable={false}
+      className={cn(
+        'rounded-md font-mono tabular-nums',
+        timingBgMap[variant] || timingBgMap.neutral
+      )}
+    />
   )
 }
 
@@ -283,16 +361,14 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
         </CardDescription>
       </CardHeader>
       <CardContent className='space-y-3 px-5 pb-5'>
-        <div className='overflow-x-auto rounded-lg border'>
-          <Table className='w-full min-w-[980px] table-fixed text-sm'>
+        <div className='rounded-lg border'>
+          <Table className='w-full min-w-[820px] table-fixed text-sm'>
             <colgroup>
               <col className='w-[180px]' />
+              <col className='w-[210px]' />
               <col className='w-[150px]' />
-              <col className='w-[92px]' />
-              <col className='w-[92px]' />
-              <col className='w-[92px]' />
               <col className='w-[126px]' />
-              <col className='w-[84px]' />
+              <col className='w-[112px]' />
               <col className='w-[170px]' />
             </colgroup>
             <TableHeader className='bg-muted/45'>
@@ -303,19 +379,13 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
                 <TableHead className='h-10 px-3 text-xs font-medium text-muted-foreground'>
                   {t('Model')}
                 </TableHead>
-                <TableHead className='h-10 px-3 text-right text-xs font-medium text-muted-foreground'>
-                  {t('Prompt')}
+                <TableHead className='h-10 px-3 text-left text-xs font-medium text-muted-foreground'>
+                  {t('Tokens')}
                 </TableHead>
-                <TableHead className='h-10 px-3 text-right text-xs font-medium text-muted-foreground'>
-                  {t('Completion')}
-                </TableHead>
-                <TableHead className='h-10 px-3 text-right text-xs font-medium text-muted-foreground'>
-                  {t('Cache')}
-                </TableHead>
-                <TableHead className='h-10 px-3 text-right text-xs font-medium text-muted-foreground'>
+                <TableHead className='h-10 px-3 text-left text-xs font-medium text-muted-foreground'>
                   {t('Usage')}
                 </TableHead>
-                <TableHead className='h-10 px-3 text-right text-xs font-medium text-muted-foreground'>
+                <TableHead className='h-10 px-3 text-left text-xs font-medium text-muted-foreground'>
                   {t('Duration')}
                 </TableHead>
                 <TableHead className='h-10 px-3 text-xs font-medium text-muted-foreground'>
@@ -324,55 +394,61 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visibleLogs.map((log, index) => (
-                <TableRow
-                  key={`${log.created_at}-${index}`}
-                  className='hover:bg-muted/30'
-                >
-                  <TableCell className='h-12 px-3 whitespace-nowrap text-muted-foreground'>
-                    <span className='font-mono text-xs tabular-nums'>
-                      {formatTimestampToDate(log.created_at)}
-                    </span>
-                  </TableCell>
-                  <TableCell className='h-12 px-3'>
-                    <div className='flex min-w-0 items-center gap-1.5'>
-                      <span className='truncate font-mono text-xs font-semibold'>
-                        {log.model_name || '-'}
-                      </span>
-                      {log.type === 6 && (
-                        <Badge variant='outline' className='h-5 rounded-md'>
-                          {t('Refund')}
-                        </Badge>
-                      )}
-                    </div>
-                  </TableCell>
-                  <TableCell className='h-12 px-3 text-right'>
-                    <TokenNumber value={log.prompt_tokens} />
-                  </TableCell>
-                  <TableCell className='h-12 px-3 text-right'>
-                    <TokenNumber value={log.completion_tokens} />
-                  </TableCell>
-                  <TableCell className='h-12 px-3 text-right'>
-                    <TokenNumber
-                      value={getCacheReadTokens(log) + getCacheWriteTokens(log)}
-                    />
-                  </TableCell>
-                  <TableCell className='h-12 px-3 text-right'>
-                    <QuotaPill value={log.quota} />
-                  </TableCell>
-                  <TableCell className='h-12 px-3 text-right'>
-                    <DurationPill value={log.use_time} />
-                  </TableCell>
-                  <TableCell className='h-12 px-3'>
-                    <div
-                      className='truncate text-sm text-muted-foreground'
-                      title={log.detail || log.request_path || undefined}
-                    >
-                      {log.detail || log.request_path || '-'}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
+              {visibleLogs.map((log, index) => {
+                const typeMeta = getLogTypeMeta(log.type, t)
+                return (
+                  <TableRow
+                    key={`${log.created_at}-${index}`}
+                    className={cn(
+                      'hover:bg-muted/30',
+                      getLogRowTint(log.type)
+                    )}
+                  >
+                    <TableCell className='h-12 px-3 whitespace-nowrap text-muted-foreground'>
+                      <div className='flex flex-col gap-0.5'>
+                        <span className='font-mono text-xs tabular-nums'>
+                          {formatTimestampToDate(log.created_at)}
+                        </span>
+                        <StatusBadge
+                          label={typeMeta.label}
+                          variant={typeMeta.variant}
+                          size='sm'
+                          copyable={false}
+                          className='!text-xs [&_span]:!text-xs'
+                        />
+                      </div>
+                    </TableCell>
+                    <TableCell className='h-12 px-3'>
+                      <div className='flex max-w-[198px] min-w-0'>
+                        {log.model_name ? (
+                          <ModelBadge modelName={log.model_name} />
+                        ) : (
+                          <span className='text-muted-foreground/60 text-xs'>
+                            -
+                          </span>
+                        )}
+                      </div>
+                    </TableCell>
+                    <TableCell className='h-12 px-3 text-left'>
+                      <TokensCell log={log} />
+                    </TableCell>
+                    <TableCell className='h-12 px-3 text-left'>
+                      <QuotaPill value={log.quota} />
+                    </TableCell>
+                    <TableCell className='h-12 px-3 text-left'>
+                      <DurationPill value={log.use_time} />
+                    </TableCell>
+                    <TableCell className='h-12 px-3'>
+                      <div
+                        className='truncate text-sm text-muted-foreground'
+                        title={log.detail || log.request_path || undefined}
+                      >
+                        {log.detail || log.request_path || '-'}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                )
+              })}
             </TableBody>
           </Table>
         </div>

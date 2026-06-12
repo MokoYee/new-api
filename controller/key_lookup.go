@@ -251,7 +251,7 @@ func QueryKeyUsage(c *gin.Context) {
 
 	var logs []*model.Log
 	if err := model.LOG_DB.Model(&model.Log{}).
-		Where("token_id = ? AND type IN ?", token.Id, []int{model.LogTypeConsume, model.LogTypeRefund}).
+		Where("token_id = ? AND type IN ?", token.Id, []int{model.LogTypeConsume, model.LogTypeRefund, model.LogTypeError}).
 		Order("id desc").
 		Limit(keyLookupLogLimit).
 		Find(&logs).Error; err != nil {

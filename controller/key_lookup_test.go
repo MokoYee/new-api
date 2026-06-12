@@ -248,3 +248,93 @@ func TestQueryKeyUsageReturnsLatest100Records(t *testing.T) {
 		t.Fatalf("response leaked internal log fields")
 	}
 }
+
+func TestQueryKeyUsageIncludesErrorsWithoutCountingSummary(t *testing.T) {
+	db := setupKeyLookupControllerTestDB(t)
+
+	previousEnabled := common.TurnstileCheckEnabled
+	previousKeyLookupEnabled := common.TurnstileKeyLookupEnabled
+	previousSiteKey := common.TurnstileSiteKey
+	previousSecret := common.TurnstileSecretKey
+	previousVerifyURL := turnstileVerifyURL
+	verifyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if err := r.ParseForm(); err != nil {
+			t.Fatalf("failed to parse turnstile request: %v", err)
+		}
+		if r.Form.Get("response") != "valid-turnstile" {
+			t.Fatalf("unexpected turnstile response token %q", r.Form.Get("response"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true}`))
+	}))
+	common.TurnstileCheckEnabled = false
+	common.TurnstileKeyLookupEnabled = true
+	common.TurnstileSiteKey = "test-site"
+	common.TurnstileSecretKey = "test-secret"
+	turnstileVerifyURL = verifyServer.URL
+	t.Cleanup(func() {
+		verifyServer.Close()
+		common.TurnstileCheckEnabled = previousEnabled
+		common.TurnstileKeyLookupEnabled = previousKeyLookupEnabled
+		common.TurnstileSiteKey = previousSiteKey
+		common.TurnstileSecretKey = previousSecret
+		turnstileVerifyURL = previousVerifyURL
+	})
+
+	token := seedToken(t, db, 1, "lookup-token", "lookupkey-error")
+	logs := []*model.Log{
+		{
+			UserId:           token.UserId,
+			CreatedAt:        1001,
+			Type:             model.LogTypeConsume,
+			Content:          "模型倍率 1.00，分组倍率 1.00",
+			TokenName:        token.Name,
+			ModelName:        "gpt-test",
+			Quota:            10,
+			PromptTokens:     20,
+			CompletionTokens: 30,
+			UseTime:          1,
+			TokenId:          token.Id,
+		},
+		{
+			UserId:    token.UserId,
+			CreatedAt: 1002,
+			Type:      model.LogTypeError,
+			Content:   "invalid request body",
+			TokenName: token.Name,
+			ModelName: "gpt-test",
+			UseTime:   2,
+			TokenId:   token.Id,
+			Other: common.MapToJsonStr(map[string]interface{}{
+				"request_path": "/v1/chat/completions",
+			}),
+		},
+	}
+	if err := db.Create(&logs).Error; err != nil {
+		t.Fatalf("failed to create usage logs: %v", err)
+	}
+
+	ctx, recorder := newKeyLookupContext(t, map[string]string{
+		"key":       "sk-lookupkey-error",
+		"turnstile": "valid-turnstile",
+	})
+
+	QueryKeyUsage(ctx)
+
+	response := decodeKeyLookupResponse(t, recorder)
+	if !response.Success {
+		t.Fatalf("expected success, got message %q", response.Message)
+	}
+	if len(response.Data.Logs) != 2 {
+		t.Fatalf("expected 2 logs, got %d", len(response.Data.Logs))
+	}
+	if response.Data.Logs[0].Type != model.LogTypeError {
+		t.Fatalf("expected newest error log first, got type=%d", response.Data.Logs[0].Type)
+	}
+	if response.Data.Summary.RequestCount != 1 {
+		t.Fatalf("expected request_count=1, got %d", response.Data.Summary.RequestCount)
+	}
+	if response.Data.Summary.NetQuota != 10 {
+		t.Fatalf("expected net quota=10, got %d", response.Data.Summary.NetQuota)
+	}
+}
