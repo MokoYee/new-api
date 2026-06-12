@@ -138,7 +138,7 @@ function MetricCard(props: {
         : 'text-foreground'
 
   return (
-    <div className='bg-muted/35 min-w-0 rounded-lg border px-3 py-2.5'>
+    <div className='bg-muted/35 flex min-h-[76px] min-w-0 flex-col justify-center rounded-lg border px-3 py-2.5'>
       <div className='text-muted-foreground text-xs font-medium'>
         {props.label}
       </div>
@@ -162,23 +162,21 @@ function KeyInfoPanel({ data }: { data: KeyLookupData }) {
   return (
     <Card className='overflow-hidden'>
       <CardContent className='p-4'>
-        <div className='grid gap-3 lg:grid-cols-[minmax(220px,0.9fr)_repeat(4,minmax(0,1fr))]'>
-          <div className='bg-muted/25 flex min-w-0 flex-col justify-between rounded-lg border px-3 py-2.5'>
-            <div className='truncate text-base font-semibold'>
-              {token.name || t('Unnamed key')}
-            </div>
-            <div className='mt-2 flex flex-wrap items-center gap-1.5'>
+        <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-5'>
+          <div className='bg-muted/25 flex min-h-[76px] min-w-0 items-center rounded-lg border px-3 py-2.5'>
+            <div className='flex min-w-0 items-center gap-2'>
+              <span className='truncate text-base font-semibold'>
+                {token.name || t('Unnamed key')}
+              </span>
               <Badge
                 variant='outline'
-                className={cn('h-6 rounded-md', statusClassName(token.status))}
+                className={cn(
+                  'h-6 shrink-0 rounded-md',
+                  statusClassName(token.status)
+                )}
               >
                 {statusLabel(token.status, t)}
               </Badge>
-              {token.unlimited_quota && (
-                <Badge variant='outline' className='h-6 rounded-md'>
-                  {t('Unlimited')}
-                </Badge>
-              )}
             </div>
           </div>
           <MetricCard
@@ -286,16 +284,16 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
       </CardHeader>
       <CardContent className='space-y-3 px-5 pb-5'>
         <div className='overflow-x-auto rounded-lg border'>
-          <Table className='w-full min-w-[870px] table-fixed text-sm'>
+          <Table className='w-full min-w-[980px] table-fixed text-sm'>
             <colgroup>
-              <col className='w-[164px]' />
-              <col className='w-[128px]' />
+              <col className='w-[180px]' />
+              <col className='w-[150px]' />
               <col className='w-[92px]' />
               <col className='w-[92px]' />
               <col className='w-[92px]' />
               <col className='w-[126px]' />
               <col className='w-[84px]' />
-              <col />
+              <col className='w-[170px]' />
             </colgroup>
             <TableHeader className='bg-muted/45'>
               <TableRow className='hover:bg-transparent'>
