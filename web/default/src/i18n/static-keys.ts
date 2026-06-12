@@ -22,6 +22,7 @@ export const STATIC_I18N_KEYS = [
   // Header navigation
   'Home',
   'Console',
+  'Key Lookup',
   'Model Square',
   'Rankings',
   'Docs',

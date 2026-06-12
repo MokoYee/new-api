@@ -25,6 +25,7 @@ export type HeaderNavModule = 'rankings' | 'pricing'
 export type HeaderNavModules = {
   home: boolean
   console: boolean
+  keyLookup: boolean
   pricing: ModuleAccess
   rankings: ModuleAccess
   docs: boolean
@@ -35,6 +36,7 @@ export type HeaderNavModules = {
 const DEFAULT_HEADER_NAV_MODULES: HeaderNavModules = {
   home: true,
   console: true,
+  keyLookup: true,
   pricing: { enabled: true, requireAuth: false },
   rankings: { enabled: true, requireAuth: false },
   docs: true,
@@ -182,6 +184,18 @@ export async function getFreshModuleAccess(
     return getModuleAccessFromStatus(status, module)
   } catch {
     return { enabled: false, requireAuth: true }
+  }
+}
+
+export async function getFreshKeyLookupAccess(): Promise<{ enabled: boolean }> {
+  try {
+    const status = (await getStatus()) as Record<string, unknown> | null
+    cacheStatus(status)
+    return {
+      enabled: parseHeaderNavModulesFromStatus(status).keyLookup !== false,
+    }
+  } catch {
+    return { enabled: false }
   }
 }
 

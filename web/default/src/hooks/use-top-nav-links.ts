@@ -71,6 +71,11 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('Console'), href: '/dashboard' })
   }
 
+  // Key lookup
+  if (modules?.keyLookup !== false) {
+    links.push({ title: t('Key Lookup'), href: '/key' })
+  }
+
   // Pricing
   const pricing = modules?.pricing
   if (pricing && typeof pricing === 'object' && pricing.enabled) {
