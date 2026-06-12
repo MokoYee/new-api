@@ -407,7 +407,7 @@ export function UsersMutateDrawer({
                   name='password_reset_required'
                   render={({ field }) => (
                     <FormItem className='flex flex-row items-center justify-between gap-3 rounded-lg border p-3'>
-                      <FormLabel>{t('Require default password change')}</FormLabel>
+                      <FormLabel>{t('Require password change')}</FormLabel>
                       <FormControl>
                         <Switch
                           className='shrink-0'

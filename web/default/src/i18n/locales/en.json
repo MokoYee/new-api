@@ -4567,7 +4567,7 @@
     "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.",
     "Generate random password": "Generate random password",
     "Random password generated": "Random password generated",
-    "Require default password change": "Require default password change",
+    "Require password change": "Require password change",
     "For account security, please change your password before continuing.": "For account security, please change your password before continuing.",
     "Key Lookup": "Key Lookup",
     "Protect login, registration, password recovery, check-in, and key lookup with Cloudflare Turnstile.": "Protect login, registration, password recovery, check-in, and key lookup with Cloudflare Turnstile.",

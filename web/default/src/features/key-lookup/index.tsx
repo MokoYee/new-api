@@ -21,7 +21,6 @@ import {
   ChevronLeft,
   ChevronRight,
   CheckCircle2,
-  Copy,
   Eye,
   EyeOff,
   KeyRound,
@@ -70,7 +69,6 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Turnstile } from '@/components/turnstile'
-import { copyToClipboard } from '@/lib/copy-to-clipboard'
 import {
   formatLogQuota,
   formatTimestampToDate,
@@ -112,11 +110,6 @@ function statusClassName(status: number) {
   }
 }
 
-function visibleKey(maskedKey: string, hidden: boolean) {
-  if (hidden) return 'sk-••••••••••••••••'
-  return maskedKey.startsWith('sk-') ? maskedKey : `sk-${maskedKey}`
-}
-
 function getCacheReadTokens(log: KeyLookupLog) {
   return log.cache_tokens || 0
 }
@@ -135,6 +128,7 @@ function MetricCard(props: {
   label: string
   value: string
   accent?: 'default' | 'success' | 'warning'
+  mono?: boolean
 }) {
   const accent =
     props.accent === 'success'
@@ -144,68 +138,49 @@ function MetricCard(props: {
         : 'text-foreground'
 
   return (
-    <div className='bg-muted/35 rounded-lg border px-3 py-2.5'>
+    <div className='bg-muted/35 min-w-0 rounded-lg border px-3 py-2.5'>
       <div className='text-muted-foreground text-xs font-medium'>
         {props.label}
       </div>
-      <div className={cn('mt-1 truncate text-base font-semibold', accent)}>
+      <div
+        className={cn(
+          'mt-1 truncate text-base font-semibold tabular-nums',
+          props.mono && 'font-mono text-[15px]',
+          accent
+        )}
+      >
         {props.value}
       </div>
     </div>
   )
 }
 
-function KeyInfoPanel({
-  data,
-  hidden,
-  onToggleHidden,
-  onCopy,
-}: {
-  data: KeyLookupData
-  hidden: boolean
-  onToggleHidden: () => void
-  onCopy: () => void
-}) {
+function KeyInfoPanel({ data }: { data: KeyLookupData }) {
   const { t } = useTranslation()
   const token = data.token
 
   return (
-    <Card>
-      <CardHeader className='gap-2 sm:flex-row sm:items-start sm:justify-between'>
-        <div className='min-w-0'>
-          <CardTitle className='flex flex-wrap items-center gap-2'>
-            <span className='truncate'>{token.name || t('Unnamed key')}</span>
-            <Badge
-              variant='outline'
-              className={cn('h-6 rounded-md', statusClassName(token.status))}
-            >
-              {statusLabel(token.status, t)}
-            </Badge>
-            {token.unlimited_quota && (
-              <Badge variant='outline' className='h-6 rounded-md'>
-                {t('Unlimited')}
+    <Card className='overflow-hidden'>
+      <CardContent className='p-4'>
+        <div className='grid gap-3 lg:grid-cols-[minmax(220px,0.9fr)_repeat(4,minmax(0,1fr))]'>
+          <div className='bg-muted/25 flex min-w-0 flex-col justify-between rounded-lg border px-3 py-2.5'>
+            <div className='truncate text-base font-semibold'>
+              {token.name || t('Unnamed key')}
+            </div>
+            <div className='mt-2 flex flex-wrap items-center gap-1.5'>
+              <Badge
+                variant='outline'
+                className={cn('h-6 rounded-md', statusClassName(token.status))}
+              >
+                {statusLabel(token.status, t)}
               </Badge>
-            )}
-          </CardTitle>
-          <CardDescription className='mt-1 flex min-w-0 items-center gap-2'>
-            <code className='bg-muted text-foreground inline-flex max-w-full rounded px-1.5 py-0.5 text-xs'>
-              {visibleKey(token.key, hidden)}
-            </code>
-          </CardDescription>
-        </div>
-        <div className='flex shrink-0 items-center gap-2'>
-          <Button variant='outline' size='sm' onClick={onToggleHidden}>
-            {hidden ? <Eye className='size-4' /> : <EyeOff className='size-4' />}
-            {hidden ? t('Show') : t('Hide')}
-          </Button>
-          <Button variant='outline' size='sm' onClick={onCopy}>
-            <Copy className='size-4' />
-            {t('Copy')}
-          </Button>
-        </div>
-      </CardHeader>
-      <CardContent>
-        <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
+              {token.unlimited_quota && (
+                <Badge variant='outline' className='h-6 rounded-md'>
+                  {t('Unlimited')}
+                </Badge>
+              )}
+            </div>
+          </div>
           <MetricCard
             label={t('Remaining quota')}
             value={
@@ -214,10 +189,12 @@ function KeyInfoPanel({
                 : formatLogQuota(token.remain_quota)
             }
             accent='success'
+            mono={!token.unlimited_quota}
           />
           <MetricCard
             label={t('Used quota')}
             value={formatLogQuota(token.used_quota)}
+            mono
           />
           <MetricCard
             label={t('Total quota')}
@@ -226,6 +203,7 @@ function KeyInfoPanel({
                 ? t('Unlimited')
                 : formatLogQuota(token.total_quota)
             }
+            mono={!token.unlimited_quota}
           />
           <MetricCard
             label={t('Expires at')}
@@ -235,10 +213,35 @@ function KeyInfoPanel({
                 : formatTimestampToDate(token.expired_time)
             }
             accent={token.expired_time === -1 ? 'success' : 'default'}
+            mono={token.expired_time !== -1}
           />
         </div>
       </CardContent>
     </Card>
+  )
+}
+
+function TokenNumber({ value }: { value: number }) {
+  return (
+    <span className='font-mono text-xs font-medium tabular-nums'>
+      {formatTokens(value)}
+    </span>
+  )
+}
+
+function QuotaPill({ value }: { value: number }) {
+  return (
+    <span className='border-border/80 bg-muted/60 inline-flex h-6 w-fit items-center rounded-md border px-2 text-sm leading-none [font-family:var(--font-body)] font-semibold tabular-nums'>
+      {formatLogQuota(value)}
+    </span>
+  )
+}
+
+function DurationPill({ value }: { value: number }) {
+  return (
+    <span className='border-border/70 bg-muted/45 inline-flex h-6 w-fit items-center rounded-md border px-2 font-mono text-xs tabular-nums'>
+      {formatUseTime(value || 0)}
+    </span>
   )
 }
 
@@ -274,47 +277,68 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('Usage records')}</CardTitle>
-        <CardDescription>
+    <Card className='overflow-hidden'>
+      <CardHeader className='px-5 py-4'>
+        <CardTitle className='text-lg'>{t('Usage records')}</CardTitle>
+        <CardDescription className='text-sm'>
           {t('Showing the latest {{count}} records.', { count: logs.length })}
         </CardDescription>
       </CardHeader>
-      <CardContent className='space-y-3'>
-        <div className='overflow-hidden rounded-lg border'>
-          <Table className='table-fixed text-[13px] [&_td]:text-[13px] [&_td_*]:text-[13px] [&_th]:text-[13px] [&_th_*]:text-[13px]'>
-            <TableHeader className='bg-muted/30'>
-              <TableRow>
-                <TableHead className='w-[156px]'>{t('Time')}</TableHead>
-                <TableHead className='w-[150px]'>{t('Model')}</TableHead>
-                <TableHead className='w-[86px] text-right'>
+      <CardContent className='space-y-3 px-5 pb-5'>
+        <div className='overflow-x-auto rounded-lg border'>
+          <Table className='w-full min-w-[870px] table-fixed text-sm'>
+            <colgroup>
+              <col className='w-[164px]' />
+              <col className='w-[128px]' />
+              <col className='w-[92px]' />
+              <col className='w-[92px]' />
+              <col className='w-[92px]' />
+              <col className='w-[126px]' />
+              <col className='w-[84px]' />
+              <col />
+            </colgroup>
+            <TableHeader className='bg-muted/45'>
+              <TableRow className='hover:bg-transparent'>
+                <TableHead className='h-10 px-3 text-xs font-medium text-muted-foreground'>
+                  {t('Time')}
+                </TableHead>
+                <TableHead className='h-10 px-3 text-xs font-medium text-muted-foreground'>
+                  {t('Model')}
+                </TableHead>
+                <TableHead className='h-10 px-3 text-right text-xs font-medium text-muted-foreground'>
                   {t('Prompt')}
                 </TableHead>
-                <TableHead className='w-[86px] text-right'>
+                <TableHead className='h-10 px-3 text-right text-xs font-medium text-muted-foreground'>
                   {t('Completion')}
                 </TableHead>
-                <TableHead className='w-[86px] text-right'>
+                <TableHead className='h-10 px-3 text-right text-xs font-medium text-muted-foreground'>
                   {t('Cache')}
                 </TableHead>
-                <TableHead className='w-[112px] text-right'>
+                <TableHead className='h-10 px-3 text-right text-xs font-medium text-muted-foreground'>
                   {t('Usage')}
                 </TableHead>
-                <TableHead className='w-[78px] text-right'>
+                <TableHead className='h-10 px-3 text-right text-xs font-medium text-muted-foreground'>
                   {t('Duration')}
                 </TableHead>
-                <TableHead className='w-[170px]'>{t('Detail')}</TableHead>
+                <TableHead className='h-10 px-3 text-xs font-medium text-muted-foreground'>
+                  {t('Detail')}
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {visibleLogs.map((log, index) => (
-                <TableRow key={`${log.created_at}-${index}`}>
-                  <TableCell className='text-muted-foreground py-2 whitespace-nowrap'>
-                    {formatTimestampToDate(log.created_at)}
+                <TableRow
+                  key={`${log.created_at}-${index}`}
+                  className='hover:bg-muted/30'
+                >
+                  <TableCell className='h-12 px-3 whitespace-nowrap text-muted-foreground'>
+                    <span className='font-mono text-xs tabular-nums'>
+                      {formatTimestampToDate(log.created_at)}
+                    </span>
                   </TableCell>
-                  <TableCell className='py-2'>
-                    <div className='flex max-w-[150px] min-w-0 items-center gap-2'>
-                      <span className='truncate font-semibold'>
+                  <TableCell className='h-12 px-3'>
+                    <div className='flex min-w-0 items-center gap-1.5'>
+                      <span className='truncate font-mono text-xs font-semibold'>
                         {log.model_name || '-'}
                       </span>
                       {log.type === 6 && (
@@ -324,25 +348,28 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
                       )}
                     </div>
                   </TableCell>
-                  <TableCell className='py-2 text-right'>
-                    {formatTokens(log.prompt_tokens)}
+                  <TableCell className='h-12 px-3 text-right'>
+                    <TokenNumber value={log.prompt_tokens} />
                   </TableCell>
-                  <TableCell className='py-2 text-right'>
-                    {formatTokens(log.completion_tokens)}
+                  <TableCell className='h-12 px-3 text-right'>
+                    <TokenNumber value={log.completion_tokens} />
                   </TableCell>
-                  <TableCell className='py-2 text-right'>
-                    {formatTokens(
-                      getCacheReadTokens(log) + getCacheWriteTokens(log)
-                    )}
+                  <TableCell className='h-12 px-3 text-right'>
+                    <TokenNumber
+                      value={getCacheReadTokens(log) + getCacheWriteTokens(log)}
+                    />
                   </TableCell>
-                  <TableCell className='py-2 text-right font-semibold'>
-                    {formatLogQuota(log.quota)}
+                  <TableCell className='h-12 px-3 text-right'>
+                    <QuotaPill value={log.quota} />
                   </TableCell>
-                  <TableCell className='py-2 text-right'>
-                    {formatUseTime(log.use_time || 0)}
+                  <TableCell className='h-12 px-3 text-right'>
+                    <DurationPill value={log.use_time} />
                   </TableCell>
-                  <TableCell className='py-2'>
-                    <div className='truncate text-muted-foreground'>
+                  <TableCell className='h-12 px-3'>
+                    <div
+                      className='truncate text-sm text-muted-foreground'
+                      title={log.detail || log.request_path || undefined}
+                    >
                       {log.detail || log.request_path || '-'}
                     </div>
                   </TableCell>
@@ -411,7 +438,6 @@ export function KeyLookup() {
   const [data, setData] = useState<KeyLookupData | null>(null)
   const [loading, setLoading] = useState(false)
   const [inputHidden, setInputHidden] = useState(true)
-  const [resultKeyHidden, setResultKeyHidden] = useState(true)
   const [turnstileOpen, setTurnstileOpen] = useState(false)
   const [turnstileWidgetKey, setTurnstileWidgetKey] = useState(0)
   const submittingRef = useRef(false)
@@ -445,7 +471,6 @@ export function KeyLookup() {
         }
         setData(res.data)
         setInputHidden(true)
-        setResultKeyHidden(true)
         setTurnstileOpen(false)
         toast.success(t('Query completed'))
       } catch {
@@ -486,29 +511,6 @@ export function KeyLookup() {
     turnstileEnabled,
     turnstileSiteKey,
   ])
-
-  const handleCopyInfo = useCallback(async () => {
-    if (!data) return
-    const token = data.token
-    const text = [
-      `${t('Key Name')}: ${token.name || '-'}`,
-      `${t('Key')}: ${visibleKey(token.key, false)}`,
-      `${t('Status')}: ${statusLabel(token.status, t)}`,
-      `${t('Remaining quota')}: ${
-        token.unlimited_quota
-          ? t('Unlimited')
-          : formatLogQuota(token.remain_quota)
-      }`,
-      `${t('Used quota')}: ${formatLogQuota(token.used_quota)}`,
-      `${t('Expires at')}: ${
-        token.expired_time === -1
-          ? t('Never')
-          : formatTimestampToDate(token.expired_time)
-      }`,
-    ].join('\n')
-    const ok = await copyToClipboard(text)
-    toast[ok ? 'success' : 'error'](ok ? t('Copied') : t('Copy failed'))
-  }, [data, t])
 
   return (
     <PublicLayout showMainContainer={false}>
@@ -613,12 +615,7 @@ export function KeyLookup() {
 
         {data ? (
           <div className='space-y-4'>
-            <KeyInfoPanel
-              data={data}
-              hidden={resultKeyHidden}
-              onToggleHidden={() => setResultKeyHidden((v) => !v)}
-              onCopy={handleCopyInfo}
-            />
+            <KeyInfoPanel data={data} />
             <LogsTable logs={data.logs} />
           </div>
         ) : (

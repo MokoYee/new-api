@@ -4567,7 +4567,7 @@
     "Maximum bytes retained for each request body preview, request header value, or upstream response body. Default is 32768.": "每个请求体预览、请求头值或上游响应体最多保留的字节数。默认 32768。",
     "Generate random password": "生成随机密码",
     "Random password generated": "已生成随机密码",
-    "Require default password change": "要求修改默认密码",
+    "Require password change": "要求修改密码",
     "For account security, please change your password before continuing.": "为了账户安全，请先修改密码后再继续使用。",
     "Key Lookup": "令牌查询",
     "Protect login, registration, password recovery, check-in, and key lookup with Cloudflare Turnstile.": "使用 Cloudflare Turnstile 保护登录、注册、找回密码、签到和令牌查询。",
