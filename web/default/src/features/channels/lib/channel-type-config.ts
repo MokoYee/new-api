@@ -62,6 +62,16 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       keyMinLength: 20,
     },
   },
+  58: {
+    id: 58,
+    name: CHANNEL_TYPES[58],
+    icon: 'openai',
+    hints: {
+      baseUrl: 'Upstream base URL, e.g. https://token.genvia.ai',
+      key: 'Upstream API key',
+      models: 'dreamina-seedance-2-0-260128',
+    },
+  },
   3: {
     id: 3,
     name: CHANNEL_TYPES[3],
