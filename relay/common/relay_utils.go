@@ -12,6 +12,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/samber/lo"
+	"github.com/tidwall/gjson"
 )
 
 type HasPrompt interface {
@@ -69,6 +70,27 @@ func GetTaskRequest(c *gin.Context) (TaskSubmitReq, error) {
 		return TaskSubmitReq{}, fmt.Errorf("invalid task request type")
 	}
 	return req, nil
+}
+
+func ExtractTaskUsageTokens(body []byte) (completionTokens int, totalTokens int) {
+	candidates := []struct {
+		completionPath string
+		totalPath      string
+	}{
+		{"usage.completion_tokens", "usage.total_tokens"},
+		{"data.usage.completion_tokens", "data.usage.total_tokens"},
+		{"data.data.usage.completion_tokens", "data.data.usage.total_tokens"},
+		{"response.usage.completion_tokens", "response.usage.total_tokens"},
+		{"response.data.usage.completion_tokens", "response.data.usage.total_tokens"},
+	}
+	for _, candidate := range candidates {
+		completion := int(gjson.GetBytes(body, candidate.completionPath).Int())
+		total := int(gjson.GetBytes(body, candidate.totalPath).Int())
+		if completion > 0 || total > 0 {
+			return completion, total
+		}
+	}
+	return 0, 0
 }
 
 func validatePrompt(prompt string) *dto.TaskError {

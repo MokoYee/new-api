@@ -41,15 +41,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 }
 
 func (a *TaskAdaptor) EstimateBilling(c *gin.Context, _ *relaycommon.RelayInfo) map[string]float64 {
-	req, err := relaycommon.GetTaskRequest(c)
-	if err != nil {
-		return nil
-	}
-	seconds := resolveDurationSeconds(req)
-	if seconds <= 0 {
-		return nil
-	}
-	return map[string]float64{"seconds": float64(seconds)}
+	return nil
 }
 
 func (a *TaskAdaptor) BuildRequestURL(_ *relaycommon.RelayInfo) (string, error) {
@@ -173,6 +165,7 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 			"content.video_url",
 			"content.videoUrl",
 		)
+		info.CompletionTokens, info.TotalTokens = relaycommon.ExtractTaskUsageTokens(respBody)
 	}
 	if info.Status == model.TaskStatusFailure {
 		info.Reason = extractString(respBody,
@@ -213,38 +206,6 @@ func (a *TaskAdaptor) GetModelList() []string {
 
 func (a *TaskAdaptor) GetChannelName() string {
 	return ChannelName
-}
-
-func resolveDurationSeconds(req relaycommon.TaskSubmitReq) int {
-	if duration := intFromMetadata(req.Metadata, "duration"); duration > 0 {
-		return duration
-	}
-	if req.Duration > 0 {
-		return req.Duration
-	}
-	if seconds, err := strconv.Atoi(strings.TrimSpace(req.Seconds)); err == nil && seconds > 0 {
-		return seconds
-	}
-	return 0
-}
-
-func intFromMetadata(metadata map[string]interface{}, key string) int {
-	if metadata == nil {
-		return 0
-	}
-	switch v := metadata[key].(type) {
-	case int:
-		return v
-	case int64:
-		return int(v)
-	case float64:
-		return int(v)
-	case string:
-		i, _ := strconv.Atoi(strings.TrimSpace(v))
-		return i
-	default:
-		return 0
-	}
 }
 
 func extractString(body []byte, paths ...string) string {

@@ -56,7 +56,7 @@ func TestBuildRequestBodyPreservesBodyAndAppliesModelMapping(t *testing.T) {
 	}
 }
 
-func TestEstimateBillingUsesMetadataDuration(t *testing.T) {
+func TestEstimateBillingDoesNotUseDurationAsSecondsRatio(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Set("task_request", relaycommon.TaskSubmitReq{
@@ -66,8 +66,8 @@ func TestEstimateBillingUsesMetadataDuration(t *testing.T) {
 	})
 
 	got := (&TaskAdaptor{}).EstimateBilling(c, &relaycommon.RelayInfo{})
-	if got["seconds"] != 5 {
-		t.Fatalf("seconds ratio = %v, want 5", got["seconds"])
+	if len(got) != 0 {
+		t.Fatalf("billing ratios = %#v, want empty", got)
 	}
 }
 
@@ -128,6 +128,10 @@ func TestParseTaskResultExtractsSuccessVideoURL(t *testing.T) {
 	body := []byte(`{
 		"data": {
 			"status": "SUCCESS",
+			"usage": {
+				"completion_tokens": 108900,
+				"total_tokens": 108900
+			},
 			"content": {
 				"video_url": "https://example.com/video.mp4"
 			}
@@ -143,5 +147,11 @@ func TestParseTaskResultExtractsSuccessVideoURL(t *testing.T) {
 	}
 	if got.Url != "https://example.com/video.mp4" {
 		t.Fatalf("url = %q", got.Url)
+	}
+	if got.TotalTokens != 108900 {
+		t.Fatalf("total tokens = %d", got.TotalTokens)
+	}
+	if got.CompletionTokens != 108900 {
+		t.Fatalf("completion tokens = %d", got.CompletionTokens)
 	}
 }
