@@ -102,6 +102,31 @@ func TestRechargeWaffoPancake_RejectsMismatchedPaymentMethod(t *testing.T) {
 	assert.Equal(t, 0, getUserQuotaForPaymentGuardTest(t, 101))
 }
 
+func TestRechargeStripe_CreditsPurchasedAmountNotDiscountedMoney(t *testing.T) {
+	truncateTables(t)
+
+	insertUserForPaymentGuardTest(t, 120, 0)
+	topUp := &TopUp{
+		UserId:          120,
+		Amount:          100,
+		Money:           85,
+		TradeNo:         "stripe-discounted-order",
+		PaymentMethod:   PaymentMethodStripe,
+		PaymentProvider: PaymentProviderStripe,
+		Status:          common.TopUpStatusPending,
+		CreateTime:      time.Now().Unix(),
+	}
+	require.NoError(t, topUp.Insert())
+
+	err := Recharge("stripe-discounted-order", "cus_test", "127.0.0.1")
+	require.NoError(t, err)
+
+	assert.Equal(t, int(100*common.QuotaPerUnit), getUserQuotaForPaymentGuardTest(t, 120))
+	completed := GetTopUpByTradeNo("stripe-discounted-order")
+	require.NotNil(t, completed)
+	assert.Equal(t, common.TopUpStatusSuccess, completed.Status)
+}
+
 func TestUpdatePendingTopUpStatus_RejectsMismatchedPaymentProvider(t *testing.T) {
 	testCases := []struct {
 		name                    string

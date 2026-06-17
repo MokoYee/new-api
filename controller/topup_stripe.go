@@ -17,8 +17,10 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
 	"github.com/stripe/stripe-go/v81"
 	"github.com/stripe/stripe-go/v81/checkout/session"
+	"github.com/stripe/stripe-go/v81/price"
 	"github.com/stripe/stripe-go/v81/webhook"
 	"github.com/thanhpk/randstr"
 )
@@ -86,13 +88,22 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 	}
 
 	id := c.GetInt("id")
-	user, _ := model.GetUserById(id, false)
-	chargedMoney := GetChargedAmount(float64(req.Amount), *user)
+	user, err := model.GetUserById(id, false)
+	if err != nil || user == nil {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "用户不存在"})
+		return
+	}
+	chargedMoney := getStripePayMoney(float64(req.Amount), user.Group)
+	if chargedMoney <= 0.01 {
+		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "充值金额过低"})
+		return
+	}
+	topUpAmount := normalizeStripeTopUpAmount(req.Amount)
 
 	reference := fmt.Sprintf("new-api-ref-%d-%d-%s", user.Id, time.Now().UnixMilli(), randstr.String(4))
 	referenceId := "ref_" + common.Sha1([]byte(reference))
 
-	payLink, err := genStripeLink(referenceId, user.StripeCustomer, user.Email, req.Amount, req.SuccessURL, req.CancelURL)
+	payLink, err := genStripeLink(referenceId, user.StripeCustomer, user.Email, req.Amount, chargedMoney, req.SuccessURL, req.CancelURL)
 	if err != nil {
 		logger.LogError(c.Request.Context(), fmt.Sprintf("Stripe 创建 Checkout Session 失败 user_id=%d trade_no=%s amount=%d error=%q", id, referenceId, req.Amount, err.Error()))
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "拉起支付失败"})
@@ -101,7 +112,7 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 
 	topUp := &model.TopUp{
 		UserId:          id,
-		Amount:          req.Amount,
+		Amount:          topUpAmount,
 		Money:           chargedMoney,
 		TradeNo:         referenceId,
 		PaymentMethod:   model.PaymentMethodStripe,
@@ -115,7 +126,7 @@ func (*StripeAdaptor) RequestPay(c *gin.Context, req *StripePayRequest) {
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": "创建订单失败"})
 		return
 	}
-	logger.LogInfo(c.Request.Context(), fmt.Sprintf("Stripe 充值订单创建成功 user_id=%d trade_no=%s amount=%d money=%.2f", id, referenceId, req.Amount, chargedMoney))
+	logger.LogInfo(c.Request.Context(), fmt.Sprintf("Stripe 充值订单创建成功 user_id=%d trade_no=%s request_amount=%d amount=%d money=%.2f", id, referenceId, req.Amount, topUpAmount, chargedMoney))
 	c.JSON(http.StatusOK, gin.H{
 		"message": "success",
 		"data": gin.H{
@@ -333,17 +344,26 @@ func sessionExpired(ctx context.Context, event stripe.Event) {
 //   - referenceId: unique reference identifier for the transaction
 //   - customerId: existing Stripe customer ID (empty string if new customer)
 //   - email: customer email address for new customer creation
-//   - amount: quantity of units to purchase
+//   - amount: user-facing top-up amount shown in Stripe Checkout
+//   - payMoney: actual amount to charge after unit price, group ratio and amount discount
 //   - successURL: custom URL to redirect after successful payment (empty for default)
 //   - cancelURL: custom URL to redirect when payment is canceled (empty for default)
 //
 // Returns the checkout session URL or an error if the session creation fails.
-func genStripeLink(referenceId string, customerId string, email string, amount int64, successURL string, cancelURL string) (string, error) {
+func genStripeLink(referenceId string, customerId string, email string, amount int64, payMoney float64, successURL string, cancelURL string) (string, error) {
 	if !strings.HasPrefix(setting.StripeApiSecret, "sk_") && !strings.HasPrefix(setting.StripeApiSecret, "rk_") {
 		return "", fmt.Errorf("无效的Stripe API密钥")
 	}
 
 	stripe.Key = setting.StripeApiSecret
+	priceTemplate, err := getStripePriceTemplate(setting.StripePriceId)
+	if err != nil {
+		return "", err
+	}
+	lineItem, err := newStripeCheckoutLineItem(amount, payMoney, priceTemplate)
+	if err != nil {
+		return "", err
+	}
 
 	// Use custom URLs if provided, otherwise use defaults
 	if successURL == "" {
@@ -354,15 +374,10 @@ func genStripeLink(referenceId string, customerId string, email string, amount i
 	}
 
 	params := &stripe.CheckoutSessionParams{
-		ClientReferenceID: stripe.String(referenceId),
-		SuccessURL:        stripe.String(successURL),
-		CancelURL:         stripe.String(cancelURL),
-		LineItems: []*stripe.CheckoutSessionLineItemParams{
-			{
-				Price:    stripe.String(setting.StripePriceId),
-				Quantity: stripe.Int64(amount),
-			},
-		},
+		ClientReferenceID:   stripe.String(referenceId),
+		SuccessURL:          stripe.String(successURL),
+		CancelURL:           stripe.String(cancelURL),
+		LineItems:           []*stripe.CheckoutSessionLineItemParams{lineItem},
 		Mode:                stripe.String(string(stripe.CheckoutSessionModePayment)),
 		AllowPromotionCodes: stripe.Bool(setting.StripePromotionCodesEnabled),
 	}
@@ -394,6 +409,58 @@ func GetChargedAmount(count float64, user model.User) float64 {
 	return count * topUpGroupRatio
 }
 
+type stripePriceTemplate struct {
+	currency  string
+	productId string
+}
+
+func getStripePriceTemplate(priceId string) (*stripePriceTemplate, error) {
+	if strings.TrimSpace(priceId) == "" {
+		return nil, fmt.Errorf("未配置Stripe价格ID")
+	}
+	stripePrice, err := price.Get(priceId, nil)
+	if err != nil {
+		return nil, fmt.Errorf("获取Stripe价格配置失败: %w", err)
+	}
+	currency := strings.ToLower(string(stripePrice.Currency))
+	if currency == "" {
+		return nil, fmt.Errorf("Stripe价格配置缺少币种")
+	}
+	productId := ""
+	if stripePrice.Product != nil {
+		productId = stripePrice.Product.ID
+	}
+	return &stripePriceTemplate{
+		currency:  currency,
+		productId: productId,
+	}, nil
+}
+
+func newStripeCheckoutLineItem(amount int64, payMoney float64, priceTemplate *stripePriceTemplate) (*stripe.CheckoutSessionLineItemParams, error) {
+	if priceTemplate == nil {
+		return nil, fmt.Errorf("Stripe价格配置为空")
+	}
+	unitAmount, err := stripePayMoneyToMinorUnit(payMoney, priceTemplate.currency)
+	if err != nil {
+		return nil, err
+	}
+	priceData := &stripe.CheckoutSessionLineItemPriceDataParams{
+		Currency:   stripe.String(priceTemplate.currency),
+		UnitAmount: stripe.Int64(unitAmount),
+	}
+	if priceTemplate.productId != "" {
+		priceData.Product = stripe.String(priceTemplate.productId)
+	} else {
+		priceData.ProductData = &stripe.CheckoutSessionLineItemPriceDataProductDataParams{
+			Name: stripe.String(fmt.Sprintf("Recharge %d credits", amount)),
+		}
+	}
+	return &stripe.CheckoutSessionLineItemParams{
+		PriceData: priceData,
+		Quantity:  stripe.Int64(1),
+	}, nil
+}
+
 func getStripePayMoney(amount float64, group string) float64 {
 	originalAmount := amount
 	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
@@ -413,6 +480,53 @@ func getStripePayMoney(amount float64, group string) float64 {
 	}
 	payMoney := amount * setting.StripeUnitPrice * topupGroupRatio * discount
 	return payMoney
+}
+
+var stripeZeroDecimalCurrencies = map[string]bool{
+	"bif": true,
+	"clp": true,
+	"djf": true,
+	"gnf": true,
+	"jpy": true,
+	"kmf": true,
+	"krw": true,
+	"mga": true,
+	"pyg": true,
+	"rwf": true,
+	"ugx": true,
+	"vnd": true,
+	"vuv": true,
+	"xaf": true,
+	"xof": true,
+	"xpf": true,
+}
+
+func stripePayMoneyToMinorUnit(payMoney float64, currency string) (int64, error) {
+	multiplier := int64(100)
+	if stripeZeroDecimalCurrencies[strings.ToLower(currency)] {
+		multiplier = 1
+	}
+	unitAmount := decimal.NewFromFloat(payMoney).
+		Mul(decimal.NewFromInt(multiplier)).
+		Round(0).
+		IntPart()
+	if unitAmount <= 0 {
+		return 0, fmt.Errorf("Stripe支付金额过低")
+	}
+	return unitAmount, nil
+}
+
+func normalizeStripeTopUpAmount(amount int64) int64 {
+	if operation_setting.GetQuotaDisplayType() != operation_setting.QuotaDisplayTypeTokens {
+		return amount
+	}
+	normalized := decimal.NewFromInt(amount).
+		Div(decimal.NewFromFloat(common.QuotaPerUnit)).
+		IntPart()
+	if normalized < 1 {
+		return 1
+	}
+	return normalized
 }
 
 func getStripeMinTopup() int64 {
