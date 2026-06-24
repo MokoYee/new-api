@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Headphones, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -100,22 +100,31 @@ function useCustomerServiceChannels() {
 }
 
 export function CustomerServiceWidget() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({
     notify: false,
   })
+  const widgetRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
   const [selectedId, setSelectedId] = useState<
     CustomerServiceChannel['id'] | null
   >(null)
   const { workTime, channels } = useCustomerServiceChannels()
 
-  if (channels.length === 0) return null
-
   const selected =
     (selectedId
       ? channels.find((channel) => channel.id === selectedId)
       : undefined) ?? channels[0]
+  const isChineseLocale = (
+    i18n.resolvedLanguage ||
+    i18n.language ||
+    ''
+  ).startsWith('zh')
+
+  const closeWidget = useCallback(() => {
+    setOpen(false)
+    setSelectedId(null)
+  }, [])
 
   const handleToggle = () => {
     setOpen((current) => {
@@ -129,10 +138,61 @@ export function CustomerServiceWidget() {
     })
   }
 
+  useEffect(() => {
+    if (!open) return
+
+    if (channels.length === 0) {
+      closeWidget()
+      return
+    }
+
+    const handlePointerDown = (event: PointerEvent) => {
+      if (
+        event.target instanceof Node &&
+        !widgetRef.current?.contains(event.target)
+      ) {
+        closeWidget()
+      }
+    }
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        closeWidget()
+      }
+    }
+
+    document.addEventListener('pointerdown', handlePointerDown)
+    document.addEventListener('keydown', handleKeyDown)
+
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown)
+      document.removeEventListener('keydown', handleKeyDown)
+    }
+  }, [channels.length, closeWidget, open])
+
+  const handleBlur = () => {
+    window.setTimeout(() => {
+      const activeElement = document.activeElement
+      if (
+        open &&
+        activeElement instanceof Node &&
+        !widgetRef.current?.contains(activeElement)
+      ) {
+        closeWidget()
+      }
+    }, 0)
+  }
+
+  if (channels.length === 0) return null
+
   return (
-    <div className='fixed right-0 top-1/2 z-40 flex -translate-y-1/2 items-center gap-3 px-0 sm:gap-5'>
+    <div
+      ref={widgetRef}
+      onBlur={handleBlur}
+      className='fixed right-0 top-1/2 z-40 flex -translate-y-1/2 items-center gap-3 px-0 sm:gap-5'
+    >
       {open ? (
-        <div className='flex max-w-[calc(100vw-4.75rem)] flex-col-reverse items-end gap-3 sm:max-w-[min(86vw,880px)] sm:flex-row sm:items-stretch sm:gap-5'>
+        <div className='flex max-w-[calc(100vw-4.75rem)] flex-col-reverse items-end gap-3 sm:max-w-[min(86vw,880px)] sm:flex-row sm:items-center sm:gap-5'>
           {selected ? (
             <div className='bg-background/95 flex h-[330px] w-[min(76vw,310px)] shrink-0 flex-col items-center justify-between rounded-2xl border border-border/70 px-5 py-5 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:h-[400px] sm:w-[360px] sm:px-8 sm:py-7'>
               <div className='bg-background flex aspect-square w-[210px] items-center justify-center overflow-hidden rounded-2xl border border-border p-3 shadow-sm sm:w-[260px]'>
@@ -171,7 +231,7 @@ export function CustomerServiceWidget() {
                     href={selected.contactUrl}
                     target='_blank'
                     rel='noopener noreferrer'
-                    className='text-primary inline-flex h-8 items-center rounded-md px-2 text-sm font-medium underline-offset-4 hover:underline'
+                    className='inline-flex h-8 items-center rounded-md px-2 text-sm font-semibold text-blue-600 underline-offset-4 hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:text-blue-300'
                   >
                     {t('Contact')}
                   </a>
@@ -180,16 +240,16 @@ export function CustomerServiceWidget() {
             </div>
           ) : null}
 
-          <div className='bg-background/95 relative flex w-[min(76vw,310px)] shrink-0 flex-col justify-center rounded-2xl border border-border/70 p-5 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:w-[360px] sm:p-6'>
+          <div className='bg-background/95 relative flex w-[min(76vw,300px)] shrink-0 flex-col rounded-2xl border border-border/70 p-4 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:w-[320px] sm:p-5'>
             <button
               type='button'
-              onClick={() => setOpen(false)}
+              onClick={closeWidget}
               className='absolute right-4 top-4 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-primary/30'
               aria-label={t('Close')}
             >
               <X className='size-5' aria-hidden='true' />
             </button>
-            <div className='flex flex-col gap-3 pr-8'>
+            <div className='flex flex-col gap-2 pr-8'>
               {channels.map((channel) => {
                 const active = channel.id === selected?.id
                 return (
@@ -200,7 +260,7 @@ export function CustomerServiceWidget() {
                     onFocus={() => setSelectedId(channel.id)}
                     onClick={() => setSelectedId(channel.id)}
                     className={cn(
-                      'flex min-w-0 items-center gap-3 rounded-xl px-4 py-3.5 text-left transition',
+                      'flex min-w-0 items-center gap-3 rounded-xl px-3 py-3 text-left transition',
                       active
                         ? 'bg-muted text-primary shadow-sm'
                         : 'text-foreground hover:bg-muted/60'
@@ -243,9 +303,17 @@ export function CustomerServiceWidget() {
         aria-expanded={open}
       >
         <Headphones className='size-7' strokeWidth={2} aria-hidden='true' />
-        <span className='text-center text-sm font-semibold leading-tight'>
-          {t('Contact Service')}
-        </span>
+        {isChineseLocale ? (
+          <span className='flex flex-col items-center text-xl font-semibold leading-none'>
+            {'联系客服'.split('').map((char) => (
+              <span key={char}>{char}</span>
+            ))}
+          </span>
+        ) : (
+          <span className='text-center text-sm font-semibold leading-tight'>
+            {t('Contact Service')}
+          </span>
+        )}
       </button>
     </div>
   )
