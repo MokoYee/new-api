@@ -21,11 +21,11 @@ import type { ReactNode } from 'react'
 import type { Resolver } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 import { IconTelegram, IconWhatsapp } from '@/assets/brand-icons'
 import {
   Form,
   FormControl,
-  FormDescription,
   FormField,
   FormItem,
   FormLabel,
@@ -39,7 +39,6 @@ import {
   SettingsControlGroup,
   SettingsForm,
   SettingsFormGrid,
-  SettingsFormGridItem,
   SettingsSwitchContent,
   SettingsSwitchItem,
 } from '../components/settings-form-layout'
@@ -73,7 +72,6 @@ function normalizeValue(value: unknown): string {
 function ChannelHeader(props: {
   icon: ReactNode
   title: string
-  description: string
 }) {
   return (
     <div className='flex min-w-0 items-center gap-2'>
@@ -82,9 +80,16 @@ function ChannelHeader(props: {
       </div>
       <div className='min-w-0'>
         <h3 className='text-sm font-medium'>{props.title}</h3>
-        <p className='text-muted-foreground text-xs'>{props.description}</p>
       </div>
     </div>
+  )
+}
+
+function CustomerServiceChannelGrid(props: { children: ReactNode }) {
+  return (
+    <SettingsFormGrid className='lg:grid-cols-3'>
+      {props.children}
+    </SettingsFormGrid>
   )
 }
 
@@ -92,7 +97,7 @@ export function CustomerServiceSection({
   defaultValues,
 }: CustomerServiceSectionProps) {
   const { t } = useTranslation()
-  const updateOption = useUpdateOption()
+  const updateOption = useUpdateOption({ showSuccessToast: false })
 
   const httpsUrlSchemaWithI18n = z
     .string()
@@ -116,7 +121,7 @@ export function CustomerServiceSection({
   const normalizedDefaults: CustomerServiceFormValues = {
     CustomerServiceEnabled: Boolean(defaultValues.CustomerServiceEnabled),
     CustomerServiceWorkTime:
-      normalizeValue(defaultValues.CustomerServiceWorkTime) || '09:30-23:30',
+      normalizeValue(defaultValues.CustomerServiceWorkTime),
     CustomerServiceTelegramQRCodeURL: normalizeValue(
       defaultValues.CustomerServiceTelegramQRCodeURL
     ),
@@ -147,14 +152,18 @@ export function CustomerServiceSection({
       defaultValues: normalizedDefaults,
       onSubmit: async (_data, changedFields) => {
         for (const [key, value] of Object.entries(changedFields)) {
-          await updateOption.mutateAsync({
+          const result = await updateOption.mutateAsync({
             key,
             value:
               typeof value === 'boolean'
                 ? String(value)
                 : normalizeValue(value).trim(),
           })
+          if (!result.success) {
+            return
+          }
         }
+        toast.success(t('Setting updated successfully'))
       },
     })
 
@@ -181,11 +190,6 @@ export function CustomerServiceSection({
                 <SettingsSwitchItem>
                   <SettingsSwitchContent>
                     <FormLabel>{t('Enable customer service')}</FormLabel>
-                    <FormDescription>
-                      {t(
-                        'Show a floating customer service entry on public and authenticated pages.'
-                      )}
-                    </FormDescription>
                   </SettingsSwitchContent>
                   <FormControl>
                     <Switch
@@ -204,11 +208,8 @@ export function CustomerServiceSection({
                 <FormItem>
                   <FormLabel>{t('Service hours')}</FormLabel>
                   <FormControl>
-                    <Input placeholder='09:30-23:30' {...field} />
+                    <Input {...field} />
                   </FormControl>
-                  <FormDescription>
-                    {t('Displayed next to each contact channel.')}
-                  </FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
@@ -218,9 +219,8 @@ export function CustomerServiceSection({
               <ChannelHeader
                 icon={<IconTelegram className='size-4' />}
                 title='Telegram'
-                description={t('Telegram customer service configuration')}
               />
-              <SettingsFormGrid>
+              <CustomerServiceChannelGrid>
                 <FormField
                   control={form.control}
                   name='CustomerServiceTelegramQRCodeURL'
@@ -228,14 +228,8 @@ export function CustomerServiceSection({
                     <FormItem>
                       <FormLabel>{t('QR code image URL')}</FormLabel>
                       <FormControl>
-                        <Input
-                          placeholder='https://example.com/telegram-qr.png'
-                          {...field}
-                        />
+                        <Input {...field} />
                       </FormControl>
-                      <FormDescription>
-                        {t('Only HTTPS image URLs are accepted.')}
-                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -248,44 +242,35 @@ export function CustomerServiceSection({
                     <FormItem>
                       <FormLabel>{t('Account name')}</FormLabel>
                       <FormControl>
-                        <Input placeholder='ipdeep_service' {...field} />
+                        <Input {...field} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
 
-                <SettingsFormGridItem span='full'>
-                  <FormField
-                    control={form.control}
-                    name='CustomerServiceTelegramContactURL'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Contact link')}</FormLabel>
-                        <FormControl>
-                          <Input
-                            placeholder='https://t.me/ipdeep_service'
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {t('Opened in a new tab from the contact button.')}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </SettingsFormGridItem>
-              </SettingsFormGrid>
+                <FormField
+                  control={form.control}
+                  name='CustomerServiceTelegramContactURL'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Contact link')}</FormLabel>
+                      <FormControl>
+                        <Input {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </CustomerServiceChannelGrid>
             </SettingsControlGroup>
 
             <SettingsControlGroup>
               <ChannelHeader
                 icon={<IconWhatsapp className='size-4 text-emerald-500' />}
                 title='WhatsApp'
-                description={t('WhatsApp customer service configuration')}
               />
-              <SettingsFormGrid>
+              <CustomerServiceChannelGrid>
                 <FormField
                   control={form.control}
                   name='CustomerServiceWhatsAppQRCodeURL'
@@ -293,14 +278,8 @@ export function CustomerServiceSection({
                     <FormItem>
                       <FormLabel>{t('QR code image URL')}</FormLabel>
                       <FormControl>
-                        <Input
-                          placeholder='https://example.com/whatsapp-qr.png'
-                          {...field}
-                        />
+                        <Input {...field} />
                       </FormControl>
-                      <FormDescription>
-                        {t('Only HTTPS image URLs are accepted.')}
-                      </FormDescription>
                       <FormMessage />
                     </FormItem>
                   )}
@@ -313,35 +292,27 @@ export function CustomerServiceSection({
                     <FormItem>
                       <FormLabel>{t('Phone number')}</FormLabel>
                       <FormControl>
-                        <Input placeholder='85254636218' {...field} />
+                        <Input {...field} />
                       </FormControl>
                       <FormMessage />
                     </FormItem>
                   )}
                 />
 
-                <SettingsFormGridItem span='full'>
-                  <FormField
-                    control={form.control}
-                    name='CustomerServiceWhatsAppContactURL'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Contact link')}</FormLabel>
-                        <FormControl>
-                          <Input
-                            placeholder='https://wa.me/85254636218'
-                            {...field}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {t('Opened in a new tab from the contact button.')}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </SettingsFormGridItem>
-              </SettingsFormGrid>
+                <FormField
+                  control={form.control}
+                  name='CustomerServiceWhatsAppContactURL'
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>{t('Contact link')}</FormLabel>
+                      <FormControl>
+                        <Input {...field} />
+                      </FormControl>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              </CustomerServiceChannelGrid>
             </SettingsControlGroup>
           </SettingsForm>
         </Form>

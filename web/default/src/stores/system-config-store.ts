@@ -71,7 +71,7 @@ export const DEFAULT_CURRENCY_CONFIG: CurrencyConfig = {
 
 export const DEFAULT_CUSTOMER_SERVICE_CONFIG: CustomerServiceConfig = {
   enabled: false,
-  workTime: '09:30-23:30',
+  workTime: '',
   telegram: {
     qrCodeUrl: '',
     label: '',

@@ -38,7 +38,7 @@ const defaultSiteSettings: SiteSettings = {
   HeaderNavModules: '',
   SidebarModulesAdmin: '',
   CustomerServiceEnabled: false,
-  CustomerServiceWorkTime: '09:30-23:30',
+  CustomerServiceWorkTime: '',
   CustomerServiceTelegramQRCodeURL: '',
   CustomerServiceTelegramAccount: '',
   CustomerServiceTelegramContactURL: '',

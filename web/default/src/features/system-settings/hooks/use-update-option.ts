@@ -49,8 +49,13 @@ const STATUS_RELATED_KEYS = [
   'CustomerServiceWhatsAppContactURL',
 ]
 
-export function useUpdateOption() {
+type UseUpdateOptionOptions = {
+  showSuccessToast?: boolean
+}
+
+export function useUpdateOption(options: UseUpdateOptionOptions = {}) {
   const queryClient = useQueryClient()
+  const { showSuccessToast = true } = options
 
   return useMutation({
     mutationFn: (request: UpdateOptionRequest) => updateSystemOption(request),
@@ -69,7 +74,9 @@ export function useUpdateOption() {
           }
         }
 
-        toast.success(i18next.t('Setting updated successfully'))
+        if (showSuccessToast) {
+          toast.success(i18next.t('Setting updated successfully'))
+        }
       } else {
         toast.error(data.message || i18next.t('Failed to update setting'))
       }

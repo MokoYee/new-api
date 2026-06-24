@@ -15,7 +15,7 @@ type CustomerServiceSettings struct {
 
 var customerServiceSettings = CustomerServiceSettings{
 	Enabled:  false,
-	WorkTime: "09:30-23:30",
+	WorkTime: "",
 }
 
 var customerServiceSettingsMu sync.RWMutex

@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Headphones } from 'lucide-react'
+import { Headphones, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { IconTelegram, IconWhatsapp } from '@/assets/brand-icons'
 import {
@@ -27,14 +27,6 @@ import {
 } from '@/stores/system-config-store'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { cn } from '@/lib/utils'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from '@/components/ui/dialog'
 import {
   Tooltip,
   TooltipContent,
@@ -113,129 +105,148 @@ export function CustomerServiceWidget() {
     notify: false,
   })
   const [open, setOpen] = useState(false)
-  const [selectedId, setSelectedId] =
-    useState<CustomerServiceChannel['id']>('telegram')
+  const [selectedId, setSelectedId] = useState<
+    CustomerServiceChannel['id'] | null
+  >(null)
   const { workTime, channels } = useCustomerServiceChannels()
 
   if (channels.length === 0) return null
 
   const selected =
-    channels.find((channel) => channel.id === selectedId) ?? channels[0]
+    (selectedId
+      ? channels.find((channel) => channel.id === selectedId)
+      : undefined) ?? channels[0]
+
+  const handleToggle = () => {
+    setOpen((current) => {
+      const next = !current
+      if (!next) {
+        setSelectedId(null)
+      } else {
+        setSelectedId(channels[0]?.id ?? null)
+      }
+      return next
+    })
+  }
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger
-        render={
-          <button
-            type='button'
-            className={cn(
-              'fixed right-3 top-[58%] z-40 flex w-[3.75rem] flex-col items-center gap-2 rounded-3xl px-3 py-4 text-white shadow-lg outline-none transition hover:-translate-y-0.5 focus-visible:ring-3 focus-visible:ring-primary/30 sm:right-5 sm:w-[4.25rem]',
-              'bg-gradient-to-b from-blue-600 via-blue-500 to-indigo-300'
-            )}
-            aria-label={t('Contact Service')}
-          />
-        }
-      >
-        <Headphones className='size-7' strokeWidth={2} aria-hidden='true' />
-        <span className='text-center text-sm font-semibold leading-tight sm:text-base'>
-          {t('Contact Service')}
-        </span>
-      </DialogTrigger>
-      <DialogContent className='max-w-[min(760px,calc(100vw-1.5rem))] overflow-hidden p-0 sm:max-w-3xl'>
-        <DialogHeader className='sr-only'>
-          <DialogTitle>{t('Contact Service')}</DialogTitle>
-          <DialogDescription>
-            {t('Choose a channel to contact customer service.')}
-          </DialogDescription>
-        </DialogHeader>
-        <div className='grid min-w-0 gap-0 md:grid-cols-[minmax(0,0.9fr)_minmax(0,1fr)]'>
-          <div className='flex min-w-0 flex-col items-center justify-center gap-4 border-b bg-gradient-to-br from-background via-background to-primary/5 p-6 md:border-r md:border-b-0 md:p-8'>
-            <div className='border-primary/70 bg-background flex aspect-square w-full max-w-[230px] items-center justify-center overflow-hidden rounded-2xl border p-3 shadow-sm'>
-              <img
-                src={selected.qrCodeUrl}
-                alt={`${selected.name} ${t('QR code')}`}
-                className='size-full rounded-xl object-contain'
-                loading='lazy'
-              />
-            </div>
-            <div className='min-w-0 text-center'>
-              {selected.label ? (
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <button
-                        type='button'
-                        className='text-foreground inline-block max-w-full truncate text-lg font-medium outline-none hover:text-primary focus-visible:text-primary'
-                        onClick={() => copyToClipboard(selected.label ?? '')}
-                      />
-                    }
+    <div className='fixed right-0 top-1/2 z-40 flex -translate-y-1/2 items-center gap-3 px-0 sm:gap-5'>
+      {open ? (
+        <div className='flex max-w-[calc(100vw-4.75rem)] flex-col-reverse items-end gap-3 sm:max-w-[min(86vw,880px)] sm:flex-row sm:items-stretch sm:gap-5'>
+          {selected ? (
+            <div className='bg-background/95 flex h-[330px] w-[min(76vw,310px)] shrink-0 flex-col items-center justify-between rounded-2xl border border-border/70 px-5 py-5 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:h-[400px] sm:w-[360px] sm:px-8 sm:py-7'>
+              <div className='bg-background flex aspect-square w-[210px] items-center justify-center overflow-hidden rounded-2xl border border-border p-3 shadow-sm sm:w-[260px]'>
+                <img
+                  src={selected.qrCodeUrl}
+                  alt={`${selected.name} ${t('QR code')}`}
+                  className='size-full rounded-xl object-contain'
+                  loading='lazy'
+                />
+              </div>
+              <div className='flex min-h-[88px] w-full min-w-0 flex-col items-center justify-center gap-2 text-center'>
+                {selected.label ? (
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <button
+                          type='button'
+                          className='text-foreground inline-block max-w-full truncate text-lg font-semibold outline-none hover:text-primary focus-visible:text-primary'
+                          onClick={() => copyToClipboard(selected.label ?? '')}
+                        />
+                      }
+                    >
+                      {selected.label}
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      <p>
+                        {copiedText === selected.label
+                          ? t('Copied')
+                          : t('Click to copy')}
+                      </p>
+                    </TooltipContent>
+                  </Tooltip>
+                ) : null}
+                {selected.contactUrl ? (
+                  <a
+                    href={selected.contactUrl}
+                    target='_blank'
+                    rel='noopener noreferrer'
+                    className='text-primary inline-flex h-8 items-center rounded-md px-2 text-sm font-medium underline-offset-4 hover:underline'
                   >
-                    {selected.label}
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    <p>
-                      {copiedText === selected.label
-                        ? t('Copied')
-                        : t('Click to copy')}
-                    </p>
-                  </TooltipContent>
-                </Tooltip>
-              ) : null}
-              {selected.contactUrl ? (
-                <a
-                  href={selected.contactUrl}
-                  target='_blank'
-                  rel='noopener noreferrer'
-                  className={cn(
-                    'text-primary inline-flex h-8 items-center rounded-md px-2 text-sm font-medium hover:underline',
-                    selected.label && 'mt-2'
-                  )}
-                >
-                  {t('Contact')}
-                </a>
-              ) : null}
+                    {t('Contact')}
+                  </a>
+                ) : null}
+              </div>
             </div>
-          </div>
+          ) : null}
 
-          <div className='min-w-0 p-5 sm:p-7'>
-            <div className='space-y-2'>
+          <div className='bg-background/95 relative flex w-[min(76vw,310px)] shrink-0 flex-col justify-center rounded-2xl border border-border/70 p-5 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:w-[360px] sm:p-6'>
+            <button
+              type='button'
+              onClick={() => setOpen(false)}
+              className='absolute right-4 top-4 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-primary/30'
+              aria-label={t('Close')}
+            >
+              <X className='size-5' aria-hidden='true' />
+            </button>
+            <div className='flex flex-col gap-3 pr-8'>
               {channels.map((channel) => {
-                const active = channel.id === selected.id
+                const active = channel.id === selected?.id
                 return (
                   <button
                     key={channel.id}
                     type='button'
+                    onMouseEnter={() => setSelectedId(channel.id)}
+                    onFocus={() => setSelectedId(channel.id)}
                     onClick={() => setSelectedId(channel.id)}
                     className={cn(
-                      'group flex min-w-0 w-full items-center gap-3 rounded-lg px-3 py-3 text-left transition',
+                      'flex min-w-0 items-center gap-3 rounded-xl px-4 py-3.5 text-left transition',
                       active
-                        ? 'bg-primary/10 text-primary'
-                        : 'hover:bg-muted/70 text-foreground'
+                        ? 'bg-muted text-primary shadow-sm'
+                        : 'text-foreground hover:bg-muted/60'
                     )}
                   >
                     <span
                       className={cn(
-                        'flex size-8 shrink-0 items-center justify-center rounded-full bg-muted',
+                        'flex size-9 shrink-0 items-center justify-center rounded-full bg-background',
                         channel.accentClassName
                       )}
                     >
                       {channel.icon}
                     </span>
-                    <span className='min-w-0 flex-1 truncate text-base font-semibold sm:text-lg'>
-                      {channel.name}
-                    </span>
-                    {workTime ? (
-                      <span className='text-muted-foreground shrink-0 text-sm sm:text-base'>
-                        ({workTime})
+                    <span className='flex min-w-0 flex-1 flex-col gap-0.5'>
+                      <span className='truncate text-base font-semibold'>
+                        {channel.name}
                       </span>
-                    ) : null}
+                      {workTime ? (
+                        <span className='text-muted-foreground truncate text-xs'>
+                          {workTime}
+                        </span>
+                      ) : null}
+                    </span>
                   </button>
                 )
               })}
             </div>
           </div>
         </div>
-      </DialogContent>
-    </Dialog>
+      ) : null}
+
+      <button
+        type='button'
+        onClick={handleToggle}
+        className={cn(
+          'flex w-[4.25rem] flex-col items-center gap-2 rounded-l-3xl px-3 py-5 text-white shadow-lg outline-none transition hover:-translate-x-0.5 focus-visible:ring-3 focus-visible:ring-primary/30',
+          'bg-gradient-to-b from-blue-700 via-blue-600 to-blue-400'
+        )}
+        aria-label={t('Contact Service')}
+        aria-expanded={open}
+      >
+        <Headphones className='size-7' strokeWidth={2} aria-hidden='true' />
+        <span className='text-center text-sm font-semibold leading-tight'>
+          {t('Contact Service')}
+        </span>
+      </button>
+    </div>
   )
 }
