@@ -103,6 +103,7 @@ export function CustomerServiceWidget() {
   const { t, i18n } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({
     notify: false,
+    resetAfterMs: 1000,
   })
   const widgetRef = useRef<HTMLDivElement>(null)
   const [open, setOpen] = useState(false)
@@ -192,39 +193,45 @@ export function CustomerServiceWidget() {
       className='fixed right-0 top-1/2 z-40 flex -translate-y-1/2 items-center gap-3 px-0 sm:gap-5'
     >
       {open ? (
-        <div className='flex max-w-[calc(100vw-4.75rem)] flex-col-reverse items-end gap-3 sm:max-w-[min(86vw,880px)] sm:flex-row sm:items-center sm:gap-5'>
+        <div className='flex max-w-[calc(100vw-4.75rem)] flex-col-reverse items-end gap-3 sm:max-w-[min(86vw,760px)] sm:flex-row sm:items-center sm:gap-5'>
           {selected ? (
-            <div className='bg-background/95 flex h-[330px] w-[min(76vw,310px)] shrink-0 flex-col items-center justify-between rounded-2xl border border-border/70 px-5 py-5 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:h-[400px] sm:w-[360px] sm:px-8 sm:py-7'>
-              <div className='bg-background flex aspect-square w-[210px] items-center justify-center overflow-hidden rounded-2xl border border-border p-3 shadow-sm sm:w-[260px]'>
+            <div className='bg-background/95 flex w-[min(76vw,310px)] shrink-0 flex-col items-center gap-4 rounded-2xl border border-border/70 px-5 py-5 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:w-[340px] sm:px-7 sm:py-6'>
+              <div className='bg-background flex aspect-square w-[210px] items-center justify-center rounded-2xl border border-border p-2 shadow-sm sm:w-[260px]'>
                 <img
                   src={selected.qrCodeUrl}
                   alt={`${selected.name} ${t('QR code')}`}
-                  className='size-full rounded-xl object-contain'
+                  className='max-h-full max-w-full object-contain'
                   loading='lazy'
                 />
               </div>
-              <div className='flex min-h-[88px] w-full min-w-0 flex-col items-center justify-center gap-2 text-center'>
+              <div className='flex w-full min-w-0 flex-col items-center gap-1.5 text-center'>
                 {selected.label ? (
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <button
-                          type='button'
-                          className='text-foreground inline-block max-w-full truncate text-lg font-semibold outline-none hover:text-primary focus-visible:text-primary'
-                          onClick={() => copyToClipboard(selected.label ?? '')}
-                        />
-                      }
-                    >
-                      {selected.label}
-                    </TooltipTrigger>
-                    <TooltipContent>
-                      <p>
-                        {copiedText === selected.label
-                          ? t('Copied')
-                          : t('Click to copy')}
-                      </p>
-                    </TooltipContent>
-                  </Tooltip>
+                  <div className='relative flex max-w-full flex-col items-center'>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <button
+                            type='button'
+                            className='text-foreground inline-block max-w-full truncate text-lg font-semibold outline-none hover:text-primary focus-visible:text-primary'
+                            onClick={() =>
+                              copyToClipboard(selected.label ?? '')
+                            }
+                          />
+                        }
+                      >
+                        {selected.label}
+                      </TooltipTrigger>
+                      <TooltipContent>
+                        <p>{t('Click to copy')}</p>
+                      </TooltipContent>
+                    </Tooltip>
+                    {copiedText === selected.label ? (
+                      <div className='absolute top-full mt-2 rounded-md bg-popover px-3 py-1.5 text-sm font-medium text-popover-foreground shadow-md ring-1 ring-border'>
+                        <span className='absolute left-1/2 top-0 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border-l border-t border-border bg-popover' />
+                        {t('Copied')}
+                      </div>
+                    ) : null}
+                  </div>
                 ) : null}
                 {selected.contactUrl ? (
                   <a
@@ -240,16 +247,16 @@ export function CustomerServiceWidget() {
             </div>
           ) : null}
 
-          <div className='bg-background/95 relative flex w-[min(76vw,300px)] shrink-0 flex-col rounded-2xl border border-border/70 p-4 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:w-[320px] sm:p-5'>
+          <div className='bg-background/95 relative flex w-[min(76vw,260px)] shrink-0 flex-col rounded-2xl border border-border/70 p-3.5 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:w-[270px] sm:p-4'>
             <button
               type='button'
               onClick={closeWidget}
-              className='absolute right-4 top-4 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-primary/30'
+              className='absolute right-3 top-3 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-primary/30'
               aria-label={t('Close')}
             >
               <X className='size-5' aria-hidden='true' />
             </button>
-            <div className='flex flex-col gap-2 pr-8'>
+            <div className='flex flex-col items-start gap-2 pr-7'>
               {channels.map((channel) => {
                 const active = channel.id === selected?.id
                 return (
@@ -260,7 +267,7 @@ export function CustomerServiceWidget() {
                     onFocus={() => setSelectedId(channel.id)}
                     onClick={() => setSelectedId(channel.id)}
                     className={cn(
-                      'flex min-w-0 items-center gap-3 rounded-xl px-3 py-3 text-left transition',
+                      'flex min-w-[190px] items-center gap-3 rounded-xl px-3 py-3 text-left transition',
                       active
                         ? 'bg-muted text-primary shadow-sm'
                         : 'text-foreground hover:bg-muted/60'
