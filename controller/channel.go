@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -21,6 +22,13 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
+
+const (
+	channelGroupMaxLength     = 1024
+	channelSingleGroupMaxSize = 64
+)
+
+var channelGroupSeparatorPattern = regexp.MustCompile(`\s*,\s*`)
 
 type OpenAIModel struct {
 	ID         string         `json:"id"`
@@ -455,6 +463,10 @@ func validateTwoFactorAuth(twoFA *model.TwoFA, code string) bool {
 
 // validateChannel 通用的渠道校验函数
 func validateChannel(channel *model.Channel, isAdd bool) error {
+	if channel == nil {
+		return fmt.Errorf("channel cannot be empty")
+	}
+
 	// 校验 channel settings
 	if err := channel.ValidateSettings(); err != nil {
 		return fmt.Errorf("渠道额外设置[channel setting] 格式错误：%s", err.Error())
@@ -462,7 +474,7 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 
 	// 如果是添加操作，检查 channel 和 key 是否为空
 	if isAdd {
-		if channel == nil || channel.Key == "" {
+		if channel.Key == "" {
 			return fmt.Errorf("channel cannot be empty")
 		}
 
@@ -472,6 +484,10 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 				return fmt.Errorf("模型名称过长: %s", m)
 			}
 		}
+	}
+
+	if err := validateChannelGroups(channel.Group); err != nil {
+		return err
 	}
 
 	// VertexAI 特殊校验
@@ -510,6 +526,22 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 		}
 	}
 
+	return nil
+}
+
+func validateChannelGroups(groupList string) error {
+	if len(groupList) > channelGroupMaxLength {
+		return fmt.Errorf("渠道分组长度不能超过 %d 个字符", channelGroupMaxLength)
+	}
+	for _, group := range channelGroupSeparatorPattern.Split(strings.Trim(groupList, ","), -1) {
+		group = strings.TrimSpace(group)
+		if group == "" {
+			continue
+		}
+		if len(group) > channelSingleGroupMaxSize {
+			return fmt.Errorf("单个渠道分组名称不能超过 %d 个字符: %s", channelSingleGroupMaxSize, group)
+		}
+	}
 	return nil
 }
 
@@ -789,6 +821,17 @@ func EditTagChannels(c *gin.Context) {
 			"message": "tag不能为空",
 		})
 		return
+	}
+	if channelTag.Groups != nil {
+		trimmed := strings.TrimSpace(*channelTag.Groups)
+		if err := validateChannelGroups(trimmed); err != nil {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": err.Error(),
+			})
+			return
+		}
+		channelTag.Groups = common.GetPointer[string](trimmed)
 	}
 	if channelTag.ParamOverride != nil {
 		trimmed := strings.TrimSpace(*channelTag.ParamOverride)

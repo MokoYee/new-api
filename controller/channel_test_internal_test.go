@@ -2,10 +2,12 @@ package controller
 
 import (
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/types"
@@ -79,4 +81,28 @@ func TestResolveChannelTestUserIDUsesRequestUser(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, 2, userID)
+}
+
+func TestValidateChannelAllowsLongGroupList(t *testing.T) {
+	channel := &model.Channel{
+		Group: strings.Join([]string{
+			"default",
+			"mon-airouter-claude",
+			"claude-enterprise",
+			"full-model-test",
+			"domestic-model",
+			"gpt-official",
+			"mon-tjunify",
+		}, ","),
+	}
+
+	require.NoError(t, validateChannel(channel, false))
+}
+
+func TestValidateChannelRejectsOversizedSingleGroup(t *testing.T) {
+	channel := &model.Channel{
+		Group: strings.Repeat("a", channelSingleGroupMaxSize+1),
+	}
+
+	require.ErrorContains(t, validateChannel(channel, false), "单个渠道分组名称不能超过")
 }
