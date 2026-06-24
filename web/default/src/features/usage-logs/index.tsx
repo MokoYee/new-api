@@ -119,12 +119,12 @@ function UsageLogsContent() {
 
   return (
     <>
-      <SectionPageLayout>
+      <SectionPageLayout fixedContent>
         <SectionPageLayout.Title>
           {t(pageMeta.titleKey)}
         </SectionPageLayout.Title>
         <SectionPageLayout.Content>
-          <div className='space-y-4'>
+          <div className='flex h-full min-h-0 flex-col gap-4'>
             {showTaskSwitcher && (
               <Tabs value={activeCategory} onValueChange={handleSectionChange}>
                 <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
@@ -136,11 +136,13 @@ function UsageLogsContent() {
                 </TabsList>
               </Tabs>
             )}
-            {activeCategory === 'statistics' ? (
-              <UsageStatisticsTable />
-            ) : (
-              <UsageLogsTable logCategory={activeCategory as LogCategory} />
-            )}
+            <div className='min-h-0 flex-1'>
+              {activeCategory === 'statistics' ? (
+                <UsageStatisticsTable />
+              ) : (
+                <UsageLogsTable logCategory={activeCategory as LogCategory} />
+              )}
+            </div>
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>

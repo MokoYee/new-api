@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -93,17 +94,25 @@ func init() {
 		openAIModelsMap[aiModel.Id] = aiModel
 	}
 	channelId2Models = make(map[int][]string)
-	for i := 1; i <= constant.ChannelTypeDummy; i++ {
-		apiType, success := common.ChannelType2APIType(i)
+	channelTypes := make([]int, 0, len(constant.ChannelTypeNames))
+	for channelType := range constant.ChannelTypeNames {
+		if channelType == constant.ChannelTypeUnknown {
+			continue
+		}
+		channelTypes = append(channelTypes, channelType)
+	}
+	sort.Ints(channelTypes)
+	for _, channelType := range channelTypes {
+		apiType, success := common.ChannelType2APIType(channelType)
 		if !success || apiType == constant.APITypeAIProxyLibrary {
 			continue
 		}
 		meta := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
-			ChannelType: i,
+			ChannelType: channelType,
 		}}
 		adaptor := relay.GetAdaptor(apiType)
 		adaptor.Init(meta)
-		channelId2Models[i] = adaptor.GetModelList()
+		channelId2Models[channelType] = adaptor.GetModelList()
 	}
 	openAIModels = lo.UniqBy(openAIModels, func(m dto.OpenAIModels) string {
 		return m.Id
