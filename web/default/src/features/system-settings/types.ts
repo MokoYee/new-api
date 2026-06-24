@@ -69,6 +69,14 @@ export type SiteSettings = {
   'legal.privacy_policy': string
   HeaderNavModules: string
   SidebarModulesAdmin: string
+  CustomerServiceEnabled: boolean
+  CustomerServiceWorkTime: string
+  CustomerServiceTelegramQRCodeURL: string
+  CustomerServiceTelegramAccount: string
+  CustomerServiceTelegramContactURL: string
+  CustomerServiceWhatsAppQRCodeURL: string
+  CustomerServiceWhatsAppPhone: string
+  CustomerServiceWhatsAppContactURL: string
 }
 
 export type AuthSettings = {

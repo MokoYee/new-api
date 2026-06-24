@@ -37,6 +37,19 @@ export interface CurrencyConfig {
   customCurrencyExchangeRate: number
 }
 
+export interface CustomerServiceChannelConfig {
+  qrCodeUrl: string
+  label: string
+  contactUrl: string
+}
+
+export interface CustomerServiceConfig {
+  enabled: boolean
+  workTime: string
+  telegram: CustomerServiceChannelConfig
+  whatsapp: CustomerServiceChannelConfig
+}
+
 export interface SystemConfig {
   systemName: string
   logo: string
@@ -44,6 +57,7 @@ export interface SystemConfig {
   demoSiteEnabled?: boolean
   displayTokenStatEnabled?: boolean
   currency: CurrencyConfig
+  customerService: CustomerServiceConfig
 }
 
 export const DEFAULT_CURRENCY_CONFIG: CurrencyConfig = {
@@ -53,6 +67,21 @@ export const DEFAULT_CURRENCY_CONFIG: CurrencyConfig = {
   usdExchangeRate: 1,
   customCurrencySymbol: '¤',
   customCurrencyExchangeRate: 1,
+}
+
+export const DEFAULT_CUSTOMER_SERVICE_CONFIG: CustomerServiceConfig = {
+  enabled: false,
+  workTime: '09:30-23:30',
+  telegram: {
+    qrCodeUrl: '',
+    label: '',
+    contactUrl: '',
+  },
+  whatsapp: {
+    qrCodeUrl: '',
+    label: '',
+    contactUrl: '',
+  },
 }
 
 interface SystemConfigState {
@@ -75,20 +104,37 @@ export const useSystemConfigStore = create<SystemConfigState>()(
         systemName: DEFAULT_SYSTEM_NAME,
         logo: DEFAULT_LOGO,
         currency: { ...DEFAULT_CURRENCY_CONFIG },
+        customerService: { ...DEFAULT_CUSTOMER_SERVICE_CONFIG },
       },
       loading: true,
       loadedLogoUrl: DEFAULT_LOGO,
       setConfig: (newConfig) =>
-        set((state) => ({
-          config: {
-            ...state.config,
-            ...newConfig,
-            currency: {
-              ...state.config.currency,
-              ...(newConfig.currency ?? {}),
+        set((state) => {
+          const currentCustomerService =
+            state.config.customerService ?? DEFAULT_CUSTOMER_SERVICE_CONFIG
+          return {
+            config: {
+              ...state.config,
+              ...newConfig,
+              currency: {
+                ...state.config.currency,
+                ...(newConfig.currency ?? {}),
+              },
+              customerService: {
+                ...currentCustomerService,
+                ...(newConfig.customerService ?? {}),
+                telegram: {
+                  ...currentCustomerService.telegram,
+                  ...(newConfig.customerService?.telegram ?? {}),
+                },
+                whatsapp: {
+                  ...currentCustomerService.whatsapp,
+                  ...(newConfig.customerService?.whatsapp ?? {}),
+                },
+              },
             },
-          },
-        })),
+          }
+        }),
       setLoadedLogoUrl: (url) => set({ loadedLogoUrl: url }),
       setLoading: (loading) => set({ loading }),
     }),

@@ -37,6 +37,14 @@ const defaultSiteSettings: SiteSettings = {
   'legal.privacy_policy': '',
   HeaderNavModules: '',
   SidebarModulesAdmin: '',
+  CustomerServiceEnabled: false,
+  CustomerServiceWorkTime: '09:30-23:30',
+  CustomerServiceTelegramQRCodeURL: '',
+  CustomerServiceTelegramAccount: '',
+  CustomerServiceTelegramContactURL: '',
+  CustomerServiceWhatsAppQRCodeURL: '',
+  CustomerServiceWhatsAppPhone: '',
+  CustomerServiceWhatsAppContactURL: '',
 }
 
 export function SiteSettings() {

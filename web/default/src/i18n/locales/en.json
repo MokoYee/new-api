@@ -4591,6 +4591,26 @@
     "Usage records": "Usage records",
     "Showing the latest {{count}} records.": "Showing the latest {{count}} records.",
     "Ready to query": "Ready to query",
-    "Enter a key to view its balance and latest usage records.": "Enter a key to view its balance and latest usage records."
+    "Enter a key to view its balance and latest usage records.": "Enter a key to view its balance and latest usage records.",
+    "Customer Service": "Customer Service",
+    "Enable customer service": "Enable customer service",
+    "Show a floating customer service entry on public and authenticated pages.": "Show a floating customer service entry on public and authenticated pages.",
+    "Service hours": "Service hours",
+    "Displayed next to each contact channel.": "Displayed next to each contact channel.",
+    "Telegram customer service configuration": "Telegram customer service configuration",
+    "WhatsApp customer service configuration": "WhatsApp customer service configuration",
+    "QR code image URL": "QR code image URL",
+    "Only HTTPS image URLs are accepted.": "Only HTTPS image URLs are accepted.",
+    "Account name": "Account name",
+    "Phone number": "Phone number",
+    "Contact link": "Contact link",
+    "Opened in a new tab from the contact button.": "Opened in a new tab from the contact button.",
+    "Save customer service settings": "Save customer service settings",
+    "Please enter a valid HTTPS URL": "Please enter a valid HTTPS URL",
+    "Contact Service": "Contact Service",
+    "Choose a channel to contact customer service.": "Choose a channel to contact customer service.",
+    "QR code": "QR code",
+    "Click to copy": "Click to copy",
+    "Contact": "Contact"
   }
 }

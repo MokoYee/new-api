@@ -47,6 +47,19 @@ func GetStatus(c *gin.Context) {
 
 	passkeySetting := system_setting.GetPasskeySettings()
 	legalSetting := system_setting.GetLegalSettings()
+	customerServiceSetting := system_setting.GetCustomerServiceSettings()
+	customerServiceStatus := gin.H{
+		"enabled": customerServiceSetting.Enabled,
+	}
+	if customerServiceSetting.Enabled {
+		customerServiceStatus["work_time"] = customerServiceSetting.WorkTime
+		customerServiceStatus["telegram_qrcode_url"] = customerServiceSetting.TelegramQRCodeURL
+		customerServiceStatus["telegram_account"] = customerServiceSetting.TelegramAccount
+		customerServiceStatus["telegram_contact_url"] = customerServiceSetting.TelegramContactURL
+		customerServiceStatus["whatsapp_qrcode_url"] = customerServiceSetting.WhatsAppQRCodeURL
+		customerServiceStatus["whatsapp_phone"] = customerServiceSetting.WhatsAppPhone
+		customerServiceStatus["whatsapp_contact_url"] = customerServiceSetting.WhatsAppContactURL
+	}
 
 	data := gin.H{
 		"version":                     common.Version,
@@ -92,6 +105,7 @@ func GetStatus(c *gin.Context) {
 		"password_login_enabled":        common.PasswordLoginEnabled,
 		"password_register_enabled":     common.PasswordRegisterEnabled,
 		"default_use_auto_group":        setting.DefaultUseAutoGroup,
+		"customer_service":              customerServiceStatus,
 
 		"usd_exchange_rate": operation_setting.USDExchangeRate,
 		"price":             operation_setting.Price,

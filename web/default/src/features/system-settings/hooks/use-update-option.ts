@@ -39,6 +39,14 @@ const STATUS_RELATED_KEYS = [
   'TurnstileCheckEnabled',
   'TurnstileKeyLookupEnabled',
   'TurnstileSiteKey',
+  'CustomerServiceEnabled',
+  'CustomerServiceWorkTime',
+  'CustomerServiceTelegramQRCodeURL',
+  'CustomerServiceTelegramAccount',
+  'CustomerServiceTelegramContactURL',
+  'CustomerServiceWhatsAppQRCodeURL',
+  'CustomerServiceWhatsAppPhone',
+  'CustomerServiceWhatsAppContactURL',
 ]
 
 export function useUpdateOption() {

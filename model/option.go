@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -80,6 +81,15 @@ func InitOptionMap() {
 	common.OptionMap["SystemName"] = common.SystemName
 	common.OptionMap["Logo"] = common.Logo
 	common.OptionMap["ServerAddress"] = ""
+	customerServiceSettings := system_setting.GetCustomerServiceSettings()
+	common.OptionMap["CustomerServiceEnabled"] = strconv.FormatBool(customerServiceSettings.Enabled)
+	common.OptionMap["CustomerServiceWorkTime"] = customerServiceSettings.WorkTime
+	common.OptionMap["CustomerServiceTelegramQRCodeURL"] = customerServiceSettings.TelegramQRCodeURL
+	common.OptionMap["CustomerServiceTelegramAccount"] = customerServiceSettings.TelegramAccount
+	common.OptionMap["CustomerServiceTelegramContactURL"] = customerServiceSettings.TelegramContactURL
+	common.OptionMap["CustomerServiceWhatsAppQRCodeURL"] = customerServiceSettings.WhatsAppQRCodeURL
+	common.OptionMap["CustomerServiceWhatsAppPhone"] = customerServiceSettings.WhatsAppPhone
+	common.OptionMap["CustomerServiceWhatsAppContactURL"] = customerServiceSettings.WhatsAppContactURL
 	common.OptionMap["WorkerUrl"] = system_setting.WorkerUrl
 	common.OptionMap["WorkerValidKey"] = system_setting.WorkerValidKey
 	common.OptionMap["WorkerAllowHttpImageRequestEnabled"] = strconv.FormatBool(system_setting.WorkerAllowHttpImageRequestEnabled)
@@ -216,9 +226,23 @@ func validateOptionValue(key string, value string) error {
 	case "ErrorLogDetailMaxBytes":
 		_, err := parseErrorLogDetailMaxBytes(value)
 		return err
+	case "CustomerServiceTelegramQRCodeURL", "CustomerServiceWhatsAppQRCodeURL", "CustomerServiceTelegramContactURL", "CustomerServiceWhatsAppContactURL":
+		return validateCustomerServiceURL(value)
 	default:
 		return nil
 	}
+}
+
+func validateCustomerServiceURL(value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil
+	}
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme != "https" || u.Host == "" {
+		return fmt.Errorf("customer service url must be a valid https url")
+	}
+	return nil
 }
 
 func SyncOptions(frequency int) {
@@ -395,6 +419,8 @@ func updateOptionMap(key string, value string) (err error) {
 			common.SMTPForceAuthLogin = boolValue
 		case "WorkerAllowHttpImageRequestEnabled":
 			system_setting.WorkerAllowHttpImageRequestEnabled = boolValue
+		case "CustomerServiceEnabled":
+			system_setting.SetCustomerServiceEnabled(boolValue)
 		case "DefaultUseAutoGroup":
 			setting.DefaultUseAutoGroup = boolValue
 		case "ExposeRatioEnabled":
@@ -417,6 +443,20 @@ func updateOptionMap(key string, value string) (err error) {
 		common.SMTPToken = value
 	case "ServerAddress":
 		system_setting.ServerAddress = value
+	case "CustomerServiceWorkTime":
+		system_setting.SetCustomerServiceWorkTime(value)
+	case "CustomerServiceTelegramQRCodeURL":
+		system_setting.SetCustomerServiceTelegramQRCodeURL(value)
+	case "CustomerServiceTelegramAccount":
+		system_setting.SetCustomerServiceTelegramAccount(value)
+	case "CustomerServiceTelegramContactURL":
+		system_setting.SetCustomerServiceTelegramContactURL(value)
+	case "CustomerServiceWhatsAppQRCodeURL":
+		system_setting.SetCustomerServiceWhatsAppQRCodeURL(value)
+	case "CustomerServiceWhatsAppPhone":
+		system_setting.SetCustomerServiceWhatsAppPhone(value)
+	case "CustomerServiceWhatsAppContactURL":
+		system_setting.SetCustomerServiceWhatsAppContactURL(value)
 	case "WorkerUrl":
 		system_setting.WorkerUrl = value
 	case "WorkerValidKey":

@@ -4591,6 +4591,26 @@
     "Usage records": "用量记录",
     "Showing the latest {{count}} records.": "显示最近 {{count}} 条记录。",
     "Ready to query": "等待查询",
-    "Enter a key to view its balance and latest usage records.": "输入令牌后查看余额和最近用量记录。"
+    "Enter a key to view its balance and latest usage records.": "输入令牌后查看余额和最近用量记录。",
+    "Customer Service": "联系客服",
+    "Enable customer service": "启用联系客服",
+    "Show a floating customer service entry on public and authenticated pages.": "在公开页面和登录后的页面展示悬浮客服入口。",
+    "Service hours": "服务时间",
+    "Displayed next to each contact channel.": "显示在每个联系方式旁边。",
+    "Telegram customer service configuration": "Telegram 客服配置",
+    "WhatsApp customer service configuration": "WhatsApp 客服配置",
+    "QR code image URL": "二维码图片链接",
+    "Only HTTPS image URLs are accepted.": "只允许 HTTPS 图片链接。",
+    "Account name": "账号名称",
+    "Phone number": "手机号码",
+    "Contact link": "联系跳转链接",
+    "Opened in a new tab from the contact button.": "点击联系按钮后在新标签页打开。",
+    "Save customer service settings": "保存客服设置",
+    "Please enter a valid HTTPS URL": "请输入有效的 HTTPS 链接",
+    "Contact Service": "联系客服",
+    "Choose a channel to contact customer service.": "选择一个渠道联系客服。",
+    "QR code": "二维码",
+    "Click to copy": "点击复制",
+    "Contact": "点击联系"
   }
 }

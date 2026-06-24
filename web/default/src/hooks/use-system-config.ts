@@ -23,6 +23,7 @@ import {
   type CurrencyDisplayType,
   type SystemConfig,
   DEFAULT_CURRENCY_CONFIG,
+  DEFAULT_CUSTOMER_SERVICE_CONFIG,
 } from '@/stores/system-config-store'
 import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
 import { applyFaviconToDom } from '@/lib/dom-utils'
@@ -46,6 +47,16 @@ interface StatusApiResponse {
     usd_exchange_rate?: number
     custom_currency_symbol?: string
     custom_currency_exchange_rate?: number
+    customer_service?: {
+      enabled?: boolean
+      work_time?: string
+      telegram_qrcode_url?: string
+      telegram_account?: string
+      telegram_contact_url?: string
+      whatsapp_qrcode_url?: string
+      whatsapp_phone?: string
+      whatsapp_contact_url?: string
+    }
   }
 }
 
@@ -98,6 +109,36 @@ export function mapStatusDataToConfig(
     demoSiteEnabled: data.demo_site_enabled,
     displayTokenStatEnabled: data.display_token_stat_enabled,
     currency,
+    customerService: {
+      enabled:
+        data.customer_service?.enabled ??
+        DEFAULT_CUSTOMER_SERVICE_CONFIG.enabled,
+      workTime:
+        data.customer_service?.work_time ||
+        DEFAULT_CUSTOMER_SERVICE_CONFIG.workTime,
+      telegram: {
+        qrCodeUrl:
+          data.customer_service?.telegram_qrcode_url ||
+          DEFAULT_CUSTOMER_SERVICE_CONFIG.telegram.qrCodeUrl,
+        label:
+          data.customer_service?.telegram_account ||
+          DEFAULT_CUSTOMER_SERVICE_CONFIG.telegram.label,
+        contactUrl:
+          data.customer_service?.telegram_contact_url ||
+          DEFAULT_CUSTOMER_SERVICE_CONFIG.telegram.contactUrl,
+      },
+      whatsapp: {
+        qrCodeUrl:
+          data.customer_service?.whatsapp_qrcode_url ||
+          DEFAULT_CUSTOMER_SERVICE_CONFIG.whatsapp.qrCodeUrl,
+        label:
+          data.customer_service?.whatsapp_phone ||
+          DEFAULT_CUSTOMER_SERVICE_CONFIG.whatsapp.label,
+        contactUrl:
+          data.customer_service?.whatsapp_contact_url ||
+          DEFAULT_CUSTOMER_SERVICE_CONFIG.whatsapp.contactUrl,
+      },
+    },
   }
 }
 
