@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { ReactNode } from 'react'
+import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { Headphones, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { IconTelegram, IconWhatsapp } from '@/assets/brand-icons'
@@ -106,7 +106,17 @@ export function CustomerServiceWidget() {
     resetAfterMs: 1000,
   })
   const widgetRef = useRef<HTMLDivElement>(null)
+  const dragStateRef = useRef<{
+    dragging: boolean
+    moved: boolean
+    startY: number
+  } | null>(null)
+  const ignoreNextClickRef = useRef(false)
   const [open, setOpen] = useState(false)
+  const [widgetTop, setWidgetTop] = useState<number | null>(null)
+  const [loadedQrCodes, setLoadedQrCodes] = useState<Set<string>>(
+    () => new Set()
+  )
   const [selectedId, setSelectedId] = useState<
     CustomerServiceChannel['id'] | null
   >(null)
@@ -116,6 +126,9 @@ export function CustomerServiceWidget() {
     (selectedId
       ? channels.find((channel) => channel.id === selectedId)
       : undefined) ?? channels[0]
+  const selectedQrLoaded = selected
+    ? loadedQrCodes.has(selected.qrCodeUrl)
+    : false
   const isChineseLocale = (
     i18n.resolvedLanguage ||
     i18n.language ||
@@ -171,6 +184,39 @@ export function CustomerServiceWidget() {
     }
   }, [channels.length, closeWidget, open])
 
+  useEffect(() => {
+    let cancelled = false
+    const urls = Array.from(new Set(channels.map((channel) => channel.qrCodeUrl)))
+
+    setLoadedQrCodes((current) => {
+      const next = new Set<string>()
+      for (const url of current) {
+        if (urls.includes(url)) {
+          next.add(url)
+        }
+      }
+      return next
+    })
+
+    urls.forEach((url) => {
+      const image = new Image()
+      image.onload = () => {
+        if (cancelled) return
+        setLoadedQrCodes((current) => {
+          if (current.has(url)) return current
+          const next = new Set(current)
+          next.add(url)
+          return next
+        })
+      }
+      image.src = url
+    })
+
+    return () => {
+      cancelled = true
+    }
+  }, [channels])
+
   const handleBlur = () => {
     window.setTimeout(() => {
       const activeElement = document.activeElement
@@ -184,24 +230,82 @@ export function CustomerServiceWidget() {
     }, 0)
   }
 
+  const handleWidgetPointerDown = (event: ReactPointerEvent) => {
+    dragStateRef.current = {
+      dragging: true,
+      moved: false,
+      startY: event.clientY,
+    }
+    event.currentTarget.setPointerCapture(event.pointerId)
+  }
+
+  const handleWidgetPointerMove = (event: ReactPointerEvent) => {
+    const dragState = dragStateRef.current
+    if (!dragState?.dragging) return
+
+    if (Math.abs(event.clientY - dragState.startY) > 4) {
+      dragState.moved = true
+    }
+    if (!dragState.moved) return
+
+    const minY = 96
+    const maxY = Math.max(minY, window.innerHeight - 96)
+    setWidgetTop(Math.min(maxY, Math.max(minY, event.clientY)))
+  }
+
+  const handleWidgetPointerUp = (event: ReactPointerEvent) => {
+    const dragState = dragStateRef.current
+    if (dragState?.moved) {
+      ignoreNextClickRef.current = true
+    }
+    dragStateRef.current = null
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId)
+    }
+  }
+
+  const handleWidgetButtonClick = () => {
+    if (ignoreNextClickRef.current) {
+      ignoreNextClickRef.current = false
+      return
+    }
+    handleToggle()
+  }
+
   if (channels.length === 0) return null
 
   return (
     <div
       ref={widgetRef}
       onBlur={handleBlur}
-      className='fixed right-0 top-1/2 z-40 flex -translate-y-1/2 items-center gap-3 px-0 sm:gap-5'
+      style={{ top: widgetTop ?? '50%' }}
+      className='fixed right-4 z-40 flex -translate-y-1/2 items-center gap-3 px-0 sm:gap-5'
     >
       {open ? (
         <div className='flex max-w-[calc(100vw-4.75rem)] flex-col-reverse items-end gap-3 sm:max-w-[min(86vw,760px)] sm:flex-row sm:items-center sm:gap-5'>
           {selected ? (
             <div className='bg-background/95 flex w-[min(76vw,310px)] shrink-0 flex-col items-center gap-4 rounded-2xl border border-border/70 px-5 py-5 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:w-[340px] sm:px-7 sm:py-6'>
-              <div className='bg-background flex aspect-square w-[210px] items-center justify-center rounded-2xl border border-border p-2 shadow-sm sm:w-[260px]'>
+              <div className='bg-background relative flex aspect-square w-[210px] items-center justify-center overflow-hidden rounded-2xl border border-border p-2 shadow-sm sm:w-[260px]'>
+                {!selectedQrLoaded ? (
+                  <div className='bg-muted absolute inset-2 animate-pulse rounded-xl' />
+                ) : null}
                 <img
+                  key={`${selected.id}-${selected.qrCodeUrl}`}
                   src={selected.qrCodeUrl}
                   alt={`${selected.name} ${t('QR code')}`}
-                  className='max-h-full max-w-full object-contain'
-                  loading='lazy'
+                  className={cn(
+                    'relative max-h-full max-w-full object-contain transition-opacity duration-150',
+                    selectedQrLoaded ? 'opacity-100' : 'opacity-0'
+                  )}
+                  loading='eager'
+                  onLoad={() => {
+                    setLoadedQrCodes((current) => {
+                      if (current.has(selected.qrCodeUrl)) return current
+                      const next = new Set(current)
+                      next.add(selected.qrCodeUrl)
+                      return next
+                    })
+                  }}
                 />
               </div>
               <div className='flex w-full min-w-0 flex-col items-center gap-1.5 text-center'>
@@ -301,9 +405,13 @@ export function CustomerServiceWidget() {
 
       <button
         type='button'
-        onClick={handleToggle}
+        onClick={handleWidgetButtonClick}
+        onPointerDown={handleWidgetPointerDown}
+        onPointerMove={handleWidgetPointerMove}
+        onPointerUp={handleWidgetPointerUp}
+        onPointerCancel={handleWidgetPointerUp}
         className={cn(
-          'flex w-[4.25rem] flex-col items-center gap-2 rounded-l-3xl px-3 py-5 text-white shadow-lg outline-none transition hover:-translate-x-0.5 focus-visible:ring-3 focus-visible:ring-primary/30',
+          'flex w-[4.25rem] cursor-grab touch-none flex-col items-center gap-2 rounded-3xl px-3 py-5 text-white shadow-lg outline-none transition hover:-translate-x-0.5 active:cursor-grabbing focus-visible:ring-3 focus-visible:ring-primary/30',
           'bg-gradient-to-b from-blue-700 via-blue-600 to-blue-400'
         )}
         aria-label={t('Contact Service')}
