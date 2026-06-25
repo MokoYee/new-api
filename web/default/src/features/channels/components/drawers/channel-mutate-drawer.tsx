@@ -461,22 +461,29 @@ export function ChannelMutateDrawer({
 
   const currentTypeLabel = useMemo(
     () =>
-      CHANNEL_TYPE_OPTIONS.find((option) => option.value === currentType)
+      CHANNEL_TYPE_OPTIONS.find((option) => option.value === Number(currentType))
         ?.label || `#${currentType}`,
     [currentType]
   )
 
   const channelTypeOptions = useMemo(() => {
+    const normalizedCurrentType = Number(currentType)
     const options = CHANNEL_TYPE_OPTIONS.map((option) => ({
       value: String(option.value),
       label: t(option.label),
       icon: getLobeIcon(`${getChannelTypeIcon(option.value)}.Color`, 16),
     }))
-    if (!options.some((option) => Number(option.value) === currentType)) {
+    if (
+      Number.isInteger(normalizedCurrentType) &&
+      !options.some((option) => Number(option.value) === normalizedCurrentType)
+    ) {
       options.push({
-        value: String(currentType),
-        label: `#${currentType}`,
-        icon: getLobeIcon(`${getChannelTypeIcon(currentType)}.Color`, 16),
+        value: String(normalizedCurrentType),
+        label: `#${normalizedCurrentType}`,
+        icon: getLobeIcon(
+          `${getChannelTypeIcon(normalizedCurrentType)}.Color`,
+          16
+        ),
       })
     }
     return options
