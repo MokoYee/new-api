@@ -1,6 +1,7 @@
 package model
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -404,9 +405,9 @@ func migrateLegacyGenericVideoChannelType() error {
 	const migrationKey = "migration.legacy_generic_video_channel_type_10001"
 
 	var option Option
-	if err := DB.Where("key = ?", migrationKey).First(&option).Error; err == nil {
+	if err := DB.Where(commonKeyCol+" = ?", migrationKey).First(&option).Error; err == nil {
 		return nil
-	} else if err != gorm.ErrRecordNotFound {
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
 

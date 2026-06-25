@@ -30,6 +30,13 @@ func AllOption() ([]*Option, error) {
 	return options, err
 }
 
+func DeleteOptions(keys []string) error {
+	if len(keys) == 0 {
+		return nil
+	}
+	return DB.Where(commonKeyCol+" IN ?", keys).Delete(&Option{}).Error
+}
+
 func InitOptionMap() {
 	common.OptionMapRWMutex.Lock()
 	common.OptionMap = make(map[string]string)
