@@ -261,13 +261,38 @@ func ProcessAliOtherRatios(aliReq *AliVideoRequest) (map[string]float64, error) 
 	return otherRatios, nil
 }
 
-func isHappyHorseModel(model string) bool {
-	switch model {
-	case "happyhorse-1.0-t2v", "happyhorse-1.0-i2v", "happyhorse-1.0-r2v", "happyhorse-1.0-video-edit":
-		return true
-	default:
-		return false
+const happyHorseModelPrefix = "happyhorse-"
+
+func happyHorseMode(model string) (string, bool) {
+	if !strings.HasPrefix(model, happyHorseModelPrefix) {
+		return "", false
 	}
+	rest := strings.TrimPrefix(model, happyHorseModelPrefix)
+	version, mode, ok := strings.Cut(rest, "-")
+	if !ok || version == "" || mode == "" {
+		return "", false
+	}
+	switch mode {
+	case "t2v", "i2v", "r2v", "video-edit":
+		return mode, true
+	default:
+		return "", false
+	}
+}
+
+func isHappyHorseModel(model string) bool {
+	_, ok := happyHorseMode(model)
+	return ok
+}
+
+func isHappyHorseT2V(model string) bool {
+	mode, ok := happyHorseMode(model)
+	return ok && mode == "t2v"
+}
+
+func isHappyHorseVideoEdit(model string) bool {
+	mode, ok := happyHorseMode(model)
+	return ok && mode == "video-edit"
 }
 
 func (a *TaskAdaptor) convertToHappyHorseRequest(upstreamModel string, req relaycommon.TaskSubmitReq) (*AliVideoRequest, error) {
@@ -300,7 +325,7 @@ func (a *TaskAdaptor) convertToHappyHorseRequest(upstreamModel string, req relay
 			return nil, errors.Wrap(err, "unmarshal happyhorse parameters failed")
 		}
 	}
-	if upstreamModel == "happyhorse-1.0-video-edit" {
+	if isHappyHorseVideoEdit(upstreamModel) {
 		aliReq.Parameters.Duration = 0
 		aliReq.Parameters.Ratio = ""
 	} else if aliReq.Parameters.Duration == 0 {
@@ -319,7 +344,7 @@ func (a *TaskAdaptor) convertToHappyHorseRequest(upstreamModel string, req relay
 	if aliReq.Parameters.Resolution == "" {
 		aliReq.Parameters.Resolution = "720P"
 	}
-	if upstreamModel == "happyhorse-1.0-t2v" && aliReq.Parameters.Ratio == "" {
+	if isHappyHorseT2V(upstreamModel) && aliReq.Parameters.Ratio == "" {
 		aliReq.Parameters.Ratio = "16:9"
 	}
 

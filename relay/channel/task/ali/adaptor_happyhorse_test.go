@@ -72,6 +72,121 @@ func TestConvertToAliRequestHappyHorseNativeInput(t *testing.T) {
 	}
 }
 
+func TestConvertToAliRequestHappyHorse11NativeInput(t *testing.T) {
+	body := []byte(`{
+		"model": "happyhorse-1.1-r2v",
+		"input": {
+			"prompt": "[Image 1]中的人物挥手",
+			"media": [
+				{"type": "reference_image", "url": "https://example.com/1.jpg"},
+				{"type": "reference_image", "url": "https://example.com/2.jpg"}
+			]
+		},
+		"parameters": {
+			"resolution": "720P",
+			"ratio": "16:9",
+			"duration": 3,
+			"watermark": false
+		}
+	}`)
+
+	var req relaycommon.TaskSubmitReq
+	if err := common.Unmarshal(body, &req); err != nil {
+		t.Fatalf("unmarshal request: %v", err)
+	}
+
+	aliReq, err := (&TaskAdaptor{}).convertToAliRequest(&relaycommon.RelayInfo{}, req)
+	if err != nil {
+		t.Fatalf("convert request: %v", err)
+	}
+
+	if aliReq.Model != "happyhorse-1.1-r2v" {
+		t.Fatalf("model = %q", aliReq.Model)
+	}
+	if aliReq.Input.Prompt != "[Image 1]中的人物挥手" {
+		t.Fatalf("prompt = %q", aliReq.Input.Prompt)
+	}
+	if len(aliReq.Input.Media) != 2 {
+		t.Fatalf("media length = %d", len(aliReq.Input.Media))
+	}
+	if aliReq.Input.Media[1].Type != "reference_image" || aliReq.Input.Media[1].URL != "https://example.com/2.jpg" {
+		t.Fatalf("unexpected second media: %+v", aliReq.Input.Media[1])
+	}
+	if aliReq.Parameters.Resolution != "720P" {
+		t.Fatalf("resolution = %q", aliReq.Parameters.Resolution)
+	}
+	if aliReq.Parameters.Ratio != "16:9" {
+		t.Fatalf("ratio = %q", aliReq.Parameters.Ratio)
+	}
+	if aliReq.Parameters.Duration != 3 {
+		t.Fatalf("duration = %d", aliReq.Parameters.Duration)
+	}
+}
+
+func TestConvertToAliRequestHappyHorse11T2VDefaultsRatio(t *testing.T) {
+	body := []byte(`{
+		"model": "happyhorse-1.1-t2v",
+		"input": {
+			"prompt": "一匹机械马在城市街道奔跑"
+		},
+		"parameters": {
+			"resolution": "720P"
+		}
+	}`)
+
+	var req relaycommon.TaskSubmitReq
+	if err := common.Unmarshal(body, &req); err != nil {
+		t.Fatalf("unmarshal request: %v", err)
+	}
+
+	aliReq, err := (&TaskAdaptor{}).convertToAliRequest(&relaycommon.RelayInfo{}, req)
+	if err != nil {
+		t.Fatalf("convert request: %v", err)
+	}
+
+	if aliReq.Model != "happyhorse-1.1-t2v" {
+		t.Fatalf("model = %q", aliReq.Model)
+	}
+	if aliReq.Parameters.Ratio != "16:9" {
+		t.Fatalf("ratio = %q", aliReq.Parameters.Ratio)
+	}
+	if aliReq.Parameters.Duration != 5 {
+		t.Fatalf("duration = %d", aliReq.Parameters.Duration)
+	}
+}
+
+func TestConvertToAliRequestFutureHappyHorseVersionUsesNativePath(t *testing.T) {
+	body := []byte(`{
+		"model": "happyhorse-2.0-t2v",
+		"input": {
+			"prompt": "未来版本也应走 HappyHorse 原生参数转换"
+		}
+	}`)
+
+	var req relaycommon.TaskSubmitReq
+	if err := common.Unmarshal(body, &req); err != nil {
+		t.Fatalf("unmarshal request: %v", err)
+	}
+
+	aliReq, err := (&TaskAdaptor{}).convertToAliRequest(&relaycommon.RelayInfo{}, req)
+	if err != nil {
+		t.Fatalf("convert request: %v", err)
+	}
+
+	if aliReq.Model != "happyhorse-2.0-t2v" {
+		t.Fatalf("model = %q", aliReq.Model)
+	}
+	if aliReq.Input.Prompt != "未来版本也应走 HappyHorse 原生参数转换" {
+		t.Fatalf("prompt = %q", aliReq.Input.Prompt)
+	}
+	if aliReq.Parameters.Ratio != "16:9" {
+		t.Fatalf("ratio = %q", aliReq.Parameters.Ratio)
+	}
+	if aliReq.Parameters.Resolution != "720P" {
+		t.Fatalf("resolution = %q", aliReq.Parameters.Resolution)
+	}
+}
+
 func TestConvertToAliRequestHappyHorseVideoEditOmitsUnsupportedParameters(t *testing.T) {
 	body := []byte(`{
 		"model": "happyhorse-1.0-video-edit",
@@ -225,6 +340,9 @@ func TestHappyHorseModelsAreListed(t *testing.T) {
 		"happyhorse-1.0-i2v",
 		"happyhorse-1.0-r2v",
 		"happyhorse-1.0-video-edit",
+		"happyhorse-1.1-t2v",
+		"happyhorse-1.1-i2v",
+		"happyhorse-1.1-r2v",
 	} {
 		found := false
 		for _, listed := range ModelList {
@@ -235,6 +353,14 @@ func TestHappyHorseModelsAreListed(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("model %q is not listed", model)
+		}
+	}
+}
+
+func TestHappyHorse11VideoEditIsNotListed(t *testing.T) {
+	for _, listed := range ModelList {
+		if listed == "happyhorse-1.1-video-edit" {
+			t.Fatal("happyhorse-1.1-video-edit should not be listed before upstream supports it")
 		}
 	}
 }
