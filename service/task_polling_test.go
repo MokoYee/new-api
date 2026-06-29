@@ -331,3 +331,37 @@ func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.ElementsMatch(t, []string{"upstream_sleepy_1", "upstream_fast_1", "upstream_fast_2"}, adaptor.fetchedTaskIDs())
 }
+
+func TestExtractVideoTaskResultURLPrefersNestedUpstreamURL(t *testing.T) {
+	body := []byte(`{
+		"code": "success",
+		"data": {
+			"task_id": "task_public",
+			"status": "SUCCESS",
+			"result_url": "https://api.chinarouter.net/v1/videos/task_public/content",
+			"data": {
+				"content": {
+					"video_url": "https://model.service-inference.ai/v1/video/files/mvt-test"
+				}
+			}
+		}
+	}`)
+
+	got := extractVideoTaskResultURL(body, "task_public")
+
+	require.Equal(t, "https://model.service-inference.ai/v1/video/files/mvt-test", got)
+}
+
+func TestExtractVideoTaskResultURLSkipsSelfProxyURL(t *testing.T) {
+	body := []byte(`{
+		"code": "success",
+		"data": {
+			"status": "SUCCESS",
+			"result_url": "https://api.chinarouter.net/v1/videos/task_public/content"
+		}
+	}`)
+
+	got := extractVideoTaskResultURL(body, "task_public")
+
+	require.Empty(t, got)
+}

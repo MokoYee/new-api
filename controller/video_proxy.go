@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/system_setting"
 
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 // videoProxyError returns a standardized OpenAI-style error response.
@@ -112,6 +113,11 @@ func VideoProxy(c *gin.Context) {
 	default:
 		// Video URL is stored in PrivateData.ResultURL (fallback to FailReason for old data)
 		videoURL = task.GetResultURL()
+		if videoURL == "" || isTaskProxyContentURL(videoURL, task.TaskID) {
+			if extractedURL := extractGenericVideoURLFromTaskData(task); extractedURL != "" {
+				videoURL = extractedURL
+			}
+		}
 	}
 
 	videoURL = strings.TrimSpace(videoURL)
@@ -202,4 +208,39 @@ func writeVideoDataURL(c *gin.Context, dataURL string) error {
 	c.Writer.WriteHeader(http.StatusOK)
 	_, err = c.Writer.Write(videoBytes)
 	return err
+}
+
+func extractGenericVideoURLFromTaskData(task *model.Task) string {
+	if task == nil || len(task.Data) == 0 {
+		return ""
+	}
+	paths := []string{
+		"data.data.content.video_url",
+		"data.data.content.videoUrl",
+		"data.data.result_url",
+		"data.data.resultUrl",
+		"data.data.url",
+		"data.data.video_url",
+		"data.data.videoUrl",
+		"data.content.video_url",
+		"data.content.videoUrl",
+		"data.result_url",
+		"data.resultUrl",
+		"data.url",
+		"data.video_url",
+		"data.videoUrl",
+		"result_url",
+		"resultUrl",
+		"url",
+		"video_url",
+		"videoUrl",
+	}
+	for _, path := range paths {
+		value := strings.TrimSpace(gjson.GetBytes(task.Data, path).String())
+		if value == "" || isTaskProxyContentURL(value, task.TaskID) {
+			continue
+		}
+		return value
+	}
+	return ""
 }

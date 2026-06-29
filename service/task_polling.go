@@ -21,6 +21,7 @@ import (
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/samber/lo"
+	"github.com/tidwall/gjson"
 )
 
 // TaskPollingAdaptor 定义轮询所需的最小适配器接口，避免 service -> relay 的循环依赖
@@ -479,6 +480,9 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		taskResult.TaskID = t.TaskID
 		taskResult.Status = string(t.Status)
 		taskResult.Url = t.GetResultURL()
+		if resultURL := extractVideoTaskResultURL(responseBody, task.TaskID); resultURL != "" {
+			taskResult.Url = resultURL
+		}
 		taskResult.Progress = t.Progress
 		taskResult.Reason = t.FailReason
 		taskResult.CompletionTokens, taskResult.TotalTokens = relaycommon.ExtractTaskUsageTokens(t.Data)
@@ -628,6 +632,45 @@ func truncateBase64(s string) string {
 		return s
 	}
 	return s[:maxKeep] + "..."
+}
+
+func extractVideoTaskResultURL(body []byte, taskID string) string {
+	paths := []string{
+		"data.data.content.video_url",
+		"data.data.content.videoUrl",
+		"data.data.result_url",
+		"data.data.resultUrl",
+		"data.data.url",
+		"data.data.video_url",
+		"data.data.videoUrl",
+		"data.content.video_url",
+		"data.content.videoUrl",
+		"data.result_url",
+		"data.resultUrl",
+		"data.url",
+		"data.video_url",
+		"data.videoUrl",
+		"result_url",
+		"resultUrl",
+		"url",
+		"video_url",
+		"videoUrl",
+	}
+	for _, path := range paths {
+		value := strings.TrimSpace(gjson.GetBytes(body, path).String())
+		if value == "" || isVideoTaskProxyURL(value, taskID) {
+			continue
+		}
+		return value
+	}
+	return ""
+}
+
+func isVideoTaskProxyURL(value string, taskID string) bool {
+	if strings.TrimSpace(value) == "" || strings.TrimSpace(taskID) == "" {
+		return false
+	}
+	return strings.Contains(value, "/v1/videos/"+taskID+"/content")
 }
 
 // settleTaskBillingOnComplete 任务完成时的统一计费调整。

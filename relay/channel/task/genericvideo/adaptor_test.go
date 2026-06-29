@@ -10,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/require"
 )
 
 func TestBuildRequestURLUsesVideoGenerationsPath(t *testing.T) {
@@ -154,4 +155,29 @@ func TestParseTaskResultExtractsSuccessVideoURL(t *testing.T) {
 	if got.CompletionTokens != 108900 {
 		t.Fatalf("completion tokens = %d", got.CompletionTokens)
 	}
+}
+
+func TestParseTaskResultExtractsNestedNewAPIWrappedVideoURL(t *testing.T) {
+	body := []byte(`{
+		"code": "success",
+		"data": {
+			"status": "SUCCESS",
+			"result_url": "https://api.chinarouter.net/v1/videos/task_public/content",
+			"data": {
+				"content": {
+					"video_url": "https://model.service-inference.ai/v1/video/files/mvt-test"
+				},
+				"usage": {
+					"completion_tokens": 50638,
+					"total_tokens": 50638
+				}
+			}
+		}
+	}`)
+
+	got, err := (&TaskAdaptor{}).ParseTaskResult(body)
+	require.NoError(t, err)
+	require.Equal(t, model.TaskStatusSuccess, got.Status)
+	require.Equal(t, "https://model.service-inference.ai/v1/video/files/mvt-test", got.Url)
+	require.Equal(t, 50638, got.TotalTokens)
 }

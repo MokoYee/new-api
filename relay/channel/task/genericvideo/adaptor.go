@@ -146,6 +146,19 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 	}
 	if info.Status == model.TaskStatusSuccess {
 		info.Url = extractString(respBody,
+			"data.data.content.video_url",
+			"data.data.content.videoUrl",
+			"data.data.result_url",
+			"data.data.resultUrl",
+			"data.data.url",
+			"data.data.video_url",
+			"data.data.videoUrl",
+			"data.data.output_url",
+			"data.data.outputUrl",
+			"data.content.video_url",
+			"data.content.videoUrl",
+			"content.video_url",
+			"content.videoUrl",
 			"result_url",
 			"resultUrl",
 			"url",
@@ -160,10 +173,6 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 			"data.videoUrl",
 			"data.output_url",
 			"data.outputUrl",
-			"data.content.video_url",
-			"data.content.videoUrl",
-			"content.video_url",
-			"content.videoUrl",
 		)
 		info.CompletionTokens, info.TotalTokens = relaycommon.ExtractTaskUsageTokens(respBody)
 	}
