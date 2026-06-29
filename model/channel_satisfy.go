@@ -42,10 +42,65 @@ func IsChannelEnabledForAnyGroupModel(groups []string, modelName string, channel
 	return false
 }
 
+func GetEnabledChannelIDsForGroupModel(group string, modelName string) ([]int, error) {
+	if group == "" || modelName == "" {
+		return nil, nil
+	}
+	if common.MemoryCacheEnabled {
+		channelSyncLock.RLock()
+		defer channelSyncLock.RUnlock()
+		var ids []int
+		if group2model2channels != nil {
+			ids = append(ids, group2model2channels[group][modelName]...)
+			normalized := ratio_setting.FormatMatchingModelName(modelName)
+			if normalized != "" && normalized != modelName {
+				ids = append(ids, group2model2channels[group][normalized]...)
+			}
+		}
+		return uniqueChannelIDs(ids), nil
+	}
+	return getEnabledChannelIDsForGroupModelDB(group, modelName)
+}
+
+func getEnabledChannelIDsForGroupModelDB(group string, modelName string) ([]int, error) {
+	var ids []int
+	err := DB.Model(&Ability{}).
+		Where(map[string]any{
+			"group":   group,
+			"model":   modelName,
+			"enabled": true,
+		}).
+		Pluck("channel_id", &ids).Error
+	if err != nil {
+		return nil, err
+	}
+	normalized := ratio_setting.FormatMatchingModelName(modelName)
+	if normalized != "" && normalized != modelName {
+		var normalizedIDs []int
+		err = DB.Model(&Ability{}).
+			Where(map[string]any{
+				"group":   group,
+				"model":   normalized,
+				"enabled": true,
+			}).
+			Pluck("channel_id", &normalizedIDs).Error
+		if err != nil {
+			return nil, err
+		}
+		ids = append(ids, normalizedIDs...)
+	}
+	return uniqueChannelIDs(ids), nil
+}
+
 func isChannelEnabledForGroupModelDB(group string, modelName string, channelID int) bool {
 	var count int64
 	err := DB.Model(&Ability{}).
-		Where(commonGroupCol+" = ? and model = ? and channel_id = ? and enabled = ?", group, modelName, channelID, true).
+		Where(map[string]any{
+			"group":      group,
+			"model":      modelName,
+			"channel_id": channelID,
+			"enabled":    true,
+		}).
 		Count(&count).Error
 	if err == nil && count > 0 {
 		return true
@@ -56,7 +111,12 @@ func isChannelEnabledForGroupModelDB(group string, modelName string, channelID i
 	}
 	count = 0
 	err = DB.Model(&Ability{}).
-		Where(commonGroupCol+" = ? and model = ? and channel_id = ? and enabled = ?", group, normalized, channelID, true).
+		Where(map[string]any{
+			"group":      group,
+			"model":      normalized,
+			"channel_id": channelID,
+			"enabled":    true,
+		}).
 		Count(&count).Error
 	return err == nil && count > 0
 }
@@ -68,4 +128,23 @@ func isChannelIDInList(list []int, channelID int) bool {
 		}
 	}
 	return false
+}
+
+func uniqueChannelIDs(ids []int) []int {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := map[int]struct{}{}
+	unique := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		unique = append(unique, id)
+	}
+	return unique
 }

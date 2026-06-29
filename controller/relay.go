@@ -515,6 +515,12 @@ func RelayTask(c *gin.Context) {
 		respondTaskError(c, taskErr)
 		return
 	}
+	if relayInfo.LockedChannel == nil {
+		if taskErr := resolveVideoAssetsForTask(c, relayInfo); taskErr != nil {
+			respondTaskError(c, taskErr)
+			return
+		}
+	}
 
 	var result *relay.TaskSubmitResult
 	var taskErr *dto.TaskError
