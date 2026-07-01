@@ -403,7 +403,7 @@ func writeSummaryStatsCSV(c *gin.Context, rows []model.UsageSummaryStats, includ
 }
 
 func parseUsageStatsQuery(c *gin.Context, self bool) (model.UsageStatsQuery, error) {
-	preset := c.DefaultQuery("date_preset", "recent30")
+	preset := c.DefaultQuery("date_preset", "yesterday")
 	startDate := strings.TrimSpace(c.Query("start_date"))
 	endDate := strings.TrimSpace(c.Query("end_date"))
 	if startDate == "" && endDate == "" {

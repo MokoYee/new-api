@@ -117,7 +117,6 @@ function getDefaultUsageStatsFilters(): UsageStatsFilters {
   yesterday.setHours(23, 59, 59, 999)
 
   const start = new Date(yesterday)
-  start.setDate(yesterday.getDate() - 29)
   start.setHours(0, 0, 0, 0)
 
   return {
@@ -264,6 +263,7 @@ export function UsageStatisticsTable() {
       enableSorting: false,
     },
     pageCount,
+    rowCount: totalRows,
     state: {
       pagination,
       columnVisibility,

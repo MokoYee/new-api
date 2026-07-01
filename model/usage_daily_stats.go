@@ -971,8 +971,10 @@ func UsageStatsDateRangeFromPreset(preset string) (string, string) {
 		start := thisMonth.AddDate(0, -1, 0)
 		end := thisMonth.AddDate(0, 0, -1)
 		return start.Format("2006-01-02"), end.Format("2006-01-02")
-	default:
+	case "recent30":
 		return yesterday.AddDate(0, 0, -29).Format("2006-01-02"), yesterday.Format("2006-01-02")
+	default:
+		return yesterday.Format("2006-01-02"), yesterday.Format("2006-01-02")
 	}
 }
 
@@ -980,7 +982,7 @@ func ValidateUsageStatsQuery(query UsageStatsQuery) (UsageStatsQuery, error) {
 	query.StartDate = strings.TrimSpace(query.StartDate)
 	query.EndDate = strings.TrimSpace(query.EndDate)
 	if query.StartDate == "" && query.EndDate == "" {
-		query.StartDate, query.EndDate = UsageStatsDateRangeFromPreset("recent30")
+		query.StartDate, query.EndDate = UsageStatsDateRangeFromPreset("yesterday")
 	}
 	needDefaultStart := query.StartDate == ""
 	if query.EndDate == "" {
