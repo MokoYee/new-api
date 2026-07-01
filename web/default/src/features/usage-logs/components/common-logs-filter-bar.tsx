@@ -48,6 +48,7 @@ import {
   LogsFilterInput,
   LogsFilterToolbar,
 } from './logs-filter-toolbar'
+import { LogModelFilterCombobox } from './log-model-filter-combobox'
 import { useUsageLogsContext } from './usage-logs-provider'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
@@ -302,11 +303,9 @@ export function CommonLogsFilterBar<TData>(
   )
   const modelFilter = (
     <LogsFilterField>
-      <LogsFilterInput
-        placeholder={t('Model Name')}
-        value={filters.model || ''}
-        onChange={(e) => handleChange('model', e.target.value)}
-        onKeyDown={handleKeyDown}
+      <LogModelFilterCombobox
+        value={filters.model}
+        onValueChange={(value) => handleChange('model', value)}
       />
     </LogsFilterField>
   )

@@ -2,10 +2,14 @@ package controller
 
 import (
 	"net/http"
+	"sort"
 	"strconv"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
 )
@@ -53,6 +57,82 @@ func GetUserLogs(c *gin.Context) {
 	pageInfo.SetItems(logs)
 	common.ApiSuccess(c, pageInfo)
 	return
+}
+
+func GetLogModelOptions(c *gin.Context) {
+	if c.GetInt("role") >= common.RoleAdminUser {
+		common.ApiSuccess(c, buildLogModelOptions(nil))
+		return
+	}
+
+	user, err := model.GetUserCache(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, buildLogModelOptions(getUserLogModelAllowedSet(user.Group)))
+}
+
+func getUserLogModelAllowedSet(userGroup string) map[string]struct{} {
+	allowedModels := make(map[string]struct{})
+	for group := range service.GetUserUsableGroups(userGroup) {
+		for _, modelName := range model.GetGroupEnabledModels(group) {
+			allowedModels[modelName] = struct{}{}
+		}
+	}
+	return allowedModels
+}
+
+func addLogModelOption(modelNames map[string]struct{}, allowedModels map[string]struct{}, modelName string) {
+	if modelName == "" {
+		return
+	}
+	if allowedModels != nil {
+		if _, ok := allowedModels[modelName]; !ok {
+			return
+		}
+	}
+	modelNames[modelName] = struct{}{}
+}
+
+func buildLogModelOptions(allowedModels map[string]struct{}) []string {
+	modelNames := make(map[string]struct{})
+	for modelName := range ratio_setting.GetModelPriceCopy() {
+		addLogModelOption(modelNames, allowedModels, modelName)
+	}
+	for modelName := range ratio_setting.GetModelRatioCopy() {
+		addLogModelOption(modelNames, allowedModels, modelName)
+	}
+	for modelName := range ratio_setting.GetCacheRatioCopy() {
+		addLogModelOption(modelNames, allowedModels, modelName)
+	}
+	for modelName := range ratio_setting.GetCreateCacheRatioCopy() {
+		addLogModelOption(modelNames, allowedModels, modelName)
+	}
+	for modelName := range ratio_setting.GetCompletionRatioCopy() {
+		addLogModelOption(modelNames, allowedModels, modelName)
+	}
+	for modelName := range ratio_setting.GetImageRatioCopy() {
+		addLogModelOption(modelNames, allowedModels, modelName)
+	}
+	for modelName := range ratio_setting.GetAudioRatioCopy() {
+		addLogModelOption(modelNames, allowedModels, modelName)
+	}
+	for modelName := range ratio_setting.GetAudioCompletionRatioCopy() {
+		addLogModelOption(modelNames, allowedModels, modelName)
+	}
+	for modelName := range billing_setting.GetBillingModeCopy() {
+		addLogModelOption(modelNames, allowedModels, modelName)
+	}
+	for modelName := range billing_setting.GetBillingExprCopy() {
+		addLogModelOption(modelNames, allowedModels, modelName)
+	}
+	options := make([]string, 0, len(modelNames))
+	for modelName := range modelNames {
+		options = append(options, modelName)
+	}
+	sort.Strings(options)
+	return options
 }
 
 // Deprecated: SearchAllLogs 已废弃，前端未使用该接口。
