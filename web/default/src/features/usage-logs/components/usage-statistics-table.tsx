@@ -117,6 +117,7 @@ function getDefaultUsageStatsFilters(): UsageStatsFilters {
   yesterday.setHours(23, 59, 59, 999)
 
   const start = new Date(yesterday)
+  start.setDate(yesterday.getDate() - 6)
   start.setHours(0, 0, 0, 0)
 
   return {
