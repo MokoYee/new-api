@@ -539,17 +539,19 @@ function CostModelRatiosEditor(props: {
           </Button>
         </div>
       ) : (
-        <Textarea
-          value={jsonValue}
-          onChange={(event) => handleJsonChange(event.target.value)}
-          disabled={props.disabled}
-          rows={8}
-          placeholder={JSON.stringify(COST_MODEL_RATIOS_TEMPLATE, null, 2)}
-          className='font-mono text-xs'
-        />
-        {jsonError && (
-          <p className='text-destructive text-sm'>{t('Invalid JSON')}</p>
-        )}
+        <>
+          <Textarea
+            value={jsonValue}
+            onChange={(event) => handleJsonChange(event.target.value)}
+            disabled={props.disabled}
+            rows={8}
+            placeholder={JSON.stringify(COST_MODEL_RATIOS_TEMPLATE, null, 2)}
+            className='font-mono text-xs'
+          />
+          {jsonError && (
+            <p className='text-destructive text-sm'>{t('Invalid JSON')}</p>
+          )}
+        </>
       )}
     </div>
   )
