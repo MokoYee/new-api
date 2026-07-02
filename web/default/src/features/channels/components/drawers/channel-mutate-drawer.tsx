@@ -180,6 +180,13 @@ type ModelMappingGuardrail = {
   exposedTargetModels: string[]
 }
 
+type CostModelRatioRow = {
+  id: string
+  model: string
+  upstreamModel: string
+  ratio: string
+}
+
 // Helper functions
 const createEmptyModelMappingGuardrail = (): ModelMappingGuardrail => ({
   invalidJson: false,
@@ -198,6 +205,11 @@ const MODEL_MAPPING_PREVIEW_FALLBACK: Array<{
 
 const ADVANCED_SETTINGS_EXPANDED_KEY = 'channel-advanced-settings-expanded'
 const UPSTREAM_DETECTED_MODEL_PREVIEW_LIMIT = 8
+const COST_MODEL_RATIOS_TEMPLATE = [
+  { model: 'deepseek-v4', ratio: 0.4 },
+  { upstream_model: 'DeepSeek-V4', ratio: 0.4 },
+]
+let costModelRatioRowIdSequence = 0
 
 function readAdvancedSettingsPreference(): boolean {
   if (typeof window === 'undefined') return false
@@ -250,6 +262,68 @@ function formatUnixTime(timestamp: unknown): string {
   return new Date(seconds * 1000).toLocaleString()
 }
 
+function parseCostModelRatioRows(value: string): CostModelRatioRow[] {
+  if (!value.trim()) return []
+  try {
+    const parsed = JSON.parse(value)
+    if (!Array.isArray(parsed)) return []
+    return parsed
+      .filter((item) => item && typeof item === 'object')
+      .map((item, index) => {
+        const record = item as Record<string, unknown>
+        let ratio = ''
+        if (
+          typeof record.ratio === 'number' &&
+          Number.isFinite(record.ratio)
+        ) {
+          ratio = String(record.ratio)
+        } else if (typeof record.ratio === 'string') {
+          ratio = record.ratio
+        }
+        return {
+          id: `cost-model-ratio-${costModelRatioRowIdSequence++}-${index}`,
+          model: typeof record.model === 'string' ? record.model : '',
+          upstreamModel:
+            typeof record.upstream_model === 'string'
+              ? record.upstream_model
+              : '',
+          ratio,
+        }
+      })
+  } catch {
+    return []
+  }
+}
+
+function stringifyCostModelRatioRows(rows: CostModelRatioRow[]): string {
+  const items = rows
+    .map((row) => {
+      const item: Record<string, unknown> = {}
+      const model = row.model.trim()
+      const upstreamModel = row.upstreamModel.trim()
+      const ratioText = row.ratio.trim()
+      if (model) item.model = model
+      if (upstreamModel) item.upstream_model = upstreamModel
+      if (ratioText !== '') {
+        const ratio = Number(ratioText)
+        if (Number.isFinite(ratio)) item.ratio = ratio
+      }
+      return item
+    })
+    .filter((item) => Object.keys(item).length > 0)
+
+  return items.length > 0 ? JSON.stringify(items, null, 2) : ''
+}
+
+function isCostModelRatiosJsonArray(value: string): boolean {
+  if (!value.trim()) return true
+  try {
+    return Array.isArray(JSON.parse(value))
+  } catch {
+    return false
+  }
+}
+
 function CardHeading({ title, icon }: { title: string; icon?: ReactNode }) {
   return (
     <div className='flex items-center gap-3'>
@@ -259,6 +333,224 @@ function CardHeading({ title, icon }: { title: string; icon?: ReactNode }) {
         </span>
       )}
       <h3 className='text-sm font-semibold tracking-tight'>{title}</h3>
+    </div>
+  )
+}
+
+function CostModelRatiosEditor(props: {
+  value: string
+  onChange: (value: string) => void
+  disabled?: boolean
+}) {
+  const { t } = useTranslation()
+  const [mode, setMode] = useState<'visual' | 'json'>('visual')
+  const [jsonError, setJsonError] = useState(false)
+  const [rows, setRows] = useState<CostModelRatioRow[]>(() =>
+    parseCostModelRatioRows(props.value || '')
+  )
+  const [jsonValue, setJsonValue] = useState(props.value || '')
+
+  useEffect(() => {
+    if ((props.value || '') === jsonValue) return
+    setJsonValue(props.value || '')
+    setRows(parseCostModelRatioRows(props.value || ''))
+    setJsonError(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.value])
+
+  function syncRows(nextRows: CostModelRatioRow[]) {
+    setRows(nextRows)
+    setJsonError(false)
+    const nextJson = stringifyCostModelRatioRows(nextRows)
+    setJsonValue(nextJson)
+    props.onChange(nextJson)
+  }
+
+  function handleJsonChange(value: string) {
+    setJsonValue(value)
+    props.onChange(value)
+    const parsedRows = parseCostModelRatioRows(value)
+    if (parsedRows.length > 0 || !value.trim()) {
+      setJsonError(false)
+      setRows(parsedRows)
+    }
+  }
+
+  function toggleMode() {
+    if (mode === 'visual') {
+      const nextJson = stringifyCostModelRatioRows(rows)
+      setJsonValue(nextJson)
+      props.onChange(nextJson)
+      setMode('json')
+      return
+    }
+    if (!isCostModelRatiosJsonArray(jsonValue)) {
+      setJsonError(true)
+      return
+    }
+    const nextRows = parseCostModelRatioRows(jsonValue)
+    setRows(nextRows)
+    setJsonError(false)
+    setMode('visual')
+  }
+
+  function fillTemplate() {
+    const nextJson = JSON.stringify(COST_MODEL_RATIOS_TEMPLATE, null, 2)
+    setJsonValue(nextJson)
+    setRows(parseCostModelRatioRows(nextJson))
+    setJsonError(false)
+    props.onChange(nextJson)
+  }
+
+  function addRow() {
+    syncRows([
+      ...rows,
+      {
+        id: `cost-model-ratio-${costModelRatioRowIdSequence++}`,
+        model: '',
+        upstreamModel: '',
+        ratio: '',
+      },
+    ])
+  }
+
+  function updateRow(
+    id: string,
+    field: 'model' | 'upstreamModel' | 'ratio',
+    value: string
+  ) {
+    syncRows(
+      rows.map((row) =>
+        row.id === id ? { ...row, [field]: value } : row
+      )
+    )
+  }
+
+  function deleteRow(id: string) {
+    syncRows(rows.filter((row) => row.id !== id))
+  }
+
+  return (
+    <div className='space-y-2'>
+      <div className='flex items-center gap-2'>
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          onClick={toggleMode}
+          disabled={props.disabled}
+        >
+          {mode === 'visual' ? (
+            <>
+              <Code className='mr-2 h-4 w-4' />
+              {t('JSON Mode')}
+            </>
+          ) : (
+            <>
+              <FileText className='mr-2 h-4 w-4' />
+              {t('Visual Mode')}
+            </>
+          )}
+        </Button>
+        <Button
+          type='button'
+          variant='link'
+          size='sm'
+          className='h-auto p-0'
+          onClick={fillTemplate}
+          disabled={props.disabled}
+        >
+          {t('Fill Template')}
+        </Button>
+      </div>
+
+      {mode === 'visual' ? (
+        <div className='space-y-2'>
+          {rows.length > 0 ? (
+            <div className='space-y-2'>
+              <div className='text-muted-foreground hidden grid-cols-[minmax(0,1fr)_minmax(0,1fr)_7rem_2.5rem] gap-2 text-sm font-medium md:grid'>
+                <div>{t('Model')}</div>
+                <div>{t('Upstream Model')}</div>
+                <div>{t('Ratio')}</div>
+                <div />
+              </div>
+              {rows.map((row) => (
+                <div
+                  key={row.id}
+                  className='grid grid-cols-1 gap-2 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_7rem_2.5rem]'
+                >
+                  <Input
+                    value={row.model}
+                    onChange={(event) =>
+                      updateRow(row.id, 'model', event.target.value)
+                    }
+                    placeholder={t('Model')}
+                    disabled={props.disabled}
+                  />
+                  <Input
+                    value={row.upstreamModel}
+                    onChange={(event) =>
+                      updateRow(row.id, 'upstreamModel', event.target.value)
+                    }
+                    placeholder={t('Upstream Model')}
+                    disabled={props.disabled}
+                  />
+                  <Input
+                    type='number'
+                    min='0'
+                    max='10'
+                    step='0.000001'
+                    value={row.ratio}
+                    onChange={(event) =>
+                      updateRow(row.id, 'ratio', event.target.value)
+                    }
+                    placeholder='0.4'
+                    disabled={props.disabled}
+                  />
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon'
+                    aria-label={t('Delete')}
+                    onClick={() => deleteRow(row.id)}
+                    disabled={props.disabled}
+                    className='h-10 w-10'
+                  >
+                    <Trash2 className='h-4 w-4' aria-hidden='true' />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className='text-muted-foreground flex h-24 items-center justify-center rounded-md border border-dashed text-sm'>
+              {t('No model cost ratios configured.')}
+            </div>
+          )}
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            onClick={addRow}
+            disabled={props.disabled}
+            className='w-full'
+          >
+            <Plus className='mr-2 h-4 w-4' />
+            {t('Add Row')}
+          </Button>
+        </div>
+      ) : (
+        <Textarea
+          value={jsonValue}
+          onChange={(event) => handleJsonChange(event.target.value)}
+          disabled={props.disabled}
+          rows={8}
+          placeholder={JSON.stringify(COST_MODEL_RATIOS_TEMPLATE, null, 2)}
+          className='font-mono text-xs'
+        />
+        {jsonError && (
+          <p className='text-destructive text-sm'>{t('Invalid JSON')}</p>
+        )}
+      )}
     </div>
   )
 }
@@ -3010,15 +3302,10 @@ export function ChannelMutateDrawer({
                                 </FormDescription>
                               </div>
                               <FormControl>
-                                <Textarea
+                                <CostModelRatiosEditor
                                   value={field.value || ''}
-                                  onChange={field.onChange}
+                                  onChange={(value) => field.onChange(value)}
                                   disabled={isSubmitting}
-                                  rows={6}
-                                  placeholder={
-                                    '[\n  {"model":"claude-sonnet-4","ratio":0.4},\n  {"upstream_model":"gpt-4.1-2025-04-14","ratio":0.55}\n]'
-                                  }
-                                  className='font-mono text-xs'
                                 />
                               </FormControl>
                               <FormMessage />

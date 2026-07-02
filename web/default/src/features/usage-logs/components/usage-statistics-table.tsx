@@ -876,6 +876,7 @@ function UsageStatsTotalsBadges(props: {
   const profitTotals = props.showProfit
     ? (totals as UsageProfitTotals | undefined)
     : undefined
+  const hasProfitUnconfiguredCost = hasUnconfiguredCost(profitTotals)
   const cacheWrite5m = volumeTotals?.cache_write_5m_tokens || 0
   const cacheWrite1h = volumeTotals?.cache_write_1h_tokens || 0
   const hasTieredCache = cacheWrite5m > 0 || cacheWrite1h > 0
@@ -895,7 +896,18 @@ function UsageStatsTotalsBadges(props: {
         )}
         accent='bg-sky-500/70'
       />
-      {props.showProfit && (
+      {props.showProfit && hasProfitUnconfiguredCost && (
+        <UsageStatsTotalBadge
+          label={t('Cost Rules')}
+          value={formatStatsBadgeValue(
+            props.loading,
+            props.visible,
+            `${formatStatNumber(profitTotals?.cost_unconfigured_count || 0)} ${t('Unconfigured')}`
+          )}
+          accent='bg-amber-500/70'
+        />
+      )}
+      {props.showProfit && !hasProfitUnconfiguredCost && (
         <>
           <UsageStatsTotalBadge
             label={t('Channel Cost')}
