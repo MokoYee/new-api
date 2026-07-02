@@ -656,7 +656,7 @@ export function UsageStatisticsTable() {
   )
 
   return (
-    <div className='space-y-3'>
+    <div className='flex h-full min-h-0 flex-col gap-3'>
       <LogsFilterToolbar
         table={table}
         primaryFilters={
@@ -715,12 +715,11 @@ export function UsageStatisticsTable() {
         }
         skeletonKeyPrefix='usage-statistics-skeleton'
         tableClassName={cn(
-          'overflow-x-auto',
           '[&_[data-slot=table]]:text-[13px] [&_[data-slot=table]_td]:text-[13px] [&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]'
         )}
         tableHeaderClassName='bg-muted/30 sticky top-0 z-10'
         toolbar={null}
-        paginationInFooter={false}
+        className='min-h-0 flex-1'
         applyHeaderSize
       />
     </div>
