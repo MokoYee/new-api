@@ -221,6 +221,8 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     values.pass_through_body_enabled ||
     values.system_prompt_override ||
     values.claude_beta_query ||
+    values.cost_default_ratio?.trim() ||
+    values.cost_model_ratios?.trim() ||
     values.upstream_model_update_check_enabled ||
     values.upstream_model_update_auto_sync_enabled ||
     values.upstream_model_update_ignored_models?.trim()
@@ -2960,6 +2962,70 @@ export function ChannelMutateDrawer({
                         title={t('Channel Extra Settings')}
                         icon={<Settings className='h-4 w-4' />}
                       />
+                      <div className='border-border/60 flex flex-col gap-4 border-y py-4'>
+                        <SubHeading
+                          title={t('Statistics Cost Rules')}
+                          icon={<SlidersHorizontal className='h-3.5 w-3.5' />}
+                        />
+                        <div className='grid gap-4 sm:grid-cols-2'>
+                          <FormField
+                            control={form.control}
+                            name='cost_default_ratio'
+                            render={({ field }) => (
+                              <FormItem>
+                                <FormLabel>{t('Default cost ratio')}</FormLabel>
+                                <FormControl>
+                                  <Input
+                                    type='number'
+                                    min='0'
+                                    max='10'
+                                    step='0.000001'
+                                    placeholder={t('e.g., 0.4')}
+                                    {...field}
+                                  />
+                                </FormControl>
+                                <FormDescription>
+                                  {t(
+                                    'Used by usage statistics only. Empty means cost is unconfigured.'
+                                  )}
+                                </FormDescription>
+                                <FormMessage />
+                              </FormItem>
+                            )}
+                          />
+                        </div>
+                        <FormField
+                          control={form.control}
+                          name='cost_model_ratios'
+                          render={({ field }) => (
+                            <FormItem className='space-y-3'>
+                              <div className='space-y-1'>
+                                <FormLabel>
+                                  {t('Model cost ratios')}
+                                </FormLabel>
+                                <FormDescription>
+                                  {t(
+                                    'Optional JSON array for model-specific cost ratios. Rebuild usage statistics after changing historical costs.'
+                                  )}
+                                </FormDescription>
+                              </div>
+                              <FormControl>
+                                <Textarea
+                                  value={field.value || ''}
+                                  onChange={field.onChange}
+                                  disabled={isSubmitting}
+                                  rows={6}
+                                  placeholder={
+                                    '[\n  {"model":"claude-sonnet-4","ratio":0.4},\n  {"upstream_model":"gpt-4.1-2025-04-14","ratio":0.55}\n]'
+                                  }
+                                  className='font-mono text-xs'
+                                />
+                              </FormControl>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </div>
                       {(currentType === 1 || currentType === 14) && (
                         <div className='border-border/60 flex flex-col gap-3 border-y py-4'>
                           <SubHeading

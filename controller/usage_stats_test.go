@@ -39,6 +39,54 @@ func TestBuildSelfUsageSummaryStatsRowsHidesSystemScopeCounts(t *testing.T) {
 	assert.True(t, strings.Contains(body, "request_count"))
 }
 
+func TestBuildSelfUsageStatsResponsesHideCostFields(t *testing.T) {
+	userRows := []model.UsageUserStats{
+		{
+			StatDate:     "2026-06-01",
+			UserId:       1,
+			Username:     "alice",
+			TokenName:    "main",
+			ModelName:    "gpt-4.1",
+			RequestCount: 1,
+			NetQuota:     1000,
+		},
+	}
+	totals := &model.UsageStatsTotals{
+		RequestCount: 1,
+		NetQuota:     1000,
+	}
+
+	userPayload, err := common.Marshal(buildSelfUsageUserStatsRows(userRows))
+	require.NoError(t, err)
+	assert.NotContains(t, string(userPayload), "cost_quota")
+	assert.NotContains(t, string(userPayload), "gross_profit_quota")
+	assert.NotContains(t, string(userPayload), "cost_unconfigured_count")
+
+	totalsPayload, err := common.Marshal(buildSelfUsageStatsTotals(totals))
+	require.NoError(t, err)
+	assert.NotContains(t, string(totalsPayload), "cost_quota")
+	assert.NotContains(t, string(totalsPayload), "gross_profit_quota")
+	assert.NotContains(t, string(totalsPayload), "cost_unconfigured_count")
+}
+
+func TestUsageProfitTotalsExposeCostFields(t *testing.T) {
+	totals := &model.UsageProfitTotals{
+		RequestCount:          1,
+		NetQuota:              1000,
+		CostQuota:             400,
+		GrossProfitQuota:      600,
+		CostUnconfiguredCount: 0,
+	}
+
+	payload, err := common.Marshal(totals)
+
+	require.NoError(t, err)
+	body := string(payload)
+	assert.Contains(t, body, "cost_quota")
+	assert.Contains(t, body, "gross_profit_quota")
+	assert.Contains(t, body, "cost_unconfigured_count")
+}
+
 func TestParseUsageStatsQueryKeepsSortParams(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -109,4 +157,40 @@ func TestParseUsageStatsGroupByKeepsDetailDefault(t *testing.T) {
 			assert.Equal(t, tt.want, parseUsageStatsGroupBy(ctx, tt.defaultValue))
 		})
 	}
+}
+
+func TestParseUsageProfitStatsGroupByAllowsOnlyUserOrDetail(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	tests := []struct {
+		name     string
+		rawQuery string
+		want     string
+	}{
+		{name: "empty defaults to user", want: model.UsageStatsGroupByUser},
+		{name: "detail is accepted", rawQuery: "group_by=detail", want: model.UsageStatsGroupByDetail},
+		{name: "date falls back to user", rawQuery: "group_by=date", want: model.UsageStatsGroupByUser},
+		{name: "channel falls back to user", rawQuery: "group_by=channel", want: model.UsageStatsGroupByUser},
+		{name: "user stays user", rawQuery: "group_by=user", want: model.UsageStatsGroupByUser},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := &gin.Context{}
+			target := "/api/usage-stats/profit"
+			if tt.rawQuery != "" {
+				target += "?" + tt.rawQuery
+			}
+			ctx.Request = httptest.NewRequest(http.MethodGet, target, nil)
+
+			assert.Equal(t, tt.want, parseUsageProfitStatsGroupBy(ctx))
+		})
+	}
+}
+
+func TestNormalizeUsageStatsSortByKeepsCostSortOnlyForProfit(t *testing.T) {
+	assert.Equal(t, "", normalizeUsageStatsSortBy(model.UsageStatsSortByCost, false))
+	assert.Equal(t, "", normalizeUsageStatsSortBy(model.UsageStatsSortByProfit, false))
+	assert.Equal(t, model.UsageStatsSortByCost, normalizeUsageStatsSortBy(model.UsageStatsSortByCost, true))
+	assert.Equal(t, model.UsageStatsSortByNetQuota, normalizeUsageStatsSortBy(model.UsageStatsSortByNetQuota, false))
 }

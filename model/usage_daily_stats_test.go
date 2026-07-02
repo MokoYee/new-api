@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -187,6 +188,44 @@ func TestUsageStatsOrderByRejectsDateSortForNonDateGroup(t *testing.T) {
 	}, "net_quota desc, user_id asc")
 
 	assert.Equal(t, "net_quota desc, user_id asc", orderBy)
+}
+
+func TestApplyUsageDailyStatsCostUsesModelRulesAndKeepsUnknownDistinct(t *testing.T) {
+	defaultRatio := 0.4
+	rules := dto.ChannelCostRules{
+		DefaultRatio: &defaultRatio,
+		ModelRatios: []dto.ChannelModelCostRatio{
+			{Model: "claude-sonnet-4", Ratio: 0.5},
+			{UpstreamModel: "gpt-4.1-2025-04-14", Ratio: 0.6},
+			{Model: "gpt-4.1", UpstreamModel: "gpt-4.1-2025-04-14", Ratio: 0.7},
+		},
+	}
+
+	row := UsageDailyStats{
+		ModelName:         "gpt-4.1",
+		UpstreamModelName: "gpt-4.1-2025-04-14",
+		NetQuota:          10000,
+	}
+	applyUsageDailyStatsCost(&row, rules)
+
+	assert.EqualValues(t, 700000, row.CostRatioSnapshot)
+	assert.EqualValues(t, 7000, row.CostQuota)
+	assert.EqualValues(t, 3000, row.GrossProfitQuota)
+	assert.Equal(t, "model_upstream:gpt-4.1:gpt-4.1-2025-04-14", row.CostRuleSnapshot)
+
+	freeRatio := 0.0
+	row = UsageDailyStats{ModelName: "free-model", NetQuota: 10000}
+	applyUsageDailyStatsCost(&row, dto.ChannelCostRules{DefaultRatio: &freeRatio})
+	assert.EqualValues(t, 0, row.CostRatioSnapshot)
+	assert.EqualValues(t, 0, row.CostQuota)
+	assert.EqualValues(t, 10000, row.GrossProfitQuota)
+
+	row = UsageDailyStats{ModelName: "unknown-model", NetQuota: 10000}
+	applyUsageDailyStatsCost(&row, dto.ChannelCostRules{})
+	assert.EqualValues(t, usageCostUnknownRatio, row.CostRatioSnapshot)
+	assert.EqualValues(t, 0, row.CostQuota)
+	assert.EqualValues(t, 0, row.GrossProfitQuota)
+	assert.Empty(t, row.CostRuleSnapshot)
 }
 
 func truncateUsageDailyStatsForTest(t *testing.T) {

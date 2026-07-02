@@ -153,6 +153,26 @@ export async function getUsageStats(
   return res.data
 }
 
+export async function rebuildUsageStats(params: {
+  start_date: string
+  end_date: string
+}): Promise<{
+  success: boolean
+  message?: string
+  data?: {
+    count: number
+    start_date: string
+    end_date: string
+    status: string
+  }
+}> {
+  const res = await api.post('/api/usage-stats/rebuild', params, {
+    skipBusinessError: true,
+    skipErrorHandler: true,
+  })
+  return res.data
+}
+
 export function getUsageStatsExportUrl(
   reportType: UsageStatsReportType,
   params: UsageStatsParams,

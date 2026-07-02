@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
 	"gorm.io/gorm"
 )
 
@@ -25,9 +26,13 @@ const (
 	UsageStatsSortByRequests  = "request_count"
 	UsageStatsSortByTokens    = "total_tokens"
 	UsageStatsSortByCache     = "cache_tokens"
+	UsageStatsSortByCost      = "cost_quota"
+	UsageStatsSortByProfit    = "gross_profit_quota"
 	UsageStatsSortOrderAsc    = "asc"
 	UsageStatsSortOrderDesc   = "desc"
 	usageStatsMaxRangeDays    = 120
+	usageCostUnknownRatio     = -1
+	usageCostRatioScale       = 1000000
 )
 
 type UsageDailyStats struct {
@@ -60,6 +65,10 @@ type UsageDailyStats struct {
 	GrossQuota           int64  `json:"gross_quota" gorm:"not null;default:0"`
 	RefundQuota          int64  `json:"refund_quota" gorm:"not null;default:0"`
 	NetQuota             int64  `json:"net_quota" gorm:"not null;default:0"`
+	CostRatioSnapshot    int64  `json:"cost_ratio_snapshot" gorm:"not null;default:-1"`
+	CostQuota            int64  `json:"cost_quota" gorm:"not null;default:0"`
+	GrossProfitQuota     int64  `json:"gross_profit_quota" gorm:"not null;default:0"`
+	CostRuleSnapshot     string `json:"cost_rule_snapshot" gorm:"type:varchar(191);not null;default:''"`
 	UseTimeSum           int64  `json:"use_time_sum" gorm:"not null;default:0"`
 	FirstResponseTimeSum int64  `json:"first_response_time_sum" gorm:"not null;default:0"`
 	CreatedAt            int64  `json:"created_at" gorm:"bigint"`
@@ -151,6 +160,24 @@ type UsageUserStats struct {
 	FirstResponseTimeSum int64  `json:"first_response_time_sum"`
 }
 
+type UsageProfitStats struct {
+	UserId                int    `json:"user_id"`
+	Username              string `json:"username"`
+	UserRemark            string `json:"user_remark"`
+	ChannelId             int    `json:"channel_id"`
+	ChannelName           string `json:"channel_name"`
+	ModelName             string `json:"model_name"`
+	UpstreamModelName     string `json:"upstream_model_name"`
+	RequestCount          int64  `json:"request_count"`
+	GrossQuota            int64  `json:"gross_quota"`
+	RefundQuota           int64  `json:"refund_quota"`
+	NetQuota              int64  `json:"net_quota"`
+	CostRatioSnapshot     int64  `json:"cost_ratio_snapshot"`
+	CostQuota             int64  `json:"cost_quota"`
+	GrossProfitQuota      int64  `json:"gross_profit_quota"`
+	CostUnconfiguredCount int64  `json:"cost_unconfigured_count"`
+}
+
 type UsageSummaryStats struct {
 	StatDate             string `json:"stat_date"`
 	RequestCount         int64  `json:"request_count"`
@@ -195,6 +222,17 @@ type UsageStatsTotals struct {
 	NetQuota             int64 `json:"net_quota"`
 	UseTimeSum           int64 `json:"use_time_sum"`
 	FirstResponseTimeSum int64 `json:"first_response_time_sum"`
+}
+
+type UsageProfitTotals struct {
+	RequestCount          int64 `json:"request_count"`
+	GrossQuota            int64 `json:"gross_quota"`
+	RefundQuota           int64 `json:"refund_quota"`
+	NetQuota              int64 `json:"net_quota"`
+	CostRatioSnapshot     int64 `json:"cost_ratio_snapshot"`
+	CostQuota             int64 `json:"cost_quota"`
+	GrossProfitQuota      int64 `json:"gross_profit_quota"`
+	CostUnconfiguredCount int64 `json:"cost_unconfigured_count"`
 }
 
 type usageLogOtherStats struct {
@@ -508,6 +546,142 @@ func GetUsageUserStatsTotals(query UsageStatsQuery) (*UsageStatsTotals, error) {
 	return scanUsageStatsTotals(tx)
 }
 
+func GetUsageProfitStatsTotals(query UsageStatsQuery) (*UsageProfitTotals, error) {
+	tx := buildUsageProfitStatsTotalsQuery()
+	tx, err := applyUsageUserStatsQuery(tx, query)
+	if err != nil {
+		return nil, err
+	}
+	var totals UsageProfitTotals
+	if err := tx.Scan(&totals).Error; err != nil {
+		return nil, err
+	}
+	return &totals, nil
+}
+
+func GetUsageProfitStats(query UsageStatsQuery) ([]UsageProfitStats, error) {
+	var rows []UsageProfitStats
+	tx, err := buildUsageProfitStatsQuery(query)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	if err = fillUsageProfitStatsRemarks(rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+func GetUsageProfitStatsPage(query UsageStatsQuery, startIdx int, num int) ([]UsageProfitStats, int64, error) {
+	var rows []UsageProfitStats
+	groupSelect, groupBy := usageProfitStatsGroupFields(query.GroupBy)
+	total, err := countUsageUserStatsGroups(query, groupSelect, groupBy)
+	if err != nil || total == 0 {
+		return rows, total, err
+	}
+	tx, err := buildUsageProfitStatsQuery(query)
+	if err != nil {
+		return nil, total, err
+	}
+	if err = tx.Offset(startIdx).Limit(num).Find(&rows).Error; err != nil {
+		return nil, total, err
+	}
+	if err = fillUsageProfitStatsRemarks(rows); err != nil {
+		return nil, total, err
+	}
+	return rows, total, nil
+}
+
+func buildUsageProfitStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
+	dimensionSelect, groupBy := usageProfitStatsSelectFields(query.GroupBy)
+	tx := DB.Model(&UsageDailyStats{}).
+		Select(dimensionSelect + usageProfitStatsAggregateSelect())
+	tx, err := applyUsageUserStatsQuery(tx, query)
+	if err != nil {
+		return nil, err
+	}
+	return tx.Group(groupBy).Order(usageStatsOrderBy(query, usageProfitStatsDefaultOrderBy(query.GroupBy))), nil
+}
+
+func buildUsageProfitStatsTotalsQuery() *gorm.DB {
+	return DB.Model(&UsageDailyStats{}).
+		Select(`coalesce(sum(request_count), 0) as request_count,
+coalesce(sum(gross_quota), 0) as gross_quota,
+coalesce(sum(refund_quota), 0) as refund_quota,
+coalesce(sum(net_quota), 0) as net_quota,
+case when count(*) > 0 and min(cost_ratio_snapshot) = max(cost_ratio_snapshot) then min(cost_ratio_snapshot) else -1 end as cost_ratio_snapshot,
+coalesce(sum(cost_quota), 0) as cost_quota,
+coalesce(sum(gross_profit_quota), 0) as gross_profit_quota,
+coalesce(sum(case when cost_ratio_snapshot < 0 then 1 else 0 end), 0) as cost_unconfigured_count`)
+}
+
+func usageProfitStatsGroupFields(groupBy string) (string, string) {
+	if groupBy == UsageStatsGroupByDetail {
+		return "user_id, channel_id, model_name, upstream_model_name",
+			"user_id, channel_id, model_name, upstream_model_name"
+	}
+	return "user_id", "user_id"
+}
+
+func usageProfitStatsSelectFields(groupBy string) (string, string) {
+	if groupBy == UsageStatsGroupByDetail {
+		return "user_id, max(username_snapshot) as username, channel_id, max(channel_name_snapshot) as channel_name, model_name, upstream_model_name,",
+			"user_id, channel_id, model_name, upstream_model_name"
+	}
+	return "user_id, max(username_snapshot) as username, 0 as channel_id, '' as channel_name, '' as model_name, '' as upstream_model_name,",
+		"user_id"
+}
+
+func usageProfitStatsAggregateSelect() string {
+	return `sum(request_count) as request_count,
+sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
+case when count(*) > 0 and min(cost_ratio_snapshot) = max(cost_ratio_snapshot) then min(cost_ratio_snapshot) else -1 end as cost_ratio_snapshot,
+sum(cost_quota) as cost_quota, sum(gross_profit_quota) as gross_profit_quota,
+sum(case when cost_ratio_snapshot < 0 then 1 else 0 end) as cost_unconfigured_count`
+}
+
+func usageProfitStatsDefaultOrderBy(groupBy string) string {
+	if groupBy == UsageStatsGroupByDetail {
+		return "gross_profit_quota desc, user_id asc, channel_id asc, model_name asc"
+	}
+	return "gross_profit_quota desc, user_id asc"
+}
+
+func fillUsageProfitStatsRemarks(rows []UsageProfitStats) error {
+	userIds := make([]int, 0)
+	seen := make(map[int]struct{})
+	for _, row := range rows {
+		if row.UserId <= 0 {
+			continue
+		}
+		if _, ok := seen[row.UserId]; ok {
+			continue
+		}
+		seen[row.UserId] = struct{}{}
+		userIds = append(userIds, row.UserId)
+	}
+	if len(userIds) == 0 {
+		return nil
+	}
+	var users []struct {
+		Id     int    `gorm:"column:id"`
+		Remark string `gorm:"column:remark"`
+	}
+	if err := DB.Model(&User{}).Select("id, remark").Where("id IN ?", userIds).Find(&users).Error; err != nil {
+		return err
+	}
+	remarks := make(map[int]string, len(users))
+	for _, user := range users {
+		remarks[user.Id] = user.Remark
+	}
+	for i := range rows {
+		rows[i].UserRemark = remarks[rows[i].UserId]
+	}
+	return nil
+}
+
 func GetUsageSummaryStats(query UsageStatsQuery) ([]UsageSummaryStats, error) {
 	var rows []UsageSummaryStats
 	tx, err := buildUsageSummaryStatsQuery(query)
@@ -578,6 +752,10 @@ func usageStatsSortExpression(sortBy string, groupBy string) string {
 		return "total_tokens"
 	case UsageStatsSortByCache:
 		return "sum(cache_read_tokens) + case when sum(cache_write_5m_tokens) + sum(cache_write_1h_tokens) > 0 then sum(cache_write_5m_tokens) + sum(cache_write_1h_tokens) else sum(cache_write_tokens) end"
+	case UsageStatsSortByCost:
+		return "cost_quota"
+	case UsageStatsSortByProfit:
+		return "gross_profit_quota"
 	}
 	return ""
 }
@@ -710,11 +888,11 @@ func rebuildUsageDailyStatsForDate(date time.Time) error {
 	if err != nil {
 		return err
 	}
-	channelNames, err := getUsageDailyStatsChannelNames(logs)
+	channelSnapshots, err := getUsageDailyStatsChannelSnapshots(logs)
 	if err != nil {
 		return err
 	}
-	rows := aggregateUsageDailyStats(statDate, logs, channelNames)
+	rows := aggregateUsageDailyStats(statDate, logs, channelSnapshots)
 	now := common.GetTimestamp()
 	for i := range rows {
 		rows[i].CreatedAt = now
@@ -760,7 +938,7 @@ func findUsageLogsForDailyStats(startUnix, endUnix int64) ([]Log, error) {
 	return logs, err
 }
 
-func aggregateUsageDailyStats(statDate string, logs []Log, channelNames map[int]string) []UsageDailyStats {
+func aggregateUsageDailyStats(statDate string, logs []Log, channelSnapshots map[int]usageStatsChannelSnapshot) []UsageDailyStats {
 	type statsKey struct {
 		UserId            int
 		TokenId           int
@@ -790,6 +968,7 @@ func aggregateUsageDailyStats(statDate string, logs []Log, channelNames map[int]
 		}
 		row, ok := stats[key]
 		if !ok {
+			channelSnapshot := channelSnapshots[log.ChannelId]
 			row = &UsageDailyStats{
 				StatDate:            statDate,
 				UserId:              log.UserId,
@@ -797,12 +976,13 @@ func aggregateUsageDailyStats(statDate string, logs []Log, channelNames map[int]
 				TokenId:             log.TokenId,
 				TokenNameSnapshot:   emptyIfNil(log.TokenName),
 				ChannelId:           log.ChannelId,
-				ChannelNameSnapshot: channelNames[log.ChannelId],
+				ChannelNameSnapshot: channelSnapshot.Name,
 				ModelName:           key.ModelName,
 				UpstreamModelName:   upstreamModelName,
 				GroupName:           groupName,
 				BillingSource:       billingSource,
 				IsStream:            log.IsStream,
+				CostRatioSnapshot:   usageCostUnknownRatio,
 			}
 			stats[key] = row
 		}
@@ -843,6 +1023,7 @@ func aggregateUsageDailyStats(statDate string, logs []Log, channelNames map[int]
 
 	rows := make([]UsageDailyStats, 0, len(stats))
 	for _, row := range stats {
+		applyUsageDailyStatsCost(row, channelSnapshots[row.ChannelId].CostRules)
 		rows = append(rows, *row)
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -860,6 +1041,76 @@ func aggregateUsageDailyStats(statDate string, logs []Log, channelNames map[int]
 	return rows
 }
 
+type usageStatsChannelSnapshot struct {
+	Name      string
+	CostRules dto.ChannelCostRules
+}
+
+func applyUsageDailyStatsCost(row *UsageDailyStats, rules dto.ChannelCostRules) {
+	ratio, ruleName, ok := matchUsageDailyStatsCostRatio(rules, row.ModelName, row.UpstreamModelName)
+	if !ok {
+		row.CostRatioSnapshot = usageCostUnknownRatio
+		row.CostQuota = 0
+		row.GrossProfitQuota = 0
+		row.CostRuleSnapshot = ""
+		return
+	}
+	ratioSnapshot := int64(math.Round(ratio * usageCostRatioScale))
+	row.CostRatioSnapshot = ratioSnapshot
+	row.CostQuota = int64(math.Round(float64(row.NetQuota) * ratio))
+	row.GrossProfitQuota = row.NetQuota - row.CostQuota
+	row.CostRuleSnapshot = truncateUsageCostRuleSnapshot(ruleName)
+}
+
+func matchUsageDailyStatsCostRatio(rules dto.ChannelCostRules, modelName, upstreamModelName string) (float64, string, bool) {
+	modelName = strings.TrimSpace(modelName)
+	upstreamModelName = strings.TrimSpace(upstreamModelName)
+	for _, rule := range rules.ModelRatios {
+		ruleModel := strings.TrimSpace(rule.Model)
+		ruleUpstreamModel := strings.TrimSpace(rule.UpstreamModel)
+		if ruleModel == "" || ruleUpstreamModel == "" {
+			continue
+		}
+		if ruleModel == modelName && ruleUpstreamModel == upstreamModelName {
+			return rule.Ratio, "model_upstream:" + ruleModel + ":" + ruleUpstreamModel, true
+		}
+	}
+	if upstreamModelName != "" {
+		for _, rule := range rules.ModelRatios {
+			ruleModel := strings.TrimSpace(rule.Model)
+			ruleUpstreamModel := strings.TrimSpace(rule.UpstreamModel)
+			if ruleModel != "" || ruleUpstreamModel == "" {
+				continue
+			}
+			if ruleUpstreamModel == upstreamModelName {
+				return rule.Ratio, "upstream_model:" + ruleUpstreamModel, true
+			}
+		}
+	}
+	for _, rule := range rules.ModelRatios {
+		ruleModel := strings.TrimSpace(rule.Model)
+		ruleUpstreamModel := strings.TrimSpace(rule.UpstreamModel)
+		if ruleModel == "" || ruleUpstreamModel != "" {
+			continue
+		}
+		if ruleModel == modelName {
+			return rule.Ratio, "model:" + ruleModel, true
+		}
+	}
+	if rules.DefaultRatio != nil {
+		return *rules.DefaultRatio, "channel_default", true
+	}
+	return 0, "", false
+}
+
+func truncateUsageCostRuleSnapshot(value string) string {
+	runes := []rune(strings.TrimSpace(value))
+	if len(runes) <= 191 {
+		return string(runes)
+	}
+	return string(runes[:191])
+}
+
 func parseUsageLogOtherStats(other string) usageLogOtherStats {
 	if strings.TrimSpace(other) == "" {
 		return usageLogOtherStats{}
@@ -871,7 +1122,7 @@ func parseUsageLogOtherStats(other string) usageLogOtherStats {
 	return parsed
 }
 
-func getUsageDailyStatsChannelNames(logs []Log) (map[int]string, error) {
+func getUsageDailyStatsChannelSnapshots(logs []Log) (map[int]usageStatsChannelSnapshot, error) {
 	channelIds := make(map[int]struct{})
 	for _, log := range logs {
 		if log.ChannelId > 0 {
@@ -879,22 +1130,34 @@ func getUsageDailyStatsChannelNames(logs []Log) (map[int]string, error) {
 		}
 	}
 	if len(channelIds) == 0 {
-		return map[int]string{}, nil
+		return map[int]usageStatsChannelSnapshot{}, nil
 	}
 	ids := make([]int, 0, len(channelIds))
 	for id := range channelIds {
 		ids = append(ids, id)
 	}
 	var channels []struct {
-		Id   int    `gorm:"column:id"`
-		Name string `gorm:"column:name"`
+		Id       int    `gorm:"column:id"`
+		Name     string `gorm:"column:name"`
+		Settings string `gorm:"column:settings"`
 	}
-	if err := DB.Table("channels").Select([]string{"id", "name"}).Where("id IN ?", ids).Find(&channels).Error; err != nil {
+	if err := DB.Table("channels").Select([]string{"id", "name", "settings"}).Where("id IN ?", ids).Find(&channels).Error; err != nil {
 		return nil, err
 	}
-	result := make(map[int]string, len(channels))
+	result := make(map[int]usageStatsChannelSnapshot, len(channels))
 	for _, channel := range channels {
-		result[channel.Id] = channel.Name
+		settings := dto.ChannelOtherSettings{}
+		if strings.TrimSpace(channel.Settings) != "" {
+			_ = common.UnmarshalJsonStr(channel.Settings, &settings)
+		}
+		costRules := dto.ChannelCostRules{}
+		if settings.CostRules != nil {
+			costRules = *settings.CostRules
+		}
+		result[channel.Id] = usageStatsChannelSnapshot{
+			Name:      channel.Name,
+			CostRules: costRules,
+		}
 	}
 	return result, nil
 }

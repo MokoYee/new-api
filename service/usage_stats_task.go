@@ -90,46 +90,84 @@ func shouldRunUsageStatsBootstrapOnStart() (bool, error) {
 }
 
 func runUsageStatsDailyTaskOnce() {
-	if !usageStatsTaskRunning.CompareAndSwap(false, true) {
-		return
-	}
-	defer usageStatsTaskRunning.Store(false)
-
-	ctx := context.Background()
-	owner := usageStatsOwnerId()
-	locked, err := acquireUsageStatsLock(ctx, owner)
-	if err != nil {
-		logger.LogWarn(ctx, fmt.Sprintf("usage stats task lock failed: %v", err))
-		return
-	}
-	if !locked {
-		return
-	}
-	defer releaseUsageStatsLock(ctx, owner)
-
 	dates := usageStatsRebuildDates()
 	if len(dates) == 0 {
 		return
 	}
 	started := time.Now()
-	interval := usageStatsDateInterval()
-	for i, date := range dates {
-		if locked, err = refreshUsageStatsLock(ctx, owner); err != nil {
-			logger.LogWarn(ctx, fmt.Sprintf("usage stats task lock refresh failed: %v", err))
-			return
-		} else if !locked {
-			logger.LogWarn(ctx, "usage stats task lock lost, stop current run")
+	if err := RebuildUsageStatsForDates(dates, usageStatsOwnerId()); err != nil {
+		logger.LogError(context.Background(), fmt.Sprintf("usage stats task failed: %v", err))
+		return
+	}
+	logger.LogInfo(context.Background(), fmt.Sprintf("usage stats task completed: dates=%d elapsed=%s", len(dates), time.Since(started)))
+}
+
+func RebuildUsageStatsForDates(dates []time.Time, owner string) error {
+	if !usageStatsTaskRunning.CompareAndSwap(false, true) {
+		return fmt.Errorf("usage stats task is already running")
+	}
+	defer usageStatsTaskRunning.Store(false)
+
+	ctx := context.Background()
+	locked, err := acquireUsageStatsLock(ctx, owner)
+	if err != nil {
+		return fmt.Errorf("usage stats task lock failed: %w", err)
+	}
+	if !locked {
+		return fmt.Errorf("usage stats task is locked by another instance")
+	}
+	defer releaseUsageStatsLock(ctx, owner)
+
+	return rebuildUsageStatsDatesWithLock(ctx, dates, owner)
+}
+
+func StartUsageStatsRebuildForDates(dates []time.Time, owner string) error {
+	if len(dates) == 0 {
+		return nil
+	}
+	if !usageStatsTaskRunning.CompareAndSwap(false, true) {
+		return fmt.Errorf("usage stats task is already running")
+	}
+	ctx := context.Background()
+	locked, err := acquireUsageStatsLock(ctx, owner)
+	if err != nil {
+		usageStatsTaskRunning.Store(false)
+		return fmt.Errorf("usage stats task lock failed: %w", err)
+	}
+	if !locked {
+		usageStatsTaskRunning.Store(false)
+		return fmt.Errorf("usage stats task is locked by another instance")
+	}
+	gopool.Go(func() {
+		defer usageStatsTaskRunning.Store(false)
+		defer releaseUsageStatsLock(ctx, owner)
+		started := time.Now()
+		if err := rebuildUsageStatsDatesWithLock(ctx, dates, owner); err != nil {
+			logger.LogError(ctx, fmt.Sprintf("manual usage stats rebuild failed: %v", err))
 			return
 		}
+		logger.LogInfo(ctx, fmt.Sprintf("manual usage stats rebuild completed: dates=%d elapsed=%s", len(dates), time.Since(started)))
+	})
+	return nil
+}
+
+func rebuildUsageStatsDatesWithLock(ctx context.Context, dates []time.Time, owner string) error {
+	interval := usageStatsDateInterval()
+	for i, date := range dates {
+		locked, err := refreshUsageStatsLock(ctx, owner)
+		if err != nil {
+			return fmt.Errorf("usage stats task lock refresh failed: %w", err)
+		} else if !locked {
+			return fmt.Errorf("usage stats task lock lost")
+		}
 		if err := model.RebuildUsageDailyStatsForDate(date, owner); err != nil {
-			logger.LogError(ctx, fmt.Sprintf("usage stats task failed: %v", err))
-			return
+			return err
 		}
 		if i < len(dates)-1 && interval > 0 {
 			time.Sleep(interval)
 		}
 	}
-	logger.LogInfo(ctx, fmt.Sprintf("usage stats task completed: dates=%d elapsed=%s", len(dates), time.Since(started)))
+	return nil
 }
 
 func usageStatsRebuildDates() []time.Time {

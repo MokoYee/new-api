@@ -54,6 +54,7 @@ type ChannelOtherSettings struct {
 	UpstreamModelUpdateLastRemovedModels  []string              `json:"upstream_model_update_last_removed_models,omitempty"`  // 上次检测到的可删除模型
 	UpstreamModelUpdateIgnoredModels      []string              `json:"upstream_model_update_ignored_models,omitempty"`       // 手动忽略的模型
 	AdvancedCustom                        *AdvancedCustomConfig `json:"advanced_custom,omitempty"`
+	CostRules                             *ChannelCostRules     `json:"cost_rules,omitempty"` // 用量统计成本规则，仅用于离线财务统计
 }
 
 func (s *ChannelOtherSettings) IsOpenRouterEnterprise() bool {
@@ -61,6 +62,39 @@ func (s *ChannelOtherSettings) IsOpenRouterEnterprise() bool {
 		return false
 	}
 	return *s.OpenRouterEnterprise
+}
+
+type ChannelCostRules struct {
+	DefaultRatio *float64                `json:"default_ratio,omitempty"`
+	ModelRatios  []ChannelModelCostRatio `json:"model_ratios,omitempty"`
+}
+
+type ChannelModelCostRatio struct {
+	Model         string  `json:"model,omitempty"`
+	UpstreamModel string  `json:"upstream_model,omitempty"`
+	Ratio         float64 `json:"ratio"`
+}
+
+func (r *ChannelCostRules) Validate() error {
+	if r == nil {
+		return nil
+	}
+	if r.DefaultRatio != nil && !isValidChannelCostRatio(*r.DefaultRatio) {
+		return fmt.Errorf("cost default ratio must be between 0 and 10")
+	}
+	for i, item := range r.ModelRatios {
+		if strings.TrimSpace(item.Model) == "" && strings.TrimSpace(item.UpstreamModel) == "" {
+			return fmt.Errorf("cost model ratio %d requires model or upstream_model", i+1)
+		}
+		if !isValidChannelCostRatio(item.Ratio) {
+			return fmt.Errorf("cost model ratio %d must be between 0 and 10", i+1)
+		}
+	}
+	return nil
+}
+
+func isValidChannelCostRatio(ratio float64) bool {
+	return ratio == ratio && ratio >= 0 && ratio <= 10
 }
 
 const (

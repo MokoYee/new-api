@@ -962,6 +962,11 @@ func (channel *Channel) ValidateSettings() error {
 			return err
 		}
 	}
+	if channelOtherSettings.CostRules != nil {
+		if err := channelOtherSettings.CostRules.Validate(); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

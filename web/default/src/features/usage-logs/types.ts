@@ -347,7 +347,7 @@ export interface GetTaskLogsParams {
   end_timestamp?: number
 }
 
-export type UsageStatsReportType = 'summary' | 'user' | 'channel'
+export type UsageStatsReportType = 'summary' | 'user' | 'channel' | 'profit'
 export type UsageStatsGroupBy = 'detail' | 'date' | 'user' | 'channel'
 export type UsageStatsSortBy =
   | 'date'
@@ -355,6 +355,8 @@ export type UsageStatsSortBy =
   | 'request_count'
   | 'total_tokens'
   | 'cache_tokens'
+  | 'cost_quota'
+  | 'gross_profit_quota'
 export type UsageStatsSortOrder = 'asc' | 'desc'
 
 export interface UsageStatsParams {
@@ -399,6 +401,17 @@ export interface UsageStatsBaseRow {
 
 export type UsageStatsTotals = Omit<UsageStatsBaseRow, 'stat_date'>
 
+export interface UsageProfitTotals {
+  request_count: number
+  gross_quota: number
+  refund_quota: number
+  net_quota: number
+  cost_ratio_snapshot?: number
+  cost_quota?: number
+  gross_profit_quota?: number
+  cost_unconfigured_count?: number
+}
+
 export interface UsageChannelStatsRow extends UsageStatsBaseRow {
   channel_id: number
   channel_name: string
@@ -423,10 +436,29 @@ export interface UsageSummaryStatsRow extends UsageStatsBaseRow {
   active_model_count: number
 }
 
+export interface UsageProfitStatsRow {
+  user_id: number
+  username: string
+  user_remark?: string
+  channel_id: number
+  channel_name: string
+  model_name: string
+  upstream_model_name: string
+  request_count: number
+  gross_quota: number
+  refund_quota: number
+  net_quota: number
+  cost_ratio_snapshot?: number
+  cost_quota?: number
+  gross_profit_quota?: number
+  cost_unconfigured_count?: number
+}
+
 export type UsageStatsRow =
   | UsageChannelStatsRow
   | UsageUserStatsRow
   | UsageSummaryStatsRow
+  | UsageProfitStatsRow
 
 export interface GetUsageStatsResponse<T = UsageStatsRow> {
   success: boolean
@@ -440,7 +472,7 @@ export interface GetUsageStatsResponse<T = UsageStatsRow> {
     start_date: string
     end_date: string
     quota_per_unit: number
-    totals?: UsageStatsTotals
+    totals?: UsageStatsTotals | UsageProfitTotals
   }
 }
 

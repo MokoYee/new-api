@@ -86,6 +86,38 @@ function isOptionalStatusCodeMapping(value: string | undefined): boolean {
   }
 }
 
+function isOptionalCostModelRatios(value: string | undefined): boolean {
+  try {
+    const parsed = parseOptionalJson(value)
+    if (parsed === undefined) return true
+    if (!Array.isArray(parsed)) return false
+    return parsed.every((item) => {
+      if (!isJsonObjectValue(item)) return false
+      const model = typeof item.model === 'string' ? item.model.trim() : ''
+      const upstreamModel =
+        typeof item.upstream_model === 'string'
+          ? item.upstream_model.trim()
+          : ''
+      return (
+        (model !== '' || upstreamModel !== '') &&
+        typeof item.ratio === 'number' &&
+        Number.isFinite(item.ratio) &&
+        item.ratio >= 0 &&
+        item.ratio <= 10
+      )
+    })
+  } catch {
+    return false
+  }
+}
+
+function isOptionalCostRatio(value: string | undefined): boolean {
+  const trimmed = String(value || '').trim()
+  if (trimmed === '') return true
+  const ratio = Number(trimmed)
+  return Number.isFinite(ratio) && ratio >= 0 && ratio <= 10
+}
+
 function isCodexCredential(value: string | undefined): boolean {
   try {
     const parsed = parseOptionalJson(value)
@@ -204,6 +236,20 @@ export const channelFormSchema = z
     allow_speed: z.boolean().optional(), // Anthropic: speed mode control
     claude_beta_query: z.boolean().optional(), // Anthropic: beta query passthrough
     disable_task_polling_sleep: z.boolean().optional(),
+    cost_default_ratio: z
+      .string()
+      .optional()
+      .refine(
+        isOptionalCostRatio,
+        'Default cost ratio must be between 0 and 10'
+      ),
+    cost_model_ratios: z
+      .string()
+      .optional()
+      .refine(
+        isOptionalCostModelRatios,
+        'Model cost ratios must be an array with model or upstream_model and a ratio between 0 and 10'
+      ),
     // Upstream model update settings (stored in settings JSON)
     upstream_model_update_check_enabled: z.boolean().optional(),
     upstream_model_update_auto_sync_enabled: z.boolean().optional(),
@@ -347,6 +393,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   upstream_model_update_check_enabled: false,
   upstream_model_update_auto_sync_enabled: false,
   upstream_model_update_ignored_models: '',
+  cost_default_ratio: '',
+  cost_model_ratios: '',
   advanced_custom: '',
 }
 
@@ -403,6 +451,8 @@ export function transformChannelToFormDefaults(
   let upstreamModelUpdateCheckEnabled = false
   let upstreamModelUpdateAutoSyncEnabled = false
   let upstreamModelUpdateIgnoredModels = ''
+  let costDefaultRatio = ''
+  let costModelRatios = ''
   let advancedCustom = ''
 
   if (channel.settings) {
@@ -429,6 +479,21 @@ export function transformChannelToFormDefaults(
       )
         ? parsed.upstream_model_update_ignored_models.join(',')
         : ''
+      if (parsed.cost_rules && typeof parsed.cost_rules === 'object') {
+        if (
+          typeof parsed.cost_rules.default_ratio === 'number' &&
+          Number.isFinite(parsed.cost_rules.default_ratio)
+        ) {
+          costDefaultRatio = String(parsed.cost_rules.default_ratio)
+        }
+        if (Array.isArray(parsed.cost_rules.model_ratios)) {
+          costModelRatios = JSON.stringify(
+            parsed.cost_rules.model_ratios,
+            null,
+            2
+          )
+        }
+      }
       if (parsed.advanced_custom) {
         advancedCustom = stringifyAdvancedCustomConfig(parsed.advanced_custom)
       }
@@ -482,6 +547,8 @@ export function transformChannelToFormDefaults(
     upstream_model_update_check_enabled: upstreamModelUpdateCheckEnabled,
     upstream_model_update_auto_sync_enabled: upstreamModelUpdateAutoSyncEnabled,
     upstream_model_update_ignored_models: upstreamModelUpdateIgnoredModels,
+    cost_default_ratio: costDefaultRatio,
+    cost_model_ratios: costModelRatios,
     advanced_custom: advancedCustom,
   }
 }
@@ -583,6 +650,21 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
 
   settingsObj.disable_task_polling_sleep =
     formData.disable_task_polling_sleep === true
+
+  const defaultCostRatioText = String(formData.cost_default_ratio || '').trim()
+  const costModelRatiosText = String(formData.cost_model_ratios || '').trim()
+  const costRules: Record<string, unknown> = {}
+  if (defaultCostRatioText !== '') {
+    costRules.default_ratio = Number(defaultCostRatioText)
+  }
+  if (costModelRatiosText !== '') {
+    costRules.model_ratios = JSON.parse(costModelRatiosText)
+  }
+  if (Object.keys(costRules).length > 0) {
+    settingsObj.cost_rules = costRules
+  } else if ('cost_rules' in settingsObj) {
+    delete settingsObj.cost_rules
+  }
 
   // Upstream model update settings (for model-fetchable channel types)
   if (MODEL_FETCHABLE_TYPES.has(formData.type)) {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -23,6 +24,19 @@ type usageStatsResponse struct {
 	StartDate    string `json:"start_date"`
 	EndDate      string `json:"end_date"`
 	QuotaPerUnit int64  `json:"quota_per_unit"`
+}
+
+type usageStatsRebuildRequest struct {
+	StartDate string `json:"start_date"`
+	EndDate   string `json:"end_date"`
+}
+
+type usageStatsRebuildResponse struct {
+	Count     int      `json:"count"`
+	StartDate string   `json:"start_date"`
+	EndDate   string   `json:"end_date"`
+	Dates     []string `json:"dates"`
+	Status    string   `json:"status"`
 }
 
 type usageSelfSummaryStats struct {
@@ -46,6 +60,56 @@ type usageSelfSummaryStats struct {
 	NetQuota             int64  `json:"net_quota"`
 	UseTimeSum           int64  `json:"use_time_sum"`
 	FirstResponseTimeSum int64  `json:"first_response_time_sum"`
+}
+
+type usageSelfUserStats struct {
+	StatDate             string `json:"stat_date"`
+	UserId               int    `json:"user_id"`
+	Username             string `json:"username"`
+	TokenId              int    `json:"token_id"`
+	TokenName            string `json:"token_name"`
+	ModelName            string `json:"model_name"`
+	UpstreamModelName    string `json:"upstream_model_name"`
+	BillingSource        string `json:"billing_source"`
+	RequestCount         int64  `json:"request_count"`
+	StreamCount          int64  `json:"stream_count"`
+	PromptTokens         int64  `json:"prompt_tokens"`
+	CompletionTokens     int64  `json:"completion_tokens"`
+	TotalTokens          int64  `json:"total_tokens"`
+	CacheReadTokens      int64  `json:"cache_read_tokens"`
+	CacheWriteTokens     int64  `json:"cache_write_tokens"`
+	CacheWrite5mTokens   int64  `json:"cache_write_5m_tokens"`
+	CacheWrite1hTokens   int64  `json:"cache_write_1h_tokens"`
+	AudioInputTokens     int64  `json:"audio_input_tokens"`
+	AudioOutputTokens    int64  `json:"audio_output_tokens"`
+	ImageInputTokens     int64  `json:"image_input_tokens"`
+	ImageOutputTokens    int64  `json:"image_output_tokens"`
+	GrossQuota           int64  `json:"gross_quota"`
+	RefundQuota          int64  `json:"refund_quota"`
+	NetQuota             int64  `json:"net_quota"`
+	UseTimeSum           int64  `json:"use_time_sum"`
+	FirstResponseTimeSum int64  `json:"first_response_time_sum"`
+}
+
+type usageSelfTotals struct {
+	RequestCount         int64 `json:"request_count"`
+	StreamCount          int64 `json:"stream_count"`
+	PromptTokens         int64 `json:"prompt_tokens"`
+	CompletionTokens     int64 `json:"completion_tokens"`
+	TotalTokens          int64 `json:"total_tokens"`
+	CacheReadTokens      int64 `json:"cache_read_tokens"`
+	CacheWriteTokens     int64 `json:"cache_write_tokens"`
+	CacheWrite5mTokens   int64 `json:"cache_write_5m_tokens"`
+	CacheWrite1hTokens   int64 `json:"cache_write_1h_tokens"`
+	AudioInputTokens     int64 `json:"audio_input_tokens"`
+	AudioOutputTokens    int64 `json:"audio_output_tokens"`
+	ImageInputTokens     int64 `json:"image_input_tokens"`
+	ImageOutputTokens    int64 `json:"image_output_tokens"`
+	GrossQuota           int64 `json:"gross_quota"`
+	RefundQuota          int64 `json:"refund_quota"`
+	NetQuota             int64 `json:"net_quota"`
+	UseTimeSum           int64 `json:"use_time_sum"`
+	FirstResponseTimeSum int64 `json:"first_response_time_sum"`
 }
 
 func GetUsageChannelStats(c *gin.Context) {
@@ -199,7 +263,7 @@ func GetSelfUsageUserStats(c *gin.Context) {
 		return
 	}
 	clearUsageUserStatsRemarks(rows)
-	writeUsageStatsResponse(c, rows, totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
+	writeUsageStatsResponse(c, buildSelfUsageUserStatsRows(rows), buildSelfUsageStatsTotals(totals), query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportSelfUsageUserStats(c *gin.Context) {
@@ -245,11 +309,12 @@ func buildUserStatsCSVHeader(includeUser bool, groupBy string) []string {
 		}
 		header = append(header, "令牌名称", "模型", "上游模型", "计费来源")
 	}
-	return append(header,
+	header = append(header,
 		"请求次数", "输入Token", "输出Token", "总Token", "缓存读取Token", "缓存写入Token", "缓存写入5m Token", "缓存写入1h Token",
 		"音频输入Token", "音频输出Token", "图片输入Token", "图片输出Token", "用户消费金额",
 		"退款金额", "净消费金额", "平均单次消费金额",
 	)
+	return header
 }
 
 func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool, groupBy string) []string {
@@ -266,7 +331,7 @@ func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool, groupBy
 		}
 		record = append(record, displayNameOrId(row.TokenName, row.TokenId), row.ModelName, row.UpstreamModelName, formatBillingSource(row.BillingSource))
 	}
-	return append(record,
+	record = append(record,
 		formatInt64(row.RequestCount),
 		formatInt64(row.PromptTokens),
 		formatInt64(row.CompletionTokens),
@@ -284,6 +349,7 @@ func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool, groupBy
 		formatQuotaAmount(row.NetQuota),
 		formatAverageQuotaAmount(row.NetQuota, row.RequestCount),
 	)
+	return record
 }
 
 func GetUsageSummaryStats(c *gin.Context) {
@@ -341,7 +407,7 @@ func GetSelfUsageSummaryStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageStatsResponse(c, buildSelfUsageSummaryStatsRows(rows), totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
+	writeUsageStatsResponse(c, buildSelfUsageSummaryStatsRows(rows), buildSelfUsageStatsTotals(totals), query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
 }
 
 func ExportSelfUsageSummaryStats(c *gin.Context) {
@@ -358,6 +424,91 @@ func ExportSelfUsageSummaryStats(c *gin.Context) {
 		return
 	}
 	writeSummaryStatsCSV(c, rows, false)
+}
+
+func GetUsageProfitStats(c *gin.Context) {
+	query, err := parseUsageStatsQuery(c, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	query.GroupBy = parseUsageProfitStatsGroupBy(c)
+	query = usageProfitStatsQuery(query)
+	pageInfo := common.GetPageQuery(c)
+	rows, total, err := model.GetUsageProfitStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	totals, err := model.GetUsageProfitStatsTotals(query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	writeUsageStatsResponse(c, rows, totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
+}
+
+func ExportUsageProfitStats(c *gin.Context) {
+	query, err := parseUsageStatsQuery(c, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	query.GroupBy = parseUsageProfitStatsGroupBy(c)
+	query = usageProfitStatsQuery(query)
+	rows, err := model.GetUsageProfitStats(query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	writeProfitStatsCSV(c, rows, query.GroupBy)
+}
+
+func RebuildUsageStats(c *gin.Context) {
+	var req usageStatsRebuildRequest
+	if err := common.UnmarshalBodyReusable(c, &req); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	query, err := model.ValidateUsageStatsQuery(model.UsageStatsQuery{
+		StartDate: req.StartDate,
+		EndDate:   req.EndDate,
+	})
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if query.NoCompletedDays {
+		common.ApiErrorMsg(c, "no completed dates to rebuild")
+		return
+	}
+	start, err := time.ParseInLocation("2006-01-02", query.StartDate, time.Local)
+	if err != nil {
+		common.ApiError(c, fmt.Errorf("invalid start_date"))
+		return
+	}
+	end, err := time.ParseInLocation("2006-01-02", query.EndDate, time.Local)
+	if err != nil {
+		common.ApiError(c, fmt.Errorf("invalid end_date"))
+		return
+	}
+	dates := make([]time.Time, 0)
+	dateStrings := make([]string, 0)
+	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
+		dates = append(dates, d)
+		dateStrings = append(dateStrings, d.Format("2006-01-02"))
+	}
+	if err := service.StartUsageStatsRebuildForDates(dates, fmt.Sprintf("manual:%d:%d", c.GetInt("id"), time.Now().UnixNano())); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, usageStatsRebuildResponse{
+		Count:     len(dateStrings),
+		StartDate: query.StartDate,
+		EndDate:   query.EndDate,
+		Dates:     dateStrings,
+		Status:    model.UsageSummaryStatusRunning,
+	})
 }
 
 func writeSummaryStatsCSV(c *gin.Context, rows []model.UsageSummaryStats, includeActiveUserAndChannel bool) {
@@ -394,6 +545,42 @@ func writeSummaryStatsCSV(c *gin.Context, rows []model.UsageSummaryStats, includ
 				record = append(record, formatInt64(row.ActiveUserCount), formatInt64(row.ActiveChannelCount))
 			}
 			record = append(record, formatInt64(row.ActiveModelCount), formatAverageQuotaAmount(row.NetQuota, row.RequestCount))
+			if err := w.Write(record); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func writeProfitStatsCSV(c *gin.Context, rows []model.UsageProfitStats, groupBy string) {
+	header := []string{"用户名", "用户备注"}
+	if groupBy == model.UsageStatsGroupByDetail {
+		header = append(header, "渠道名称", "模型", "上游模型")
+	}
+	header = append(header,
+		"请求次数", "用户消费金额", "退款金额", "净消费金额",
+		"渠道成本金额", "毛利润金额", "毛利率", "成本未配置条目数",
+	)
+	writeCSV(c, "usage-profit-stats", header, func(w *csv.Writer) error {
+		for _, row := range rows {
+			record := []string{
+				displayNameOrId(row.Username, row.UserId),
+				row.UserRemark,
+			}
+			if groupBy == model.UsageStatsGroupByDetail {
+				record = append(record, displayNameOrId(row.ChannelName, row.ChannelId), row.ModelName, row.UpstreamModelName)
+			}
+			record = append(record,
+				formatInt64(row.RequestCount),
+				formatQuotaAmount(row.GrossQuota),
+				formatQuotaAmount(row.RefundQuota),
+				formatQuotaAmount(row.NetQuota),
+				formatUsageStatsCostAmount(row.CostQuota, row.CostUnconfiguredCount),
+				formatUsageStatsCostAmount(row.GrossProfitQuota, row.CostUnconfiguredCount),
+				formatUsageStatsProfitRate(row.NetQuota, row.GrossProfitQuota, row.CostUnconfiguredCount),
+				formatInt64(row.CostUnconfiguredCount),
+			)
 			if err := w.Write(record); err != nil {
 				return err
 			}
@@ -466,23 +653,52 @@ func parseUsageStatsGroupBy(c *gin.Context, scopedGroupBy string) string {
 	return model.UsageStatsGroupByDetail
 }
 
+func parseUsageProfitStatsGroupBy(c *gin.Context) string {
+	if strings.TrimSpace(c.Query("group_by")) == model.UsageStatsGroupByDetail {
+		return model.UsageStatsGroupByDetail
+	}
+	return model.UsageStatsGroupByUser
+}
+
 func usageChannelStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.UserId = 0
 	query.Username = ""
 	query.UserRemark = ""
 	query.TokenName = ""
+	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, false)
 	return query
 }
 
 func usageUserStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.ChannelId = 0
+	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, false)
 	return query
 }
 
 func usageSummaryStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.TokenName = ""
 	query.UserRemark = ""
+	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, false)
 	return query
+}
+
+func usageProfitStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
+	query.TokenName = ""
+	query.BillingSource = ""
+	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, true)
+	return query
+}
+
+func normalizeUsageStatsSortBy(sortBy string, allowCostSort bool) string {
+	if allowCostSort {
+		return sortBy
+	}
+	switch strings.TrimSpace(sortBy) {
+	case model.UsageStatsSortByCost, model.UsageStatsSortByProfit:
+		return ""
+	default:
+		return sortBy
+	}
 }
 
 func clearUsageUserStatsRemarks(rows []model.UsageUserStats) {
@@ -518,6 +734,67 @@ func buildSelfUsageSummaryStatsRows(rows []model.UsageSummaryStats) []usageSelfS
 		})
 	}
 	return result
+}
+
+func buildSelfUsageUserStatsRows(rows []model.UsageUserStats) []usageSelfUserStats {
+	result := make([]usageSelfUserStats, 0, len(rows))
+	for _, row := range rows {
+		result = append(result, usageSelfUserStats{
+			StatDate:             row.StatDate,
+			UserId:               row.UserId,
+			Username:             row.Username,
+			TokenId:              row.TokenId,
+			TokenName:            row.TokenName,
+			ModelName:            row.ModelName,
+			UpstreamModelName:    row.UpstreamModelName,
+			BillingSource:        row.BillingSource,
+			RequestCount:         row.RequestCount,
+			StreamCount:          row.StreamCount,
+			PromptTokens:         row.PromptTokens,
+			CompletionTokens:     row.CompletionTokens,
+			TotalTokens:          row.TotalTokens,
+			CacheReadTokens:      row.CacheReadTokens,
+			CacheWriteTokens:     row.CacheWriteTokens,
+			CacheWrite5mTokens:   row.CacheWrite5mTokens,
+			CacheWrite1hTokens:   row.CacheWrite1hTokens,
+			AudioInputTokens:     row.AudioInputTokens,
+			AudioOutputTokens:    row.AudioOutputTokens,
+			ImageInputTokens:     row.ImageInputTokens,
+			ImageOutputTokens:    row.ImageOutputTokens,
+			GrossQuota:           row.GrossQuota,
+			RefundQuota:          row.RefundQuota,
+			NetQuota:             row.NetQuota,
+			UseTimeSum:           row.UseTimeSum,
+			FirstResponseTimeSum: row.FirstResponseTimeSum,
+		})
+	}
+	return result
+}
+
+func buildSelfUsageStatsTotals(totals *model.UsageStatsTotals) *usageSelfTotals {
+	if totals == nil {
+		return nil
+	}
+	return &usageSelfTotals{
+		RequestCount:         totals.RequestCount,
+		StreamCount:          totals.StreamCount,
+		PromptTokens:         totals.PromptTokens,
+		CompletionTokens:     totals.CompletionTokens,
+		TotalTokens:          totals.TotalTokens,
+		CacheReadTokens:      totals.CacheReadTokens,
+		CacheWriteTokens:     totals.CacheWriteTokens,
+		CacheWrite5mTokens:   totals.CacheWrite5mTokens,
+		CacheWrite1hTokens:   totals.CacheWrite1hTokens,
+		AudioInputTokens:     totals.AudioInputTokens,
+		AudioOutputTokens:    totals.AudioOutputTokens,
+		ImageInputTokens:     totals.ImageInputTokens,
+		ImageOutputTokens:    totals.ImageOutputTokens,
+		GrossQuota:           totals.GrossQuota,
+		RefundQuota:          totals.RefundQuota,
+		NetQuota:             totals.NetQuota,
+		UseTimeSum:           totals.UseTimeSum,
+		FirstResponseTimeSum: totals.FirstResponseTimeSum,
+	}
 }
 
 func writeUsageStatsResponse(c *gin.Context, rows any, totals any, query model.UsageStatsQuery, total int64, page int, pageSize int) {
@@ -576,6 +853,20 @@ func formatAverageQuotaAmount(quota int64, count int64) string {
 		return "0.000000"
 	}
 	return fmt.Sprintf("%.6f", float64(quota)/float64(count)/common.QuotaPerUnit)
+}
+
+func formatUsageStatsCostAmount(quota int64, unconfiguredCount int64) string {
+	if unconfiguredCount > 0 {
+		return "未配置"
+	}
+	return formatQuotaAmount(quota)
+}
+
+func formatUsageStatsProfitRate(netQuota int64, profitQuota int64, unconfiguredCount int64) string {
+	if unconfiguredCount > 0 || netQuota == 0 {
+		return ""
+	}
+	return fmt.Sprintf("%.2f%%", float64(profitQuota)/float64(netQuota)*100)
 }
 
 func formatBillingSource(source string) string {
