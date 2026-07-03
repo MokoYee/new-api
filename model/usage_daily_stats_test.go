@@ -228,6 +228,66 @@ func TestApplyUsageDailyStatsCostUsesModelRulesAndKeepsUnknownDistinct(t *testin
 	assert.Empty(t, row.CostRuleSnapshot)
 }
 
+func TestUsageProfitStatsExcludesDeletedChannelRowsFromProfitCompleteness(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	truncateUsageDailyStatsForTest(t)
+
+	rows := []UsageDailyStats{
+		{
+			StatDate:            "2026-06-01",
+			UserId:              1,
+			UsernameSnapshot:    "alice",
+			ChannelId:           10,
+			ChannelNameSnapshot: "active",
+			ModelName:           "gpt-4.1",
+			RequestCount:        1,
+			NetQuota:            1000,
+			CostRatioSnapshot:   400000,
+			CostQuota:           400,
+			GrossProfitQuota:    600,
+		},
+		{
+			StatDate:          "2026-06-01",
+			UserId:            1,
+			UsernameSnapshot:  "alice",
+			ChannelId:         99,
+			ModelName:         "legacy-model",
+			RequestCount:      1,
+			NetQuota:          500,
+			CostRatioSnapshot: usageCostDeletedChannel,
+		},
+	}
+	require.NoError(t, DB.Create(&rows).Error)
+
+	query := UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-01",
+		GroupBy:   UsageStatsGroupByUser,
+	}
+	stats, total, err := GetUsageProfitStatsPage(query, 0, 10)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, total)
+	require.Len(t, stats, 1)
+	assert.EqualValues(t, 1500, stats[0].NetQuota)
+	assert.EqualValues(t, 400, stats[0].CostQuota)
+	assert.EqualValues(t, 600, stats[0].GrossProfitQuota)
+	assert.EqualValues(t, 0, stats[0].CostUnconfiguredCount)
+	assert.EqualValues(t, 1, stats[0].ExcludedCostCount)
+	assert.EqualValues(t, 500, stats[0].ExcludedNetQuota)
+
+	query.GroupBy = UsageStatsGroupByDetail
+	stats, total, err = GetUsageProfitStatsPage(query, 0, 10)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, total)
+	require.Len(t, stats, 2)
+	assert.Equal(t, 99, stats[1].ChannelId)
+	assert.EqualValues(t, 0, stats[1].CostUnconfiguredCount)
+	assert.EqualValues(t, 1, stats[1].ExcludedCostCount)
+	assert.EqualValues(t, 500, stats[1].ExcludedNetQuota)
+}
+
 func truncateUsageDailyStatsForTest(t *testing.T) {
 	t.Helper()
 	require.NoError(t, DB.Exec("DELETE FROM usage_daily_stats").Error)

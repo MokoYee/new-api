@@ -32,6 +32,7 @@ const (
 	UsageStatsSortOrderDesc   = "desc"
 	usageStatsMaxRangeDays    = 120
 	usageCostUnknownRatio     = -1
+	usageCostDeletedChannel   = -2
 	usageCostRatioScale       = 1000000
 )
 
@@ -176,6 +177,8 @@ type UsageProfitStats struct {
 	CostQuota             int64  `json:"cost_quota"`
 	GrossProfitQuota      int64  `json:"gross_profit_quota"`
 	CostUnconfiguredCount int64  `json:"cost_unconfigured_count"`
+	ExcludedCostCount     int64  `json:"excluded_cost_count"`
+	ExcludedNetQuota      int64  `json:"excluded_net_quota"`
 }
 
 type UsageSummaryStats struct {
@@ -233,6 +236,8 @@ type UsageProfitTotals struct {
 	CostQuota             int64 `json:"cost_quota"`
 	GrossProfitQuota      int64 `json:"gross_profit_quota"`
 	CostUnconfiguredCount int64 `json:"cost_unconfigured_count"`
+	ExcludedCostCount     int64 `json:"excluded_cost_count"`
+	ExcludedNetQuota      int64 `json:"excluded_net_quota"`
 }
 
 type usageLogOtherStats struct {
@@ -607,14 +612,16 @@ func buildUsageProfitStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
 
 func buildUsageProfitStatsTotalsQuery() *gorm.DB {
 	return DB.Model(&UsageDailyStats{}).
-		Select(`coalesce(sum(request_count), 0) as request_count,
+		Select(fmt.Sprintf(`coalesce(sum(request_count), 0) as request_count,
 coalesce(sum(gross_quota), 0) as gross_quota,
 coalesce(sum(refund_quota), 0) as refund_quota,
 coalesce(sum(net_quota), 0) as net_quota,
 case when count(*) > 0 and min(cost_ratio_snapshot) = max(cost_ratio_snapshot) then min(cost_ratio_snapshot) else -1 end as cost_ratio_snapshot,
-coalesce(sum(cost_quota), 0) as cost_quota,
-coalesce(sum(gross_profit_quota), 0) as gross_profit_quota,
-coalesce(sum(case when cost_ratio_snapshot < 0 then 1 else 0 end), 0) as cost_unconfigured_count`)
+coalesce(sum(case when cost_ratio_snapshot = %[1]d then 0 else cost_quota end), 0) as cost_quota,
+coalesce(sum(case when cost_ratio_snapshot = %[1]d then 0 else gross_profit_quota end), 0) as gross_profit_quota,
+coalesce(sum(case when cost_ratio_snapshot = %[2]d then 1 else 0 end), 0) as cost_unconfigured_count,
+coalesce(sum(case when cost_ratio_snapshot = %[1]d then 1 else 0 end), 0) as excluded_cost_count,
+coalesce(sum(case when cost_ratio_snapshot = %[1]d then net_quota else 0 end), 0) as excluded_net_quota`, usageCostDeletedChannel, usageCostUnknownRatio))
 }
 
 func usageProfitStatsGroupFields(groupBy string) (string, string) {
@@ -635,11 +642,14 @@ func usageProfitStatsSelectFields(groupBy string) (string, string) {
 }
 
 func usageProfitStatsAggregateSelect() string {
-	return `sum(request_count) as request_count,
+	return fmt.Sprintf(`sum(request_count) as request_count,
 sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
 case when count(*) > 0 and min(cost_ratio_snapshot) = max(cost_ratio_snapshot) then min(cost_ratio_snapshot) else -1 end as cost_ratio_snapshot,
-sum(cost_quota) as cost_quota, sum(gross_profit_quota) as gross_profit_quota,
-sum(case when cost_ratio_snapshot < 0 then 1 else 0 end) as cost_unconfigured_count`
+sum(case when cost_ratio_snapshot = %[1]d then 0 else cost_quota end) as cost_quota,
+sum(case when cost_ratio_snapshot = %[1]d then 0 else gross_profit_quota end) as gross_profit_quota,
+sum(case when cost_ratio_snapshot = %[2]d then 1 else 0 end) as cost_unconfigured_count,
+sum(case when cost_ratio_snapshot = %[1]d then 1 else 0 end) as excluded_cost_count,
+sum(case when cost_ratio_snapshot = %[1]d then net_quota else 0 end) as excluded_net_quota`, usageCostDeletedChannel, usageCostUnknownRatio)
 }
 
 func usageProfitStatsDefaultOrderBy(groupBy string) string {
@@ -1023,7 +1033,12 @@ func aggregateUsageDailyStats(statDate string, logs []Log, channelSnapshots map[
 
 	rows := make([]UsageDailyStats, 0, len(stats))
 	for _, row := range stats {
-		applyUsageDailyStatsCost(row, channelSnapshots[row.ChannelId].CostRules)
+		channelSnapshot, ok := channelSnapshots[row.ChannelId]
+		if !ok && row.ChannelId > 0 {
+			markUsageDailyStatsDeletedChannelCost(row)
+		} else {
+			applyUsageDailyStatsCost(row, channelSnapshot.CostRules)
+		}
 		rows = append(rows, *row)
 	}
 	sort.Slice(rows, func(i, j int) bool {
@@ -1060,6 +1075,13 @@ func applyUsageDailyStatsCost(row *UsageDailyStats, rules dto.ChannelCostRules) 
 	row.CostQuota = int64(math.Round(float64(row.NetQuota) * ratio))
 	row.GrossProfitQuota = row.NetQuota - row.CostQuota
 	row.CostRuleSnapshot = truncateUsageCostRuleSnapshot(ruleName)
+}
+
+func markUsageDailyStatsDeletedChannelCost(row *UsageDailyStats) {
+	row.CostRatioSnapshot = usageCostDeletedChannel
+	row.CostQuota = 0
+	row.GrossProfitQuota = 0
+	row.CostRuleSnapshot = "deleted_channel"
 }
 
 func matchUsageDailyStatsCostRatio(rules dto.ChannelCostRules, modelName, upstreamModelName string) (float64, string, bool) {

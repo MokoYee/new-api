@@ -26,7 +26,14 @@ import {
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import { Download, Eye, EyeOff, KeyRound, RefreshCw } from 'lucide-react'
+import {
+  Download,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  KeyRound,
+  RefreshCw,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
@@ -708,7 +715,7 @@ export function UsageStatisticsTable() {
         visible={sensitiveVisible}
         showProfit={effectiveReportType === 'profit'}
       />
-      {isAdmin && (
+      {isAdmin && effectiveReportType === 'profit' && (
         <Button
           size='sm'
           variant='outline'
@@ -798,7 +805,7 @@ export function UsageStatisticsTable() {
         className='min-h-0 flex-1'
         applyHeaderSize
       />
-      {isAdmin && (
+      {isAdmin && effectiveReportType === 'profit' && (
         <ConfirmDialog
           open={rebuildOpen}
           onOpenChange={setRebuildOpen}
@@ -876,7 +883,6 @@ function UsageStatsTotalsBadges(props: {
   const profitTotals = props.showProfit
     ? (totals as UsageProfitTotals | undefined)
     : undefined
-  const hasProfitUnconfiguredCost = hasUnconfiguredCost(profitTotals)
   const cacheWrite5m = volumeTotals?.cache_write_5m_tokens || 0
   const cacheWrite1h = volumeTotals?.cache_write_1h_tokens || 0
   const hasTieredCache = cacheWrite5m > 0 || cacheWrite1h > 0
@@ -896,18 +902,7 @@ function UsageStatsTotalsBadges(props: {
         )}
         accent='bg-sky-500/70'
       />
-      {props.showProfit && hasProfitUnconfiguredCost && (
-        <UsageStatsTotalBadge
-          label={t('Cost Rules')}
-          value={formatStatsBadgeValue(
-            props.loading,
-            props.visible,
-            `${formatStatNumber(profitTotals?.cost_unconfigured_count || 0)} ${t('Unconfigured')}`
-          )}
-          accent='bg-amber-500/70'
-        />
-      )}
-      {props.showProfit && !hasProfitUnconfiguredCost && (
+      {props.showProfit && (
         <>
           <UsageStatsTotalBadge
             label={t('Channel Cost')}
@@ -1012,6 +1007,10 @@ function formatUsageStatsTokenTotal(value: number | null | undefined) {
 
 function hasUnconfiguredCost(row?: { cost_unconfigured_count?: number }) {
   return (row?.cost_unconfigured_count || 0) > 0
+}
+
+function hasExcludedCost(row?: { excluded_cost_count?: number }) {
+  return (row?.excluded_cost_count || 0) > 0
 }
 
 function getUsageProfitRow(row: UsageStatsRow): UsageProfitStatsRow | undefined {
@@ -1249,6 +1248,12 @@ function profitUserColumn(
       const userRemark =
         'user_remark' in original ? original.user_remark?.trim() || '' : ''
       const userId = 'user_id' in original ? original.user_id : 0
+      const profitRow = getUsageProfitRow(original)
+      const excludedCostCount =
+        (profitRow?.channel_id || 0) === 0
+          ? profitRow?.excluded_cost_count || 0
+          : 0
+      const excludedNetQuota = profitRow?.excluded_net_quota || 0
       const displayName = username || (userId > 0 ? `#${userId}` : '-')
       const maskedName = sensitiveVisible ? displayName : '••••'
       const maskedRemark = sensitiveVisible ? userRemark : '••••'
@@ -1268,20 +1273,44 @@ function profitUserColumn(
             </AvatarFallback>
           </Avatar>
           <span className='flex min-w-0 flex-col gap-0.5'>
-            <TooltipProvider delay={300}>
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <span className='text-muted-foreground block max-w-[150px] truncate text-sm hover:underline' />
-                  }
-                >
-                  {maskedName}
-                </TooltipTrigger>
-                {sensitiveVisible && displayName.length > 12 && (
-                  <TooltipContent side='top'>{displayName}</TooltipContent>
-                )}
-              </Tooltip>
-            </TooltipProvider>
+            <span className='flex min-w-0 items-center gap-1'>
+              <TooltipProvider delay={300}>
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <span className='text-muted-foreground block max-w-[150px] truncate text-sm hover:underline' />
+                    }
+                  >
+                    {maskedName}
+                  </TooltipTrigger>
+                  {sensitiveVisible && displayName.length > 12 && (
+                    <TooltipContent side='top'>{displayName}</TooltipContent>
+                  )}
+                </Tooltip>
+              </TooltipProvider>
+              {sensitiveVisible && excludedCostCount > 0 && (
+                <TooltipProvider delay={200}>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span className='text-amber-600 dark:text-amber-300 inline-flex shrink-0 cursor-help items-center' />
+                      }
+                    >
+                      <HelpCircle className='size-3.5' aria-hidden='true' />
+                    </TooltipTrigger>
+                    <TooltipContent side='top' className='max-w-xs'>
+                      {t(
+                        'Historical deleted-channel usage was excluded from profit calculation: {{count}} rows, {{amount}} consumption.',
+                        {
+                          count: formatStatNumber(excludedCostCount),
+                          amount: formatLogQuota(excludedNetQuota),
+                        }
+                      )}
+                    </TooltipContent>
+                  </Tooltip>
+                </TooltipProvider>
+              )}
+            </span>
             {userRemark && (
               <TooltipProvider delay={300}>
                 <Tooltip>
@@ -1679,6 +1708,8 @@ function costQuotaColumn(
     cell: ({ row }) => {
       const profitRow = getUsageProfitRow(row.original)
       const unconfigured = (profitRow?.cost_unconfigured_count || 0) > 0
+      const excluded =
+        hasExcludedCost(profitRow) && (profitRow?.channel_id || 0) > 0
       const value = Number(row.getValue(key) || 0)
       const resolvedTone = typeof tone === 'function' ? tone(value) : tone
       const quotaDisplay = splitQuotaDisplay(formatLogQuota(value))
@@ -1686,6 +1717,13 @@ function costQuotaColumn(
         return (
           <span className='border-border/70 bg-muted/40 text-muted-foreground inline-flex h-6 w-fit items-center rounded-md border px-2 text-xs'>
             {t('Unconfigured')}
+          </span>
+        )
+      }
+      if (excluded) {
+        return (
+          <span className='border-border/70 bg-muted/40 text-muted-foreground inline-flex h-6 w-fit items-center rounded-md border px-2 text-xs'>
+            {t('Excluded')}
           </span>
         )
       }
@@ -1726,12 +1764,17 @@ function profitRateColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> 
       if (
         !original ||
         (original.cost_unconfigured_count || 0) > 0 ||
-        original.net_quota === 0
+        (hasExcludedCost(original) && (original.channel_id || 0) > 0)
       ) {
         return <span className='text-muted-foreground/60 text-xs'>-</span>
       }
+      const profitNetQuota =
+        original.net_quota - (original.excluded_net_quota || 0)
+      if (profitNetQuota === 0) {
+        return <span className='text-muted-foreground/60 text-xs'>-</span>
+      }
       const rate =
-        ((original.gross_profit_quota || 0) / original.net_quota) * 100
+        ((original.gross_profit_quota || 0) / profitNetQuota) * 100
       return (
         <span
           className={cn(

@@ -410,6 +410,8 @@ export interface UsageProfitTotals {
   cost_quota?: number
   gross_profit_quota?: number
   cost_unconfigured_count?: number
+  excluded_cost_count?: number
+  excluded_net_quota?: number
 }
 
 export interface UsageChannelStatsRow extends UsageStatsBaseRow {
@@ -452,6 +454,8 @@ export interface UsageProfitStatsRow {
   cost_quota?: number
   gross_profit_quota?: number
   cost_unconfigured_count?: number
+  excluded_cost_count?: number
+  excluded_net_quota?: number
 }
 
 export type UsageStatsRow =
