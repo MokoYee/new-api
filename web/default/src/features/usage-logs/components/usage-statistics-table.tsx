@@ -742,6 +742,7 @@ export function UsageStatisticsTable() {
   return (
     <div className='flex h-full min-h-0 flex-col gap-3'>
       <LogsFilterToolbar
+        key={`${effectiveReportType}:${effectiveGroupBy}`}
         table={table}
         primaryFilters={
           <>
