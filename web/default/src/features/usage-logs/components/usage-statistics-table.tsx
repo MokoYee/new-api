@@ -92,6 +92,7 @@ const emptyUsageStatsRows: UsageStatsRow[] = []
 const defaultUsageStatsPagination = { pageIndex: 0, pageSize: 20 }
 const defaultUsageStatsColumnVisibility: ColumnVisibilityState = {
   billing_source: false,
+  cost_base_quota: false,
 }
 const usageStatsSortableColumnMap: Record<string, UsageStatsSortBy> = {
   stat_date: 'date',
@@ -1081,6 +1082,7 @@ function useUsageStatisticsColumns(
         quotaColumn('net_quota', t('Net Consumption'), (value) =>
           value < 0 ? 'negative' : 'neutral'
         ),
+        costBaseQuotaColumn(t),
         costQuotaColumn('cost_quota', t('Channel Cost'), 'cost', t),
         costQuotaColumn(
           'gross_profit_quota',
@@ -1691,6 +1693,42 @@ function quotaColumn(
 
 type CostTone = 'cost' | 'positive' | 'negative' | 'neutral'
 type CostToneResolver = CostTone | ((value: number) => CostTone)
+
+function costBaseQuotaColumn(
+  t: (key: string) => string
+): ColumnDef<UsageStatsRow> {
+  return {
+    accessorKey: 'cost_base_quota',
+    enableSorting: false,
+    header: ({ column }) => (
+      <DataTableColumnHeader column={column} title={t('Cost Base')} />
+    ),
+    cell: ({ row }) => {
+      const profitRow = getUsageProfitRow(row.original)
+      const excluded =
+        hasExcludedCost(profitRow) && (profitRow?.channel_id || 0) > 0
+      if (excluded) {
+        return (
+          <span className='border-border/70 bg-muted/40 text-muted-foreground inline-flex h-6 w-fit items-center rounded-md border px-2 text-xs'>
+            {t('Excluded')}
+          </span>
+        )
+      }
+      const value = Number(row.getValue('cost_base_quota') || 0)
+      const quotaDisplay = splitQuotaDisplay(formatLogQuota(value))
+      return (
+        <span className='border-border/80 bg-muted/60 text-foreground inline-flex h-6 w-fit items-center rounded-md border px-2 text-sm leading-none [font-family:var(--font-body)] font-semibold tabular-nums'>
+          {quotaDisplay.prefix && (
+            <span className='mr-1 opacity-75'>{quotaDisplay.prefix}</span>
+          )}
+          <span>{quotaDisplay.amount}</span>
+        </span>
+      )
+    },
+    meta: { label: t('Cost Base') },
+    size: 112,
+  }
+}
 
 function costQuotaColumn(
   key: 'cost_quota' | 'gross_profit_quota',

@@ -66,6 +66,7 @@ type UsageDailyStats struct {
 	GrossQuota           int64  `json:"gross_quota" gorm:"not null;default:0"`
 	RefundQuota          int64  `json:"refund_quota" gorm:"not null;default:0"`
 	NetQuota             int64  `json:"net_quota" gorm:"not null;default:0"`
+	CostBaseQuota        int64  `json:"cost_base_quota" gorm:"not null;default:0"`
 	CostRatioSnapshot    int64  `json:"cost_ratio_snapshot" gorm:"not null;default:-1"`
 	CostQuota            int64  `json:"cost_quota" gorm:"not null;default:0"`
 	GrossProfitQuota     int64  `json:"gross_profit_quota" gorm:"not null;default:0"`
@@ -173,6 +174,7 @@ type UsageProfitStats struct {
 	GrossQuota            int64  `json:"gross_quota"`
 	RefundQuota           int64  `json:"refund_quota"`
 	NetQuota              int64  `json:"net_quota"`
+	CostBaseQuota         int64  `json:"cost_base_quota"`
 	CostRatioSnapshot     int64  `json:"cost_ratio_snapshot"`
 	CostQuota             int64  `json:"cost_quota"`
 	GrossProfitQuota      int64  `json:"gross_profit_quota"`
@@ -232,6 +234,7 @@ type UsageProfitTotals struct {
 	GrossQuota            int64 `json:"gross_quota"`
 	RefundQuota           int64 `json:"refund_quota"`
 	NetQuota              int64 `json:"net_quota"`
+	CostBaseQuota         int64 `json:"cost_base_quota"`
 	CostRatioSnapshot     int64 `json:"cost_ratio_snapshot"`
 	CostQuota             int64 `json:"cost_quota"`
 	GrossProfitQuota      int64 `json:"gross_profit_quota"`
@@ -252,6 +255,8 @@ type usageLogOtherStats struct {
 	ImageInputTokens     int64   `json:"image_input"`
 	ImageOutputTokens    int64   `json:"image_output"`
 	FirstResponseTimeRaw float64 `json:"frt"`
+	GroupRatio           float64 `json:"group_ratio"`
+	UserGroupRatio       float64 `json:"user_group_ratio"`
 }
 
 func todayDateString() string {
@@ -616,6 +621,7 @@ func buildUsageProfitStatsTotalsQuery() *gorm.DB {
 coalesce(sum(gross_quota), 0) as gross_quota,
 coalesce(sum(refund_quota), 0) as refund_quota,
 coalesce(sum(net_quota), 0) as net_quota,
+coalesce(sum(case when cost_ratio_snapshot = %[1]d then 0 else cost_base_quota end), 0) as cost_base_quota,
 case when count(*) > 0 and min(cost_ratio_snapshot) = max(cost_ratio_snapshot) then min(cost_ratio_snapshot) else -1 end as cost_ratio_snapshot,
 coalesce(sum(case when cost_ratio_snapshot = %[1]d then 0 else cost_quota end), 0) as cost_quota,
 coalesce(sum(case when cost_ratio_snapshot = %[1]d then 0 else gross_profit_quota end), 0) as gross_profit_quota,
@@ -644,6 +650,7 @@ func usageProfitStatsSelectFields(groupBy string) (string, string) {
 func usageProfitStatsAggregateSelect() string {
 	return fmt.Sprintf(`sum(request_count) as request_count,
 sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
+sum(case when cost_ratio_snapshot = %[1]d then 0 else cost_base_quota end) as cost_base_quota,
 case when count(*) > 0 and min(cost_ratio_snapshot) = max(cost_ratio_snapshot) then min(cost_ratio_snapshot) else -1 end as cost_ratio_snapshot,
 sum(case when cost_ratio_snapshot = %[1]d then 0 else cost_quota end) as cost_quota,
 sum(case when cost_ratio_snapshot = %[1]d then 0 else gross_profit_quota end) as gross_profit_quota,
@@ -1029,6 +1036,12 @@ func aggregateUsageDailyStats(statDate string, logs []Log, channelSnapshots map[
 			row.GrossQuota += int64(log.Quota)
 			row.NetQuota += int64(log.Quota)
 		}
+		costBaseQuota := usageLogCostBaseQuota(quota, other)
+		if log.Type == LogTypeRefund {
+			row.CostBaseQuota -= costBaseQuota
+		} else {
+			row.CostBaseQuota += costBaseQuota
+		}
 	}
 
 	rows := make([]UsageDailyStats, 0, len(stats))
@@ -1071,10 +1084,32 @@ func applyUsageDailyStatsCost(row *UsageDailyStats, rules dto.ChannelCostRules) 
 		return
 	}
 	ratioSnapshot := int64(math.Round(ratio * usageCostRatioScale))
+	costBaseQuota := row.CostBaseQuota
+	if costBaseQuota == 0 && row.NetQuota != 0 {
+		costBaseQuota = row.NetQuota
+	}
 	row.CostRatioSnapshot = ratioSnapshot
-	row.CostQuota = int64(math.Round(float64(row.NetQuota) * ratio))
+	row.CostQuota = int64(math.Round(float64(costBaseQuota) * ratio))
 	row.GrossProfitQuota = row.NetQuota - row.CostQuota
 	row.CostRuleSnapshot = truncateUsageCostRuleSnapshot(ruleName)
+}
+
+func usageLogCostBaseQuota(quota int64, other usageLogOtherStats) int64 {
+	if quota == 0 {
+		return 0
+	}
+	groupRatio := usageLogEffectiveGroupRatio(other)
+	return int64(math.Round(float64(quota) / groupRatio))
+}
+
+func usageLogEffectiveGroupRatio(other usageLogOtherStats) float64 {
+	if other.UserGroupRatio > 0 {
+		return other.UserGroupRatio
+	}
+	if other.GroupRatio > 0 {
+		return other.GroupRatio
+	}
+	return 1
 }
 
 func markUsageDailyStatsDeletedChannelCost(row *UsageDailyStats) {

@@ -406,6 +406,7 @@ export interface UsageProfitTotals {
   gross_quota: number
   refund_quota: number
   net_quota: number
+  cost_base_quota?: number
   cost_ratio_snapshot?: number
   cost_quota?: number
   gross_profit_quota?: number
@@ -450,6 +451,7 @@ export interface UsageProfitStatsRow {
   gross_quota: number
   refund_quota: number
   net_quota: number
+  cost_base_quota?: number
   cost_ratio_snapshot?: number
   cost_quota?: number
   gross_profit_quota?: number

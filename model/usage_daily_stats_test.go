@@ -73,6 +73,7 @@ func TestUsageDailyStatsColumnsUseUnderscoreDurationNames(t *testing.T) {
 
 	assert.True(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write_5m_tokens"))
 	assert.True(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write_1h_tokens"))
+	assert.True(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cost_base_quota"))
 	assert.False(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write5m_tokens"))
 	assert.False(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write1h_tokens"))
 }
@@ -226,6 +227,57 @@ func TestApplyUsageDailyStatsCostUsesModelRulesAndKeepsUnknownDistinct(t *testin
 	assert.EqualValues(t, 0, row.CostQuota)
 	assert.EqualValues(t, 0, row.GrossProfitQuota)
 	assert.Empty(t, row.CostRuleSnapshot)
+}
+
+func TestAggregateUsageDailyStatsRestoresCostBaseFromHistoricalGroupRatio(t *testing.T) {
+	defaultCostRatio := 0.2
+	rows := aggregateUsageDailyStats("2026-06-01", []Log{
+		{
+			UserId:    1,
+			Username:  "alice",
+			TokenId:   10,
+			ChannelId: 20,
+			ModelName: "claude-sonnet-4",
+			Type:      LogTypeConsume,
+			Quota:     800,
+			Other:     `{"group_ratio":0.5,"user_group_ratio":0.4}`,
+		},
+		{
+			UserId:    1,
+			Username:  "alice",
+			TokenId:   10,
+			ChannelId: 20,
+			ModelName: "claude-sonnet-4",
+			Type:      LogTypeRefund,
+			Quota:     -200,
+			Other:     `{"group_ratio":0.5}`,
+		},
+		{
+			UserId:    1,
+			Username:  "alice",
+			TokenId:   10,
+			ChannelId: 20,
+			ModelName: "claude-sonnet-4",
+			Type:      LogTypeConsume,
+			Quota:     300,
+			Other:     `{}`,
+		},
+	}, map[int]usageStatsChannelSnapshot{
+		20: {
+			Name: "upstream-a",
+			CostRules: dto.ChannelCostRules{
+				DefaultRatio: &defaultCostRatio,
+			},
+		},
+	})
+
+	require.Len(t, rows, 1)
+	assert.EqualValues(t, 1100, rows[0].GrossQuota)
+	assert.EqualValues(t, 200, rows[0].RefundQuota)
+	assert.EqualValues(t, 900, rows[0].NetQuota)
+	assert.EqualValues(t, 1900, rows[0].CostBaseQuota)
+	assert.EqualValues(t, 380, rows[0].CostQuota)
+	assert.EqualValues(t, 520, rows[0].GrossProfitQuota)
 }
 
 func TestUsageProfitStatsExcludesDeletedChannelRowsFromProfitCompleteness(t *testing.T) {

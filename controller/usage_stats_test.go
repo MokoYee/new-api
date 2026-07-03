@@ -73,6 +73,7 @@ func TestUsageProfitTotalsExposeCostFields(t *testing.T) {
 	totals := &model.UsageProfitTotals{
 		RequestCount:          1,
 		NetQuota:              1000,
+		CostBaseQuota:         2000,
 		CostQuota:             400,
 		GrossProfitQuota:      600,
 		CostUnconfiguredCount: 0,
@@ -85,6 +86,7 @@ func TestUsageProfitTotalsExposeCostFields(t *testing.T) {
 	assert.Contains(t, body, "cost_quota")
 	assert.Contains(t, body, "gross_profit_quota")
 	assert.Contains(t, body, "cost_unconfigured_count")
+	assert.Contains(t, body, "cost_base_quota")
 }
 
 func TestParseUsageStatsQueryKeepsSortParams(t *testing.T) {

@@ -560,7 +560,8 @@ func writeProfitStatsCSV(c *gin.Context, rows []model.UsageProfitStats, groupBy 
 	}
 	header = append(header,
 		"请求次数", "用户消费金额", "退款金额", "净消费金额",
-		"渠道成本金额", "毛利润金额", "毛利率", "成本未配置条目数", "已排除历史渠道条目数", "已排除历史渠道消费金额",
+		"成本基准金额", "渠道成本金额", "毛利润金额", "毛利率", "成本未配置条目数",
+		"已排除历史渠道条目数", "已排除历史渠道消费金额",
 	)
 	writeCSV(c, "usage-profit-stats", header, func(w *csv.Writer) error {
 		for _, row := range rows {
@@ -576,6 +577,7 @@ func writeProfitStatsCSV(c *gin.Context, rows []model.UsageProfitStats, groupBy 
 				formatQuotaAmount(row.GrossQuota),
 				formatQuotaAmount(row.RefundQuota),
 				formatQuotaAmount(row.NetQuota),
+				formatQuotaAmount(row.CostBaseQuota),
 				formatUsageStatsCostAmount(row.CostQuota, row.CostUnconfiguredCount),
 				formatUsageStatsCostAmount(row.GrossProfitQuota, row.CostUnconfiguredCount),
 				formatUsageStatsProfitRate(row.NetQuota-row.ExcludedNetQuota, row.GrossProfitQuota, row.CostUnconfiguredCount),

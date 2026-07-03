@@ -1065,6 +1065,7 @@
     "Core Features": "核心功能",
     "Core pricing": "核心定价",
     "Cost": "费用",
+    "Cost Base": "成本基准",
     "Cost in USD per request, regardless of tokens used.": "每请求的美元费用，不考虑使用的令牌数。",
     "Cost Rules": "成本规则",
     "Cost Tracking": "成本跟踪",

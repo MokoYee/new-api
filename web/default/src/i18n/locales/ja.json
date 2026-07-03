@@ -1064,6 +1064,7 @@
     "Core Features": "主要機能",
     "Core pricing": "基本料金",
     "Cost": "コスト",
+    "Cost Base": "コスト基準",
     "Cost in USD per request, regardless of tokens used.": "使用されたトークンに関係なく、リクエストあたりのUSDでのコスト。",
     "Cost Tracking": "コスト追跡",
     "Count": "回数",
