@@ -318,6 +318,10 @@ export function UsageStatisticsTable() {
     manualSorting: true,
     enableMultiSort: false,
   })
+  const visibleColumnKey = table
+    .getVisibleLeafColumns()
+    .map((column) => column.id)
+    .join('|')
 
   function handleSortingChange(updater: Parameters<OnChangeFn<SortingState>>[0]) {
     setSorting((prev) => {
@@ -783,7 +787,7 @@ export function UsageStatisticsTable() {
       />
 
       <DataTablePage
-        key={`${effectiveReportType}:${effectiveGroupBy}`}
+        key={`${effectiveReportType}:${effectiveGroupBy}:${visibleColumnKey}`}
         table={table}
         columns={columns as ColumnDef<UsageStatsRow>[]}
         isLoading={isLoading}
