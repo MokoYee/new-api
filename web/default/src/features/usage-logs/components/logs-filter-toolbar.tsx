@@ -49,6 +49,7 @@ interface LogsFilterToolbarProps<TData> {
   hasAdvancedActiveFilters?: boolean
   advancedFilterCount?: number
   searchLoading?: boolean
+  viewOptionsKey?: string
   onReset: () => void
   onSearch: () => void
   className?: string
@@ -170,7 +171,10 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
                 {props.searchLoading && <Loader2 className='animate-spin' />}
                 {t('Search')}
               </Button>
-              <DataTableViewOptions table={props.table} />
+              <DataTableViewOptions
+                key={props.viewOptionsKey}
+                table={props.table}
+              />
             </div>
           </div>
         </div>
@@ -259,7 +263,10 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
             {props.searchLoading && <Loader2 className='animate-spin' />}
             {t('Search')}
           </Button>
-          <DataTableViewOptions table={props.table} />
+          <DataTableViewOptions
+            key={props.viewOptionsKey}
+            table={props.table}
+          />
         </div>
       </div>
     </div>
