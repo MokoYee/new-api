@@ -43,6 +43,13 @@ type LogModelFilterComboboxProps = {
   onValueChange: (value: string | undefined) => void
 }
 
+function compareLogModelOptions(left: string, right: string) {
+  const leftUpper = /^[A-Z]/.test(left)
+  const rightUpper = /^[A-Z]/.test(right)
+  if (leftUpper !== rightUpper) return leftUpper ? 1 : -1
+  return left.localeCompare(right)
+}
+
 export function LogModelFilterCombobox(props: LogModelFilterComboboxProps) {
   const { t } = useTranslation()
   const userId = useAuthStore((state) => state.auth.user?.id)
@@ -64,7 +71,7 @@ export function LogModelFilterCombobox(props: LogModelFilterComboboxProps) {
   const modelOptions = useMemo(() => {
     const options = new Set(data || [])
     if (props.value) options.add(props.value)
-    return Array.from(options).sort()
+    return Array.from(options).sort(compareLogModelOptions)
   }, [data, props.value])
 
   const filteredOptions = useMemo(() => {
