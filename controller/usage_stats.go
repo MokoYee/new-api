@@ -554,9 +554,15 @@ func writeSummaryStatsCSV(c *gin.Context, rows []model.UsageSummaryStats, includ
 }
 
 func writeProfitStatsCSV(c *gin.Context, rows []model.UsageProfitStats, groupBy string) {
-	header := []string{"用户名", "用户备注"}
-	if groupBy == model.UsageStatsGroupByDetail {
+	header := []string{}
+	switch groupBy {
+	case model.UsageStatsGroupByChannel:
+		header = append(header, "渠道名称")
+	case model.UsageStatsGroupByDetail:
+		header = append(header, "用户名", "用户备注")
 		header = append(header, "渠道名称", "模型", "上游模型")
+	default:
+		header = append(header, "用户名", "用户备注")
 	}
 	header = append(header,
 		"请求次数", "用户消费金额", "退款金额", "净消费金额",
@@ -565,12 +571,15 @@ func writeProfitStatsCSV(c *gin.Context, rows []model.UsageProfitStats, groupBy 
 	)
 	writeCSV(c, "usage-profit-stats", header, func(w *csv.Writer) error {
 		for _, row := range rows {
-			record := []string{
-				displayNameOrId(row.Username, row.UserId),
-				row.UserRemark,
-			}
-			if groupBy == model.UsageStatsGroupByDetail {
+			record := []string{}
+			switch groupBy {
+			case model.UsageStatsGroupByChannel:
+				record = append(record, displayNameOrId(row.ChannelName, row.ChannelId))
+			case model.UsageStatsGroupByDetail:
+				record = append(record, displayNameOrId(row.Username, row.UserId), row.UserRemark)
 				record = append(record, displayNameOrId(row.ChannelName, row.ChannelId), row.ModelName, row.UpstreamModelName)
+			default:
+				record = append(record, displayNameOrId(row.Username, row.UserId), row.UserRemark)
 			}
 			record = append(record,
 				formatInt64(row.RequestCount),
@@ -658,10 +667,14 @@ func parseUsageStatsGroupBy(c *gin.Context, scopedGroupBy string) string {
 }
 
 func parseUsageProfitStatsGroupBy(c *gin.Context) string {
-	if strings.TrimSpace(c.Query("group_by")) == model.UsageStatsGroupByDetail {
+	switch strings.TrimSpace(c.Query("group_by")) {
+	case model.UsageStatsGroupByDetail:
 		return model.UsageStatsGroupByDetail
+	case model.UsageStatsGroupByChannel:
+		return model.UsageStatsGroupByChannel
+	default:
+		return model.UsageStatsGroupByUser
 	}
-	return model.UsageStatsGroupByUser
 }
 
 func usageChannelStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
@@ -689,6 +702,11 @@ func usageSummaryStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 func usageProfitStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.TokenName = ""
 	query.BillingSource = ""
+	if query.GroupBy == model.UsageStatsGroupByChannel {
+		query.UserId = 0
+		query.Username = ""
+		query.UserRemark = ""
+	}
 	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, true)
 	return query
 }

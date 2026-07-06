@@ -161,7 +161,7 @@ func TestParseUsageStatsGroupByKeepsDetailDefault(t *testing.T) {
 	}
 }
 
-func TestParseUsageProfitStatsGroupByAllowsOnlyUserOrDetail(t *testing.T) {
+func TestParseUsageProfitStatsGroupByAllowsUserChannelOrDetail(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	tests := []struct {
@@ -172,7 +172,7 @@ func TestParseUsageProfitStatsGroupByAllowsOnlyUserOrDetail(t *testing.T) {
 		{name: "empty defaults to user", want: model.UsageStatsGroupByUser},
 		{name: "detail is accepted", rawQuery: "group_by=detail", want: model.UsageStatsGroupByDetail},
 		{name: "date falls back to user", rawQuery: "group_by=date", want: model.UsageStatsGroupByUser},
-		{name: "channel falls back to user", rawQuery: "group_by=channel", want: model.UsageStatsGroupByUser},
+		{name: "channel is accepted", rawQuery: "group_by=channel", want: model.UsageStatsGroupByChannel},
 		{name: "user stays user", rawQuery: "group_by=user", want: model.UsageStatsGroupByUser},
 	}
 
@@ -195,4 +195,26 @@ func TestNormalizeUsageStatsSortByKeepsCostSortOnlyForProfit(t *testing.T) {
 	assert.Equal(t, "", normalizeUsageStatsSortBy(model.UsageStatsSortByProfit, false))
 	assert.Equal(t, model.UsageStatsSortByCost, normalizeUsageStatsSortBy(model.UsageStatsSortByCost, true))
 	assert.Equal(t, model.UsageStatsSortByNetQuota, normalizeUsageStatsSortBy(model.UsageStatsSortByNetQuota, false))
+}
+
+func TestUsageProfitStatsQueryClearsUserFiltersForChannelGroup(t *testing.T) {
+	query := usageProfitStatsQuery(model.UsageStatsQuery{
+		GroupBy:       model.UsageStatsGroupByChannel,
+		UserId:        12,
+		Username:      "alice",
+		UserRemark:    "finance",
+		TokenName:     "token-a",
+		BillingSource: "wallet",
+		ChannelId:     34,
+		ModelName:     "gpt-4.1",
+	})
+
+	assert.Equal(t, model.UsageStatsGroupByChannel, query.GroupBy)
+	assert.EqualValues(t, 0, query.UserId)
+	assert.Empty(t, query.Username)
+	assert.Empty(t, query.UserRemark)
+	assert.Empty(t, query.TokenName)
+	assert.Empty(t, query.BillingSource)
+	assert.EqualValues(t, 34, query.ChannelId)
+	assert.Equal(t, "gpt-4.1", query.ModelName)
 }

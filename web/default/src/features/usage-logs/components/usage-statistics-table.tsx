@@ -644,13 +644,27 @@ export function UsageStatisticsTable() {
       />
     </LogsFilterField>
   ) : null
-  const advancedFilters = userRemarkFilter
+  const inlineProfitUserRemark =
+    effectiveReportType === 'profit' && effectiveGroupBy === 'user'
+  const advancedFilters = inlineProfitUserRemark ? null : userRemarkFilter
   const primaryChannelFilter =
     showChannelFilter ? channelFilter : null
   const reportFilters =
-    effectiveReportType === 'profit' && effectiveGroupBy !== 'detail' ? (
+    effectiveReportType === 'profit' && effectiveGroupBy === 'user' ? (
       <>
         {usernameFilter}
+        {userRemarkFilter}
+      </>
+    ) : effectiveReportType === 'profit' && effectiveGroupBy === 'channel' ? (
+      <>
+        {primaryChannelFilter}
+        {visibleModelFilter}
+      </>
+    ) : effectiveReportType === 'profit' ? (
+      <>
+        {usernameFilter}
+        {primaryChannelFilter}
+        {visibleModelFilter}
       </>
     ) : effectiveReportType === 'summary' ? (
       <>
@@ -681,7 +695,9 @@ export function UsageStatisticsTable() {
     )
   )
   const advancedFilterCount = Number(
-    reportConfig.showUserRemarkFilter && filters.userRemark !== ''
+    !inlineProfitUserRemark &&
+      reportConfig.showUserRemarkFilter &&
+      filters.userRemark !== ''
   )
   const canReset =
     hasActiveFilters || hasCustomSorting || effectiveReportType !== 'summary'
@@ -778,6 +794,11 @@ export function UsageStatisticsTable() {
           Number(reportConfig.showModelFilter && filters.modelName !== '') +
           Number(reportConfig.showUsernameFilter && filters.username !== '') +
           advancedFilterCount +
+          Number(
+            inlineProfitUserRemark &&
+              reportConfig.showUserRemarkFilter &&
+              filters.userRemark !== ''
+          ) +
           Number(showChannelFilter && filters.channelId !== '') +
           Number(reportConfig.showTokenNameFilter && filters.tokenName !== '')
         }
@@ -1072,9 +1093,14 @@ function useUsageStatisticsColumns(
       }
     } else if (reportType === 'profit') {
       if (canViewAll) {
-        baseColumns.push(profitUserColumn(t, canOpenUserDialog))
+        if (groupBy === 'user' || groupBy === 'detail') {
+          baseColumns.push(profitUserColumn(t, canOpenUserDialog))
+        }
+        if (groupBy === 'channel' || groupBy === 'detail') {
+          baseColumns.push(channelColumn(t('Channel')))
+        }
         if (groupBy === 'detail') {
-          baseColumns.push(channelColumn(t('Channel')), modelColumn(t('Model')))
+          baseColumns.push(modelColumn(t('Model')))
         }
       }
     }
@@ -2007,6 +2033,7 @@ function getUsageStatsGroupByItems(
   if (reportType === 'profit') {
     return [
       { value: 'user', label: 'By User' },
+      { value: 'channel', label: 'By Channel' },
       { value: 'detail', label: 'Detail' },
     ]
   }
@@ -2062,19 +2089,20 @@ function getUsageStatsReportConfig(
       }
     case 'profit':
       const isDetail = groupBy === usageStatsGroupByDetail
+      const isChannel = groupBy === 'channel'
       return {
         reportType,
-        showModelFilter: canViewAll && isDetail,
-        showPrimaryChannelFilter: canViewAll && isDetail,
+        showModelFilter: canViewAll && (isDetail || isChannel),
+        showPrimaryChannelFilter: canViewAll && (isDetail || isChannel),
         showAdvancedChannelFilter: false,
-        showUsernameFilter: canViewAll,
-        showUserRemarkFilter: canViewAll,
+        showUsernameFilter: canViewAll && !isChannel,
+        showUserRemarkFilter: canViewAll && !isChannel,
         showTokenNameFilter: false,
         showVolumeTotals: false,
-        includeModelParam: canViewAll && isDetail,
-        includeChannelParam: canViewAll && isDetail,
-        includeUsernameParam: canViewAll,
-        includeUserRemarkParam: canViewAll,
+        includeModelParam: canViewAll && (isDetail || isChannel),
+        includeChannelParam: canViewAll && (isDetail || isChannel),
+        includeUsernameParam: canViewAll && !isChannel,
+        includeUserRemarkParam: canViewAll && !isChannel,
         includeTokenNameParam: false,
       }
     default:

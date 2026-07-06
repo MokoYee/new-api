@@ -328,6 +328,22 @@ func TestUsageProfitStatsExcludesDeletedChannelRowsFromProfitCompleteness(t *tes
 	assert.EqualValues(t, 1, stats[0].ExcludedCostCount)
 	assert.EqualValues(t, 500, stats[0].ExcludedNetQuota)
 
+	query.GroupBy = UsageStatsGroupByChannel
+	stats, total, err = GetUsageProfitStatsPage(query, 0, 10)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, total)
+	require.Len(t, stats, 2)
+	assert.EqualValues(t, 0, stats[0].UserId)
+	assert.Equal(t, 10, stats[0].ChannelId)
+	assert.Equal(t, "active", stats[0].ChannelName)
+	assert.EqualValues(t, 1000, stats[0].NetQuota)
+	assert.EqualValues(t, 400, stats[0].CostQuota)
+	assert.EqualValues(t, 600, stats[0].GrossProfitQuota)
+	assert.Equal(t, 99, stats[1].ChannelId)
+	assert.EqualValues(t, 1, stats[1].ExcludedCostCount)
+	assert.EqualValues(t, 500, stats[1].ExcludedNetQuota)
+
 	query.GroupBy = UsageStatsGroupByDetail
 	stats, total, err = GetUsageProfitStatsPage(query, 0, 10)
 
