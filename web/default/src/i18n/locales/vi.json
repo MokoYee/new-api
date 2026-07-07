@@ -4526,6 +4526,7 @@
     "TTL (seconds, 0 = default)": "TTL (giây, 0 = mặc định)",
     "TTL (seconds)": "TTL (giây)",
     "Tune selection priority, testing, status handling, and request overrides.": "Tinh chỉnh ưu tiên chọn, kiểm thử, xử lý trạng thái và ghi đè yêu cầu.",
+    "TurboVideo": "TurboVideo",
     "Turnstile is enabled but site key is empty.": "Turnstile đã được bật nhưng khóa trang web trống.",
     "Turnstile is not enabled.": "Turnstile is not enabled.",
     "Tutoring, learning aids, assessment": "Gia sư, hỗ trợ học tập, đánh giá",

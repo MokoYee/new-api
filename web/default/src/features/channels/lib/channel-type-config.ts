@@ -154,6 +154,17 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       models: 'dreamina-seedance-2-0-260128',
     },
   },
+  10020: {
+    id: 10020,
+    name: CHANNEL_TYPES[10020],
+    icon: 'openai',
+    defaultBaseUrl: 'https://turbo-api.com',
+    hints: {
+      baseUrl: 'Default: https://turbo-api.com',
+      key: 'Turbo API key',
+      models: 'Video model IDs exposed by this channel',
+    },
+  },
 }
 
 /**

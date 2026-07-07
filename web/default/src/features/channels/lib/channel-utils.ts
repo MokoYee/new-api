@@ -103,6 +103,7 @@ export function getChannelTypeIcon(type: number): string {
     54: 'Doubao', // DoubaoVideo
     56: 'Replicate', // Replicate
     10001: 'OpenAI', // GenericVideo
+    10020: 'OpenAI', // TurboVideo
 
     // Tools & Platforms
     37: 'Dify', // Dify

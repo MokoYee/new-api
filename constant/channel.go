@@ -59,6 +59,7 @@ const (
 	ChannelTypeDummy          // this one is only for count, do not add any channel after this
 
 	ChannelTypeGenericVideo = 10001
+	ChannelTypeTurboVideo   = 10020
 )
 
 var ChannelBaseURLs = map[int]string{
@@ -117,6 +118,7 @@ var ChannelBaseURLs = map[int]string{
 	ChannelTypeCodex:          "https://chatgpt.com",
 	ChannelTypeAdvancedCustom: "",
 	ChannelTypeGenericVideo:   "",
+	ChannelTypeTurboVideo:     "https://turbo-api.com",
 }
 
 var ChannelTypeNames = map[int]string{
@@ -176,6 +178,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeCodex:          "ChatGPT Subscription (Codex)",
 	ChannelTypeAdvancedCustom: "Advanced Custom",
 	ChannelTypeGenericVideo:   "GenericVideo",
+	ChannelTypeTurboVideo:     "TurboVideo",
 }
 
 func GetChannelTypeName(channelType int) string {

@@ -4526,6 +4526,7 @@
     "TTL (seconds, 0 = default)": "TTL (секунды, 0 = по умолчанию)",
     "TTL (seconds)": "TTL (секунды)",
     "Tune selection priority, testing, status handling, and request overrides.": "Настройте приоритет выбора, тестирование, обработку статусов и переопределения запросов.",
+    "TurboVideo": "TurboVideo",
     "Turnstile is enabled but site key is empty.": "Turnstile включён, но ключ сайта пуст.",
     "Turnstile is not enabled.": "Turnstile is not enabled.",
     "Tutoring, learning aids, assessment": "Репетиторство, учебные материалы, оценка",

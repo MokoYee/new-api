@@ -31,12 +31,51 @@ func SetVideoRouter(router *gin.Engine) {
 		videoV1Router.GET("/videos/:task_id", controller.RelayTaskFetch)
 	}
 
+	turboVideoRouter := router.Group("/api/v3")
+	turboVideoRouter.Use(middleware.RouteTag("relay"))
+	turboVideoRouter.Use(middleware.SystemPerformanceCheck())
+	turboVideoRouter.Use(middleware.TokenAuth(), middleware.Distribute())
+	{
+		turboVideoRouter.POST("/contents/generations/tasks", controller.RelayTask)
+	}
+
+	turboVideoMaterialRouter := router.Group("/api/v3")
+	turboVideoMaterialRouter.Use(middleware.RouteTag("relay"))
+	turboVideoMaterialRouter.Use(middleware.SystemPerformanceCheck())
+	{
+		turboVideoMaterialRouter.POST("", controller.ProxyVideoMaterialVolcArk)
+		turboVideoMaterialRouter.POST("/", controller.ProxyVideoMaterialVolcArk)
+	}
+
 	videoAssetRouter := router.Group("/v1/video/assets")
 	videoAssetRouter.Use(middleware.RouteTag("relay"))
 	videoAssetRouter.Use(middleware.TokenAuth())
 	{
 		videoAssetRouter.POST("", controller.CreateVideoAsset)
 		videoAssetRouter.GET("/:asset_id", controller.GetVideoAsset)
+	}
+
+	videoMaterialRouter := router.Group("/api/v1")
+	videoMaterialRouter.Use(middleware.RouteTag("relay"))
+	videoMaterialRouter.Use(middleware.SystemPerformanceCheck())
+	videoMaterialRouter.Use(middleware.TokenAuth())
+	{
+		videoMaterialRouter.POST("/groups", controller.ProxyVideoMaterialGroups)
+		videoMaterialRouter.GET("/groups", controller.ProxyVideoMaterialGroups)
+		videoMaterialRouter.GET("/groups/:id", controller.ProxyVideoMaterialGroup)
+		videoMaterialRouter.PUT("/groups/:id", controller.ProxyVideoMaterialGroup)
+		videoMaterialRouter.DELETE("/groups/:id", controller.ProxyVideoMaterialGroup)
+		videoMaterialRouter.POST("/assets", controller.ProxyVideoMaterialAssets)
+		videoMaterialRouter.GET("/assets", controller.ProxyVideoMaterialAssets)
+		videoMaterialRouter.POST("/assets/:id/recreate", controller.ProxyVideoMaterialAssetRecreate)
+		videoMaterialRouter.GET("/assets/:id", controller.ProxyVideoMaterialAsset)
+		videoMaterialRouter.PUT("/assets/:id", controller.ProxyVideoMaterialAsset)
+		videoMaterialRouter.DELETE("/assets/:id", controller.ProxyVideoMaterialAsset)
+		videoMaterialRouter.GET("/auth/me", controller.ProxyVideoMaterialAuthMe)
+		videoMaterialRouter.POST("/credentials", controller.ProxyVideoMaterialCredentials)
+		videoMaterialRouter.POST("/avatars/sessions", controller.ProxyVideoMaterialAvatarSessions)
+		videoMaterialRouter.GET("/avatars/sessions/:byted_token/result", controller.ProxyVideoMaterialAvatarSessionResult)
+		videoMaterialRouter.GET("/avatars/sessions/:byted_token/status", controller.ProxyVideoMaterialAvatarSessionStatus)
 	}
 
 	klingV1Router := router.Group("/kling/v1")

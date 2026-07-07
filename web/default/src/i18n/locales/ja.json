@@ -4526,6 +4526,7 @@
     "TTL (seconds, 0 = default)": "TTL（秒、0 = デフォルト）",
     "TTL (seconds)": "TTL（秒）",
     "Tune selection priority, testing, status handling, and request overrides.": "選択優先度、テスト、ステータス処理、リクエスト上書きを調整します。",
+    "TurboVideo": "TurboVideo",
     "Turnstile is enabled but site key is empty.": "Turnstile が有効ですが、サイトキーが空です。",
     "Turnstile is not enabled.": "Turnstile is not enabled.",
     "Tutoring, learning aids, assessment": "個別指導・学習補助・評価",
