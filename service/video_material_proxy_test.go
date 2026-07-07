@@ -313,3 +313,13 @@ func TestVideoMaterialChannelKeyUsesFirstEnabledKey(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "enabled-key", key)
 }
+
+func TestVideoMaterialLogPathValueMasksAvatarSessionToken(t *testing.T) {
+	got := videoMaterialLogPathValue("/api/v1/avatars/sessions/byted-secret-token/status")
+	require.Equal(t, "/api/v1/avatars/sessions/<byted_token>/status", got)
+}
+
+func TestTruncateVideoMaterialLogValueKeepsBothEnds(t *testing.T) {
+	got := truncateVideoMaterialLogValue("abcdefghijklmnopqrstuvwxyz", 20)
+	require.Equal(t, "a...<truncated>...z", got)
+}

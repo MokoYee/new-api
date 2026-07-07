@@ -158,9 +158,8 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
     id: 10020,
     name: CHANNEL_TYPES[10020],
     icon: 'openai',
-    defaultBaseUrl: 'https://turbo-api.com',
     hints: {
-      baseUrl: 'Default: https://turbo-api.com',
+      baseUrl: 'Base URL',
       key: 'Turbo API key',
       models: 'Video model IDs exposed by this channel',
     },

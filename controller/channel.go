@@ -479,6 +479,12 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	if err := channel.ValidateSettings(); err != nil {
 		return fmt.Errorf("渠道额外设置[channel setting] 格式错误：%s", err.Error())
 	}
+	if channel.Type == constant.ChannelTypeTurboVideo && (channel.BaseURL == nil || strings.TrimRight(strings.TrimSpace(*channel.BaseURL), "/") == "") {
+		return fmt.Errorf("TurboVideo 视频 API 地址不能为空")
+	}
+	if channel.Type == constant.ChannelTypeTurboVideo && strings.TrimRight(strings.TrimSpace(channel.GetSetting().AssetBaseURL), "/") == "" {
+		return fmt.Errorf("TurboVideo 素材库地址不能为空")
+	}
 
 	// 如果是添加操作，检查 channel 和 key 是否为空
 	if isAdd {

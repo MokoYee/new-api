@@ -222,6 +222,7 @@ export const channelFormSchema = z
     pass_through_body_enabled: z.boolean().optional(),
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
+    asset_base_url: z.string().optional(),
     // Type-specific settings (stored in settings JSON)
     is_enterprise_account: z.boolean().optional(), // OpenRouter specific
     vertex_key_type: z.enum(['json', 'api_key']).optional(), // Vertex AI specific
@@ -256,11 +257,22 @@ export const channelFormSchema = z
     upstream_model_update_ignored_models: z.string().optional(),
   })
   .superRefine((data, ctx) => {
-    if ([3, 8, 36, 45].includes(data.type) && !data.base_url?.trim()) {
+    if (
+      [3, 8, 36, 45, 10020].includes(data.type) &&
+      !normalizeBaseUrl(data.base_url)
+    ) {
       addRequiredIssue(
         ctx,
         'base_url',
         'Base URL is required for this channel type'
+      )
+    }
+
+    if (data.type === 10020 && !normalizeBaseUrl(data.asset_base_url)) {
+      addRequiredIssue(
+        ctx,
+        'asset_base_url',
+        'Material Base URL is required for TurboVideo'
       )
     }
 
@@ -376,6 +388,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   pass_through_body_enabled: false,
   system_prompt: '',
   system_prompt_override: false,
+  asset_base_url: '',
   // Type-specific settings
   is_enterprise_account: false,
   vertex_key_type: 'json',
@@ -416,6 +429,7 @@ export function transformChannelToFormDefaults(
     pass_through_body_enabled: false,
     system_prompt: '',
     system_prompt_override: false,
+    asset_base_url: '',
   }
 
   if (channel.setting) {
@@ -428,6 +442,7 @@ export function transformChannelToFormDefaults(
         pass_through_body_enabled: parsed.pass_through_body_enabled || false,
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
+        asset_base_url: parsed.asset_base_url || '',
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -557,13 +572,16 @@ export function transformChannelToFormDefaults(
  * Build the setting JSON string from form extra settings
  */
 function buildSettingJSON(formData: ChannelFormValues): string {
-  const settingObj = {
+  const settingObj: Record<string, unknown> = {
     force_format: formData.force_format || false,
     thinking_to_content: formData.thinking_to_content || false,
     proxy: formData.proxy || '',
     pass_through_body_enabled: formData.pass_through_body_enabled || false,
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,
+  }
+  if (formData.type === 10020) {
+    settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)
   }
   return JSON.stringify(settingObj)
 }

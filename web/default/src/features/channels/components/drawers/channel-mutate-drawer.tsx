@@ -2107,8 +2107,60 @@ export function ChannelMutateDrawer({
                       />
                     )}
 
+                    {/* TurboVideo (type 10020) */}
+                    {currentType === 10020 && (
+                      <>
+                        <FormField
+                          control={form.control}
+                          name='base_url'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Video API Base URL *')}</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder={t(
+                                    'e.g., https://your-video-api.example.com'
+                                  )}
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t('TurboVideo video task API endpoint.')}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                        <FormField
+                          control={form.control}
+                          name='asset_base_url'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>
+                                {t('Material Base URL *')}
+                              </FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder={t(
+                                    'e.g., https://your-material-api.example.com'
+                                  )}
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t(
+                                  'Material library base URL for TurboVideo material, asset, and avatar APIs.'
+                                )}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
+                      </>
+                    )}
+
                     {/* General base_url for other types */}
-                    {![3, 8, 22, 36, 45].includes(currentType) && (
+                    {![3, 8, 22, 36, 45, 10020].includes(currentType) && (
                       <FormField
                         control={form.control}
                         name='base_url'
