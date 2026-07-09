@@ -22,12 +22,19 @@ func TestResetStatusCode(t *testing.T) {
 		name             string
 		statusCode       int
 		statusCodeConfig string
+		errorMessage     string
 		expectedCode     int
 	}{
 		{
 			name:             "map string value",
 			statusCode:       429,
 			statusCodeConfig: `{"429":"503"}`,
+			expectedCode:     503,
+		},
+		{
+			name:             "map string value with spaces",
+			statusCode:       429,
+			statusCodeConfig: `{"429":" 503 "}`,
 			expectedCode:     503,
 		},
 		{
@@ -48,6 +55,31 @@ func TestResetStatusCode(t *testing.T) {
 			statusCodeConfig: `{"200":503}`,
 			expectedCode:     200,
 		},
+		{
+			name:             "conditional mapping matches keyword",
+			statusCode:       502,
+			statusCodeConfig: `{"502":{"code":400,"keywords":["context window"]}}`,
+			expectedCode:     400,
+		},
+		{
+			name:             "conditional mapping skips unmatched keyword",
+			statusCode:       502,
+			statusCodeConfig: `{"502":{"code":400,"keywords":["context window"]}}`,
+			errorMessage:     "temporary upstream gateway error",
+			expectedCode:     502,
+		},
+		{
+			name:             "conditional mapping matches keyword case insensitive",
+			statusCode:       502,
+			statusCodeConfig: `{"502":{"code":"400","keywords":["CONTEXT WINDOW"]}}`,
+			expectedCode:     400,
+		},
+		{
+			name:             "conditional mapping matches newline keyword string",
+			statusCode:       502,
+			statusCodeConfig: "{\"502\":{\"code\":\"400\",\"keyword\":\"quota exceeded\\ncontext window\"}}",
+			expectedCode:     400,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -55,8 +87,13 @@ func TestResetStatusCode(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
+			errorMessage := tc.errorMessage
+			if errorMessage == "" {
+				errorMessage = "Your input exceeds the context window of this model. Please adjust your input and try again."
+			}
 			newAPIError := &types.NewAPIError{
 				StatusCode: tc.statusCode,
+				Err:        fmt.Errorf("%s", errorMessage),
 			}
 			ResetStatusCode(newAPIError, tc.statusCodeConfig)
 			require.Equal(t, tc.expectedCode, newAPIError.StatusCode)

@@ -34,7 +34,28 @@ function parseStatusCodeMappingTarget(rawValue: unknown): number | null {
     const code = Number.parseInt(normalized, 10)
     return code >= 100 && code <= 599 ? code : null
   }
+  if (rawValue && typeof rawValue === 'object' && !Array.isArray(rawValue)) {
+    const record = rawValue as Record<string, unknown>
+    for (const key of ['code', 'to', 'mapped_code', 'status_code']) {
+      const code = parseStatusCodeMappingTarget(record[key])
+      if (code !== null) return code
+    }
+  }
   return null
+}
+
+function formatStatusCodeMappingEntry(
+  rawKey: string,
+  rawValue: unknown
+): string {
+  if (rawValue && typeof rawValue === 'object') {
+    try {
+      return `${rawKey} -> ${JSON.stringify(rawValue)}`
+    } catch {
+      return `${rawKey} -> [object]`
+    }
+  }
+  return `${rawKey} -> ${String(rawValue)}`
 }
 
 export function collectInvalidStatusCodeEntries(
@@ -56,7 +77,7 @@ export function collectInvalidStatusCodeEntries(
     const fromCode = parseStatusCodeKey(rawKey)
     const toCode = parseStatusCodeMappingTarget(rawValue)
     if (fromCode === null || toCode === null) {
-      invalid.push(`${rawKey} → ${rawValue}`)
+      invalid.push(formatStatusCodeMappingEntry(rawKey, rawValue))
     }
   }
   return invalid

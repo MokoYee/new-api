@@ -167,7 +167,7 @@ func ResetStatusCode(newApiErr *types.NewAPIError, statusCodeMappingStr string) 
 	}
 	codeStr := strconv.Itoa(newApiErr.StatusCode)
 	if value, ok := statusCodeMapping[codeStr]; ok {
-		intCode, ok := parseStatusCodeMappingValue(value)
+		intCode, ok := parseStatusCodeMappingValueWithError(value, newApiErr.Error())
 		if !ok {
 			return
 		}
@@ -175,13 +175,91 @@ func ResetStatusCode(newApiErr *types.NewAPIError, statusCodeMappingStr string) 
 	}
 }
 
+func parseStatusCodeMappingValueWithError(value any, errorMessage string) (int, bool) {
+	if intCode, ok := parseStatusCodeMappingValue(value); ok {
+		return intCode, true
+	}
+	rule, ok := value.(map[string]any)
+	if !ok {
+		return 0, false
+	}
+	intCode, ok := parseStatusCodeConditionalTarget(rule)
+	if !ok {
+		return 0, false
+	}
+	keywords := parseStatusCodeConditionalKeywords(rule)
+	if len(keywords) == 0 {
+		return intCode, true
+	}
+	normalizedMessage := strings.ToLower(errorMessage)
+	for _, keyword := range keywords {
+		if strings.Contains(normalizedMessage, strings.ToLower(keyword)) {
+			return intCode, true
+		}
+	}
+	return 0, false
+}
+
+func parseStatusCodeConditionalTarget(rule map[string]any) (int, bool) {
+	for _, key := range []string{"code", "to", "mapped_code", "status_code"} {
+		value, ok := rule[key]
+		if !ok {
+			continue
+		}
+		return parseStatusCodeMappingValue(value)
+	}
+	return 0, false
+}
+
+func parseStatusCodeConditionalKeywords(rule map[string]any) []string {
+	value, ok := rule["keywords"]
+	if !ok {
+		value = rule["keyword"]
+	}
+	switch typed := value.(type) {
+	case string:
+		return splitStatusCodeMappingKeywords(typed)
+	case []any:
+		keywords := make([]string, 0, len(typed))
+		for _, item := range typed {
+			if keyword, ok := item.(string); ok {
+				keywords = append(keywords, splitStatusCodeMappingKeywords(keyword)...)
+			}
+		}
+		return keywords
+	case []string:
+		keywords := make([]string, 0, len(typed))
+		for _, item := range typed {
+			keywords = append(keywords, splitStatusCodeMappingKeywords(item)...)
+		}
+		return keywords
+	default:
+		return nil
+	}
+}
+
+func splitStatusCodeMappingKeywords(value string) []string {
+	parts := strings.FieldsFunc(value, func(r rune) bool {
+		return r == '\n' || r == '\r'
+	})
+	keywords := make([]string, 0, len(parts))
+	for _, part := range parts {
+		keyword := strings.TrimSpace(part)
+		if keyword != "" {
+			keywords = append(keywords, keyword)
+		}
+	}
+	return keywords
+}
+
 func parseStatusCodeMappingValue(value any) (int, bool) {
 	switch v := value.(type) {
 	case string:
-		if v == "" {
+		statusCodeText := strings.TrimSpace(v)
+		if statusCodeText == "" {
 			return 0, false
 		}
-		statusCode, err := strconv.Atoi(v)
+		statusCode, err := strconv.Atoi(statusCodeText)
 		if err != nil {
 			return 0, false
 		}

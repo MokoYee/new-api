@@ -71,18 +71,95 @@ function isOptionalStatusCodeMapping(value: string | undefined): boolean {
     if (!isJsonObjectValue(parsed)) return false
     return Object.entries(parsed).every(([from, to]) => {
       const fromCode = Number(from)
-      const toCode = Number(to)
+      const toCode = parseStatusCodeMappingTarget(to)
       return (
         Number.isInteger(fromCode) &&
-        Number.isInteger(toCode) &&
         fromCode >= 100 &&
         fromCode <= 599 &&
-        toCode >= 100 &&
-        toCode <= 599
+        toCode !== null
       )
     })
   } catch {
     return false
+  }
+}
+
+function parseStatusCodeMappingTarget(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    return value >= 100 && value <= 599 ? value : null
+  }
+  if (typeof value === 'string') {
+    const code = Number(value.trim())
+    return Number.isInteger(code) && code >= 100 && code <= 599 ? code : null
+  }
+  if (!isJsonObjectValue(value)) return null
+  const candidates = [
+    value.code,
+    value.to,
+    value.mapped_code,
+    value.status_code,
+  ]
+  for (const candidate of candidates) {
+    const code = parseStatusCodeMappingTarget(candidate)
+    if (code !== null) return code
+  }
+  return null
+}
+
+function splitStatusCodeMappingKeywords(value: string): string[] {
+  return value
+    .split(/\r?\n/)
+    .map((keyword) => keyword.trim())
+    .filter(Boolean)
+}
+
+function parseStatusCodeMappingKeywords(value: unknown): string[] {
+  if (!isJsonObjectValue(value)) return []
+
+  const rawKeywords = value.keywords ?? value.keyword
+  if (typeof rawKeywords === 'string') {
+    return splitStatusCodeMappingKeywords(rawKeywords)
+  }
+  if (Array.isArray(rawKeywords)) {
+    return rawKeywords.flatMap((item) =>
+      typeof item === 'string'
+        ? splitStatusCodeMappingKeywords(item)
+        : []
+    )
+  }
+  return []
+}
+
+function normalizeStatusCodeMapping(value: string | undefined): string {
+  if (!value?.trim()) return ''
+
+  try {
+    const parsed = JSON.parse(value)
+    if (!isJsonObjectValue(parsed)) return value
+
+    const normalized: Record<string, { code: string; keywords?: string[] }> = {}
+    for (const [from, mapping] of Object.entries(parsed)) {
+      const fromCode = Number(from.trim())
+      const toCode = parseStatusCodeMappingTarget(mapping)
+      if (
+        !Number.isInteger(fromCode) ||
+        fromCode < 100 ||
+        fromCode > 599 ||
+        toCode === null
+      ) {
+        return value
+      }
+
+      const keywords = parseStatusCodeMappingKeywords(mapping)
+      normalized[String(fromCode)] = {
+        code: String(toCode),
+        ...(keywords.length > 0 ? { keywords } : {}),
+      }
+    }
+
+    return JSON.stringify(normalized, null, 2)
+  } catch {
+    return value
   }
 }
 
@@ -740,6 +817,9 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
   channel: Partial<Channel>
 } {
   const mode = formData.multi_key_mode || 'single'
+  const normalizedStatusCodeMapping = normalizeStatusCodeMapping(
+    formData.status_code_mapping
+  )
 
   const channel: Partial<Channel> = {
     name: formData.name,
@@ -755,7 +835,7 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
     test_model: formData.test_model || null,
     auto_ban: formData.auto_ban ?? 1,
     status: formData.status,
-    status_code_mapping: formData.status_code_mapping || null,
+    status_code_mapping: normalizedStatusCodeMapping || null,
     tag: formData.tag || null,
     remark: formData.remark || '',
     setting: buildSettingJSON(formData),
@@ -789,6 +869,10 @@ export function transformFormDataToUpdatePayload(
   formData: ChannelFormValues,
   channelId: number
 ): Partial<Channel> {
+  const normalizedStatusCodeMapping = normalizeStatusCodeMapping(
+    formData.status_code_mapping
+  )
+
   const payload: Partial<Channel> = {
     id: channelId,
     name: formData.name,
@@ -803,7 +887,7 @@ export function transformFormDataToUpdatePayload(
     test_model: formData.test_model || null,
     auto_ban: formData.auto_ban ?? 1,
     status: formData.status,
-    status_code_mapping: formData.status_code_mapping || null,
+    status_code_mapping: normalizedStatusCodeMapping || null,
     tag: formData.tag || null,
     remark: formData.remark || '',
     setting: buildSettingJSON(formData),
@@ -832,7 +916,7 @@ export function transformFormDataToUpdatePayload(
   payload.tag = formData.tag || ''
   payload.remark = formData.remark || ''
   payload.model_mapping = formData.model_mapping || ''
-  payload.status_code_mapping = formData.status_code_mapping || ''
+  payload.status_code_mapping = normalizedStatusCodeMapping || ''
   payload.param_override = formData.param_override || ''
   payload.header_override = formData.header_override || ''
 

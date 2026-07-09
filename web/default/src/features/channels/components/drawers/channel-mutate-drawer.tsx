@@ -98,7 +98,6 @@ import {
   sideDrawerSectionClassName,
   sideDrawerSwitchItemClassName,
 } from '@/components/drawer-layout'
-import { JsonEditor } from '@/components/json-editor'
 import { MultiSelect } from '@/components/multi-select'
 import {
   SecureVerificationDialog,
@@ -187,6 +186,13 @@ type CostModelRatioRow = {
   ratio: string
 }
 
+type StatusCodeMappingRow = {
+  id: string
+  fromCode: string
+  toCode: string
+  keywords: string
+}
+
 // Helper functions
 const createEmptyModelMappingGuardrail = (): ModelMappingGuardrail => ({
   invalidJson: false,
@@ -209,7 +215,14 @@ const COST_MODEL_RATIOS_TEMPLATE = [
   { model: 'deepseek-v4', ratio: 0.4 },
   { upstream_model: 'DeepSeek-V4', ratio: 0.4 },
 ]
+const STATUS_CODE_MAPPING_TEMPLATE = {
+  '502': {
+    code: '400',
+    keywords: ['context window', 'exceeds the context'],
+  },
+}
 let costModelRatioRowIdSequence = 0
+let statusCodeMappingRowIdSequence = 0
 
 function readAdvancedSettingsPreference(): boolean {
   if (typeof window === 'undefined') return false
@@ -319,6 +332,101 @@ function isCostModelRatiosJsonArray(value: string): boolean {
   if (!value.trim()) return true
   try {
     return Array.isArray(JSON.parse(value))
+  } catch {
+    return false
+  }
+}
+
+function parseStatusCodeMappingRows(value: string): StatusCodeMappingRow[] {
+  if (!value.trim()) return []
+  try {
+    const parsed = JSON.parse(value)
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return []
+    }
+    return Object.entries(parsed as Record<string, unknown>).map(
+      ([fromCode, mapping], index) => {
+        const target = parseStatusCodeMappingTarget(mapping)
+        const keywords = parseStatusCodeMappingKeywords(mapping)
+        return {
+          id: `status-code-mapping-${statusCodeMappingRowIdSequence++}-${index}`,
+          fromCode,
+          toCode: target,
+          keywords: keywords.join('\n'),
+        }
+      }
+    )
+  } catch {
+    return []
+  }
+}
+
+function parseStatusCodeMappingTarget(value: unknown): string {
+  if (typeof value === 'number' && Number.isInteger(value)) {
+    return String(value)
+  }
+  if (typeof value === 'string') {
+    return value
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return ''
+  }
+  const record = value as Record<string, unknown>
+  for (const key of ['code', 'to', 'mapped_code', 'status_code']) {
+    const target = parseStatusCodeMappingTarget(record[key])
+    if (target) return target
+  }
+  return ''
+}
+
+function parseStatusCodeMappingKeywords(value: unknown): string[] {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return []
+  }
+  const record = value as Record<string, unknown>
+  const raw = record.keywords ?? record.keyword
+  if (typeof raw === 'string') {
+    return splitStatusCodeMappingKeywords(raw)
+  }
+  if (Array.isArray(raw)) {
+    return raw.flatMap((item) =>
+      typeof item === 'string'
+        ? splitStatusCodeMappingKeywords(item)
+        : []
+    )
+  }
+  return []
+}
+
+function splitStatusCodeMappingKeywords(value: string): string[] {
+  return value
+    .split(/\r?\n/)
+    .map((keyword) => keyword.trim())
+    .filter(Boolean)
+}
+
+function stringifyStatusCodeMappingRows(rows: StatusCodeMappingRow[]): string {
+  const mapping: Record<string, unknown> = {}
+  for (const row of rows) {
+    const fromCode = row.fromCode.trim()
+    const toCode = row.toCode.trim()
+    if (!fromCode || !toCode) continue
+    const keywords = splitStatusCodeMappingKeywords(row.keywords)
+    mapping[fromCode] = {
+      code: toCode,
+      ...(keywords.length > 0 ? { keywords } : {}),
+    }
+  }
+  return Object.keys(mapping).length > 0
+    ? JSON.stringify(mapping, null, 2)
+    : ''
+}
+
+function isStatusCodeMappingJsonObject(value: string): boolean {
+  if (!value.trim()) return true
+  try {
+    const parsed = JSON.parse(value)
+    return Boolean(parsed && typeof parsed === 'object' && !Array.isArray(parsed))
   } catch {
     return false
   }
@@ -550,6 +658,226 @@ function CostModelRatiosEditor(props: {
           />
           {jsonError && (
             <p className='text-destructive text-sm'>{t('Invalid JSON')}</p>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+function StatusCodeMappingEditor(props: {
+  value: string
+  onChange: (value: string) => void
+  disabled?: boolean
+}) {
+  const { t } = useTranslation()
+  const [mode, setMode] = useState<'visual' | 'json'>('visual')
+  const [jsonError, setJsonError] = useState(false)
+  const [rows, setRows] = useState<StatusCodeMappingRow[]>(() =>
+    parseStatusCodeMappingRows(props.value || '')
+  )
+  const [jsonValue, setJsonValue] = useState(props.value || '')
+
+  useEffect(() => {
+    if ((props.value || '') === jsonValue) return
+    setJsonValue(props.value || '')
+    setRows(parseStatusCodeMappingRows(props.value || ''))
+    setJsonError(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.value])
+
+  function syncRows(nextRows: StatusCodeMappingRow[]) {
+    setRows(nextRows)
+    setJsonError(false)
+    const nextJson = stringifyStatusCodeMappingRows(nextRows)
+    setJsonValue(nextJson)
+    props.onChange(nextJson)
+  }
+
+  function handleJsonChange(value: string) {
+    setJsonValue(value)
+    props.onChange(value)
+    if (isStatusCodeMappingJsonObject(value)) {
+      setJsonError(false)
+      setRows(parseStatusCodeMappingRows(value))
+    }
+  }
+
+  function toggleMode() {
+    if (mode === 'visual') {
+      const nextJson = stringifyStatusCodeMappingRows(rows)
+      setJsonValue(nextJson)
+      props.onChange(nextJson)
+      setMode('json')
+      return
+    }
+    if (!isStatusCodeMappingJsonObject(jsonValue)) {
+      setJsonError(true)
+      return
+    }
+    setRows(parseStatusCodeMappingRows(jsonValue))
+    setJsonError(false)
+    setMode('visual')
+  }
+
+  function fillTemplate() {
+    const nextJson = JSON.stringify(STATUS_CODE_MAPPING_TEMPLATE, null, 2)
+    setJsonValue(nextJson)
+    setRows(parseStatusCodeMappingRows(nextJson))
+    setJsonError(false)
+    props.onChange(nextJson)
+  }
+
+  function addRow() {
+    syncRows([
+      ...rows,
+      {
+        id: `status-code-mapping-${statusCodeMappingRowIdSequence++}`,
+        fromCode: '',
+        toCode: '',
+        keywords: '',
+      },
+    ])
+  }
+
+  function updateRow(
+    id: string,
+    field: 'fromCode' | 'toCode' | 'keywords',
+    value: string
+  ) {
+    syncRows(
+      rows.map((row) =>
+        row.id === id ? { ...row, [field]: value } : row
+      )
+    )
+  }
+
+  function deleteRow(id: string) {
+    syncRows(rows.filter((row) => row.id !== id))
+  }
+
+  return (
+    <div className='space-y-2'>
+      <div className='flex items-center gap-2'>
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          onClick={toggleMode}
+          disabled={props.disabled}
+        >
+          {mode === 'visual' ? (
+            <>
+              <Code className='mr-2 h-4 w-4' />
+              {t('JSON Mode')}
+            </>
+          ) : (
+            <>
+              <FileText className='mr-2 h-4 w-4' />
+              {t('Visual Mode')}
+            </>
+          )}
+        </Button>
+        <Button
+          type='button'
+          variant='link'
+          size='sm'
+          className='h-auto p-0'
+          onClick={fillTemplate}
+          disabled={props.disabled}
+        >
+          {t('Fill Template')}
+        </Button>
+      </div>
+
+      {mode === 'visual' ? (
+        <div className='space-y-2'>
+          {rows.length > 0 ? (
+            <div className='space-y-2'>
+              <div className='text-muted-foreground hidden grid-cols-[7rem_7rem_minmax(0,1fr)_2.5rem] gap-2 text-sm font-medium md:grid'>
+                <div>{t('Original Code')}</div>
+                <div>{t('Mapped Code')}</div>
+                <div>{t('Keywords')}</div>
+                <div />
+              </div>
+              {rows.map((row) => (
+                <div
+                  key={row.id}
+                  className='grid grid-cols-1 gap-2 md:grid-cols-[7rem_7rem_minmax(0,1fr)_2.5rem]'
+                >
+                  <Input
+                    value={row.fromCode}
+                    onChange={(event) =>
+                      updateRow(row.id, 'fromCode', event.target.value)
+                    }
+                    placeholder='502'
+                    inputMode='numeric'
+                    disabled={props.disabled}
+                  />
+                  <Input
+                    value={row.toCode}
+                    onChange={(event) =>
+                      updateRow(row.id, 'toCode', event.target.value)
+                    }
+                    placeholder='400'
+                    inputMode='numeric'
+                    disabled={props.disabled}
+                  />
+                  <Textarea
+                    value={row.keywords}
+                    onChange={(event) =>
+                      updateRow(row.id, 'keywords', event.target.value)
+                    }
+                    placeholder={t('Each line represents one keyword')}
+                    rows={2}
+                    disabled={props.disabled}
+                    className='min-h-10 resize-y'
+                  />
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='icon'
+                    aria-label={t('Delete')}
+                    onClick={() => deleteRow(row.id)}
+                    disabled={props.disabled}
+                    className='h-10 w-10'
+                  >
+                    <Trash2 className='h-4 w-4' aria-hidden='true' />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className='text-muted-foreground flex h-24 items-center justify-center rounded-md border border-dashed text-sm'>
+              {t('No status code mappings configured.')}
+            </div>
+          )}
+          <Button
+            type='button'
+            variant='outline'
+            size='sm'
+            onClick={addRow}
+            disabled={props.disabled}
+            className='w-full'
+          >
+            <Plus className='mr-2 h-4 w-4' />
+            {t('Add Row')}
+          </Button>
+        </div>
+      ) : (
+        <>
+          <Textarea
+            value={jsonValue}
+            onChange={(event) => handleJsonChange(event.target.value)}
+            disabled={props.disabled}
+            rows={8}
+            placeholder={JSON.stringify(STATUS_CODE_MAPPING_TEMPLATE, null, 2)}
+            className='font-mono text-xs'
+          />
+          {jsonError && (
+            <p className='text-destructive text-sm'>
+              {t('Status code mapping must be a JSON object')}
+            </p>
           )}
         </>
       )}
@@ -3087,19 +3415,10 @@ export function ChannelMutateDrawer({
                                 </FormDescription>
                               </div>
                               <FormControl>
-                                <JsonEditor
+                                <StatusCodeMappingEditor
                                   value={field.value || ''}
                                   onChange={field.onChange}
                                   disabled={isSubmitting}
-                                  keyPlaceholder='400'
-                                  valuePlaceholder='500'
-                                  keyLabel='Original Code'
-                                  valueLabel='Mapped Code'
-                                  emptyMessage={t(
-                                    'No status code mappings configured.'
-                                  )}
-                                  template={{ '400': '500', '429': '503' }}
-                                  valueType='string'
                                 />
                               </FormControl>
                               <FormMessage />
