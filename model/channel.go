@@ -427,6 +427,11 @@ func BatchInsertChannels(channels []Channel) error {
 	if len(channels) == 0 {
 		return nil
 	}
+	for i := range channels {
+		if err := channels[i].ensureDefaultCostRatioForCreate(); err != nil {
+			return fmt.Errorf("failed to set default cost ratio for channel %q: %w", channels[i].Name, err)
+		}
+	}
 	tx := DB.Begin()
 	if tx.Error != nil {
 		return tx.Error
@@ -513,9 +518,47 @@ func (channel *Channel) GetStatusCodeMapping() string {
 	return *channel.StatusCodeMapping
 }
 
+func (channel *Channel) ensureDefaultCostRatioForCreate() error {
+	rawSettings := make(map[string]json.RawMessage)
+	if settingsText := strings.TrimSpace(channel.OtherSettings); settingsText != "" {
+		if err := common.UnmarshalJsonStr(settingsText, &rawSettings); err != nil {
+			return fmt.Errorf("invalid channel settings: %w", err)
+		}
+	}
+	if rawSettings == nil {
+		rawSettings = make(map[string]json.RawMessage)
+	}
+
+	costRules := dto.ChannelCostRules{}
+	if rawCostRules, ok := rawSettings["cost_rules"]; ok && string(rawCostRules) != "null" {
+		if err := common.Unmarshal(rawCostRules, &costRules); err != nil {
+			return fmt.Errorf("invalid channel cost rules: %w", err)
+		}
+		if costRules.DefaultRatio != nil {
+			return nil
+		}
+	}
+
+	defaultRatio := 1.0
+	costRules.DefaultRatio = &defaultRatio
+	rawCostRules, err := common.Marshal(costRules)
+	if err != nil {
+		return fmt.Errorf("failed to marshal channel cost rules: %w", err)
+	}
+	rawSettings["cost_rules"] = rawCostRules
+	settingsBytes, err := common.Marshal(rawSettings)
+	if err != nil {
+		return fmt.Errorf("failed to marshal channel settings: %w", err)
+	}
+	channel.OtherSettings = string(settingsBytes)
+	return nil
+}
+
 func (channel *Channel) Insert() error {
-	var err error
-	err = DB.Create(channel).Error
+	if err := channel.ensureDefaultCostRatioForCreate(); err != nil {
+		return err
+	}
+	err := DB.Create(channel).Error
 	if err != nil {
 		return err
 	}

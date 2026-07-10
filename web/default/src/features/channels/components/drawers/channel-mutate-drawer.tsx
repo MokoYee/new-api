@@ -3651,7 +3651,7 @@ export function ChannelMutateDrawer({
                                 </FormControl>
                                 <FormDescription>
                                   {t(
-                                    'Used by usage statistics only. Empty means cost is unconfigured.'
+                                    'Used by usage statistics only. New channels default to 1 when left empty.'
                                   )}
                                 </FormDescription>
                                 <FormMessage />

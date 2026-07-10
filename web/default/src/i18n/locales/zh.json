@@ -4729,7 +4729,7 @@
     "Used / Remaining": "已使用 / 剩余",
     "Used as SuccessURL on the new product. You'll be prompted to confirm if left blank.": "用作新产品的 SuccessURL。若留空，系统会要求你确认。",
     "Used by route auth templates": "用于路由认证模板",
-    "Used by usage statistics only. Empty means cost is unconfigured.": "仅用于用量统计。留空表示成本未配置。",
+    "Used by usage statistics only. New channels default to 1 when left empty.": "仅用于用量统计。新建渠道留空时默认按 1 计算。",
     "Used for load balancing. Higher weight = more requests": "用于负载均衡。权重越高 = 请求越多",
     "Used in URLs and API routes": "用于URL和API路由",
     "Used quota": "已用额度",

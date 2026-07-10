@@ -483,7 +483,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   upstream_model_update_check_enabled: false,
   upstream_model_update_auto_sync_enabled: false,
   upstream_model_update_ignored_models: '',
-  cost_default_ratio: '',
+  cost_default_ratio: '1',
   cost_model_ratios: '',
   advanced_custom: '',
 }

@@ -4729,7 +4729,7 @@
     "Used / Remaining": "Used / Remaining",
     "Used as SuccessURL on the new product. You'll be prompted to confirm if left blank.": "Used as SuccessURL on the new product. You'll be prompted to confirm if left blank.",
     "Used by route auth templates": "Used by route auth templates",
-    "Used by usage statistics only. Empty means cost is unconfigured.": "Used by usage statistics only. Empty means cost is unconfigured.",
+    "Used by usage statistics only. New channels default to 1 when left empty.": "Used by usage statistics only. New channels default to 1 when left empty.",
     "Used for load balancing. Higher weight = more requests": "Used for load balancing. Higher weight = more requests",
     "Used in URLs and API routes": "Used in URLs and API routes",
     "Used quota": "Used quota",
