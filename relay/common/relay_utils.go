@@ -78,10 +78,14 @@ func ExtractTaskUsageTokens(body []byte) (completionTokens int, totalTokens int)
 		totalPath      string
 	}{
 		{"usage.completion_tokens", "usage.total_tokens"},
+		{"task.usage.completion_tokens", "task.usage.total_tokens"},
 		{"data.usage.completion_tokens", "data.usage.total_tokens"},
+		{"data.task.usage.completion_tokens", "data.task.usage.total_tokens"},
 		{"data.data.usage.completion_tokens", "data.data.usage.total_tokens"},
+		{"data.data.task.usage.completion_tokens", "data.data.task.usage.total_tokens"},
 		{"response.usage.completion_tokens", "response.usage.total_tokens"},
 		{"response.data.usage.completion_tokens", "response.data.usage.total_tokens"},
+		{"response.data.task.usage.completion_tokens", "response.data.task.usage.total_tokens"},
 	}
 	for _, candidate := range candidates {
 		completion := int(gjson.GetBytes(body, candidate.completionPath).Int())

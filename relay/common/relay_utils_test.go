@@ -1,6 +1,10 @@
 package common
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
 
 func TestExtractTaskUsageTokensFromNestedTaskResponse(t *testing.T) {
 	body := []byte(`{
@@ -16,10 +20,26 @@ func TestExtractTaskUsageTokensFromNestedTaskResponse(t *testing.T) {
 	}`)
 
 	completionTokens, totalTokens := ExtractTaskUsageTokens(body)
-	if completionTokens != 108900 {
-		t.Fatalf("completion tokens = %d", completionTokens)
-	}
-	if totalTokens != 108900 {
-		t.Fatalf("total tokens = %d", totalTokens)
-	}
+	require.Equal(t, 108900, completionTokens)
+	require.Equal(t, 108900, totalTokens)
+}
+
+func TestExtractTaskUsageTokensFromWrappedTaskResponse(t *testing.T) {
+	body := []byte(`{
+		"code": "success",
+		"data": {
+			"data": {
+				"task": {
+					"usage": {
+						"completion_tokens": 108900,
+						"total_tokens": 108900
+					}
+				}
+			}
+		}
+	}`)
+
+	completionTokens, totalTokens := ExtractTaskUsageTokens(body)
+	require.Equal(t, 108900, completionTokens)
+	require.Equal(t, 108900, totalTokens)
 }
