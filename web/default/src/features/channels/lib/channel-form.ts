@@ -195,6 +195,25 @@ function isOptionalCostRatio(value: string | undefined): boolean {
   return Number.isFinite(ratio) && ratio >= 0 && ratio <= 10
 }
 
+function isOptionalHTTPSOrigin(value: string | undefined): boolean {
+  const trimmed = String(value || '').trim()
+  if (trimmed === '') return true
+  try {
+    const parsed = new URL(trimmed)
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname !== '' &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      (parsed.pathname === '' || parsed.pathname === '/') &&
+      parsed.search === '' &&
+      parsed.hash === ''
+    )
+  } catch {
+    return false
+  }
+}
+
 function isCodexCredential(value: string | undefined): boolean {
   try {
     const parsed = parseOptionalJson(value)
@@ -300,6 +319,7 @@ export const channelFormSchema = z
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
     asset_base_url: z.string().optional(),
+    video_cdn_base_url: z.string().optional(),
     // Type-specific settings (stored in settings JSON)
     is_enterprise_account: z.boolean().optional(), // OpenRouter specific
     vertex_key_type: z.enum(['json', 'api_key']).optional(), // Vertex AI specific
@@ -350,6 +370,17 @@ export const channelFormSchema = z
         ctx,
         'asset_base_url',
         'Material Base URL is required for TurboVideo'
+      )
+    }
+
+    if (
+      data.type === 10020 &&
+      !isOptionalHTTPSOrigin(data.video_cdn_base_url)
+    ) {
+      addRequiredIssue(
+        ctx,
+        'video_cdn_base_url',
+        'Video CDN Base URL must be an HTTPS origin'
       )
     }
 
@@ -466,6 +497,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   system_prompt: '',
   system_prompt_override: false,
   asset_base_url: '',
+  video_cdn_base_url: '',
   // Type-specific settings
   is_enterprise_account: false,
   vertex_key_type: 'json',
@@ -507,6 +539,7 @@ export function transformChannelToFormDefaults(
     system_prompt: '',
     system_prompt_override: false,
     asset_base_url: '',
+    video_cdn_base_url: '',
   }
 
   if (channel.setting) {
@@ -520,6 +553,7 @@ export function transformChannelToFormDefaults(
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
         asset_base_url: parsed.asset_base_url || '',
+        video_cdn_base_url: parsed.video_cdn_base_url || '',
       }
     } catch (error) {
       // eslint-disable-next-line no-console
@@ -659,6 +693,9 @@ function buildSettingJSON(formData: ChannelFormValues): string {
   }
   if (formData.type === 10020) {
     settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)
+    settingObj.video_cdn_base_url = normalizeBaseUrl(
+      formData.video_cdn_base_url
+    )
   }
   return JSON.stringify(settingObj)
 }

@@ -2484,6 +2484,27 @@ export function ChannelMutateDrawer({
                             </FormItem>
                           )}
                         />
+                        <FormField
+                          control={form.control}
+                          name='video_cdn_base_url'
+                          render={({ field }) => (
+                            <FormItem>
+                              <FormLabel>{t('Video CDN Base URL')}</FormLabel>
+                              <FormControl>
+                                <Input
+                                  placeholder={t('Optional HTTPS origin')}
+                                  {...field}
+                                />
+                              </FormControl>
+                              <FormDescription>
+                                {t(
+                                  'Replaces the source video host in successful TurboVideo task results.'
+                                )}
+                              </FormDescription>
+                              <FormMessage />
+                            </FormItem>
+                          )}
+                        />
                       </>
                     )}
 

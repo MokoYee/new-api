@@ -243,10 +243,21 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
           log.action === TASK_ACTIONS.REFERENCE_GENERATE ||
           log.action === TASK_ACTIONS.REMIX_GENERATE
         const isSuccess = status === TASK_STATUS.SUCCESS
-        const isUrl = failReason?.startsWith('http')
+        const isTurboVideoTask = log.platform === '10020'
+        const resultUrl = log.result_url?.trim() || ''
+        const isSafeResultUrl =
+          /^https?:\/\//i.test(resultUrl) ||
+          (resultUrl.startsWith('/') && !resultUrl.startsWith('//'))
+        const isLegacyUrl = failReason?.startsWith('http')
 
-        if (isSuccess && isVideoTask && isUrl) {
-          const videoUrl = `/v1/videos/${log.task_id}/content`
+        let videoUrl: string | undefined
+        if (isTurboVideoTask && isSafeResultUrl) {
+          videoUrl = resultUrl
+        } else if (isLegacyUrl) {
+          videoUrl = `/v1/videos/${log.task_id}/content`
+        }
+
+        if (isSuccess && isVideoTask && videoUrl) {
           return (
             <a
               href={videoUrl}

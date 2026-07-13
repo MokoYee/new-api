@@ -18,6 +18,30 @@ type ChannelSettings struct {
 	AssetGroupID           string `json:"asset_group_id,omitempty"`
 	AssetPollInterval      int    `json:"asset_poll_interval_seconds,omitempty"`
 	AssetPollTimeout       int    `json:"asset_poll_timeout_seconds,omitempty"`
+	VideoCDNBaseURL        string `json:"video_cdn_base_url,omitempty"`
+}
+
+// Validate 校验渠道基础设置中的可选地址配置。
+func (s *ChannelSettings) Validate() error {
+	_, err := ParseVideoCDNBaseURL(s.VideoCDNBaseURL)
+	return err
+}
+
+// ParseVideoCDNBaseURL 校验并解析视频 CDN 根地址，供渠道保存和任务结果重写共用。
+func ParseVideoCDNBaseURL(value string) (*url.URL, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+
+	parsedURL, err := url.Parse(value)
+	if err != nil || !strings.EqualFold(parsedURL.Scheme, "https") || parsedURL.Hostname() == "" {
+		return nil, fmt.Errorf("video_cdn_base_url must be a valid HTTPS URL")
+	}
+	if parsedURL.User != nil || parsedURL.RawQuery != "" || parsedURL.Fragment != "" || (parsedURL.Path != "" && parsedURL.Path != "/") {
+		return nil, fmt.Errorf("video_cdn_base_url must be an HTTPS origin without path, query, fragment, or user info")
+	}
+	return parsedURL, nil
 }
 
 type VertexKeyType string

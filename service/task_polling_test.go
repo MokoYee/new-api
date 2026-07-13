@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"sync"
@@ -17,11 +18,13 @@ import (
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 type taskPollingFetchAdaptor struct {
 	mu           sync.Mutex
 	taskIDs      []string
+	responseBody []byte
 	fetched      chan string
 	blockTaskID  string
 	blockStarted chan struct{}
@@ -52,17 +55,21 @@ func (a *taskPollingFetchAdaptor) FetchTask(_ string, _ string, body map[string]
 		}
 	}
 
-	response := dto.TaskResponse[model.Task]{
-		Code: dto.TaskSuccessCode,
-		Data: model.Task{
-			TaskID:   taskID,
-			Status:   model.TaskStatusInProgress,
-			Progress: "30%",
-		},
-	}
-	responseBody, err := common.Marshal(response)
-	if err != nil {
-		return nil, err
+	responseBody := a.responseBody
+	if len(responseBody) == 0 {
+		response := dto.TaskResponse[model.Task]{
+			Code: dto.TaskSuccessCode,
+			Data: model.Task{
+				TaskID:   taskID,
+				Status:   model.TaskStatusInProgress,
+				Progress: "30%",
+			},
+		}
+		var err error
+		responseBody, err = common.Marshal(response)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return &http.Response{
 		StatusCode: http.StatusOK,
@@ -364,4 +371,111 @@ func TestExtractVideoTaskResultURLSkipsSelfProxyURL(t *testing.T) {
 	got := extractVideoTaskResultURL(body, "task_public")
 
 	require.Empty(t, got)
+}
+
+func TestRewriteTurboVideoResponseURLs(t *testing.T) {
+	body := []byte(`{
+		"result_url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/result.mp4?X-Tos-Signature=abc%2F123",
+		"content":{"video_url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/content.mp4#preview"},
+		"outputs":[
+			"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/output.mp4",
+			{"url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/output-object.mp4"},
+			"https://other.example.com/videos/untouched.mp4"
+		],
+		"output_url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/output-field.mp4",
+		"input":{"asset_url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/assets/source.png"},
+		"thumbnail":{"url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/images/preview.jpg"},
+		"metadata":{"content":{"video_url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/metadata.mp4"}},
+		"large_id":9007199254740993
+	}`)
+
+	rewritten, err := rewriteTurboVideoResponseURLs(
+		body,
+		"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/result.mp4",
+		"https://cdn.example.com",
+	)
+	require.NoError(t, err)
+
+	var result map[string]json.RawMessage
+	require.NoError(t, common.Unmarshal(rewritten, &result))
+	assert.Equal(t, "9007199254740993", gjson.GetBytes(rewritten, "large_id").Raw)
+	assert.JSONEq(t, `{
+		"result_url":"https://cdn.example.com/videos/result.mp4?X-Tos-Signature=abc%2F123",
+		"content":{"video_url":"https://cdn.example.com/videos/content.mp4#preview"},
+		"outputs":[
+			"https://cdn.example.com/videos/output.mp4",
+			{"url":"https://cdn.example.com/videos/output-object.mp4"},
+			"https://other.example.com/videos/untouched.mp4"
+		],
+		"output_url":"https://cdn.example.com/videos/output-field.mp4",
+		"input":{"asset_url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/assets/source.png"},
+		"thumbnail":{"url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/images/preview.jpg"},
+		"metadata":{"content":{"video_url":"https://cdn.example.com/videos/metadata.mp4"}},
+		"large_id":9007199254740993
+	}`, string(rewritten))
+}
+
+func TestRewriteTurboVideoResponseURLsKeepsOriginalOnInvalidCDN(t *testing.T) {
+	body := []byte(`{"result_url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/result.mp4"}`)
+
+	rewritten, err := rewriteTurboVideoResponseURLs(
+		body,
+		"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/result.mp4",
+		"http://cdn.example.com",
+	)
+
+	require.Error(t, err)
+	assert.Equal(t, body, rewritten)
+}
+
+func TestRewriteTurboVideoURLUsesDynamicSourceHost(t *testing.T) {
+	resultURL := "https://new-video-storage.example.net/videos/result.mp4?signature=abc#preview"
+
+	rewritten, err := rewriteTurboVideoURL(resultURL, "https://cdn.example.com")
+
+	require.NoError(t, err)
+	assert.Equal(t, "https://cdn.example.com/videos/result.mp4?signature=abc#preview", rewritten)
+}
+
+func TestUpdateVideoSingleTaskPersistsTurboVideoCDNResult(t *testing.T) {
+	truncate(t)
+
+	const channelID = 401
+	task := seedPollingTask(t, channelID, "task_public_cdn", "task_upstream_cdn")
+	channel := &model.Channel{
+		Id:      channelID,
+		Type:    constant.ChannelTypeTurboVideo,
+		Name:    "turbo_video_cdn",
+		Key:     "sk-test",
+		BaseURL: common.GetPointer("https://video-api.example.com"),
+		Status:  common.ChannelStatusEnabled,
+	}
+	channel.SetSetting(dto.ChannelSettings{VideoCDNBaseURL: "https://cdn.example.com"})
+
+	adaptor := &taskPollingFetchAdaptor{responseBody: []byte(`{
+		"code":"success",
+		"data":{
+			"task_id":"task_upstream_cdn",
+			"status":"SUCCESS",
+			"data":{
+				"content":{"video_url":"https://new-video-storage.example.net/videos/result.mp4?signature=abc"},
+				"input":{"asset_url":"https://new-video-storage.example.net/assets/source.png"}
+			}
+		}
+	}`)}
+
+	err := updateVideoSingleTask(
+		context.Background(),
+		adaptor,
+		channel,
+		task.GetUpstreamTaskID(),
+		map[string]*model.Task{task.GetUpstreamTaskID(): task},
+	)
+	require.NoError(t, err)
+
+	var saved model.Task
+	require.NoError(t, model.DB.First(&saved, task.ID).Error)
+	assert.Equal(t, "https://cdn.example.com/videos/result.mp4?signature=abc", saved.GetResultURL())
+	assert.Equal(t, "https://cdn.example.com/videos/result.mp4?signature=abc", gjson.GetBytes(saved.Data, "data.data.content.video_url").String())
+	assert.Equal(t, "https://new-video-storage.example.net/assets/source.png", gjson.GetBytes(saved.Data, "data.data.input.asset_url").String())
 }
