@@ -73,7 +73,7 @@ jobs:
             BASE_TAG="$(printf '%s' "${BASE_TAG}" | cut -c1-95)-${SHORT_SHA}"
           fi
 
-          BUILD_TIMESTAMP="$(TZ=Asia/Shanghai date +'%Y%m%d-%H%M%S')"
+          BUILD_TIMESTAMP="$(TZ=Asia/Shanghai date +'%Y%m%d%H%M%S')"
           TIMESTAMP_TAG="${BASE_TAG}-${BUILD_TIMESTAMP}"
           SHA_TAG="${BASE_TAG}-${SHORT_SHA}"
           VERSION_TAG="${BASE_TAG}"
@@ -213,7 +213,7 @@ jobs:
           const keepCount = Number(process.env.KEEP_BUILD_COUNT || '20');
           const pages = JSON.parse(fs.readFileSync('versions.json', 'utf8'));
           const versions = pages.flat();
-          const timestampPattern = /(?:^|-)(\d{8}-\d{6})(?:-amd64)?$/;
+          const timestampPattern = /(?:^|-)(\d{8}-?\d{6})(?:-amd64)?$/;
           const releasePattern = /^v\d/;
           const groups = new Map();
 
@@ -227,7 +227,7 @@ jobs:
             for (const tag of tags) {
               const match = tag.match(timestampPattern);
               if (match) {
-                timestamps.add(match[1]);
+                timestamps.add(match[1].replace('-', ''));
               }
             }
 

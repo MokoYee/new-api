@@ -16,12 +16,15 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useState } from 'react'
 import { Loader2 } from 'lucide-react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { formatQuota, formatCompactNumber } from '@/lib/format'
-import { Label } from '@/components/ui/label'
+import { toast } from 'sonner'
+
 import { Dialog } from '@/components/dialog'
+import { Label } from '@/components/ui/label'
+import { formatQuota, formatCompactNumber } from '@/lib/format'
+
 import { getUserInfo } from '../../api'
 import type { UserInfo } from '../../types'
 
@@ -43,18 +46,17 @@ export function UserInfoDialog({
   const fetchUserInfo = useCallback(
     async (id: number) => {
       setIsLoading(true)
-      setUserInfo(null)
       try {
         const result = await getUserInfo(id)
         if (result.success) {
           setUserInfo(result.data || null)
         } else {
-          setUserInfo(null)
+          toast.error(result.message || t('Failed to fetch user information'))
         }
       } catch (error) {
         // eslint-disable-next-line no-console
         console.error('Failed to fetch user info:', error)
-        setUserInfo(null)
+        toast.error(t('Failed to fetch user information'))
       } finally {
         setIsLoading(false)
       }
@@ -65,8 +67,6 @@ export function UserInfoDialog({
   useEffect(() => {
     if (open && userId) {
       fetchUserInfo(userId)
-    } else if (!open) {
-      setUserInfo(null)
     }
   }, [open, userId, fetchUserInfo])
 

@@ -1,3 +1,21 @@
+import { useQuery } from '@tanstack/react-query'
+import {
+  type ColumnDef,
+  type OnChangeFn,
+  type SortingState,
+  type VisibilityState,
+  getCoreRowModel,
+  useReactTable,
+} from '@tanstack/react-table'
+import type { TFunction } from 'i18next'
+import {
+  Download,
+  Eye,
+  EyeOff,
+  HelpCircle,
+  KeyRound,
+  RefreshCw,
+} from 'lucide-react'
 /*
 Copyright (C) 2023-2026 QuantumNous
 
@@ -16,31 +34,19 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
-import { useQuery } from '@tanstack/react-query'
 import {
-  type ColumnDef,
-  type ColumnVisibilityState,
-  type OnChangeFn,
-  type SortingState,
-  getCoreRowModel,
-  useReactTable,
-} from '@tanstack/react-table'
-import {
-  Download,
-  Eye,
-  EyeOff,
-  HelpCircle,
-  KeyRound,
-  RefreshCw,
-} from 'lucide-react'
+  useEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
-import { formatLogQuota } from '@/lib/format'
-import { cn } from '@/lib/utils'
-import { useIsAdmin } from '@/hooks/use-admin'
-import { useAuthStore } from '@/stores/auth-store'
+
+import { ConfirmDialog } from '@/components/confirm-dialog'
+import { DataTableColumnHeader, DataTablePage } from '@/components/data-table'
+import { StatusBadge } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -57,12 +63,16 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { DataTableColumnHeader, DataTablePage } from '@/components/data-table'
-import { ConfirmDialog } from '@/components/confirm-dialog'
-import { StatusBadge } from '@/components/status-badge'
+import { useIsAdmin } from '@/hooks/use-admin'
+import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
+import { formatLogQuota } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
+
 import { downloadUsageStatsCsv, getUsageStats, rebuildUsageStats } from '../api'
 import type {
   UsageStatsGroupBy,
+  UsageStatsBaseRow,
   UsageStatsParams,
   UsageProfitStatsRow,
   UsageStatsReportType,
@@ -78,8 +88,8 @@ import {
   LogsFilterToolbar,
 } from './logs-filter-toolbar'
 import { ModelBadge } from './model-badge'
-import { UsageStatsDateRangePicker } from './usage-stats-date-range-picker'
 import { useUsageLogsContext } from './usage-logs-provider'
+import { UsageStatsDateRangePicker } from './usage-stats-date-range-picker'
 
 const reportTypes: UsageStatsReportType[] = [
   'summary',
@@ -90,7 +100,7 @@ const reportTypes: UsageStatsReportType[] = [
 const usageStatsGroupByDetail: UsageStatsGroupBy = 'detail'
 const emptyUsageStatsRows: UsageStatsRow[] = []
 const defaultUsageStatsPagination = { pageIndex: 0, pageSize: 20 }
-const defaultUsageStatsColumnVisibility: ColumnVisibilityState = {
+const defaultUsageStatsColumnVisibility: VisibilityState = {
   billing_source: false,
   cost_base_quota: false,
 }
@@ -170,8 +180,9 @@ export function UsageStatisticsTable() {
   const [appliedFilters, setAppliedFilters] =
     useState<UsageStatsFilters>(defaultFilters)
   const [pagination, setPagination] = useState(defaultUsageStatsPagination)
-  const [columnVisibility, setColumnVisibility] =
-    useState<ColumnVisibilityState>(defaultUsageStatsColumnVisibility)
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(
+    defaultUsageStatsColumnVisibility
+  )
   const [sorting, setSorting] = useState<SortingState>(() =>
     getDefaultUsageStatsSorting('summary', usageStatsGroupByDetail, false)
   )
@@ -323,7 +334,9 @@ export function UsageStatisticsTable() {
     .map((column) => column.id)
     .join('|')
 
-  function handleSortingChange(updater: Parameters<OnChangeFn<SortingState>>[0]) {
+  function handleSortingChange(
+    updater: Parameters<OnChangeFn<SortingState>>[0]
+  ) {
     setSorting((prev) => {
       const next = typeof updater === 'function' ? updater(prev) : updater
       return normalizeUsageStatsSorting(
@@ -395,13 +408,14 @@ export function UsageStatisticsTable() {
     }
   }
   const handleRebuild = async () => {
-    if (!rebuildDateRange.start_date || !rebuildDateRange.end_date) {
+    const { start_date, end_date } = rebuildDateRange
+    if (!start_date || !end_date) {
       toast.error(t('Please select a date range'))
       return
     }
     setRebuilding(true)
     try {
-      const result = await rebuildUsageStats(rebuildDateRange)
+      const result = await rebuildUsageStats({ start_date, end_date })
       if (!result.success) {
         toast.error(result.message || t('Failed to rebuild usage statistics'))
         return
@@ -432,9 +446,7 @@ export function UsageStatisticsTable() {
     setPagination((prev) => ({ ...prev, pageIndex: 0 }))
     setFilters(nextFilters)
     setAppliedFilters(nextFilters)
-    setGroupBy(
-      getDefaultUsageStatsGroupBy(nextType, canViewAllUsageStatistics)
-    )
+    setGroupBy(getDefaultUsageStatsGroupBy(nextType, canViewAllUsageStatistics))
     setColumnVisibility(defaultUsageStatsColumnVisibility)
     setSorting(
       getDefaultUsageStatsSorting(
@@ -480,7 +492,7 @@ export function UsageStatisticsTable() {
       <div
         role='tablist'
         aria-label={t('Report Type')}
-        className='border-border bg-muted inline-flex h-8 max-w-full items-center gap-0.5 rounded-lg border p-[3px] text-muted-foreground'
+        className='border-border bg-muted text-muted-foreground inline-flex h-8 max-w-full items-center gap-0.5 rounded-lg border p-[3px]'
       >
         {reportTypeItems.map((item) => {
           const active = item.value === effectiveReportType
@@ -507,11 +519,13 @@ export function UsageStatisticsTable() {
   )
   const groupByItems = useMemo(
     () =>
-      getUsageStatsGroupByItems(effectiveReportType, canViewAllUsageStatistics)
-        .map((item) => ({
-          value: item.value,
-          label: t(item.label),
-        })),
+      getUsageStatsGroupByItems(
+        effectiveReportType,
+        canViewAllUsageStatistics
+      ).map((item) => ({
+        value: item.value,
+        label: t(item.label),
+      })),
     [canViewAllUsageStatistics, effectiveReportType, t]
   )
   const groupByFilter =
@@ -598,22 +612,21 @@ export function UsageStatisticsTable() {
       />
     </LogsFilterField>
   ) : null
-  const tokenNameFilter =
-    reportConfig.showTokenNameFilter ? (
-      <LogsFilterField>
-        <LogsFilterInput
-          placeholder={t('Token Name')}
-          value={filters.tokenName}
-          onKeyDown={handleKeyDown}
-          onChange={(event) =>
-            setFilters((prev) => ({
-              ...prev,
-              tokenName: event.target.value,
-            }))
-          }
-        />
-      </LogsFilterField>
-    ) : null
+  const tokenNameFilter = reportConfig.showTokenNameFilter ? (
+    <LogsFilterField>
+      <LogsFilterInput
+        placeholder={t('Token Name')}
+        value={filters.tokenName}
+        onKeyDown={handleKeyDown}
+        onChange={(event) =>
+          setFilters((prev) => ({
+            ...prev,
+            tokenName: event.target.value,
+          }))
+        }
+      />
+    </LogsFilterField>
+  ) : null
   const usernameFilter = reportConfig.showUsernameFilter ? (
     <LogsFilterField>
       <LogsFilterInput
@@ -647,33 +660,44 @@ export function UsageStatisticsTable() {
   const inlineProfitUserRemark =
     effectiveReportType === 'profit' && effectiveGroupBy === 'user'
   const advancedFilters = inlineProfitUserRemark ? null : userRemarkFilter
-  const primaryChannelFilter =
-    showChannelFilter ? channelFilter : null
-  const reportFilters =
-    effectiveReportType === 'profit' && effectiveGroupBy === 'user' ? (
+  const primaryChannelFilter = showChannelFilter ? channelFilter : null
+  let reportFilters: ReactNode
+  if (effectiveReportType === 'profit' && effectiveGroupBy === 'user') {
+    reportFilters = (
       <>
         {usernameFilter}
         {userRemarkFilter}
       </>
-    ) : effectiveReportType === 'profit' && effectiveGroupBy === 'channel' ? (
+    )
+  } else if (
+    effectiveReportType === 'profit' &&
+    effectiveGroupBy === 'channel'
+  ) {
+    reportFilters = (
       <>
         {primaryChannelFilter}
         {visibleModelFilter}
       </>
-    ) : effectiveReportType === 'profit' ? (
+    )
+  } else if (effectiveReportType === 'profit') {
+    reportFilters = (
       <>
         {usernameFilter}
         {primaryChannelFilter}
         {visibleModelFilter}
       </>
-    ) : effectiveReportType === 'summary' ? (
+    )
+  } else if (effectiveReportType === 'summary') {
+    reportFilters = (
       <>
         {visibleModelFilter}
         {usernameFilter}
         {primaryChannelFilter}
         {tokenNameFilter}
       </>
-    ) : (
+    )
+  } else {
+    reportFilters = (
       <>
         {visibleModelFilter}
         {primaryChannelFilter}
@@ -681,6 +705,7 @@ export function UsageStatisticsTable() {
         {tokenNameFilter}
       </>
     )
+  }
   const hasActiveFilters = !usageStatsFiltersEqual(
     filters,
     defaultFilters,
@@ -875,8 +900,7 @@ function usageStatsFiltersEqual(
     (!config.includeModelParam || left.modelName === right.modelName) &&
     (!config.includeChannelParam || left.channelId === right.channelId) &&
     (!config.includeUsernameParam || left.username === right.username) &&
-    (!config.includeUserRemarkParam ||
-      left.userRemark === right.userRemark) &&
+    (!config.includeUserRemarkParam || left.userRemark === right.userRemark) &&
     (!config.includeTokenNameParam || left.tokenName === right.tokenName)
   )
 }
@@ -1040,7 +1064,9 @@ function hasExcludedCost(row?: { excluded_cost_count?: number }) {
   return (row?.excluded_cost_count || 0) > 0
 }
 
-function getUsageProfitRow(row: UsageStatsRow): UsageProfitStatsRow | undefined {
+function getUsageProfitRow(
+  row: UsageStatsRow
+): UsageProfitStatsRow | undefined {
   return 'gross_profit_quota' in row ? row : undefined
 }
 
@@ -1264,7 +1290,7 @@ function userColumn(
 }
 
 function profitUserColumn(
-  t: (key: string) => string,
+  t: TFunction,
   canOpenUserDialog: boolean
 ): ColumnDef<UsageStatsRow> {
   return {
@@ -1326,7 +1352,7 @@ function profitUserColumn(
                   <Tooltip>
                     <TooltipTrigger
                       render={
-                        <span className='text-amber-600 dark:text-amber-300 inline-flex shrink-0 cursor-help items-center' />
+                        <span className='inline-flex shrink-0 cursor-help items-center text-amber-600 dark:text-amber-300' />
                       }
                     >
                       <HelpCircle className='size-3.5' aria-hidden='true' />
@@ -1505,23 +1531,26 @@ function modelColumn(title: string): ColumnDef<UsageStatsRow> {
   }
 }
 
-function tokenUsageColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> {
+function tokenUsageColumn(
+  t: (key: string) => string
+): ColumnDef<UsageStatsRow> {
   return {
     id: 'tokens',
-    accessorFn: (row) => row.total_tokens,
+    accessorFn: (row) => getUsageVolumeRow(row)?.total_tokens ?? 0,
     enableSorting: true,
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={t('Tokens')} />
     ),
     cell: ({ row }) => {
-      const original = row.original
+      const original = getUsageVolumeRow(row.original)
+      if (!original) return null
       return (
         <div className='flex flex-col gap-0.5 font-mono text-xs tabular-nums'>
           <div className='font-medium'>
             {formatStatNumber(original.prompt_tokens)} /{' '}
             {formatStatNumber(original.completion_tokens)}
           </div>
-          <div className='text-muted-foreground/70 text-[11px] [font-family:var(--font-body)]'>
+          <div className='text-muted-foreground/70 [font-family:var(--font-body)] text-[11px]'>
             {t('Total Tokens')} {formatStatNumber(original.total_tokens)}
           </div>
         </div>
@@ -1535,13 +1564,19 @@ function tokenUsageColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> 
 function cacheColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> {
   return {
     id: 'cache_tokens',
-    accessorFn: (row) => row.cache_read_tokens + row.cache_write_tokens,
+    accessorFn: (row) => {
+      const volumeRow = getUsageVolumeRow(row)
+      return volumeRow
+        ? volumeRow.cache_read_tokens + volumeRow.cache_write_tokens
+        : 0
+    },
     enableSorting: true,
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={t('Cache')} />
     ),
     cell: ({ row }) => {
-      const original = row.original
+      const original = getUsageVolumeRow(row.original)
+      if (!original) return null
       const hasTieredCache =
         original.cache_write_5m_tokens > 0 || original.cache_write_1h_tokens > 0
 
@@ -1565,6 +1600,10 @@ function cacheColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> {
     meta: { label: t('Cache') },
     size: 126,
   }
+}
+
+function getUsageVolumeRow(row: UsageStatsRow): UsageStatsBaseRow | null {
+  return 'total_tokens' in row ? row : null
 }
 
 function dateColumn(title: string): ColumnDef<UsageStatsRow> {
@@ -1617,10 +1656,7 @@ function billingSourceColumn(
   }
 }
 
-function getBillingSourceMeta(
-  source: string,
-  t: (key: string) => string
-) {
+function getBillingSourceMeta(source: string, t: (key: string) => string) {
   switch (source) {
     case 'wallet':
       return {
@@ -1666,7 +1702,7 @@ function numberColumn(
     cell: ({ row }) => {
       const value = Number(row.getValue(key) || 0)
       return (
-        <span className='block min-w-[4.5rem] whitespace-nowrap text-left font-mono text-xs tabular-nums'>
+        <span className='block min-w-[4.5rem] text-left font-mono text-xs whitespace-nowrap tabular-nums'>
           {value.toLocaleString()}
         </span>
       )
@@ -1748,7 +1784,7 @@ function costBaseQuotaColumn(
       const value = Number(row.getValue('cost_base_quota') || 0)
       const quotaDisplay = splitQuotaDisplay(formatLogQuota(value))
       return (
-        <span className='border-border/80 bg-muted/60 text-foreground inline-flex h-6 w-fit items-center rounded-md border px-2 text-sm leading-none [font-family:var(--font-body)] font-semibold tabular-nums'>
+        <span className='border-border/80 bg-muted/60 text-foreground inline-flex h-6 w-fit items-center rounded-md border px-2 [font-family:var(--font-body)] text-sm leading-none font-semibold tabular-nums'>
           {quotaDisplay.prefix && (
             <span className='mr-1 opacity-75'>{quotaDisplay.prefix}</span>
           )}
@@ -1821,7 +1857,9 @@ function costQuotaColumn(
   }
 }
 
-function profitRateColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> {
+function profitRateColumn(
+  t: (key: string) => string
+): ColumnDef<UsageStatsRow> {
   return {
     id: 'profit_rate',
     accessorFn: (row) => getUsageProfitRow(row)?.gross_profit_quota || 0,
@@ -1842,8 +1880,7 @@ function profitRateColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> 
       if (profitNetQuota === 0) {
         return <span className='text-muted-foreground/60 text-xs'>-</span>
       }
-      const rate =
-        ((original.gross_profit_quota || 0) / profitNetQuota) * 100
+      const rate = ((original.gross_profit_quota || 0) / profitNetQuota) * 100
       return (
         <span
           className={cn(

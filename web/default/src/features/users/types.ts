@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+import type { AdminPermissionMatrix } from '@/lib/admin-permissions'
+
 // ============================================================================
 // User Schema & Types
 // ============================================================================
@@ -59,6 +61,9 @@ export const userSchema = z.object({
   remark: z.string().optional(),
   analytics_scope: z.string().optional(),
   password_reset_required: z.boolean().optional(),
+  admin_permissions: z
+    .record(z.string(), z.record(z.string(), z.boolean()))
+    .optional(),
 })
 export type User = z.infer<typeof userSchema>
 
@@ -110,6 +115,7 @@ export interface UserFormData {
   remark?: string // Only used when updating user
   analytics_scope?: string // Only used when updating user
   password_reset_required?: boolean
+  admin_permissions?: AdminPermissionMatrix
 }
 
 export type ManageUserAction =

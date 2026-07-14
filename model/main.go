@@ -1,7 +1,6 @@
 package model
 
 import (
-	"errors"
 	"fmt"
 	"log"
 	"net/url"
@@ -304,6 +303,8 @@ func migrateDB() error {
 		&SystemInstance{},
 		&SystemTask{},
 		&SystemTaskLock{},
+		&CasbinRule{},
+		&AuthzRole{},
 	)
 	if err != nil {
 		return err
@@ -316,9 +317,6 @@ func migrateDB() error {
 		if err := DB.AutoMigrate(&SubscriptionPlan{}); err != nil {
 			return err
 		}
-	}
-	if err := migrateLegacyGenericVideoChannelType(); err != nil {
-		return err
 	}
 	return nil
 }
@@ -395,41 +393,7 @@ func migrateDBFast() error {
 			return err
 		}
 	}
-	if err := migrateLegacyGenericVideoChannelType(); err != nil {
-		return err
-	}
 	common.SysLog("database migrated")
-	return nil
-}
-
-func migrateLegacyGenericVideoChannelType() error {
-	const legacyGenericVideoChannelType = 58
-	const migrationKey = "migration.legacy_generic_video_channel_type_10001"
-
-	var option Option
-	if err := DB.Where(commonKeyCol+" = ?", migrationKey).First(&option).Error; err == nil {
-		return nil
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return err
-	}
-
-	result := DB.Model(&Channel{}).
-		Where("type = ?", legacyGenericVideoChannelType).
-		Where("settings = '' OR settings IS NULL OR settings NOT LIKE ?", "%advanced_custom%").
-		Update("type", constant.ChannelTypeGenericVideo)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected > 0 {
-		common.SysLog(fmt.Sprintf("migrated %d legacy GenericVideo channels to type %d", result.RowsAffected, constant.ChannelTypeGenericVideo))
-	}
-
-	if err := DB.Create(&Option{
-		Key:   migrationKey,
-		Value: "done",
-	}).Error; err != nil {
-		return err
-	}
 	return nil
 }
 

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
+
 import {
   CHANNEL_STATUS,
   ERROR_MESSAGES,
@@ -93,13 +94,13 @@ function parseStatusCodeMappingTarget(value: unknown): number | null {
     return Number.isInteger(code) && code >= 100 && code <= 599 ? code : null
   }
   if (!isJsonObjectValue(value)) return null
-  const candidates = [
+
+  for (const candidate of [
     value.code,
     value.to,
     value.mapped_code,
     value.status_code,
-  ]
-  for (const candidate of candidates) {
+  ]) {
     const code = parseStatusCodeMappingTarget(candidate)
     if (code !== null) return code
   }
@@ -122,9 +123,7 @@ function parseStatusCodeMappingKeywords(value: unknown): string[] {
   }
   if (Array.isArray(rawKeywords)) {
     return rawKeywords.flatMap((item) =>
-      typeof item === 'string'
-        ? splitStatusCodeMappingKeywords(item)
-        : []
+      typeof item === 'string' ? splitStatusCodeMappingKeywords(item) : []
     )
   }
   return []
@@ -149,14 +148,12 @@ function normalizeStatusCodeMapping(value: string | undefined): string {
       ) {
         return value
       }
-
       const keywords = parseStatusCodeMappingKeywords(mapping)
       normalized[String(fromCode)] = {
         code: String(toCode),
         ...(keywords.length > 0 ? { keywords } : {}),
       }
     }
-
     return JSON.stringify(normalized, null, 2)
   } catch {
     return value
@@ -747,13 +744,13 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
   // Field passthrough controls:
   // - OpenAI (type 1) and Anthropic (type 14): allow_service_tier
   // - OpenAI only: disable_store, allow_safety_identifier
-  if (formData.type === 1 || formData.type === 14) {
+  if (formData.type === 1 || formData.type === 14 || formData.type === 57) {
     settingsObj.allow_service_tier = formData.allow_service_tier === true
   } else if ('allow_service_tier' in settingsObj) {
     delete settingsObj.allow_service_tier
   }
 
-  if (formData.type === 1) {
+  if (formData.type === 1 || formData.type === 57) {
     settingsObj.disable_store = formData.disable_store === true
     settingsObj.allow_safety_identifier =
       formData.allow_safety_identifier === true
@@ -762,12 +759,15 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     settingsObj.allow_inference_geo = formData.allow_inference_geo === true
   } else {
     if ('disable_store' in settingsObj) delete settingsObj.disable_store
-    if ('allow_safety_identifier' in settingsObj)
+    if ('allow_safety_identifier' in settingsObj) {
       delete settingsObj.allow_safety_identifier
-    if ('allow_include_obfuscation' in settingsObj)
+    }
+    if ('allow_include_obfuscation' in settingsObj) {
       delete settingsObj.allow_include_obfuscation
-    if (formData.type !== 14 && 'allow_inference_geo' in settingsObj)
+    }
+    if (formData.type !== 14 && 'allow_inference_geo' in settingsObj) {
       delete settingsObj.allow_inference_geo
+    }
   }
 
   // Anthropic (type 14): claude_beta_query, allow_inference_geo, allow_speed
@@ -805,14 +805,14 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     settingsObj.upstream_model_update_auto_sync_enabled =
       settingsObj.upstream_model_update_check_enabled === true &&
       formData.upstream_model_update_auto_sync_enabled === true
-    settingsObj.upstream_model_update_ignored_models = Array.from(
-      new Set(
+    settingsObj.upstream_model_update_ignored_models = [
+      ...new Set(
         String(formData.upstream_model_update_ignored_models || '')
           .split(',')
           .map((model) => model.trim())
           .filter(Boolean)
-      )
-    )
+      ),
+    ]
     if (
       !Array.isArray(settingsObj.upstream_model_update_last_detected_models) ||
       settingsObj.upstream_model_update_check_enabled !== true
@@ -923,7 +923,6 @@ export function transformFormDataToUpdatePayload(
     weight: formData.weight ?? 0,
     test_model: formData.test_model || null,
     auto_ban: formData.auto_ban ?? 1,
-    status: formData.status,
     status_code_mapping: normalizedStatusCodeMapping || null,
     tag: formData.tag || null,
     remark: formData.remark || '',

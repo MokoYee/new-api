@@ -14,9 +14,18 @@ func TestGpt5CompletionRatioFallbackAllowsConfiguredOverride(t *testing.T) {
 		completionRatioMap.AddAll(originalRatios)
 	})
 
-	ratio, locked := getHardcodedCompletionModelRatio("gpt-5.6-terra")
-	assert.Equal(t, 6.0, ratio)
-	assert.False(t, locked)
+	for _, model := range []string{
+		"gpt-5",
+		"gpt-5-2025-08-07",
+		"gpt-5-mini",
+		"gpt-5.5",
+		"gpt-5.6-terra",
+	} {
+		ratio, locked := getHardcodedCompletionModelRatio(model)
+		assert.Equal(t, 6.0, ratio, model)
+		assert.False(t, locked, model)
+	}
+
 	assert.Equal(t, 6.0, GetCompletionRatio("gpt-5.6-terra"))
 
 	completionRatioMap.Set("gpt-5.6-terra", 12)
@@ -29,7 +38,6 @@ func TestGpt5ExplicitCompletionRatiosRemainLocked(t *testing.T) {
 		model string
 		ratio float64
 	}{
-		{model: "gpt-5.5", ratio: 6},
 		{model: "gpt-5.4", ratio: 6},
 		{model: "gpt-5.4-nano", ratio: 6.25},
 	}
