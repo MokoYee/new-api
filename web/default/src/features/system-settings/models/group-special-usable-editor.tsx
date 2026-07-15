@@ -40,6 +40,7 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
+import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import {
   Select,
@@ -138,33 +139,27 @@ type GroupSelectProps = {
 }
 
 function GroupSelect(props: GroupSelectProps) {
-  const knownOptions = useMemo(() => {
-    if (props.value && !props.options.includes(props.value)) {
-      return [props.value, ...props.options]
-    }
-    return props.options
+  const options = useMemo(() => {
+    const names =
+      props.value && !props.options.includes(props.value)
+        ? [props.value, ...props.options]
+        : props.options
+    return names.map((name) => ({ value: name, label: name }))
   }, [props.options, props.value])
 
   return (
-    <Select
-      value={props.value === '' ? null : props.value}
-      onValueChange={(v) => {
-        if (typeof v === 'string' && v !== '') props.onValueChange(v)
-      }}
-    >
-      <SelectTrigger className={props.className}>
-        <SelectValue placeholder={props.placeholder} />
-      </SelectTrigger>
-      <SelectContent alignItemWithTrigger={false}>
-        <SelectGroup>
-          {knownOptions.map((name) => (
-            <SelectItem key={name} value={name}>
-              {name}
-            </SelectItem>
-          ))}
-        </SelectGroup>
-      </SelectContent>
-    </Select>
+    <div className={props.className}>
+      <Combobox
+        className='w-full'
+        options={options}
+        value={props.value}
+        placeholder={props.placeholder}
+        emptyText='No groups match your search'
+        onValueChange={(value) => {
+          if (value) props.onValueChange(value)
+        }}
+      />
+    </div>
   )
 }
 
