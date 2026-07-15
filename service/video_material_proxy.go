@@ -2,11 +2,14 @@ package service
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
+	"path"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,7 +28,43 @@ const (
 	videoMaterialModelHeader      = "New-Api-Model"
 	videoMaterialAltModelHeader   = "X-NewAPI-Model"
 	videoMaterialDefaultMediaType = "application/json; charset=utf-8"
+	videoMaterialGroupDefaultName = "group"
+	videoMaterialAssetDefaultName = "reference"
+	videoMaterialAssetListMaxSize = 100
 )
+
+type videoMaterialResource string
+
+const (
+	videoMaterialResourceGroup videoMaterialResource = "groups"
+	videoMaterialResourceAsset videoMaterialResource = "assets"
+)
+
+type videoMaterialRoute struct {
+	Resource   videoMaterialResource
+	Collection bool
+	Recreate   bool
+}
+
+type videoMaterialNameRequest struct {
+	Name string `json:"name"`
+}
+
+type videoMaterialGroupRequest struct {
+	Name        *string `json:"name,omitempty"`
+	Description *string `json:"description,omitempty"`
+}
+
+type videoMaterialAssetCreateRequest struct {
+	GroupID   *string `json:"group_id,omitempty"`
+	AssetType *string `json:"asset_type,omitempty"`
+	URL       *string `json:"url,omitempty"`
+	Name      *string `json:"name,omitempty"`
+}
+
+type videoMaterialAssetUpdateRequest struct {
+	Name *string `json:"name,omitempty"`
+}
 
 type VideoMaterialProxyResponse struct {
 	StatusCode  int
@@ -77,6 +116,35 @@ func ProxyVideoMaterial(c *gin.Context, upstreamPath string) (proxyResp *VideoMa
 		return nil, newVideoMaterialProxyError(http.StatusBadRequest, "read request body failed: "+err.Error())
 	}
 	modelName, body = resolveVideoMaterialModel(c, body)
+	materialRoute, isolated := parseVideoMaterialRoute(upstreamPath)
+	if !isolated && !isVideoMaterialAuxiliaryRoute(upstreamPath) {
+		return nil, newVideoMaterialProxyError(http.StatusNotFound, "material route not found")
+	}
+	tokenPrefix := ""
+	tokenID := 0
+	if isolated {
+		if !isVideoMaterialMethodAllowed(c.Request.Method, materialRoute) {
+			return nil, newVideoMaterialProxyError(http.StatusMethodNotAllowed, "material method not allowed")
+		}
+		if err := validateVideoMaterialQuery(c.Request.Method, materialRoute, c.Request.URL.Query()); err != nil {
+			return nil, newVideoMaterialProxyError(http.StatusBadRequest, err.Error())
+		}
+		if len(body) > 0 && (c.Request.Method == http.MethodPost || c.Request.Method == http.MethodPut) {
+			mediaType := strings.ToLower(strings.TrimSpace(strings.Split(c.GetHeader("Content-Type"), ";")[0]))
+			if mediaType != "application/json" {
+				return nil, newVideoMaterialProxyError(http.StatusUnsupportedMediaType, "content type must be application/json")
+			}
+		}
+		tokenID = c.GetInt("token_id")
+		if tokenID <= 0 {
+			return nil, newVideoMaterialProxyError(http.StatusUnauthorized, "token identity is required")
+		}
+		tokenPrefix = fmt.Sprintf("bot-%d-", tokenID)
+		body, err = namespaceVideoMaterialRequest(c.Request.Method, materialRoute, body, tokenPrefix)
+		if err != nil {
+			return nil, newVideoMaterialProxyError(http.StatusBadRequest, err.Error())
+		}
+	}
 	channel, _, err = selectVideoMaterialChannel(c, modelName)
 	if err != nil {
 		return nil, newVideoMaterialProxyError(http.StatusBadRequest, err.Error())
@@ -93,7 +161,36 @@ func ProxyVideoMaterial(c *gin.Context, upstreamPath string) (proxyResp *VideoMa
 	if baseURL == "" {
 		return nil, newVideoMaterialProxyError(http.StatusServiceUnavailable, "turbo video material base_url is required")
 	}
+	client, err := GetHttpClientWithProxy(strings.TrimSpace(channel.GetSetting().Proxy))
+	if err != nil {
+		return nil, newVideoMaterialProxyError(http.StatusBadGateway, "new proxy http client failed: "+err.Error())
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	client = videoMaterialScopedHTTPClient(client, isolated)
 
+	ownedResourceName := ""
+	if isolated && materialRoute.Resource == videoMaterialResourceAsset && materialRoute.Collection && c.Request.Method == http.MethodPost {
+		var requestFields videoMaterialAssetCreateRequest
+		if err := common.Unmarshal(body, &requestFields); err != nil {
+			return nil, newVideoMaterialProxyError(http.StatusBadRequest, "invalid request body")
+		}
+		if requestFields.GroupID != nil && strings.TrimSpace(*requestFields.GroupID) != "" {
+			groupPath := "/api/v1/groups/" + url.PathEscape(strings.TrimSpace(*requestFields.GroupID))
+			if _, checkErr := authorizeVideoMaterialResource(c, client, baseURL, key, groupPath, tokenPrefix); checkErr != nil {
+				return nil, checkErr
+			}
+		}
+	}
+	// 上游只看到共享渠道令牌，所有按 ID 的写操作必须在转发前验证名称命名空间。
+	if isolated && !materialRoute.Collection && c.Request.Method != http.MethodGet {
+		resourcePath := strings.TrimSuffix(upstreamPath, "/recreate")
+		ownedResourceName, proxyErr = authorizeVideoMaterialResource(c, client, baseURL, key, resourcePath, tokenPrefix)
+		if proxyErr != nil {
+			return nil, proxyErr
+		}
+	}
 	uri, err := url.Parse(baseURL + upstreamPath)
 	if err != nil {
 		return nil, newVideoMaterialProxyError(http.StatusInternalServerError, "invalid upstream material url")
@@ -112,36 +209,58 @@ func ProxyVideoMaterial(c *gin.Context, upstreamPath string) (proxyResp *VideoMa
 		return nil, newVideoMaterialProxyError(http.StatusInternalServerError, err.Error())
 	}
 	copyVideoMaterialRequestHeaders(c, req, key)
-
-	client, err := GetHttpClientWithProxy(strings.TrimSpace(channel.GetSetting().Proxy))
-	if err != nil {
-		return nil, newVideoMaterialProxyError(http.StatusBadGateway, "new proxy http client failed: "+err.Error())
-	}
-	if client == nil {
-		client = http.DefaultClient
-	}
-	resp, err := client.Do(req)
+	proxyResp, err = executeVideoMaterialRequest(client, req)
 	if err != nil {
 		return nil, newVideoMaterialProxyError(http.StatusBadGateway, err.Error())
 	}
-	defer resp.Body.Close()
+	if proxyResp.StatusCode >= http.StatusBadRequest {
+		upstreamResponseSnippet = truncateVideoMaterialLogValue(string(proxyResp.Body), 1024)
+		if isolated && !materialRoute.Collection && (proxyResp.StatusCode == http.StatusForbidden || proxyResp.StatusCode == http.StatusNotFound) {
+			return nil, newVideoMaterialProxyError(http.StatusNotFound, "material resource not found")
+		}
+		return proxyResp, nil
+	}
+	if isolated && materialRoute.Recreate {
+		assetID := gjson.GetBytes(proxyResp.Body, "id")
+		if !assetID.Exists() || assetID.Type != gjson.String || strings.TrimSpace(assetID.String()) == "" {
+			return nil, newVideoMaterialProxyError(http.StatusBadGateway, "invalid upstream material recreate response")
+		}
+		if repairErr := preserveRecreatedVideoMaterialName(c, client, baseURL, key, assetID.String(), ownedResourceName); repairErr != nil {
+			// 重建已在上游提交成功，此处不能再返回失败，否则客户重试会丢失或重复创建新 ID。
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf(
+				"preserve recreated material ownership failed asset_id=%s token_id=%d: %s",
+				strings.TrimSpace(assetID.String()), tokenID, repairErr.Error(),
+			))
+		}
+	}
+	if isolated {
+		proxyResp.Body, proxyErr = sanitizeVideoMaterialResponse(c.Request.Method, materialRoute, proxyResp.Body, tokenPrefix)
+		if proxyErr != nil {
+			return nil, proxyErr
+		}
+	}
+	return proxyResp, nil
+}
 
-	responseBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return nil, newVideoMaterialProxyError(http.StatusBadGateway, "read upstream response failed: "+err.Error())
+func videoMaterialScopedHTTPClient(client *http.Client, isolated bool) *http.Client {
+	cloned := *client
+	originalCheckRedirect := client.CheckRedirect
+	cloned.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if isolated {
+			return fmt.Errorf("redirects are not allowed for isolated material routes")
+		}
+		if _, protected := parseVideoMaterialRoute(path.Clean(req.URL.Path)); protected {
+			return fmt.Errorf("auxiliary material route cannot redirect to an isolated route")
+		}
+		if originalCheckRedirect != nil {
+			return originalCheckRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("stopped after 10 redirects")
+		}
+		return nil
 	}
-	if resp.StatusCode >= http.StatusBadRequest {
-		upstreamResponseSnippet = truncateVideoMaterialLogValue(string(responseBody), 1024)
-	}
-	contentType := resp.Header.Get("Content-Type")
-	if strings.TrimSpace(contentType) == "" {
-		contentType = videoMaterialDefaultMediaType
-	}
-	return &VideoMaterialProxyResponse{
-		StatusCode:  resp.StatusCode,
-		ContentType: contentType,
-		Body:        responseBody,
-	}, nil
+	return &cloned
 }
 
 func ProxySignedVideoMaterial(c *gin.Context, upstreamPath string) (proxyResp *VideoMaterialProxyResponse, proxyErr *VideoMaterialProxyError) {
@@ -209,6 +328,378 @@ func ProxySignedVideoMaterial(c *gin.Context, upstreamPath string) (proxyResp *V
 	}
 	if resp.StatusCode >= http.StatusBadRequest {
 		upstreamResponseSnippet = truncateVideoMaterialLogValue(string(responseBody), 1024)
+	}
+	contentType := resp.Header.Get("Content-Type")
+	if strings.TrimSpace(contentType) == "" {
+		contentType = videoMaterialDefaultMediaType
+	}
+	return &VideoMaterialProxyResponse{
+		StatusCode:  resp.StatusCode,
+		ContentType: contentType,
+		Body:        responseBody,
+	}, nil
+}
+
+func isVideoMaterialAuxiliaryRoute(upstreamPath string) bool {
+	switch upstreamPath {
+	case "/api/v1/auth/me", "/api/v1/credentials", "/api/v1/avatars/sessions":
+		return true
+	}
+	const avatarSessionPrefix = "/api/v1/avatars/sessions/"
+	if !strings.HasPrefix(upstreamPath, avatarSessionPrefix) {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(upstreamPath, avatarSessionPrefix), "/")
+	return len(parts) == 2 && parts[0] != "" && (parts[1] == "result" || parts[1] == "status")
+}
+
+func isVideoMaterialMethodAllowed(method string, route videoMaterialRoute) bool {
+	if route.Collection {
+		return method == http.MethodGet || method == http.MethodPost
+	}
+	if route.Recreate {
+		return method == http.MethodPost
+	}
+	return method == http.MethodGet || method == http.MethodPut || method == http.MethodDelete
+}
+
+func validateVideoMaterialQuery(method string, route videoMaterialRoute, query url.Values) error {
+	for name, values := range query {
+		if len(values) != 1 {
+			return fmt.Errorf("query parameter %s must appear once", name)
+		}
+		switch name {
+		case videoMaterialModelQuery, videoMaterialAltModelQuery:
+			continue
+		case "page", "size":
+			if route.Resource == videoMaterialResourceAsset && route.Collection && method == http.MethodGet {
+				value, err := strconv.Atoi(values[0])
+				if err != nil || value <= 0 || (name == "size" && value > videoMaterialAssetListMaxSize) {
+					return fmt.Errorf("invalid query parameter %s", name)
+				}
+				continue
+			}
+		}
+		return fmt.Errorf("unsupported query parameter %s", name)
+	}
+	return nil
+}
+
+func parseVideoMaterialRoute(upstreamPath string) (videoMaterialRoute, bool) {
+	const prefix = "/api/v1/"
+	if !strings.HasPrefix(upstreamPath, prefix) {
+		return videoMaterialRoute{}, false
+	}
+	parts := strings.Split(strings.Trim(strings.TrimPrefix(upstreamPath, prefix), "/"), "/")
+	if len(parts) == 0 {
+		return videoMaterialRoute{}, false
+	}
+	resource := videoMaterialResource(parts[0])
+	if resource != videoMaterialResourceGroup && resource != videoMaterialResourceAsset {
+		return videoMaterialRoute{}, false
+	}
+	switch len(parts) {
+	case 1:
+		return videoMaterialRoute{Resource: resource, Collection: true}, true
+	case 2:
+		return videoMaterialRoute{Resource: resource}, parts[1] != ""
+	case 3:
+		if resource == videoMaterialResourceAsset && parts[1] != "" && parts[2] == "recreate" {
+			return videoMaterialRoute{Resource: resource, Recreate: true}, true
+		}
+	}
+	return videoMaterialRoute{}, false
+}
+
+func namespaceVideoMaterialRequest(method string, route videoMaterialRoute, body []byte, tokenPrefix string) ([]byte, error) {
+	create := route.Collection && method == http.MethodPost
+	update := !route.Collection && !route.Recreate && method == http.MethodPut
+	if route.Recreate && method == http.MethodPost {
+		if len(body) == 0 {
+			return body, nil
+		}
+		if !gjson.ValidBytes(body) {
+			return nil, fmt.Errorf("invalid request body")
+		}
+		root := gjson.ParseBytes(body)
+		if !root.IsObject() {
+			return nil, fmt.Errorf("request body must be an empty JSON object")
+		}
+		empty := true
+		root.ForEach(func(_, _ gjson.Result) bool {
+			empty = false
+			return false
+		})
+		if !empty {
+			return nil, fmt.Errorf("recreate request body must be empty")
+		}
+		return body, nil
+	}
+	if !create && !update {
+		return body, nil
+	}
+	if len(body) == 0 || !gjson.ValidBytes(body) {
+		return nil, fmt.Errorf("invalid request body")
+	}
+	namePresent, err := validateVideoMaterialRequestObject(body, method, route)
+	if err != nil {
+		return nil, err
+	}
+	if route.Resource == videoMaterialResourceGroup {
+		var request videoMaterialGroupRequest
+		if err := common.Unmarshal(body, &request); err != nil {
+			return nil, fmt.Errorf("invalid request body")
+		}
+		if create || namePresent {
+			request.Name = namespacedVideoMaterialName(request.Name, videoMaterialGroupDefaultName, tokenPrefix)
+		}
+		updated, err := common.Marshal(request)
+		if err != nil {
+			return nil, fmt.Errorf("marshal material request failed: %w", err)
+		}
+		return updated, nil
+	}
+	if create {
+		var request videoMaterialAssetCreateRequest
+		if err := common.Unmarshal(body, &request); err != nil {
+			return nil, fmt.Errorf("invalid request body")
+		}
+		request.Name = namespacedVideoMaterialName(request.Name, videoMaterialAssetDefaultName, tokenPrefix)
+		updated, err := common.Marshal(request)
+		if err != nil {
+			return nil, fmt.Errorf("marshal material request failed: %w", err)
+		}
+		return updated, nil
+	}
+	var request videoMaterialAssetUpdateRequest
+	if err := common.Unmarshal(body, &request); err != nil {
+		return nil, fmt.Errorf("invalid request body")
+	}
+	if namePresent {
+		request.Name = namespacedVideoMaterialName(request.Name, videoMaterialAssetDefaultName, tokenPrefix)
+	}
+	updated, err := common.Marshal(request)
+	if err != nil {
+		return nil, fmt.Errorf("marshal material request failed: %w", err)
+	}
+	return updated, nil
+}
+
+func namespacedVideoMaterialName(name *string, defaultName string, tokenPrefix string) *string {
+	displayName := ""
+	if name != nil {
+		displayName = strings.TrimSpace(*name)
+	}
+	if displayName == "" {
+		displayName = defaultName
+	}
+	namespaced := tokenPrefix + displayName
+	return &namespaced
+}
+
+func validateVideoMaterialRequestObject(body []byte, method string, route videoMaterialRoute) (namePresent bool, err error) {
+	root := gjson.ParseBytes(body)
+	if !root.IsObject() {
+		return false, fmt.Errorf("request body must be a JSON object")
+	}
+	// JSON 解析器可能采用重复键后值覆盖和字段名大小写不敏感，必须先消除解释差异。
+	seen := make(map[string]struct{})
+	root.ForEach(func(key, _ gjson.Result) bool {
+		field := key.String()
+		normalized := strings.ToLower(field)
+		if _, exists := seen[normalized]; exists {
+			err = fmt.Errorf("duplicate request field %s", field)
+			return false
+		}
+		seen[normalized] = struct{}{}
+		if field != normalized {
+			err = fmt.Errorf("request field %s must use canonical name", field)
+			return false
+		}
+		if !isVideoMaterialRequestFieldAllowed(method, route, field) {
+			err = fmt.Errorf("unsupported request field %s", field)
+			return false
+		}
+		if field == "name" {
+			namePresent = true
+		}
+		return true
+	})
+	return namePresent, err
+}
+
+func isVideoMaterialRequestFieldAllowed(method string, route videoMaterialRoute, field string) bool {
+	if method == http.MethodPost && route.Collection {
+		if route.Resource == videoMaterialResourceGroup {
+			return field == "name" || field == "description"
+		}
+		return field == "name" || field == "group_id" || field == "asset_type" || field == "url"
+	}
+	if method == http.MethodPut && !route.Collection && !route.Recreate {
+		if route.Resource == videoMaterialResourceGroup {
+			return field == "name" || field == "description"
+		}
+		return field == "name"
+	}
+	return false
+}
+
+func authorizeVideoMaterialResource(c *gin.Context, client *http.Client, baseURL string, key string, resourcePath string, tokenPrefix string) (string, *VideoMaterialProxyError) {
+	uri, err := url.Parse(baseURL + resourcePath)
+	if err != nil {
+		return "", newVideoMaterialProxyError(http.StatusInternalServerError, "invalid upstream material url")
+	}
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodGet, uri.String(), nil)
+	if err != nil {
+		return "", newVideoMaterialProxyError(http.StatusInternalServerError, err.Error())
+	}
+	copyVideoMaterialRequestHeaders(c, req, key)
+	req.Header.Set("Accept", "application/json")
+	resp, err := executeVideoMaterialRequest(client, req)
+	if err != nil {
+		return "", newVideoMaterialProxyError(http.StatusBadGateway, "check material ownership failed: "+err.Error())
+	}
+	if resp.StatusCode == http.StatusForbidden || resp.StatusCode == http.StatusNotFound {
+		return "", newVideoMaterialProxyError(http.StatusNotFound, "material resource not found")
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return "", newVideoMaterialProxyError(http.StatusBadGateway, fmt.Sprintf("check material ownership failed with status %d", resp.StatusCode))
+	}
+	name := gjson.GetBytes(resp.Body, "name")
+	if !name.Exists() || name.Type != gjson.String {
+		return "", newVideoMaterialProxyError(http.StatusBadGateway, "invalid upstream material response")
+	}
+	if !strings.HasPrefix(name.String(), tokenPrefix) {
+		return "", newVideoMaterialProxyError(http.StatusNotFound, "material resource not found")
+	}
+	return name.String(), nil
+}
+
+func preserveRecreatedVideoMaterialName(c *gin.Context, client *http.Client, baseURL string, key string, assetID string, ownedResourceName string) *VideoMaterialProxyError {
+	if strings.TrimSpace(assetID) == "" || ownedResourceName == "" {
+		return newVideoMaterialProxyError(http.StatusInternalServerError, "material ownership repair data is missing")
+	}
+	requestBody, err := common.Marshal(videoMaterialNameRequest{Name: ownedResourceName})
+	if err != nil {
+		return newVideoMaterialProxyError(http.StatusInternalServerError, "marshal material name failed: "+err.Error())
+	}
+	uri, err := url.Parse(baseURL + "/api/v1/assets/" + url.PathEscape(strings.TrimSpace(assetID)))
+	if err != nil {
+		return newVideoMaterialProxyError(http.StatusInternalServerError, "invalid upstream material url")
+	}
+	req, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPut, uri.String(), bytes.NewReader(requestBody))
+	if err != nil {
+		return newVideoMaterialProxyError(http.StatusInternalServerError, err.Error())
+	}
+	copyVideoMaterialRequestHeaders(c, req, key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := executeVideoMaterialRequest(client, req)
+	if err != nil {
+		return newVideoMaterialProxyError(http.StatusBadGateway, "preserve recreated material ownership failed: "+err.Error())
+	}
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return newVideoMaterialProxyError(http.StatusBadGateway, fmt.Sprintf("preserve recreated material ownership failed with status %d", resp.StatusCode))
+	}
+	return nil
+}
+
+func sanitizeVideoMaterialResponse(method string, route videoMaterialRoute, body []byte, tokenPrefix string) ([]byte, *VideoMaterialProxyError) {
+	if route.Collection && method == http.MethodGet {
+		namePath := "name"
+		if route.Resource == videoMaterialResourceAsset {
+			namePath = "data.name"
+		}
+		return filterVideoMaterialList(body, namePath, route.Resource == videoMaterialResourceAsset, tokenPrefix)
+	}
+	if !route.Collection && method == http.MethodGet {
+		return sanitizeVideoMaterialName(body, "name", tokenPrefix, true)
+	}
+	if (route.Collection && method == http.MethodPost) ||
+		(!route.Collection && !route.Recreate && method == http.MethodPut) {
+		return sanitizeVideoMaterialName(body, "name", tokenPrefix, false)
+	}
+	return body, nil
+}
+
+func filterVideoMaterialList(body []byte, namePath string, updateTotal bool, tokenPrefix string) ([]byte, *VideoMaterialProxyError) {
+	items := gjson.GetBytes(body, "items")
+	if !items.Exists() || !items.IsArray() {
+		return nil, newVideoMaterialProxyError(http.StatusBadGateway, "invalid upstream material list response")
+	}
+	if updateTotal {
+		total := gjson.GetBytes(body, "total")
+		if !total.Exists() || total.Type != gjson.Number || total.Int() < 0 {
+			return nil, newVideoMaterialProxyError(http.StatusBadGateway, "invalid upstream material list response")
+		}
+	}
+	// 临时补丁只过滤当前上游分页，避免为了计算租户 total 放大上游请求。
+	filtered, filterErr := filterVideoMaterialItems(items.Array(), namePath, tokenPrefix)
+	if filterErr != nil {
+		return nil, filterErr
+	}
+	itemsJSON, err := common.Marshal(filtered)
+	if err != nil {
+		return nil, newVideoMaterialProxyError(http.StatusInternalServerError, "marshal material list failed: "+err.Error())
+	}
+	updatedBody, err := sjson.SetRawBytes(body, "items", itemsJSON)
+	if err != nil {
+		return nil, newVideoMaterialProxyError(http.StatusBadGateway, "sanitize upstream material list failed: "+err.Error())
+	}
+	if updateTotal {
+		updatedBody, err = sjson.SetBytes(updatedBody, "total", len(filtered))
+		if err != nil {
+			return nil, newVideoMaterialProxyError(http.StatusBadGateway, "sanitize upstream material total failed: "+err.Error())
+		}
+	}
+	return updatedBody, nil
+}
+
+func filterVideoMaterialItems(items []gjson.Result, namePath string, tokenPrefix string) ([]json.RawMessage, *VideoMaterialProxyError) {
+	filtered := make([]json.RawMessage, 0, len(items))
+	for _, item := range items {
+		name := item.Get(namePath)
+		if !name.Exists() || name.Type != gjson.String || !strings.HasPrefix(name.String(), tokenPrefix) {
+			continue
+		}
+		updated, err := sjson.SetBytes([]byte(item.Raw), namePath, strings.TrimPrefix(name.String(), tokenPrefix))
+		if err != nil {
+			return nil, newVideoMaterialProxyError(http.StatusBadGateway, "sanitize upstream material list failed: "+err.Error())
+		}
+		filtered = append(filtered, json.RawMessage(updated))
+	}
+	return filtered, nil
+}
+
+func sanitizeVideoMaterialName(body []byte, namePath string, tokenPrefix string, required bool) ([]byte, *VideoMaterialProxyError) {
+	name := gjson.GetBytes(body, namePath)
+	if !name.Exists() {
+		if required {
+			return nil, newVideoMaterialProxyError(http.StatusBadGateway, "invalid upstream material response")
+		}
+		return body, nil
+	}
+	if name.Type != gjson.String {
+		return nil, newVideoMaterialProxyError(http.StatusBadGateway, "invalid upstream material response")
+	}
+	if !strings.HasPrefix(name.String(), tokenPrefix) {
+		return nil, newVideoMaterialProxyError(http.StatusNotFound, "material resource not found")
+	}
+	updated, err := sjson.SetBytes(body, namePath, strings.TrimPrefix(name.String(), tokenPrefix))
+	if err != nil {
+		return nil, newVideoMaterialProxyError(http.StatusBadGateway, "sanitize upstream material response failed: "+err.Error())
+	}
+	return updated, nil
+}
+
+func executeVideoMaterialRequest(client *http.Client, req *http.Request) (*VideoMaterialProxyResponse, error) {
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	responseBody, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("read upstream response failed: %w", err)
 	}
 	contentType := resp.Header.Get("Content-Type")
 	if strings.TrimSpace(contentType) == "" {
