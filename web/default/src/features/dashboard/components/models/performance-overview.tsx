@@ -33,6 +33,7 @@ import {
 } from '@/features/performance-metrics/lib/format'
 import type { PerfModelSummary } from '@/features/performance-metrics/types'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 const PERFORMANCE_WINDOW_HOURS = 24
 const TOP_MODEL_LIMIT = 6
@@ -85,8 +86,9 @@ function buildPerformanceSummary(rows: PerfModelSummary[]): PerformanceSummary {
 
 export function PerformanceOverview() {
   const { t } = useTranslation()
+  const authScope = useAuthStore((state) => state.auth.user?.id ?? 'anonymous')
   const metricsQuery = useQuery({
-    queryKey: ['perf-metrics-summary', PERFORMANCE_WINDOW_HOURS],
+    queryKey: ['perf-metrics-summary', authScope, PERFORMANCE_WINDOW_HOURS],
     queryFn: () => getPerfMetricsSummary(PERFORMANCE_WINDOW_HOURS),
     staleTime: 60 * 1000,
     retry: false,
