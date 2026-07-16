@@ -82,6 +82,7 @@ import type {
   UsageStatsTotals,
   UsageProfitTotals,
 } from '../types'
+import { IntradayUsageStatisticsTable } from './intraday-usage-statistics-table'
 import {
   LogsFilterField,
   LogsFilterInput,
@@ -91,8 +92,11 @@ import { ModelBadge } from './model-badge'
 import { useUsageLogsContext } from './usage-logs-provider'
 import { UsageStatsDateRangePicker } from './usage-stats-date-range-picker'
 
-const reportTypes: UsageStatsReportType[] = [
+type UsageStatsViewType = UsageStatsReportType | 'intraday'
+
+const reportTypes: UsageStatsViewType[] = [
   'summary',
+  'intraday',
   'user',
   'channel',
   'profit',
@@ -172,7 +176,7 @@ export function UsageStatisticsTable() {
   const [defaultFilters] = useState<UsageStatsFilters>(() =>
     getDefaultUsageStatsFilters()
   )
-  const [reportType, setReportType] = useState<UsageStatsReportType>('summary')
+  const [reportType, setReportType] = useState<UsageStatsViewType>('summary')
   const [groupBy, setGroupBy] = useState<UsageStatsGroupBy>(
     usageStatsGroupByDetail
   )
@@ -190,11 +194,11 @@ export function UsageStatisticsTable() {
   const [rebuildOpen, setRebuildOpen] = useState(false)
   const [rebuilding, setRebuilding] = useState(false)
 
-  const effectiveReportType =
-    !canViewAllUsageStatistics &&
-    (reportType === 'channel' || reportType === 'profit')
-      ? 'summary'
-      : reportType
+  const isIntraday = reportType === 'intraday'
+  const effectiveReportType = getEffectiveUsageStatsReportType(
+    reportType,
+    canViewAllUsageStatistics
+  )
   const effectiveGroupBy = getEffectiveUsageStatsGroupBy(
     effectiveReportType,
     groupBy,
@@ -279,10 +283,12 @@ export function UsageStatisticsTable() {
         }
       }
     },
+    enabled: !isIntraday,
     placeholderData: (previousData, previousQuery) => {
       if (
         previousQuery?.queryKey[1] === effectiveReportType &&
-        previousQuery?.queryKey[2] === effectiveGroupBy
+        previousQuery?.queryKey[2] === effectiveGroupBy &&
+        previousQuery?.queryKey[4] === canViewAllUsageStatistics
       ) {
         return previousData
       }
@@ -301,6 +307,12 @@ export function UsageStatisticsTable() {
   const columns = useUsageStatisticsColumns(
     effectiveReportType,
     effectiveGroupBy,
+    canViewAllUsageStatistics,
+    isAdmin
+  )
+  const intradayColumns = useUsageStatisticsColumns(
+    'user',
+    'user',
     canViewAllUsageStatistics,
     isAdmin
   )
@@ -436,8 +448,12 @@ export function UsageStatisticsTable() {
     if (event.key === 'Enter') handleApply()
   }
 
-  const handleReportTypeChange = (nextType: UsageStatsReportType) => {
+  const handleReportTypeChange = (nextType: UsageStatsViewType) => {
     if (nextType === reportType) return
+    if (nextType === 'intraday') {
+      setReportType(nextType)
+      return
+    }
     const nextFilters = {
       ...defaultFilters,
       startTime: filters.startTime,
@@ -488,14 +504,14 @@ export function UsageStatisticsTable() {
   )
 
   const reportTypeFilter = (
-    <LogsFilterField className='sm:min-w-[13rem]'>
+    <LogsFilterField wide className='sm:min-w-[20rem]'>
       <div
         role='tablist'
         aria-label={t('Report Type')}
-        className='border-border bg-muted text-muted-foreground inline-flex h-8 max-w-full items-center gap-0.5 rounded-lg border p-[3px]'
+        className='no-scrollbar border-border bg-muted text-muted-foreground inline-flex h-8 max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border p-[3px]'
       >
         {reportTypeItems.map((item) => {
-          const active = item.value === effectiveReportType
+          const active = item.value === reportType
           return (
             <button
               key={item.value}
@@ -783,6 +799,16 @@ export function UsageStatisticsTable() {
       </Button>
     </div>
   )
+
+  if (isIntraday) {
+    return (
+      <IntradayUsageStatisticsTable
+        canViewAll={canViewAllUsageStatistics}
+        columns={intradayColumns}
+        reportTypeFilter={reportTypeFilter}
+      />
+    )
+  }
 
   return (
     <div className='flex h-full min-h-0 flex-col gap-3'>
@@ -2174,8 +2200,10 @@ function formatUsageStatsDate(date?: Date) {
   return `${year}-${month}-${day}`
 }
 
-function getReportTypeLabel(type: UsageStatsReportType, canViewAll: boolean) {
+function getReportTypeLabel(type: UsageStatsViewType, canViewAll: boolean) {
   switch (type) {
+    case 'intraday':
+      return 'Today Usage'
     case 'channel':
       return 'Channel Usage'
     case 'profit':
@@ -2185,4 +2213,15 @@ function getReportTypeLabel(type: UsageStatsReportType, canViewAll: boolean) {
     default:
       return 'Summary'
   }
+}
+
+function getEffectiveUsageStatsReportType(
+  type: UsageStatsViewType,
+  canViewAll: boolean
+): UsageStatsReportType {
+  if (type === 'intraday') return 'summary'
+  if (!canViewAll && (type === 'channel' || type === 'profit')) {
+    return 'summary'
+  }
+  return type
 }

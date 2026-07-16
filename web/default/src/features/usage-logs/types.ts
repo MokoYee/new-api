@@ -402,6 +402,18 @@ export interface UsageStatsParams {
   sort_order?: UsageStatsSortOrder
 }
 
+export interface IntradayUsageStatsParams {
+  p?: number
+  page_size?: number
+  username?: string
+  user_remark?: string
+  token_name?: string
+  model_name?: string
+  group_by: 'user'
+  sort_by?: UsageStatsSortBy
+  sort_order?: UsageStatsSortOrder
+}
+
 export interface UsageStatsBaseRow {
   stat_date: string
   request_count: number
@@ -504,6 +516,22 @@ export interface GetUsageStatsResponse<T = UsageStatsRow> {
     end_date: string
     quota_per_unit: number
     totals?: UsageStatsTotals | UsageProfitTotals
+  }
+}
+
+export interface GetIntradayUsageStatsResponse {
+  success: boolean
+  message?: string
+  data?: {
+    items: UsageUserStatsRow[]
+    totals?: UsageStatsTotals
+    total?: number
+    page?: number
+    page_size?: number
+    stat_date: string
+    as_of: string | number
+    provisional: boolean
+    quota_per_unit: number
   }
 }
 

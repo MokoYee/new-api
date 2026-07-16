@@ -131,6 +131,8 @@ func main() {
 
 	// Daily usage statistics task
 	service.StartUsageStatsDailyTask()
+	// 当日用户用量准实时统计任务
+	service.StartUsageIntradayUserStatsTask()
 
 	// Report this process as a system instance so the System Info page can show
 	// all currently alive nodes in multi-instance deployments.

@@ -18,6 +18,7 @@ import (
 
 const (
 	usageStatsLockKey              = "usage_summary:daily:lock"
+	usageStatsDBLeaseName          = "resource:usage_stats"
 	usageStatsLockTTL              = 30 * time.Minute
 	usageStatsDefaultDateInterval  = 2 * time.Second
 	usageStatsMaxDateInterval      = 10 * time.Second
@@ -25,30 +26,30 @@ const (
 )
 
 var (
-	usageStatsTaskOnce    sync.Once
-	usageStatsTaskRunning atomic.Bool
+	usageStatsTaskOnce           sync.Once
+	usageStatsTaskRunning        atomic.Bool
+	usageStatsDailyBootstrapDone = make(chan struct{})
+	usageStatsBootstrapDoneOnce  sync.Once
 )
 
 func StartUsageStatsDailyTask() {
 	usageStatsTaskOnce.Do(func() {
 		if !common.IsMasterNode {
+			markUsageStatsDailyBootstrapDone()
 			return
 		}
 		if !common.GetEnvOrDefaultBool("USAGE_STATS_ENABLED", true) {
 			common.SysLog("usage stats task disabled by USAGE_STATS_ENABLED")
+			markUsageStatsDailyBootstrapDone()
 			return
 		}
-		hour := common.GetEnvOrDefault("USAGE_STATS_DAILY_HOUR", 3)
-		minute := common.GetEnvOrDefault("USAGE_STATS_DAILY_MINUTE", 10)
-		if hour < 0 || hour > 23 {
-			hour = 3
-		}
-		if minute < 0 || minute > 59 {
-			minute = 10
-		}
+		hour, minute := usageStatsDailySchedule()
 		gopool.Go(func() {
 			logger.LogInfo(context.Background(), fmt.Sprintf("usage stats task started: daily=%02d:%02d", hour, minute))
-			runUsageStatsBootstrapOnStart()
+			func() {
+				defer markUsageStatsDailyBootstrapDone()
+				runUsageStatsBootstrapOnStart()
+			}()
 			for {
 				next := nextUsageStatsRunAt(hour, minute)
 				timer := time.NewTimer(time.Until(next))
@@ -56,6 +57,24 @@ func StartUsageStatsDailyTask() {
 				runUsageStatsDailyTaskOnce()
 			}
 		})
+	})
+}
+
+func usageStatsDailySchedule() (int, int) {
+	hour := common.GetEnvOrDefault("USAGE_STATS_DAILY_HOUR", 3)
+	minute := common.GetEnvOrDefault("USAGE_STATS_DAILY_MINUTE", 10)
+	if hour < 0 || hour > 23 {
+		hour = 3
+	}
+	if minute < 0 || minute > 59 {
+		minute = 10
+	}
+	return hour, minute
+}
+
+func markUsageStatsDailyBootstrapDone() {
+	usageStatsBootstrapDoneOnce.Do(func() {
+		close(usageStatsDailyBootstrapDone)
 	})
 }
 
@@ -109,16 +128,19 @@ func RebuildUsageStatsForDates(dates []time.Time, owner string) error {
 	defer usageStatsTaskRunning.Store(false)
 
 	ctx := context.Background()
-	locked, err := acquireUsageStatsLock(ctx, owner)
+	lease, locked, err := tryAcquireUsageStatsResourceLease(ctx, owner)
 	if err != nil {
 		return fmt.Errorf("usage stats task lock failed: %w", err)
 	}
 	if !locked {
 		return fmt.Errorf("usage stats task is locked by another instance")
 	}
-	defer releaseUsageStatsLock(ctx, owner)
-
-	return rebuildUsageStatsDatesWithLock(ctx, dates, owner)
+	runErr := rebuildUsageStatsDatesWithLock(lease.Context(), dates, owner)
+	leaseErr := lease.Close()
+	if runErr != nil {
+		return runErr
+	}
+	return leaseErr
 }
 
 func StartUsageStatsRebuildForDates(dates []time.Time, owner string) error {
@@ -129,7 +151,7 @@ func StartUsageStatsRebuildForDates(dates []time.Time, owner string) error {
 		return fmt.Errorf("usage stats task is already running")
 	}
 	ctx := context.Background()
-	locked, err := acquireUsageStatsLock(ctx, owner)
+	lease, locked, err := tryAcquireUsageStatsResourceLease(ctx, owner)
 	if err != nil {
 		usageStatsTaskRunning.Store(false)
 		return fmt.Errorf("usage stats task lock failed: %w", err)
@@ -140,10 +162,14 @@ func StartUsageStatsRebuildForDates(dates []time.Time, owner string) error {
 	}
 	gopool.Go(func() {
 		defer usageStatsTaskRunning.Store(false)
-		defer releaseUsageStatsLock(ctx, owner)
 		started := time.Now()
-		if err := rebuildUsageStatsDatesWithLock(ctx, dates, owner); err != nil {
+		if err := rebuildUsageStatsDatesWithLock(lease.Context(), dates, owner); err != nil {
+			_ = lease.Close()
 			logger.LogError(ctx, fmt.Sprintf("manual usage stats rebuild failed: %v", err))
+			return
+		}
+		if err := lease.Close(); err != nil {
+			logger.LogError(ctx, fmt.Sprintf("manual usage stats rebuild lock failed: %v", err))
 			return
 		}
 		logger.LogInfo(ctx, fmt.Sprintf("manual usage stats rebuild completed: dates=%d elapsed=%s", len(dates), time.Since(started)))
@@ -160,11 +186,15 @@ func rebuildUsageStatsDatesWithLock(ctx context.Context, dates []time.Time, owne
 		} else if !locked {
 			return fmt.Errorf("usage stats task lock lost")
 		}
-		if err := model.RebuildUsageDailyStatsForDate(date, owner); err != nil {
+		if err := model.RebuildUsageDailyStatsForDateWithContext(ctx, date, owner); err != nil {
 			return err
 		}
 		if i < len(dates)-1 && interval > 0 {
-			time.Sleep(interval)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(interval):
+			}
 		}
 	}
 	return nil
@@ -282,15 +312,40 @@ func stringsOrDefault(values ...string) string {
 }
 
 func acquireUsageStatsLock(ctx context.Context, owner string) (bool, error) {
-	if !common.RedisEnabled || common.RDB == nil {
-		return true, nil
+	redisLocked := false
+	if common.RedisEnabled {
+		if common.RDB == nil {
+			return false, fmt.Errorf("usage stats Redis lock is enabled but client is unavailable")
+		}
+		locked, err := common.RDB.SetNX(ctx, usageStatsLockKey, owner, usageStatsLockTTL).Result()
+		if err != nil {
+			return false, err
+		} else if !locked {
+			return false, nil
+		} else {
+			redisLocked = true
+		}
 	}
-	return common.RDB.SetNX(ctx, usageStatsLockKey, owner, usageStatsLockTTL).Result()
+	locked, err := model.AcquireNamedLease(ctx, usageStatsDBLeaseName, owner, usageStatsLockTTL)
+	if err != nil || !locked {
+		if redisLocked {
+			releaseUsageStatsRedisLock(ctx, owner)
+		}
+		return locked, err
+	}
+	return true, nil
 }
 
 func refreshUsageStatsLock(ctx context.Context, owner string) (bool, error) {
-	if !common.RedisEnabled || common.RDB == nil {
+	locked, err := model.RenewNamedLease(ctx, usageStatsDBLeaseName, owner, usageStatsLockTTL)
+	if err != nil || !locked {
+		return locked, err
+	}
+	if !common.RedisEnabled {
 		return true, nil
+	}
+	if common.RDB == nil {
+		return false, fmt.Errorf("usage stats Redis lock is enabled but client is unavailable")
 	}
 	const script = `
 if redis.call("GET", KEYS[1]) == ARGV[1] then
@@ -306,6 +361,13 @@ return 0
 }
 
 func releaseUsageStatsLock(ctx context.Context, owner string) {
+	if err := model.ReleaseNamedLease(ctx, usageStatsDBLeaseName, owner); err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("usage stats database lease release failed: %v", err))
+	}
+	releaseUsageStatsRedisLock(ctx, owner)
+}
+
+func releaseUsageStatsRedisLock(ctx context.Context, owner string) {
 	if !common.RedisEnabled || common.RDB == nil {
 		return
 	}
