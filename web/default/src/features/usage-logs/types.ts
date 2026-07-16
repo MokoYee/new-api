@@ -477,6 +477,7 @@ export interface UsageSummaryStatsRow extends UsageStatsBaseRow {
 }
 
 export interface UsageProfitStatsRow {
+  stat_date?: string
   user_id: number
   username: string
   user_remark?: string

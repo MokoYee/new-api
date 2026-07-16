@@ -165,6 +165,7 @@ type UsageUserStats struct {
 }
 
 type UsageProfitStats struct {
+	StatDate              string `json:"stat_date,omitempty"`
 	UserId                int    `json:"user_id"`
 	Username              string `json:"username"`
 	UserRemark            string `json:"user_remark"`
@@ -649,6 +650,8 @@ coalesce(sum(case when cost_ratio_snapshot = %[1]d then net_quota else 0 end), 0
 
 func usageProfitStatsGroupFields(groupBy string) (string, string) {
 	switch groupBy {
+	case UsageStatsGroupByDate:
+		return "stat_date", "stat_date"
 	case UsageStatsGroupByDetail:
 		return "user_id, channel_id, model_name, upstream_model_name",
 			"user_id, channel_id, model_name, upstream_model_name"
@@ -661,6 +664,9 @@ func usageProfitStatsGroupFields(groupBy string) (string, string) {
 
 func usageProfitStatsSelectFields(groupBy string) (string, string) {
 	switch groupBy {
+	case UsageStatsGroupByDate:
+		return "stat_date, 0 as user_id, '' as username, 0 as channel_id, '' as channel_name, '' as model_name, '' as upstream_model_name,",
+			"stat_date"
 	case UsageStatsGroupByDetail:
 		return "user_id, max(username_snapshot) as username, channel_id, max(channel_name_snapshot) as channel_name, model_name, upstream_model_name,",
 			"user_id, channel_id, model_name, upstream_model_name"
@@ -687,6 +693,8 @@ sum(case when cost_ratio_snapshot = %[1]d then net_quota else 0 end) as excluded
 
 func usageProfitStatsDefaultOrderBy(groupBy string) string {
 	switch groupBy {
+	case UsageStatsGroupByDate:
+		return "stat_date desc"
 	case UsageStatsGroupByDetail:
 		return "gross_profit_quota desc, user_id asc, channel_id asc, model_name asc"
 	case UsageStatsGroupByChannel:

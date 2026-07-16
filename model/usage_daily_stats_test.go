@@ -669,6 +669,62 @@ func TestUsageProfitStatsExcludesDeletedChannelRowsFromProfitCompleteness(t *tes
 	assert.EqualValues(t, 500, stats[1].ExcludedNetQuota)
 }
 
+func TestUsageProfitStatsGroupsByDateAndOrdersNewestFirst(t *testing.T) {
+	truncateUsageDailyStatsForTest(t)
+	require.NoError(t, DB.Create(&[]UsageDailyStats{
+		{
+			StatDate:          "2026-06-01",
+			UserId:            1,
+			ChannelId:         10,
+			ModelName:         "gpt-a",
+			RequestCount:      2,
+			NetQuota:          1000,
+			CostRatioSnapshot: 400000,
+			CostQuota:         400,
+			GrossProfitQuota:  600,
+		},
+		{
+			StatDate:          "2026-06-01",
+			UserId:            2,
+			ChannelId:         20,
+			ModelName:         "gpt-b",
+			RequestCount:      1,
+			NetQuota:          300,
+			CostRatioSnapshot: 500000,
+			CostQuota:         150,
+			GrossProfitQuota:  150,
+		},
+		{
+			StatDate:          "2026-06-02",
+			UserId:            1,
+			ChannelId:         10,
+			ModelName:         "gpt-a",
+			RequestCount:      1,
+			NetQuota:          100,
+			CostRatioSnapshot: 400000,
+			CostQuota:         40,
+			GrossProfitQuota:  60,
+		},
+	}).Error)
+
+	stats, total, err := GetUsageProfitStatsPage(UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-02",
+		GroupBy:   UsageStatsGroupByDate,
+	}, 0, 10)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, total)
+	require.Len(t, stats, 2)
+	assert.Equal(t, "2026-06-02", stats[0].StatDate)
+	assert.EqualValues(t, 60, stats[0].GrossProfitQuota)
+	assert.Equal(t, "2026-06-01", stats[1].StatDate)
+	assert.EqualValues(t, 3, stats[1].RequestCount)
+	assert.EqualValues(t, 750, stats[1].GrossProfitQuota)
+	assert.Zero(t, stats[1].UserId)
+	assert.Zero(t, stats[1].ChannelId)
+}
+
 func truncateUsageDailyStatsForTest(t *testing.T) {
 	t.Helper()
 	require.NoError(t, DB.Exec("DELETE FROM usage_daily_stats").Error)

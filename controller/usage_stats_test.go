@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/csv"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -161,7 +162,7 @@ func TestParseUsageStatsGroupByKeepsDetailDefault(t *testing.T) {
 	}
 }
 
-func TestParseUsageProfitStatsGroupByAllowsUserChannelOrDetail(t *testing.T) {
+func TestParseUsageProfitStatsGroupByAllowsUserChannelDateOrDetail(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
 	tests := []struct {
@@ -171,9 +172,10 @@ func TestParseUsageProfitStatsGroupByAllowsUserChannelOrDetail(t *testing.T) {
 	}{
 		{name: "empty defaults to user", want: model.UsageStatsGroupByUser},
 		{name: "detail is accepted", rawQuery: "group_by=detail", want: model.UsageStatsGroupByDetail},
-		{name: "date falls back to user", rawQuery: "group_by=date", want: model.UsageStatsGroupByUser},
+		{name: "date is accepted", rawQuery: "group_by=date", want: model.UsageStatsGroupByDate},
 		{name: "channel is accepted", rawQuery: "group_by=channel", want: model.UsageStatsGroupByChannel},
 		{name: "user stays user", rawQuery: "group_by=user", want: model.UsageStatsGroupByUser},
+		{name: "invalid falls back to user", rawQuery: "group_by=invalid", want: model.UsageStatsGroupByUser},
 	}
 
 	for _, tt := range tests {
@@ -188,6 +190,33 @@ func TestParseUsageProfitStatsGroupByAllowsUserChannelOrDetail(t *testing.T) {
 			assert.Equal(t, tt.want, parseUsageProfitStatsGroupBy(ctx))
 		})
 	}
+}
+
+func TestUsageProfitStatsSerializesDateOnlyForDateDimension(t *testing.T) {
+	withoutDate, err := common.Marshal(model.UsageProfitStats{UserId: 1})
+	require.NoError(t, err)
+	assert.NotContains(t, string(withoutDate), `"stat_date"`)
+
+	withDate, err := common.Marshal(model.UsageProfitStats{StatDate: "2026-06-02"})
+	require.NoError(t, err)
+	assert.Contains(t, string(withDate), `"stat_date":"2026-06-02"`)
+}
+
+func TestWriteProfitStatsCSVDateGroupUsesDateDimension(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+
+	writeProfitStatsCSV(ctx, []model.UsageProfitStats{
+		{StatDate: "2026-06-02", RequestCount: 3, GrossProfitQuota: 120},
+	}, model.UsageStatsGroupByDate)
+
+	records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(recorder.Body.String(), "\ufeff"))).ReadAll()
+	require.NoError(t, err)
+	require.Len(t, records, 2)
+	assert.Equal(t, "日期", records[0][0])
+	assert.Equal(t, "2026-06-02", records[1][0])
+	assert.Len(t, records[1], len(records[0]))
 }
 
 func TestNormalizeUsageStatsSortByKeepsCostSortOnlyForProfit(t *testing.T) {

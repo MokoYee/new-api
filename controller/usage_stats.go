@@ -556,6 +556,8 @@ func writeSummaryStatsCSV(c *gin.Context, rows []model.UsageSummaryStats, includ
 func writeProfitStatsCSV(c *gin.Context, rows []model.UsageProfitStats, groupBy string) {
 	header := []string{}
 	switch groupBy {
+	case model.UsageStatsGroupByDate:
+		header = append(header, "日期")
 	case model.UsageStatsGroupByChannel:
 		header = append(header, "渠道名称")
 	case model.UsageStatsGroupByDetail:
@@ -573,6 +575,8 @@ func writeProfitStatsCSV(c *gin.Context, rows []model.UsageProfitStats, groupBy 
 		for _, row := range rows {
 			record := []string{}
 			switch groupBy {
+			case model.UsageStatsGroupByDate:
+				record = append(record, row.StatDate)
 			case model.UsageStatsGroupByChannel:
 				record = append(record, displayNameOrId(row.ChannelName, row.ChannelId))
 			case model.UsageStatsGroupByDetail:
@@ -670,6 +674,8 @@ func parseUsageProfitStatsGroupBy(c *gin.Context) string {
 	switch strings.TrimSpace(c.Query("group_by")) {
 	case model.UsageStatsGroupByDetail:
 		return model.UsageStatsGroupByDetail
+	case model.UsageStatsGroupByDate:
+		return model.UsageStatsGroupByDate
 	case model.UsageStatsGroupByChannel:
 		return model.UsageStatsGroupByChannel
 	default:

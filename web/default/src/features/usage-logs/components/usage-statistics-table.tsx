@@ -1209,7 +1209,7 @@ function shouldShowUsageStatsDateColumn(
   groupBy: UsageStatsGroupBy,
   canViewAll: boolean
 ) {
-  if (reportType === 'profit') return false
+  if (reportType === 'profit') return groupBy === 'date'
   if (reportType === 'summary') return true
   if (!canViewAll) return true
   return groupBy === 'date' || groupBy === 'detail'
@@ -2010,7 +2010,7 @@ function getDefaultUsageStatsSorting(
   groupBy: UsageStatsGroupBy,
   canViewAll: boolean
 ): SortingState {
-  if (canViewAll && reportType === 'profit') {
+  if (canViewAll && reportType === 'profit' && groupBy !== 'date') {
     return [{ id: 'gross_profit_quota', desc: true }]
   }
   if (
@@ -2083,20 +2083,23 @@ function getUsageStatsGroupByItems(
   if (!canViewAll) return []
   if (reportType === 'user') {
     return [
-      { value: 'user', label: 'By User' },
+      { value: 'user', label: 'User' },
+      { value: 'date', label: 'Date' },
       { value: 'detail', label: 'Detail' },
     ]
   }
   if (reportType === 'channel') {
     return [
-      { value: 'channel', label: 'By Channel' },
+      { value: 'channel', label: 'Channel' },
+      { value: 'date', label: 'Date' },
       { value: 'detail', label: 'Detail' },
     ]
   }
   if (reportType === 'profit') {
     return [
-      { value: 'user', label: 'By User' },
-      { value: 'channel', label: 'By Channel' },
+      { value: 'user', label: 'User' },
+      { value: 'channel', label: 'Channel' },
+      { value: 'date', label: 'Date' },
       { value: 'detail', label: 'Detail' },
     ]
   }
