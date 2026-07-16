@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"math"
@@ -14,26 +15,27 @@ import (
 )
 
 const (
-	UsageSummaryStatusRunning = "running"
-	UsageSummaryStatusSuccess = "success"
-	UsageSummaryStatusFailed  = "failed"
-	UsageStatsGroupByDetail   = "detail"
-	UsageStatsGroupByDate     = "date"
-	UsageStatsGroupByUser     = "user"
-	UsageStatsGroupByChannel  = "channel"
-	UsageStatsSortByDate      = "date"
-	UsageStatsSortByNetQuota  = "net_quota"
-	UsageStatsSortByRequests  = "request_count"
-	UsageStatsSortByTokens    = "total_tokens"
-	UsageStatsSortByCache     = "cache_tokens"
-	UsageStatsSortByCost      = "cost_quota"
-	UsageStatsSortByProfit    = "gross_profit_quota"
-	UsageStatsSortOrderAsc    = "asc"
-	UsageStatsSortOrderDesc   = "desc"
-	usageStatsMaxRangeDays    = 120
-	usageCostUnknownRatio     = -1
-	usageCostDeletedChannel   = -2
-	usageCostRatioScale       = 1000000
+	UsageSummaryStatusRunning  = "running"
+	UsageSummaryStatusSuccess  = "success"
+	UsageSummaryStatusFailed   = "failed"
+	UsageStatsGroupByDetail    = "detail"
+	UsageStatsGroupByDate      = "date"
+	UsageStatsGroupByUser      = "user"
+	UsageStatsGroupByChannel   = "channel"
+	UsageStatsSortByDate       = "date"
+	UsageStatsSortByNetQuota   = "net_quota"
+	UsageStatsSortByRequests   = "request_count"
+	UsageStatsSortByTokens     = "total_tokens"
+	UsageStatsSortByCache      = "cache_tokens"
+	UsageStatsSortByCost       = "cost_quota"
+	UsageStatsSortByProfit     = "gross_profit_quota"
+	UsageStatsSortOrderAsc     = "asc"
+	UsageStatsSortOrderDesc    = "desc"
+	usageStatsMaxRangeDays     = 120
+	usageCostUnknownRatio      = -1
+	usageCostDeletedChannel    = -2
+	usageCostRatioScale        = 1000000
+	usageSummaryFailureTimeout = 5 * time.Second
 )
 
 type UsageDailyStats struct {
@@ -280,13 +282,13 @@ func ApplyUsageStatsQuery(tx *gorm.DB, query UsageStatsQuery) (*gorm.DB, error) 
 		tx = tx.Where("user_id = ?", query.UserId)
 	}
 	var err error
-	if tx, err = applyExplicitLogTextFilter(tx, "model_name", strings.TrimSpace(query.ModelName)); err != nil {
+	if tx, err = applyUsageStatsTextFilter(tx, "model_name", strings.TrimSpace(query.ModelName)); err != nil {
 		return nil, err
 	}
-	if tx, err = applyExplicitLogTextFilter(tx, "username_snapshot", strings.TrimSpace(query.Username)); err != nil {
+	if tx, err = applyUsageStatsTextFilter(tx, "username_snapshot", strings.TrimSpace(query.Username)); err != nil {
 		return nil, err
 	}
-	if tx, err = applyExplicitLogTextFilter(tx, "token_name_snapshot", strings.TrimSpace(query.TokenName)); err != nil {
+	if tx, err = applyUsageStatsTextFilter(tx, "token_name_snapshot", strings.TrimSpace(query.TokenName)); err != nil {
 		return nil, err
 	}
 	if strings.TrimSpace(query.GroupName) != "" {
@@ -304,6 +306,21 @@ func applyUsageUserStatsQuery(tx *gorm.DB, query UsageStatsQuery) (*gorm.DB, err
 		return nil, err
 	}
 	return applyUsageStatsUserRemarkFilter(tx, query.UserRemark)
+}
+
+func applyUsageStatsTextFilter(tx *gorm.DB, column string, value string) (*gorm.DB, error) {
+	if value == "" {
+		return tx, nil
+	}
+	if !strings.Contains(value, "%") {
+		return tx.Where(column+" = ?", value), nil
+	}
+	// 用量汇总表固定存放在主库，不能按 LOG_DB 的 ClickHouse 方言生成过滤条件。
+	pattern, err := sanitizeLikePattern(value)
+	if err != nil {
+		return nil, err
+	}
+	return tx.Where(column+" LIKE ? ESCAPE '!'", pattern), nil
 }
 
 func applyUsageStatsUserRemarkFilter(tx *gorm.DB, value string) (*gorm.DB, error) {
@@ -897,39 +914,54 @@ func RebuildUsageDailyStatsForDates(dates []time.Time, instanceId string) error 
 }
 
 func RebuildUsageDailyStatsForDate(date time.Time, instanceId string) error {
+	return RebuildUsageDailyStatsForDateWithContext(context.Background(), date, instanceId)
+}
+
+// RebuildUsageDailyStatsForDateWithContext 在调用方上下文有效期间重建指定日期的用量汇总。
+func RebuildUsageDailyStatsForDateWithContext(ctx context.Context, date time.Time, instanceId string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	statDate := date.Format("2006-01-02")
 	now := common.GetTimestamp()
-	if err := upsertUsageSummaryRun(statDate, UsageSummaryStatusRunning, now, 0, "", instanceId); err != nil {
+	if err := upsertUsageSummaryRunWithContext(ctx, statDate, UsageSummaryStatusRunning, now, 0, "", instanceId); err != nil {
 		return err
 	}
-	if err := rebuildUsageDailyStatsForDate(date); err != nil {
-		_ = upsertUsageSummaryRun(statDate, UsageSummaryStatusFailed, now, common.GetTimestamp(), err.Error(), instanceId)
+	if err := rebuildUsageDailyStatsForDateWithContext(ctx, date); err != nil {
+		// 失败状态必须脱离任务取消信号，但仅允许当前 owner 更新，避免旧 worker 覆盖新租约状态。
+		failureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), usageSummaryFailureTimeout)
+		_ = markUsageSummaryRunFailedWithContext(failureCtx, statDate, common.GetTimestamp(), err.Error(), instanceId)
+		cancel()
 		return err
 	}
-	return upsertUsageSummaryRun(statDate, UsageSummaryStatusSuccess, now, common.GetTimestamp(), "", instanceId)
+	return upsertUsageSummaryRunWithContext(ctx, statDate, UsageSummaryStatusSuccess, now, common.GetTimestamp(), "", instanceId)
 }
 
 func rebuildUsageDailyStatsForDate(date time.Time) error {
+	return rebuildUsageDailyStatsForDateWithContext(context.Background(), date)
+}
+
+func rebuildUsageDailyStatsForDateWithContext(ctx context.Context, date time.Time) error {
 	start := time.Date(date.Year(), date.Month(), date.Day(), 0, 0, 0, 0, time.Local)
 	end := start.AddDate(0, 0, 1)
 	statDate := start.Format("2006-01-02")
 
-	logs, err := findUsageLogsForDailyStats(start.Unix(), end.Unix())
+	accumulator, err := accumulateUsageLogsForDailyStatsWithContext(ctx, statDate, start.Unix(), end.Unix())
 	if err != nil {
 		return err
 	}
-	channelSnapshots, err := getUsageDailyStatsChannelSnapshots(logs)
+	channelSnapshots, err := getUsageDailyStatsChannelSnapshotsWithContext(ctx, accumulator.channelIds)
 	if err != nil {
 		return err
 	}
-	rows := aggregateUsageDailyStats(statDate, logs, channelSnapshots)
+	rows := accumulator.finalize(channelSnapshots)
 	now := common.GetTimestamp()
 	for i := range rows {
 		rows[i].CreatedAt = now
 		rows[i].UpdatedAt = now
 	}
 
-	return DB.Transaction(func(tx *gorm.DB) error {
+	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error; err != nil {
 			return err
 		}
@@ -940,9 +972,8 @@ func rebuildUsageDailyStatsForDate(date time.Time) error {
 	})
 }
 
-func findUsageLogsForDailyStats(startUnix, endUnix int64) ([]Log, error) {
-	var logs []Log
-	err := LOG_DB.Model(&Log{}).
+func accumulateUsageLogsForDailyStatsWithContext(ctx context.Context, statDate string, startUnix, endUnix int64) (accumulator *usageDailyStatsAccumulator, err error) {
+	rows, err := LOG_DB.WithContext(ctx).Model(&Log{}).
 		Select([]string{
 			"id",
 			"user_id",
@@ -964,102 +995,144 @@ func findUsageLogsForDailyStats(startUnix, endUnix int64) ([]Log, error) {
 		Where("created_at >= ? AND created_at < ?", startUnix, endUnix).
 		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
 		Order("id asc").
-		Find(&logs).Error
-	return logs, err
+		Rows()
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := rows.Close(); err == nil && closeErr != nil {
+			accumulator = nil
+			err = closeErr
+		}
+	}()
+
+	accumulator = newUsageDailyStatsAccumulator(statDate)
+	for rows.Next() {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		var log Log
+		if scanErr := LOG_DB.ScanRows(rows, &log); scanErr != nil {
+			return nil, scanErr
+		}
+		accumulator.add(log)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, rowsErr
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		return nil, ctxErr
+	}
+	return accumulator, nil
 }
 
-func aggregateUsageDailyStats(statDate string, logs []Log, channelSnapshots map[int]usageStatsChannelSnapshot) []UsageDailyStats {
-	type statsKey struct {
-		UserId            int
-		TokenId           int
-		ChannelId         int
-		ModelName         string
-		UpstreamModelName string
-		GroupName         string
-		BillingSource     string
-		IsStream          bool
-	}
+type usageDailyStatsKey struct {
+	UserId            int
+	TokenId           int
+	ChannelId         int
+	ModelName         string
+	UpstreamModelName string
+	GroupName         string
+	BillingSource     string
+	IsStream          bool
+}
 
-	stats := make(map[statsKey]*UsageDailyStats)
-	for _, log := range logs {
-		other := parseUsageLogOtherStats(log.Other)
-		groupName := strings.TrimSpace(log.Group)
-		upstreamModelName := strings.TrimSpace(other.UpstreamModelName)
-		billingSource := strings.TrimSpace(other.BillingSource)
-		key := statsKey{
+type usageDailyStatsAccumulator struct {
+	statDate   string
+	stats      map[usageDailyStatsKey]*UsageDailyStats
+	channelIds map[int]struct{}
+}
+
+func newUsageDailyStatsAccumulator(statDate string) *usageDailyStatsAccumulator {
+	return &usageDailyStatsAccumulator{
+		statDate:   statDate,
+		stats:      make(map[usageDailyStatsKey]*UsageDailyStats),
+		channelIds: make(map[int]struct{}),
+	}
+}
+
+func (accumulator *usageDailyStatsAccumulator) add(log Log) {
+	if log.ChannelId > 0 {
+		accumulator.channelIds[log.ChannelId] = struct{}{}
+	}
+	other := parseUsageLogOtherStats(log.Other)
+	groupName := strings.TrimSpace(log.Group)
+	upstreamModelName := strings.TrimSpace(other.UpstreamModelName)
+	billingSource := strings.TrimSpace(other.BillingSource)
+	key := usageDailyStatsKey{
+		UserId:            log.UserId,
+		TokenId:           log.TokenId,
+		ChannelId:         log.ChannelId,
+		ModelName:         emptyIfNil(log.ModelName),
+		UpstreamModelName: upstreamModelName,
+		GroupName:         groupName,
+		BillingSource:     billingSource,
+		IsStream:          log.IsStream,
+	}
+	row, ok := accumulator.stats[key]
+	if !ok {
+		row = &UsageDailyStats{
+			StatDate:          accumulator.statDate,
 			UserId:            log.UserId,
+			UsernameSnapshot:  emptyIfNil(log.Username),
 			TokenId:           log.TokenId,
+			TokenNameSnapshot: emptyIfNil(log.TokenName),
 			ChannelId:         log.ChannelId,
-			ModelName:         emptyIfNil(log.ModelName),
+			ModelName:         key.ModelName,
 			UpstreamModelName: upstreamModelName,
 			GroupName:         groupName,
 			BillingSource:     billingSource,
 			IsStream:          log.IsStream,
+			CostRatioSnapshot: usageCostUnknownRatio,
 		}
-		row, ok := stats[key]
-		if !ok {
-			channelSnapshot := channelSnapshots[log.ChannelId]
-			row = &UsageDailyStats{
-				StatDate:            statDate,
-				UserId:              log.UserId,
-				UsernameSnapshot:    emptyIfNil(log.Username),
-				TokenId:             log.TokenId,
-				TokenNameSnapshot:   emptyIfNil(log.TokenName),
-				ChannelId:           log.ChannelId,
-				ChannelNameSnapshot: channelSnapshot.Name,
-				ModelName:           key.ModelName,
-				UpstreamModelName:   upstreamModelName,
-				GroupName:           groupName,
-				BillingSource:       billingSource,
-				IsStream:            log.IsStream,
-				CostRatioSnapshot:   usageCostUnknownRatio,
-			}
-			stats[key] = row
-		}
-
-		if log.Type == LogTypeConsume {
-			row.RequestCount++
-			if log.IsStream {
-				row.StreamCount++
-			}
-			row.PromptTokens += int64(log.PromptTokens)
-			row.CompletionTokens += int64(log.CompletionTokens)
-			row.TotalTokens += int64(log.PromptTokens + log.CompletionTokens)
-			row.CacheReadTokens += other.CacheReadTokens
-			row.CacheWriteTokens += other.CacheWriteTokens
-			row.CacheWrite5mTokens += other.CacheWrite5mTokens
-			row.CacheWrite1hTokens += other.CacheWrite1hTokens
-			row.AudioInputTokens += other.AudioInputTokens
-			row.AudioOutputTokens += other.AudioOutputTokens
-			row.ImageInputTokens += other.ImageInputTokens
-			row.ImageOutputTokens += other.ImageOutputTokens
-			row.UseTimeSum += int64(log.UseTime)
-			if other.FirstResponseTimeRaw > 0 {
-				row.FirstResponseTimeSum += int64(math.Round(other.FirstResponseTimeRaw))
-			}
-		}
-		quota := int64(log.Quota)
-		if quota < 0 {
-			quota = -quota
-		}
-		if log.Type == LogTypeRefund {
-			row.RefundQuota += quota
-			row.NetQuota -= quota
-		} else {
-			row.GrossQuota += int64(log.Quota)
-			row.NetQuota += int64(log.Quota)
-		}
-		costBaseQuota := usageLogCostBaseQuota(quota, other)
-		if log.Type == LogTypeRefund {
-			row.CostBaseQuota -= costBaseQuota
-		} else {
-			row.CostBaseQuota += costBaseQuota
-		}
+		accumulator.stats[key] = row
 	}
 
-	rows := make([]UsageDailyStats, 0, len(stats))
-	for _, row := range stats {
+	if log.Type == LogTypeConsume {
+		row.RequestCount++
+		if log.IsStream {
+			row.StreamCount++
+		}
+		row.PromptTokens += int64(log.PromptTokens)
+		row.CompletionTokens += int64(log.CompletionTokens)
+		row.TotalTokens += int64(log.PromptTokens + log.CompletionTokens)
+		row.CacheReadTokens += other.CacheReadTokens
+		row.CacheWriteTokens += other.CacheWriteTokens
+		row.CacheWrite5mTokens += other.CacheWrite5mTokens
+		row.CacheWrite1hTokens += other.CacheWrite1hTokens
+		row.AudioInputTokens += other.AudioInputTokens
+		row.AudioOutputTokens += other.AudioOutputTokens
+		row.ImageInputTokens += other.ImageInputTokens
+		row.ImageOutputTokens += other.ImageOutputTokens
+		row.UseTimeSum += int64(log.UseTime)
+		if other.FirstResponseTimeRaw > 0 {
+			row.FirstResponseTimeSum += int64(math.Round(other.FirstResponseTimeRaw))
+		}
+	}
+	quota := int64(log.Quota)
+	if quota < 0 {
+		quota = -quota
+	}
+	if log.Type == LogTypeRefund {
+		row.RefundQuota += quota
+		row.NetQuota -= quota
+	} else {
+		row.GrossQuota += int64(log.Quota)
+		row.NetQuota += int64(log.Quota)
+	}
+	costBaseQuota := usageLogCostBaseQuota(quota, other)
+	if log.Type == LogTypeRefund {
+		row.CostBaseQuota -= costBaseQuota
+	} else {
+		row.CostBaseQuota += costBaseQuota
+	}
+}
+
+func (accumulator *usageDailyStatsAccumulator) finalize(channelSnapshots map[int]usageStatsChannelSnapshot) []UsageDailyStats {
+	rows := make([]UsageDailyStats, 0, len(accumulator.stats))
+	for _, row := range accumulator.stats {
 		channelSnapshot, ok := channelSnapshots[row.ChannelId]
+		row.ChannelNameSnapshot = channelSnapshot.Name
 		if !ok && row.ChannelId > 0 {
 			markUsageDailyStatsDeletedChannelCost(row)
 		} else {
@@ -1080,6 +1153,14 @@ func aggregateUsageDailyStats(statDate string, logs []Log, channelSnapshots map[
 		return rows[i].TokenId < rows[j].TokenId
 	})
 	return rows
+}
+
+func aggregateUsageDailyStats(statDate string, logs []Log, channelSnapshots map[int]usageStatsChannelSnapshot) []UsageDailyStats {
+	accumulator := newUsageDailyStatsAccumulator(statDate)
+	for _, log := range logs {
+		accumulator.add(log)
+	}
+	return accumulator.finalize(channelSnapshots)
 }
 
 type usageStatsChannelSnapshot struct {
@@ -1192,13 +1273,13 @@ func parseUsageLogOtherStats(other string) usageLogOtherStats {
 	return parsed
 }
 
-func getUsageDailyStatsChannelSnapshots(logs []Log) (map[int]usageStatsChannelSnapshot, error) {
-	channelIds := make(map[int]struct{})
-	for _, log := range logs {
-		if log.ChannelId > 0 {
-			channelIds[log.ChannelId] = struct{}{}
-		}
-	}
+func getUsageDailyStatsChannelSnapshots(channelIds map[int]struct{}) (map[int]usageStatsChannelSnapshot, error) {
+	return getUsageDailyStatsChannelSnapshotsWithContext(context.Background(), channelIds)
+}
+
+func getUsageDailyStatsChannelSnapshotsWithContext(ctx context.Context, channelIds map[int]struct{}) (map[int]usageStatsChannelSnapshot, error) {
+	const batchSize = 500
+
 	if len(channelIds) == 0 {
 		return map[int]usageStatsChannelSnapshot{}, nil
 	}
@@ -1206,36 +1287,44 @@ func getUsageDailyStatsChannelSnapshots(logs []Log) (map[int]usageStatsChannelSn
 	for id := range channelIds {
 		ids = append(ids, id)
 	}
-	var channels []struct {
-		Id       int    `gorm:"column:id"`
-		Name     string `gorm:"column:name"`
-		Settings string `gorm:"column:settings"`
-	}
-	if err := DB.Table("channels").Select([]string{"id", "name", "settings"}).Where("id IN ?", ids).Find(&channels).Error; err != nil {
-		return nil, err
-	}
-	result := make(map[int]usageStatsChannelSnapshot, len(channels))
-	for _, channel := range channels {
-		settings := dto.ChannelOtherSettings{}
-		if strings.TrimSpace(channel.Settings) != "" {
-			_ = common.UnmarshalJsonStr(channel.Settings, &settings)
+	sort.Ints(ids)
+	result := make(map[int]usageStatsChannelSnapshot, len(ids))
+	for start := 0; start < len(ids); start += batchSize {
+		end := start + batchSize
+		if end > len(ids) {
+			end = len(ids)
 		}
-		costRules := dto.ChannelCostRules{}
-		if settings.CostRules != nil {
-			costRules = *settings.CostRules
+		var channels []struct {
+			Id       int    `gorm:"column:id"`
+			Name     string `gorm:"column:name"`
+			Settings string `gorm:"column:settings"`
 		}
-		result[channel.Id] = usageStatsChannelSnapshot{
-			Name:      channel.Name,
-			CostRules: costRules,
+		if err := DB.WithContext(ctx).Table("channels").Select([]string{"id", "name", "settings"}).Where("id IN ?", ids[start:end]).Find(&channels).Error; err != nil {
+			return nil, err
+		}
+		for _, channel := range channels {
+			settings := dto.ChannelOtherSettings{}
+			if strings.TrimSpace(channel.Settings) != "" {
+				_ = common.UnmarshalJsonStr(channel.Settings, &settings)
+			}
+			costRules := dto.ChannelCostRules{}
+			if settings.CostRules != nil {
+				costRules = *settings.CostRules
+			}
+			result[channel.Id] = usageStatsChannelSnapshot{
+				Name:      channel.Name,
+				CostRules: costRules,
+			}
 		}
 	}
 	return result, nil
 }
 
-func upsertUsageSummaryRun(statDate, status string, startedAt, finishedAt int64, errMsg, instanceId string) error {
+func upsertUsageSummaryRunWithContext(ctx context.Context, statDate, status string, startedAt, finishedAt int64, errMsg, instanceId string) error {
 	now := common.GetTimestamp()
 	var existing UsageSummaryRun
-	err := DB.Where("stat_date = ?", statDate).First(&existing).Error
+	tx := DB.WithContext(ctx)
+	err := tx.Where("stat_date = ?", statDate).First(&existing).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return err
 	}
@@ -1250,7 +1339,7 @@ func upsertUsageSummaryRun(statDate, status string, startedAt, finishedAt int64,
 			CreatedAt:    now,
 			UpdatedAt:    now,
 		}
-		return DB.Create(&run).Error
+		return tx.Create(&run).Error
 	}
 	updates := map[string]interface{}{
 		"status":        status,
@@ -1260,7 +1349,20 @@ func upsertUsageSummaryRun(statDate, status string, startedAt, finishedAt int64,
 		"instance_id":   instanceId,
 		"updated_at":    now,
 	}
-	return DB.Model(&UsageSummaryRun{}).Where("stat_date = ?", statDate).Updates(updates).Error
+	return tx.Model(&UsageSummaryRun{}).Where("stat_date = ?", statDate).Updates(updates).Error
+}
+
+func markUsageSummaryRunFailedWithContext(ctx context.Context, statDate string, finishedAt int64, errMsg, instanceId string) error {
+	now := common.GetTimestamp()
+	return DB.WithContext(ctx).
+		Model(&UsageSummaryRun{}).
+		Where("stat_date = ? AND instance_id = ? AND status = ?", statDate, instanceId, UsageSummaryStatusRunning).
+		Updates(map[string]interface{}{
+			"status":        UsageSummaryStatusFailed,
+			"finished_at":   finishedAt,
+			"error_message": errMsg,
+			"updated_at":    now,
+		}).Error
 }
 
 func normalizeUsageStatDates(dates []time.Time) []time.Time {

@@ -1,12 +1,16 @@
 package model
 
 import (
+	"context"
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestValidateUsageStatsQuery_ClampsTodayToCompletedDay(t *testing.T) {
@@ -278,6 +282,315 @@ func TestAggregateUsageDailyStatsRestoresCostBaseFromHistoricalGroupRatio(t *tes
 	assert.EqualValues(t, 1900, rows[0].CostBaseQuota)
 	assert.EqualValues(t, 380, rows[0].CostQuota)
 	assert.EqualValues(t, 520, rows[0].GrossProfitQuota)
+}
+
+func TestRebuildUsageDailyStatsForDateStreamsLogsBeforeWritingSameSQLiteDatabase(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	date := time.Date(2026, time.January, 15, 0, 0, 0, 0, time.Local)
+	startUnix := date.Unix()
+	endUnix := date.AddDate(0, 0, 1).Unix()
+	statDate := date.Format("2006-01-02")
+	channelId := 910015
+
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error)
+	require.NoError(t, DB.Where("created_at >= ? AND created_at < ?", startUnix, endUnix).Delete(&Log{}).Error)
+	require.NoError(t, DB.Where("id = ?", channelId).Delete(&Channel{}).Error)
+	t.Cleanup(func() {
+		_ = DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error
+		_ = DB.Where("created_at >= ? AND created_at < ?", startUnix, endUnix).Delete(&Log{}).Error
+		_ = DB.Where("id = ?", channelId).Delete(&Channel{}).Error
+	})
+
+	costRatio := 0.25
+	settings, err := common.Marshal(dto.ChannelOtherSettings{
+		CostRules: &dto.ChannelCostRules{DefaultRatio: &costRatio},
+	})
+	require.NoError(t, err)
+	require.NoError(t, DB.Create(&Channel{
+		Id:            channelId,
+		Name:          "streamed-channel",
+		Key:           "test-key",
+		OtherSettings: string(settings),
+	}).Error)
+
+	logs := []Log{
+		{
+			UserId:           101,
+			Username:         "alice-first",
+			CreatedAt:        startUnix + 10,
+			Type:             LogTypeConsume,
+			TokenName:        "token-first",
+			ModelName:        "gpt-streamed",
+			PromptTokens:     100,
+			CompletionTokens: 50,
+			Quota:            1000,
+			UseTime:          2,
+			IsStream:         true,
+			ChannelId:        channelId,
+			TokenId:          201,
+			Group:            "default",
+			Other:            `{"upstream_model_name":"upstream-a","billing_source":"wallet","cache_tokens":10,"cache_creation_tokens":3,"cache_creation_tokens_5m":2,"cache_creation_tokens_1h":1,"audio_input":4,"audio_output":5,"image_input":6,"image_output":7,"frt":125.4,"group_ratio":0.5}`,
+		},
+		{
+			UserId:    101,
+			Username:  "alice-later",
+			CreatedAt: startUnix + 20,
+			Type:      LogTypeRefund,
+			TokenName: "token-later",
+			ModelName: "gpt-streamed",
+			Quota:     -200,
+			IsStream:  true,
+			ChannelId: channelId,
+			TokenId:   201,
+			Group:     "default",
+			Other:     `{"upstream_model_name":"upstream-a","billing_source":"wallet","group_ratio":0.5}`,
+		},
+		{
+			CreatedAt: startUnix + 30,
+			Type:      LogTypeError,
+			Quota:     9999,
+		},
+		{
+			CreatedAt: endUnix,
+			Type:      LogTypeConsume,
+			Quota:     9999,
+		},
+	}
+	require.NoError(t, DB.Create(&logs).Error)
+
+	require.NoError(t, rebuildUsageDailyStatsForDate(date))
+
+	var rows []UsageDailyStats
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Find(&rows).Error)
+	require.Len(t, rows, 1)
+	row := rows[0]
+	assert.Equal(t, "alice-first", row.UsernameSnapshot)
+	assert.Equal(t, "token-first", row.TokenNameSnapshot)
+	assert.Equal(t, "streamed-channel", row.ChannelNameSnapshot)
+	assert.Equal(t, "upstream-a", row.UpstreamModelName)
+	assert.Equal(t, "wallet", row.BillingSource)
+	assert.EqualValues(t, 1, row.RequestCount)
+	assert.EqualValues(t, 1, row.StreamCount)
+	assert.EqualValues(t, 100, row.PromptTokens)
+	assert.EqualValues(t, 50, row.CompletionTokens)
+	assert.EqualValues(t, 150, row.TotalTokens)
+	assert.EqualValues(t, 10, row.CacheReadTokens)
+	assert.EqualValues(t, 3, row.CacheWriteTokens)
+	assert.EqualValues(t, 2, row.CacheWrite5mTokens)
+	assert.EqualValues(t, 1, row.CacheWrite1hTokens)
+	assert.EqualValues(t, 4, row.AudioInputTokens)
+	assert.EqualValues(t, 5, row.AudioOutputTokens)
+	assert.EqualValues(t, 6, row.ImageInputTokens)
+	assert.EqualValues(t, 7, row.ImageOutputTokens)
+	assert.EqualValues(t, 1000, row.GrossQuota)
+	assert.EqualValues(t, 200, row.RefundQuota)
+	assert.EqualValues(t, 800, row.NetQuota)
+	assert.EqualValues(t, 1600, row.CostBaseQuota)
+	assert.EqualValues(t, 250000, row.CostRatioSnapshot)
+	assert.EqualValues(t, 400, row.CostQuota)
+	assert.EqualValues(t, 400, row.GrossProfitQuota)
+	assert.EqualValues(t, 2, row.UseTimeSum)
+	assert.EqualValues(t, 125, row.FirstResponseTimeSum)
+	assert.Equal(t, "channel_default", row.CostRuleSnapshot)
+}
+
+func TestRebuildUsageDailyStatsForDateKeepsPreviousSnapshotWhenStreamingFails(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	date := time.Date(2026, time.January, 16, 0, 0, 0, 0, time.Local)
+	statDate := date.Format("2006-01-02")
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error)
+	t.Cleanup(func() {
+		_ = DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error
+	})
+	require.NoError(t, DB.Create(&UsageDailyStats{
+		StatDate:          statDate,
+		ModelName:         "existing-snapshot",
+		RequestCount:      99,
+		CostRatioSnapshot: usageCostUnknownRatio,
+	}).Error)
+
+	brokenLogDB, err := gorm.Open(sqlite.Open("file:usage-stats-stream-error?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, brokenLogDB.AutoMigrate(&Log{}))
+	sqlDB, err := brokenLogDB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		_ = sqlDB.Close()
+	})
+	require.NoError(t, brokenLogDB.Exec(
+		"INSERT INTO logs (created_at, type, prompt_tokens) VALUES (?, ?, ?)",
+		date.Unix()+1,
+		LogTypeConsume,
+		"not-an-integer",
+	).Error)
+
+	originalLogDB := LOG_DB
+	LOG_DB = brokenLogDB
+	t.Cleanup(func() {
+		LOG_DB = originalLogDB
+	})
+
+	err = rebuildUsageDailyStatsForDate(date)
+	require.Error(t, err)
+	require.NoError(t, brokenLogDB.Exec("SELECT 1").Error, "stream rows must release the only database connection after failure")
+
+	var snapshot UsageDailyStats
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Take(&snapshot).Error)
+	assert.Equal(t, "existing-snapshot", snapshot.ModelName)
+	assert.EqualValues(t, 99, snapshot.RequestCount)
+}
+
+func TestRebuildUsageDailyStatsForDateWithContextKeepsPreviousSnapshotWhenStreamIsCanceled(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}, &UsageSummaryRun{}))
+	date := time.Date(2026, time.January, 17, 0, 0, 0, 0, time.Local)
+	statDate := date.Format("2006-01-02")
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error)
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Delete(&UsageSummaryRun{}).Error)
+	t.Cleanup(func() {
+		_ = DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error
+		_ = DB.Where("stat_date = ?", statDate).Delete(&UsageSummaryRun{}).Error
+	})
+	require.NoError(t, DB.Create(&UsageDailyStats{
+		StatDate:          statDate,
+		ModelName:         "snapshot-before-cancel",
+		RequestCount:      77,
+		CostRatioSnapshot: usageCostUnknownRatio,
+	}).Error)
+
+	cancelLogDB, err := gorm.Open(sqlite.Open("file:usage-stats-stream-cancel?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, cancelLogDB.AutoMigrate(&Log{}))
+	require.NoError(t, cancelLogDB.Create(&Log{
+		CreatedAt: date.Unix() + 1,
+		Type:      LogTypeConsume,
+		ModelName: "must-not-replace-snapshot",
+	}).Error)
+	sqlDB, err := cancelLogDB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() {
+		_ = sqlDB.Close()
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	require.NoError(t, cancelLogDB.Callback().Row().After("gorm:row").Register(
+		"test:cancel-usage-stats-stream",
+		func(_ *gorm.DB) {
+			cancel()
+		},
+	))
+	originalLogDB := LOG_DB
+	LOG_DB = cancelLogDB
+	t.Cleanup(func() {
+		LOG_DB = originalLogDB
+	})
+
+	err = RebuildUsageDailyStatsForDateWithContext(ctx, date, "context-cancel-test")
+	require.ErrorIs(t, err, context.Canceled)
+	require.NoError(t, cancelLogDB.Exec("SELECT 1").Error, "canceled stream must release the only database connection")
+
+	var snapshot UsageDailyStats
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Take(&snapshot).Error)
+	assert.Equal(t, "snapshot-before-cancel", snapshot.ModelName)
+	assert.EqualValues(t, 77, snapshot.RequestCount)
+	var run UsageSummaryRun
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Take(&run).Error)
+	assert.Equal(t, UsageSummaryStatusFailed, run.Status)
+	assert.Equal(t, "context-cancel-test", run.InstanceId)
+	assert.Contains(t, run.ErrorMessage, context.Canceled.Error())
+	assert.NotZero(t, run.FinishedAt)
+}
+
+func TestMarkUsageSummaryRunFailedDoesNotOverwriteDifferentOwner(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageSummaryRun{}))
+	statDate := "2026-01-18"
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Delete(&UsageSummaryRun{}).Error)
+	t.Cleanup(func() {
+		_ = DB.Where("stat_date = ?", statDate).Delete(&UsageSummaryRun{}).Error
+	})
+	require.NoError(t, DB.Create(&UsageSummaryRun{
+		StatDate:   statDate,
+		Status:     UsageSummaryStatusRunning,
+		InstanceId: "new-owner",
+		StartedAt:  100,
+	}).Error)
+
+	err := markUsageSummaryRunFailedWithContext(context.Background(), statDate, 200, "old worker canceled", "old-owner")
+
+	require.NoError(t, err)
+	var run UsageSummaryRun
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Take(&run).Error)
+	assert.Equal(t, UsageSummaryStatusRunning, run.Status)
+	assert.Equal(t, "new-owner", run.InstanceId)
+	assert.Zero(t, run.FinishedAt)
+	assert.Empty(t, run.ErrorMessage)
+}
+
+func TestUsageStatsMainTableFilterDoesNotUseClickHouseLogDialect(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	statDate := "2039-02-03"
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error)
+	t.Cleanup(func() {
+		_ = DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error
+	})
+
+	originalLogDatabaseType := common.LogDatabaseType()
+	common.SetLogDatabaseType(common.DatabaseTypeClickHouse)
+	t.Cleanup(func() {
+		common.SetLogDatabaseType(originalLogDatabaseType)
+	})
+
+	require.NoError(t, DB.Create(&[]UsageDailyStats{
+		{StatDate: statDate, UserId: 9901, ModelName: "gpt_4-mini", RequestCount: 1, CostRatioSnapshot: usageCostUnknownRatio},
+		{StatDate: statDate, UserId: 9902, ModelName: "gptX4-mini", RequestCount: 10, CostRatioSnapshot: usageCostUnknownRatio},
+	}).Error)
+
+	totals, err := GetUsageStatsTotals(UsageStatsQuery{
+		StartDate: statDate,
+		EndDate:   statDate,
+		ModelName: "gpt_4%",
+	})
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, totals.RequestCount)
+}
+
+func TestGetUsageDailyStatsChannelSnapshotsLoadsMultipleBatches(t *testing.T) {
+	const (
+		firstChannelId = 920000
+		channelCount   = 501
+	)
+	batchDB, err := gorm.Open(sqlite.Open("file:usage-stats-channel-batches?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, batchDB.AutoMigrate(&Channel{}))
+	sqlDB, err := batchDB.DB()
+	require.NoError(t, err)
+	originalDB := DB
+	DB = batchDB
+	t.Cleanup(func() {
+		DB = originalDB
+		_ = sqlDB.Close()
+	})
+
+	channels := make([]Channel, 0, channelCount)
+	channelIds := make(map[int]struct{}, channelCount+1)
+	for i := 0; i < channelCount; i++ {
+		id := firstChannelId + i
+		channels = append(channels, Channel{Id: id, Name: "batch-channel", Key: "test-key"})
+		channelIds[id] = struct{}{}
+	}
+	channelIds[firstChannelId+channelCount+1] = struct{}{}
+	require.NoError(t, batchDB.CreateInBatches(channels, 100).Error)
+
+	snapshots, err := getUsageDailyStatsChannelSnapshots(channelIds)
+
+	require.NoError(t, err)
+	assert.Len(t, snapshots, channelCount)
+	assert.Equal(t, "batch-channel", snapshots[firstChannelId].Name)
+	assert.Equal(t, "batch-channel", snapshots[firstChannelId+channelCount-1].Name)
+	assert.NotContains(t, snapshots, firstChannelId+channelCount+1)
 }
 
 func TestUsageProfitStatsExcludesDeletedChannelRowsFromProfitCompleteness(t *testing.T) {
