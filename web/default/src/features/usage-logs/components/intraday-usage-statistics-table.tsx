@@ -376,6 +376,7 @@ export function IntradayUsageStatisticsTable(
     <div className='flex h-full min-h-0 flex-col gap-3'>
       <LogsFilterToolbar
         table={table}
+        compactPrimaryFilters
         viewOptionsKey='intraday:user:all'
         primaryFilters={
           <>

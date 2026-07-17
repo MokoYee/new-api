@@ -514,7 +514,7 @@ export function UsageStatisticsTable() {
   )
 
   const reportTypeFilter = (
-    <LogsFilterField wide className='sm:min-w-[20rem]'>
+    <LogsFilterField className='w-full max-w-full sm:w-fit sm:shrink-0'>
       <div
         role='tablist'
         aria-label={t('Report Type')}
@@ -829,6 +829,7 @@ export function UsageStatisticsTable() {
     <div className='flex h-full min-h-0 flex-col gap-3'>
       <LogsFilterToolbar
         table={table}
+        compactPrimaryFilters
         viewOptionsKey={`${effectiveReportType}:${effectiveGroupBy}:${canViewAllUsageStatistics}:${isAdmin}`}
         primaryFilters={
           <>
