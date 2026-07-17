@@ -1,6 +1,7 @@
 package vvdance
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -26,6 +27,102 @@ func TestValidateRequestAllowsContentAndSmartDuration(t *testing.T) {
 	taskErr := adaptor.ValidateRequestAndSetAction(ctx, info)
 	require.Nil(t, taskErr)
 	assert.Equal(t, "api-key", info.TaskRelayInfo.PollingKey)
+}
+
+func TestValidateRequestEnforcesVVDanceDurationBounds(t *testing.T) {
+	testCases := []struct {
+		name      string
+		duration  int
+		wantError bool
+	}{
+		{name: "smart", duration: -1},
+		{name: "minimum", duration: 4},
+		{name: "maximum", duration: 15},
+		{name: "below minimum", duration: 3, wantError: true},
+		{name: "above maximum", duration: 16, wantError: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/video/generations", strings.NewReader(fmt.Sprintf(
+				`{"model":"doubao-seedance-2-0-mini-260615","content":[{"type":"text","text":"hello"}],"duration":%d}`,
+				testCase.duration,
+			)))
+			ctx.Request.Header.Set("Content-Type", "application/json")
+			info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
+			adaptor := &TaskAdaptor{}
+			adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ApiKey: "api-key|api-secret"}})
+
+			taskErr := adaptor.ValidateRequestAndSetAction(ctx, info)
+			if testCase.wantError {
+				require.NotNil(t, taskErr)
+				assert.Equal(t, "invalid_duration", taskErr.Code)
+				return
+			}
+			require.Nil(t, taskErr)
+		})
+	}
+}
+
+func TestEstimateBillingUsesOfficialVVDancePricingTiers(t *testing.T) {
+	testCases := []struct {
+		name       string
+		model      string
+		resolution string
+		hasVideo   bool
+		wantRatio  float64
+	}{
+		{name: "doubao standard 720 image", model: "doubao-seedance-2-0-260128", resolution: "720p", wantRatio: 0.046 / 0.051},
+		{name: "doubao standard 720 video", model: "doubao-seedance-2-0-260128", resolution: "720p", hasVideo: true, wantRatio: 0.028 / 0.051},
+		{name: "doubao standard 1080 image", model: "doubao-seedance-2-0-260128", resolution: "1080p", wantRatio: 1},
+		{name: "doubao standard 1080 video", model: "doubao-seedance-2-0-260128", resolution: "1080p", hasVideo: true, wantRatio: 0.031 / 0.051},
+		{name: "doubao fast image", model: "doubao-seedance-2-0-fast-260128", resolution: "720p", wantRatio: 1},
+		{name: "doubao fast video", model: "doubao-seedance-2-0-fast-260128", resolution: "720p", hasVideo: true, wantRatio: 0.022 / 0.037},
+		{name: "doubao mini image", model: "doubao-seedance-2-0-mini-260615", resolution: "480p", wantRatio: 1},
+		{name: "doubao mini video", model: "doubao-seedance-2-0-mini-260615", resolution: "480p", hasVideo: true, wantRatio: 0.014 / 0.023},
+		{name: "dreamina standard 720 image", model: "dreamina-seedance-2-0-260128", resolution: "720p", wantRatio: 7.0 / 7.7},
+		{name: "dreamina standard 720 video", model: "dreamina-seedance-2-0-260128", resolution: "720p", hasVideo: true, wantRatio: 4.3 / 7.7},
+		{name: "dreamina standard 1080 image", model: "dreamina-seedance-2-0-260128", resolution: "1080p", wantRatio: 1},
+		{name: "dreamina standard 1080 video", model: "dreamina-seedance-2-0-260128", resolution: "1080p", hasVideo: true, wantRatio: 4.7 / 7.7},
+		{name: "dreamina fast image", model: "dreamina-seedance-2-0-fast-260128", resolution: "720p", wantRatio: 1},
+		{name: "dreamina fast video", model: "dreamina-seedance-2-0-fast-260128", resolution: "720p", hasVideo: true, wantRatio: 3.3 / 5.6},
+		{name: "dreamina mini image", model: "dreamina-seedance-2-0-mini-260615", resolution: "720p", wantRatio: 1},
+		{name: "dreamina mini video", model: "dreamina-seedance-2-0-mini-260615", resolution: "720p", hasVideo: true, wantRatio: 2.1 / 3.5},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			contentType := "image_url"
+			if testCase.hasVideo {
+				contentType = "video_url"
+			}
+			body := fmt.Sprintf(
+				`{"model":"public-model","content":[{"type":"text","text":"hello"},{"type":"%s"}],"resolution":"%s","duration":4}`,
+				contentType,
+				testCase.resolution,
+			)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/video/generations", strings.NewReader(body))
+			ctx.Request.Header.Set("Content-Type", "application/json")
+			info := &relaycommon.RelayInfo{
+				ChannelMeta:   &relaycommon.ChannelMeta{ApiKey: "api-key|api-secret", UpstreamModelName: testCase.model},
+				TaskRelayInfo: &relaycommon.TaskRelayInfo{},
+			}
+			adaptor := &TaskAdaptor{}
+			adaptor.Init(info)
+			require.Nil(t, adaptor.ValidateRequestAndSetAction(ctx, info))
+
+			ratios := adaptor.EstimateBilling(ctx, info)
+
+			assert.InDelta(t, testCase.wantRatio, ratios["vvdance_tier"], 1e-9)
+			assert.Equal(t, testCase.resolution, info.TaskRelayInfo.BillingResolution)
+			assert.Equal(t, 4, info.TaskRelayInfo.BillingDuration)
+			require.NotNil(t, info.TaskRelayInfo.BillingInputHasVideo)
+			assert.Equal(t, testCase.hasVideo, *info.TaskRelayInfo.BillingInputHasVideo)
+		})
+	}
 }
 
 func TestBuildRequestBodyPreservesExplicitFalseAndMapsModel(t *testing.T) {

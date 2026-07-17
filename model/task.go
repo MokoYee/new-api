@@ -116,6 +116,9 @@ type TaskBillingContext struct {
 	OtherRatios     map[string]float64 `json:"other_ratios,omitempty"`      // 附加倍率（时长、分辨率等）
 	OriginModelName string             `json:"origin_model_name,omitempty"` // 模型名称，必须为OriginModelName
 	PerCallBilling  bool               `json:"per_call_billing,omitempty"`  // 按次计费：跳过轮询阶段的差额结算
+	Resolution      string             `json:"resolution,omitempty"`        // 视频任务提交时的分辨率
+	Duration        int                `json:"duration,omitempty"`          // 视频任务提交时的时长，-1 表示智能时长
+	InputHasVideo   *bool              `json:"input_has_video,omitempty"`   // 是否包含 video_url 输入；指针用于兼容旧任务
 }
 
 // GetUpstreamTaskID 获取上游真实 task ID（用于与 provider 通信）

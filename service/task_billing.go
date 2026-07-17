@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -279,33 +280,43 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 
 	modelName := taskModelName(task)
 
-	// 获取模型价格和倍率
-	modelRatio, hasRatioSetting, _ := ratio_setting.GetModelRatio(modelName)
-	// 只有配置了倍率(非固定价格)时才按 token 重新计费
-	if !hasRatioSetting || modelRatio <= 0 {
-		return
-	}
-
-	// 获取用户和组的倍率信息
-	group := task.Group
-	if group == "" {
-		user, err := model.GetUserById(task.UserId, false)
-		if err == nil {
-			group = user.Group
+	modelRatio := 0.0
+	finalGroupRatio := 0.0
+	if billingContext := task.PrivateData.BillingContext; billingContext != nil {
+		// 异步任务必须使用提交时快照，避免生成期间修改价格或分组倍率导致结算漂移。
+		modelRatio = billingContext.ModelRatio
+		finalGroupRatio = billingContext.GroupRatio
+	} else {
+		var hasRatioSetting bool
+		modelRatio, hasRatioSetting, _ = ratio_setting.GetModelRatio(modelName)
+		if !hasRatioSetting {
+			return
+		}
+		group := task.Group
+		userGroup := ""
+		if group == "" {
+			user, err := model.GetUserById(task.UserId, false)
+			if err == nil {
+				group = user.Group
+				userGroup = user.Group
+			}
+		}
+		if group == "" {
+			return
+		}
+		if userGroup == "" {
+			if user, err := model.GetUserById(task.UserId, false); err == nil {
+				userGroup = user.Group
+			}
+		}
+		if specialRatio, ok := ratio_setting.GetGroupGroupRatio(userGroup, group); ok {
+			finalGroupRatio = specialRatio
+		} else {
+			finalGroupRatio = ratio_setting.GetGroupRatio(group)
 		}
 	}
-	if group == "" {
+	if modelRatio <= 0 || finalGroupRatio <= 0 {
 		return
-	}
-
-	groupRatio := ratio_setting.GetGroupRatio(group)
-	userGroupRatio, hasUserGroupRatio := ratio_setting.GetGroupGroupRatio(group, group)
-
-	var finalGroupRatio float64
-	if hasUserGroupRatio {
-		finalGroupRatio = userGroupRatio
-	} else {
-		finalGroupRatio = groupRatio
 	}
 
 	// 计算 OtherRatios 乘积（视频折扣、时长等）
@@ -318,5 +329,35 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * modelRatio * finalGroupRatio * otherMultiplier)
 
 	reason := fmt.Sprintf("token重算：tokens=%d, modelRatio=%.2f, groupRatio=%.2f, otherMultiplier=%.4f", totalTokens, modelRatio, finalGroupRatio, otherMultiplier)
+	if task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVVDance)) {
+		if details := vvdanceTaskBillingDetails(task.PrivateData.BillingContext); details != "" {
+			reason += "\n" + details
+		}
+	}
 	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
+}
+
+func vvdanceTaskBillingDetails(billingContext *model.TaskBillingContext) string {
+	if billingContext == nil || (billingContext.Resolution == "" && billingContext.Duration == 0 && billingContext.InputHasVideo == nil) {
+		return ""
+	}
+	resolution := billingContext.Resolution
+	if resolution == "" {
+		resolution = "未指定"
+	}
+	duration := "未指定"
+	if billingContext.Duration == -1 {
+		duration = "智能时长"
+	} else if billingContext.Duration > 0 {
+		duration = fmt.Sprintf("%ds", billingContext.Duration)
+	}
+	hasVideo := "未记录"
+	if billingContext.InputHasVideo != nil {
+		if *billingContext.InputHasVideo {
+			hasVideo = "是"
+		} else {
+			hasVideo = "否"
+		}
+	}
+	return fmt.Sprintf("分辨率 %s，输入包含视频 %s，时长 %s", resolution, hasVideo, duration)
 }

@@ -7,10 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/types"
@@ -240,6 +242,34 @@ func TestTaskBillingContextPriceDataFiltersMultiplier(t *testing.T) {
 		"size":     3,
 		"identity": 1,
 	}, priceData.OtherRatios())
+}
+
+func TestRecalculateVVDanceTaskUsesSnapshotAndAddsRequestDetails(t *testing.T) {
+	truncate(t)
+	const userID, tokenID, channelID = 41, 41, 41
+	seedUser(t, userID, 10000)
+	seedToken(t, tokenID, userID, "sk-vvdance-snapshot", 10000)
+	seedChannel(t, channelID)
+
+	inputHasVideo := true
+	task := makeTask(userID, channelID, 1000, tokenID, BillingSourceWallet, 0)
+	task.Platform = constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVVDance))
+	task.PrivateData.BillingContext.ModelRatio = 2
+	task.PrivateData.BillingContext.GroupRatio = 0.5
+	task.PrivateData.BillingContext.OtherRatios = map[string]float64{"vvdance_tier": 0.5}
+	task.PrivateData.BillingContext.Resolution = "1080p"
+	task.PrivateData.BillingContext.Duration = 4
+	task.PrivateData.BillingContext.InputHasVideo = &inputHasVideo
+	require.NoError(t, model.DB.Create(task).Error)
+
+	RecalculateTaskQuotaByTokens(context.Background(), task, 1000)
+
+	assert.Equal(t, 500, task.Quota)
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.Contains(t, log.Content, "tokens=1000, modelRatio=2.00, groupRatio=0.50, otherMultiplier=0.5000")
+	assert.Contains(t, log.Content, "\n分辨率 1080p，输入包含视频 是，时长 4s")
 }
 
 // ---------------------------------------------------------------------------

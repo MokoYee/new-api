@@ -30,12 +30,18 @@ type TaskAdaptor struct {
 	apiKey        string
 	baseURL       string
 	credentialErr error
+	request       submitRequest
+}
+
+type submitContent struct {
+	Type string `json:"type"`
 }
 
 type submitRequest struct {
-	Model    string `json:"model"`
-	Content  []any  `json:"content"`
-	Duration *int   `json:"duration,omitempty"`
+	Model      string          `json:"model"`
+	Content    []submitContent `json:"content"`
+	Resolution string          `json:"resolution,omitempty"`
+	Duration   *int            `json:"duration,omitempty"`
 }
 
 func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
@@ -62,19 +68,88 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	if len(req.Content) == 0 {
 		return service.TaskErrorWrapperLocal(fmt.Errorf("content is required"), "invalid_request", http.StatusBadRequest)
 	}
-	if req.Duration != nil && *req.Duration != -1 && (*req.Duration < 1 || *req.Duration > relaycommon.MaxTaskDurationSeconds) {
-		return service.TaskErrorWrapperLocal(fmt.Errorf("duration must be -1 or between 1 and %d", relaycommon.MaxTaskDurationSeconds), "invalid_duration", http.StatusBadRequest)
+	if req.Duration != nil && *req.Duration != -1 && (*req.Duration < 4 || *req.Duration > 15) {
+		return service.TaskErrorWrapperLocal(fmt.Errorf("duration must be -1 or between 4 and 15"), "invalid_duration", http.StatusBadRequest)
 	}
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
 	}
 	info.TaskRelayInfo.PollingKey = a.apiKey
 	info.Action = constant.TaskActionGenerate
+	a.request = req
 	return nil
 }
 
-func (a *TaskAdaptor) EstimateBilling(*gin.Context, *relaycommon.RelayInfo) map[string]float64 {
-	return nil
+func (a *TaskAdaptor) EstimateBilling(_ *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {
+	hasVideo := false
+	for _, content := range a.request.Content {
+		if strings.EqualFold(strings.TrimSpace(content.Type), "video_url") {
+			hasVideo = true
+			break
+		}
+	}
+	resolution := strings.ToLower(strings.TrimSpace(a.request.Resolution))
+	if info.TaskRelayInfo != nil {
+		info.TaskRelayInfo.BillingResolution = resolution
+		if a.request.Duration != nil {
+			info.TaskRelayInfo.BillingDuration = *a.request.Duration
+		}
+		info.TaskRelayInfo.BillingInputHasVideo = &hasVideo
+	}
+
+	profile, ok := vvdancePricingProfile(info.UpstreamModelName)
+	if !ok {
+		return nil
+	}
+	return map[string]float64{
+		"vvdance_tier": profile.ratio(resolution, hasVideo),
+	}
+}
+
+type pricingProfile struct {
+	standardRatio      float64
+	standardVideoRatio float64
+	highRatio          float64
+	highVideoRatio     float64
+}
+
+func (p pricingProfile) ratio(resolution string, hasVideo bool) float64 {
+	ratio := 1.0
+	switch resolution {
+	case "480p", "720p":
+		if hasVideo && p.standardVideoRatio > 0 {
+			ratio = p.standardVideoRatio
+		} else if !hasVideo && p.standardRatio > 0 {
+			ratio = p.standardRatio
+		}
+	case "1080p":
+		if hasVideo && p.highVideoRatio > 0 {
+			ratio = p.highVideoRatio
+		} else if !hasVideo && p.highRatio > 0 {
+			ratio = p.highRatio
+		}
+	}
+	return ratio
+}
+
+// vvdancePricingProfile 只返回官方档位之间的相对倍率，不读取或修改后台基础价格。
+func vvdancePricingProfile(modelName string) (pricingProfile, bool) {
+	switch strings.ToLower(strings.TrimSpace(modelName)) {
+	case "doubao-seedance-2-0-260128":
+		return pricingProfile{standardRatio: 0.046 / 0.051, standardVideoRatio: 0.028 / 0.051, highRatio: 1, highVideoRatio: 0.031 / 0.051}, true
+	case "doubao-seedance-2-0-fast-260128":
+		return pricingProfile{standardRatio: 1, standardVideoRatio: 0.022 / 0.037}, true
+	case "doubao-seedance-2-0-mini-260615":
+		return pricingProfile{standardRatio: 1, standardVideoRatio: 0.014 / 0.023}, true
+	case "dreamina-seedance-2-0-260128":
+		return pricingProfile{standardRatio: 7.0 / 7.7, standardVideoRatio: 4.3 / 7.7, highRatio: 1, highVideoRatio: 4.7 / 7.7}, true
+	case "dreamina-seedance-2-0-fast-260128":
+		return pricingProfile{standardRatio: 1, standardVideoRatio: 3.3 / 5.6}, true
+	case "dreamina-seedance-2-0-mini-260615":
+		return pricingProfile{standardRatio: 1, standardVideoRatio: 2.1 / 3.5}, true
+	default:
+		return pricingProfile{}, false
+	}
 }
 
 func (a *TaskAdaptor) BuildRequestURL(*relaycommon.RelayInfo) (string, error) {

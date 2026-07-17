@@ -681,6 +681,11 @@ type TaskRelayInfo struct {
 	// PollingKey 是异步轮询实际使用的凭证。它允许适配器从组合渠道凭证中只保存必要部分。
 	PollingKey string
 
+	// Billing* 保存异步任务提交时的请求维度，供终态计费和审计日志使用。
+	BillingResolution    string
+	BillingDuration      int
+	BillingInputHasVideo *bool
+
 	UpstreamRequestID string
 
 	ConsumeQuota bool
