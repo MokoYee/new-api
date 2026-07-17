@@ -1,12 +1,14 @@
 package controller
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
@@ -107,6 +109,48 @@ func TestValidateChannelRejectsOversizedSingleGroup(t *testing.T) {
 	}
 
 	require.ErrorContains(t, validateChannel(channel, false), "单个渠道分组名称不能超过")
+}
+
+func TestValidateVVDanceChannel(t *testing.T) {
+	baseURL := "https://example.com"
+	valid := &model.Channel{
+		Type:    constant.ChannelTypeVVDance,
+		BaseURL: &baseURL,
+		Key:     "api-key|api-secret",
+		Group:   "default",
+	}
+	require.NoError(t, validateChannel(valid, true))
+
+	missingBaseURL := *valid
+	missingBaseURL.BaseURL = nil
+	require.ErrorContains(t, validateChannel(&missingBaseURL, true), "API 地址不能为空")
+
+	invalidCredentials := *valid
+	invalidCredentials.Key = "api-key-only"
+	require.ErrorContains(t, validateChannel(&invalidCredentials, true), "凭证格式错误")
+
+	multiKey := *valid
+	multiKey.ChannelInfo.IsMultiKey = true
+	require.ErrorContains(t, validateChannel(&multiKey, true), "不支持多密钥")
+}
+
+func TestVVDanceChannelTestUsesAssetCapacityCheck(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/open/v1/local-assets/capacity", r.URL.Path)
+		_, _ = w.Write([]byte(`{"success":true,"data":{"used":0,"limit":100}}`))
+	}))
+	defer server.Close()
+
+	channel := &model.Channel{
+		Type:    constant.ChannelTypeVVDance,
+		Key:     "api-key|api-secret",
+		Status:  common.ChannelStatusEnabled,
+		BaseURL: common.GetPointer(server.URL),
+	}
+
+	result := testChannel(context.Background(), channel, 0, "", "", false)
+	require.NoError(t, result.localErr)
+	require.Nil(t, result.newAPIError)
 }
 
 func TestSelectChannelsForAutomaticTestPassiveRecoveryOnlyUsesAutoDisabled(t *testing.T) {

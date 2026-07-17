@@ -164,6 +164,16 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       models: 'Video model IDs exposed by this channel',
     },
   },
+  10021: {
+    id: 10021,
+    name: CHANNEL_TYPES[10021],
+    icon: 'openai',
+    hints: {
+      baseUrl: 'VVDance API Base URL',
+      key: 'VVDance API Key',
+      models: 'Seedance model IDs exposed by this channel',
+    },
+  },
 }
 
 /**

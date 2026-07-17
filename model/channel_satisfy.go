@@ -5,6 +5,23 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
 
+func HasEnabledChannelTypeForGroupModel(group string, modelName string, channelType int) (bool, error) {
+	ids, err := GetEnabledChannelIDsForGroupModel(group, modelName)
+	if err != nil {
+		return false, err
+	}
+	for _, id := range ids {
+		channel, err := GetChannelById(id, false)
+		if err != nil {
+			return false, err
+		}
+		if channel.Type == channelType && channel.Status == common.ChannelStatusEnabled {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func IsChannelEnabledForGroupModel(group string, modelName string, channelID int) bool {
 	if group == "" || modelName == "" || channelID <= 0 {
 		return false

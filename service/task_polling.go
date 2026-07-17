@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -470,7 +471,11 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		return fmt.Errorf("readAll failed for task %s: %w", taskId, err)
 	}
 
-	logger.LogDebug(ctx, "updateVideoSingleTask response: %s", responseBody)
+	if ch.Type == constant.ChannelTypeVVDance {
+		logger.LogDebug(ctx, "updateVideoSingleTask response: channel_type=%d status_code=%d body_bytes=%d", ch.Type, resp.StatusCode, len(responseBody))
+	} else {
+		logger.LogDebug(ctx, "updateVideoSingleTask response: %s", responseBody)
+	}
 
 	snap := task.Snapshot()
 
@@ -514,7 +519,11 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 
 	task.Data = redactVideoResponseBody(responseBody)
 
-	logger.LogDebug(ctx, "updateVideoSingleTask taskResult: %+v", taskResult)
+	if ch.Type == constant.ChannelTypeVVDance {
+		logger.LogDebug(ctx, "updateVideoSingleTask taskResult: status=%s progress=%s completion_tokens=%d total_tokens=%d", taskResult.Status, taskResult.Progress, taskResult.CompletionTokens, taskResult.TotalTokens)
+	} else {
+		logger.LogDebug(ctx, "updateVideoSingleTask taskResult: %+v", taskResult)
+	}
 
 	now := time.Now().Unix()
 	if taskResult.Status == "" {
@@ -856,7 +865,7 @@ func isVideoTaskProxyURL(value string, taskID string) bool {
 // settleTaskBillingOnComplete 任务完成时的统一计费调整。
 // 优先级：1. adaptor.AdjustBillingOnComplete 返回正数 → 使用 adaptor 计算的额度
 //
-//  2. taskResult.TotalTokens > 0 → 按 token 重算
+//  2. 上游返回 token 用量 → 按渠道计费口径重算
 //  3. 都不满足 → 保持预扣额度不变
 func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) {
 	// 0. 按次计费的任务不做差额结算
@@ -869,10 +878,21 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		RecalculateTaskQuota(ctx, task, actualQuota, "adaptor计费调整")
 		return
 	}
-	// 2. 回退到 token 重算
-	if taskResult.TotalTokens > 0 {
-		RecalculateTaskQuotaByTokens(ctx, task, taskResult.TotalTokens)
+	// 2. 回退到 token 重算。VVDance 的结算契约只使用 completion_tokens。
+	billingTokens := taskBillingTokenCount(task, taskResult)
+	if billingTokens > 0 {
+		RecalculateTaskQuotaByTokens(ctx, task, billingTokens)
 		return
 	}
 	// 3. 无调整，保持预扣额度
+}
+
+func taskBillingTokenCount(task *model.Task, taskResult *relaycommon.TaskInfo) int {
+	if task == nil || taskResult == nil {
+		return 0
+	}
+	if task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVVDance)) {
+		return taskResult.CompletionTokens
+	}
+	return taskResult.TotalTokens
 }

@@ -479,3 +479,12 @@ func TestUpdateVideoSingleTaskPersistsTurboVideoCDNResult(t *testing.T) {
 	assert.Equal(t, "https://cdn.example.com/videos/result.mp4?signature=abc", gjson.GetBytes(saved.Data, "data.data.content.video_url").String())
 	assert.Equal(t, "https://new-video-storage.example.net/assets/source.png", gjson.GetBytes(saved.Data, "data.data.input.asset_url").String())
 }
+
+func TestTaskBillingTokenCountUsesVVDanceCompletionTokens(t *testing.T) {
+	usage := &relaycommon.TaskInfo{CompletionTokens: 110000, TotalTokens: 120000}
+	vvdanceTask := &model.Task{Platform: constant.TaskPlatform("10021")}
+	genericTask := &model.Task{Platform: constant.TaskPlatform("10001")}
+
+	assert.Equal(t, 110000, taskBillingTokenCount(vvdanceTask, usage))
+	assert.Equal(t, 120000, taskBillingTokenCount(genericTask, usage))
+}

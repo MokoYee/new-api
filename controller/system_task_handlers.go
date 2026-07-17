@@ -12,16 +12,14 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 )
 
-// RegisterScheduledSystemTasks wires the periodic channel test, upstream model
-// update, and async task polling (Midjourney / Suno / video) jobs into the
-// system task framework so a DB lease dedups execution across multiple master
-// instances and each run is recorded as one task row. Call this before
-// service.StartSystemTaskRunner.
+// RegisterScheduledSystemTasks 将渠道测试、模型更新、异步任务和素材轮询注册到分布式系统任务框架。
+// 必须在 service.StartSystemTaskRunner 之前调用，数据库租约会保证多主实例只执行一次。
 func RegisterScheduledSystemTasks() {
 	service.RegisterSystemTaskHandler(channelTestHandler{})
 	service.RegisterSystemTaskHandler(modelUpdateHandler{})
 	service.RegisterSystemTaskHandler(midjourneyPollHandler{})
 	service.RegisterSystemTaskHandler(asyncTaskPollHandler{})
+	service.RegisterVVDanceAssetPollingTask()
 }
 
 // channelTestHandler runs the scheduled "test all channels" job. Enablement and

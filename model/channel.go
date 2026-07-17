@@ -423,6 +423,26 @@ func GetChannelById(id int, selectAll bool) (*Channel, error) {
 	return channel, nil
 }
 
+func GetChannelsByTypeAndGroup(channelType int, group string) ([]*Channel, error) {
+	if group == "" {
+		return nil, nil
+	}
+	var channels []*Channel
+	if err := DB.Where("type = ?", channelType).Order("id").Find(&channels).Error; err != nil {
+		return nil, err
+	}
+	matched := make([]*Channel, 0, len(channels))
+	for _, channel := range channels {
+		for _, channelGroup := range strings.Split(channel.Group, ",") {
+			if strings.TrimSpace(channelGroup) == group {
+				matched = append(matched, channel)
+				break
+			}
+		}
+	}
+	return matched, nil
+}
+
 func BatchInsertChannels(channels []Channel) error {
 	if len(channels) == 0 {
 		return nil

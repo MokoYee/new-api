@@ -678,6 +678,8 @@ type TaskRelayInfo struct {
 	// PublicTaskID 是提交时预生成的 task_xxxx 格式公开 ID，
 	// 供 DoResponse 在返回给客户端时使用（避免暴露上游真实 ID）。
 	PublicTaskID string
+	// PollingKey 是异步轮询实际使用的凭证。它允许适配器从组合渠道凭证中只保存必要部分。
+	PollingKey string
 
 	UpstreamRequestID string
 

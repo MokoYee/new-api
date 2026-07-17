@@ -333,3 +333,19 @@ const (
 	MsgCustomOAuthBindingNotFound   = "custom_oauth.binding_not_found"
 	MsgCustomOAuthProviderIdInvalid = "custom_oauth.provider_id_field_invalid"
 )
+
+// 素材库相关消息
+const (
+	MsgAssetChannelNotConfigured = "asset.channel_not_configured"
+	MsgAssetChannelUnavailable   = "asset.channel_unavailable"
+	MsgAssetChannelAmbiguous     = "asset.channel_ambiguous"
+	MsgAssetCreateResultUnknown  = "asset.create_result_unknown"
+	MsgAssetInvalidRequest       = "asset.invalid_request"
+	MsgAssetCreateFailed         = "asset.create_failed"
+	MsgAssetStateSaveFailed      = "asset.state_save_failed"
+	MsgAssetListFailed           = "asset.list_failed"
+	MsgAssetDeleteFailed         = "asset.delete_failed"
+	MsgAssetNotFound             = "asset.not_found"
+	MsgAssetNotReady             = "asset.not_ready"
+	MsgAssetRequestFailed        = "asset.request_failed"
+)

@@ -258,6 +258,7 @@ export const channelFormSchema = z
     type: z.number().min(0, ERROR_MESSAGES.REQUIRED_TYPE),
     base_url: z.string().optional(),
     key: z.string(),
+    api_secret: z.string().optional(),
     openai_organization: z.string().optional(),
     models: z.string().min(1, ERROR_MESSAGES.REQUIRED_MODELS),
     group: z.array(z.string()).min(1, ERROR_MESSAGES.REQUIRED_GROUP),
@@ -352,7 +353,7 @@ export const channelFormSchema = z
   })
   .superRefine((data, ctx) => {
     if (
-      [3, 8, 36, 45, 10020].includes(data.type) &&
+      [3, 8, 36, 45, 10020, 10021].includes(data.type) &&
       !normalizeBaseUrl(data.base_url)
     ) {
       addRequiredIssue(
@@ -368,6 +369,35 @@ export const channelFormSchema = z
         'asset_base_url',
         'Material Base URL is required for TurboVideo'
       )
+    }
+
+    if (data.type === 10021) {
+      const hasKey = Boolean(data.key?.trim())
+      const hasSecret = Boolean(data.api_secret?.trim())
+      if (hasKey !== hasSecret) {
+        addRequiredIssue(
+          ctx,
+          hasKey ? 'api_secret' : 'key',
+          'API Key and API Secret must be provided together'
+        )
+      }
+      if (data.multi_key_mode && data.multi_key_mode !== 'single') {
+        addRequiredIssue(
+          ctx,
+          'multi_key_mode',
+          'VVDance channels only support single credential mode'
+        )
+      }
+      if (
+        /[|\r\n]/.test(data.key || '') ||
+        /[|\r\n]/.test(data.api_secret || '')
+      ) {
+        addRequiredIssue(
+          ctx,
+          'key',
+          'API Key and API Secret cannot contain separators or line breaks'
+        )
+      }
     }
 
     if (
@@ -465,6 +495,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   type: 1,
   base_url: '',
   key: '',
+  api_secret: '',
   openai_organization: '',
   models: '',
   group: ['default'],
@@ -631,6 +662,7 @@ export function transformChannelToFormDefaults(
     type: channel.type,
     base_url: channel.base_url || '',
     key: '', // Never populate key from backend for security
+    api_secret: '', // Secret only exists in temporary form state
     openai_organization: channel.openai_organization || '',
     models: channel.models || '',
     group: parseGroups(channel.group || 'default'),
@@ -862,7 +894,10 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
     name: formData.name,
     type: formData.type,
     base_url: normalizeBaseUrl(formData.base_url) || null,
-    key: formData.key,
+    key:
+      formData.type === 10021
+        ? `${formData.key.trim()}|${formData.api_secret?.trim() || ''}`
+        : formData.key,
     openai_organization: formData.openai_organization || null,
     models: formData.models,
     group: formatGroups(formData.group),
@@ -934,7 +969,11 @@ export function transformFormDataToUpdatePayload(
   }
 
   // Only include key if it was changed (not empty)
-  if (formData.key && formData.key.trim()) {
+  if (formData.type === 10021) {
+    if (formData.key?.trim() && formData.api_secret?.trim()) {
+      payload.key = `${formData.key.trim()}|${formData.api_secret.trim()}`
+    }
+  } else if (formData.key && formData.key.trim()) {
     payload.key = formData.key
   }
 

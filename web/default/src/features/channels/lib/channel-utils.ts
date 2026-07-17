@@ -104,6 +104,7 @@ export function getChannelTypeIcon(type: number): string {
     56: 'Replicate', // Replicate
     10001: 'OpenAI', // GenericVideo
     10020: 'OpenAI', // TurboVideo
+    10021: 'OpenAI', // VVDance
 
     // Tools & Platforms
     37: 'Dify', // Dify

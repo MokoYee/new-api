@@ -43,6 +43,7 @@ import (
 	taskturbovideo "github.com/QuantumNous/new-api/relay/channel/task/turbovideo"
 	taskvertex "github.com/QuantumNous/new-api/relay/channel/task/vertex"
 	taskVidu "github.com/QuantumNous/new-api/relay/channel/task/vidu"
+	taskvvdance "github.com/QuantumNous/new-api/relay/channel/task/vvdance"
 	"github.com/QuantumNous/new-api/relay/channel/tencent"
 	"github.com/QuantumNous/new-api/relay/channel/vertex"
 	"github.com/QuantumNous/new-api/relay/channel/volcengine"
@@ -168,6 +169,8 @@ func GetTaskAdaptor(platform constant.TaskPlatform) channel.TaskAdaptor {
 			return &taskgenericvideo.TaskAdaptor{}
 		case constant.ChannelTypeTurboVideo:
 			return &taskturbovideo.TaskAdaptor{}
+		case constant.ChannelTypeVVDance:
+			return &taskvvdance.TaskAdaptor{}
 		}
 	}
 	return nil

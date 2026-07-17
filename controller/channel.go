@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	vvdancepkg "github.com/QuantumNous/new-api/pkg/vvdance"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/gemini"
 	"github.com/QuantumNous/new-api/relay/channel/ollama"
@@ -487,6 +488,19 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	if channel.Type == constant.ChannelTypeTurboVideo && strings.TrimRight(strings.TrimSpace(channel.GetSetting().AssetBaseURL), "/") == "" {
 		return fmt.Errorf("TurboVideo 素材库地址不能为空")
 	}
+	if channel.Type == constant.ChannelTypeVVDance {
+		if channel.BaseURL == nil || strings.TrimRight(strings.TrimSpace(*channel.BaseURL), "/") == "" {
+			return fmt.Errorf("VVDance API 地址不能为空")
+		}
+		if isAdd || strings.TrimSpace(channel.Key) != "" {
+			if _, err := vvdancepkg.ParseCredentials(channel.Key); err != nil {
+				return fmt.Errorf("VVDance 凭证格式错误：%s", err.Error())
+			}
+		}
+		if channel.ChannelInfo.IsMultiKey {
+			return fmt.Errorf("VVDance 不支持多密钥模式")
+		}
+	}
 
 	// 如果是添加操作，检查 channel 和 key 是否为空
 	if isAdd {
@@ -645,6 +659,13 @@ func AddChannel(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": err.Error(),
+		})
+		return
+	}
+	if addChannelRequest.Channel.Type == constant.ChannelTypeVVDance && addChannelRequest.Mode != "single" {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"message": "VVDance 只支持单凭证创建模式",
 		})
 		return
 	}
@@ -1003,6 +1024,43 @@ func UpdateChannel(c *gin.Context) {
 
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
+	if originChannel.Type == constant.ChannelTypeVVDance &&
+		channel.Type != constant.ChannelTypeVVDance &&
+		strings.TrimSpace(channel.Key) == "" {
+		c.JSON(http.StatusOK, gin.H{
+			"success": false,
+			"message": "从 VVDance 切换到其他渠道类型时必须填写新的 API Key",
+		})
+		return
+	}
+	if channel.Type == constant.ChannelTypeVVDance {
+		hasKeyMode := channel.KeyMode != nil && strings.TrimSpace(*channel.KeyMode) != ""
+		hasMultiKeyMode := channel.MultiKeyMode != nil && strings.TrimSpace(*channel.MultiKeyMode) != "" && *channel.MultiKeyMode != "single"
+		if channel.ChannelInfo.IsMultiKey || hasKeyMode || hasMultiKeyMode {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "VVDance 不支持多密钥或密钥追加模式",
+			})
+			return
+		}
+		if strings.TrimSpace(channel.Key) == "" {
+			if originChannel.Type != constant.ChannelTypeVVDance {
+				c.JSON(http.StatusOK, gin.H{
+					"success": false,
+					"message": "切换为 VVDance 渠道时必须同时填写 API Key 和 API Secret",
+				})
+				return
+			}
+			channel.Key = originChannel.Key
+		}
+		if _, err := vvdancepkg.ParseCredentials(channel.Key); err != nil {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "VVDance 凭证格式错误：" + err.Error(),
+			})
+			return
+		}
+	}
 
 	if channelHasSensitiveChanges(&channel, originChannel, requestData) &&
 		!authz.Can(c.GetInt("id"), c.GetInt("role"), authz.ChannelSensitiveWrite) {

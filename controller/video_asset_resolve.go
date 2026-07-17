@@ -39,8 +39,12 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		return nil
 	}
 
+	strictVVDanceAssets, err := requireVVDanceAssetMapping(c, info.OriginModelName)
+	if err != nil {
+		return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusInternalServerError)
+	}
 	rewrites := make([]videoAssetRewrite, 0)
-	if err := rewriteVideoAssetValue(c.GetInt("id"), &payload, &rewrites); err != nil {
+	if err := rewriteVideoAssetValue(c.GetInt("id"), c.GetInt("token_id"), strictVVDanceAssets, &payload, &rewrites); err != nil {
 		return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
 	}
 	if len(rewrites) == 0 {
@@ -97,12 +101,12 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	return nil
 }
 
-func rewriteVideoAssetValue(userID int, value *any, rewrites *[]videoAssetRewrite) error {
+func rewriteVideoAssetValue(userID, tokenID int, strict bool, value *any, rewrites *[]videoAssetRewrite) error {
 	switch typed := (*value).(type) {
 	case map[string]any:
 		for key, child := range typed {
 			if str, ok := child.(string); ok && strings.HasPrefix(strings.TrimSpace(str), model.VideoAssetURLPrefix) {
-				asset, found, err := model.GetVideoAssetByPublicID(userID, str)
+				asset, found, err := getVideoAssetForToken(userID, tokenID, str, strict)
 				if err != nil {
 					return err
 				}
@@ -111,9 +115,12 @@ func rewriteVideoAssetValue(userID int, value *any, rewrites *[]videoAssetRewrit
 					*rewrites = append(*rewrites, videoAssetRewrite{Asset: asset})
 					continue
 				}
+				if strict {
+					return fmt.Errorf("asset does not exist or is not accessible")
+				}
 			}
 			childAny := child
-			if err := rewriteVideoAssetValue(userID, &childAny, rewrites); err != nil {
+			if err := rewriteVideoAssetValue(userID, tokenID, strict, &childAny, rewrites); err != nil {
 				return err
 			}
 			typed[key] = childAny
@@ -121,7 +128,7 @@ func rewriteVideoAssetValue(userID int, value *any, rewrites *[]videoAssetRewrit
 	case []any:
 		for i, child := range typed {
 			if str, ok := child.(string); ok && strings.HasPrefix(strings.TrimSpace(str), model.VideoAssetURLPrefix) {
-				asset, found, err := model.GetVideoAssetByPublicID(userID, str)
+				asset, found, err := getVideoAssetForToken(userID, tokenID, str, strict)
 				if err != nil {
 					return err
 				}
@@ -130,15 +137,49 @@ func rewriteVideoAssetValue(userID int, value *any, rewrites *[]videoAssetRewrit
 					*rewrites = append(*rewrites, videoAssetRewrite{Asset: asset})
 					continue
 				}
+				if strict {
+					return fmt.Errorf("asset does not exist or is not accessible")
+				}
 			}
 			childAny := child
-			if err := rewriteVideoAssetValue(userID, &childAny, rewrites); err != nil {
+			if err := rewriteVideoAssetValue(userID, tokenID, strict, &childAny, rewrites); err != nil {
 				return err
 			}
 			typed[i] = childAny
 		}
 	}
 	return nil
+}
+
+func getVideoAssetForToken(userID, tokenID int, assetID string, strict bool) (*model.VideoAsset, bool, error) {
+	asset, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, assetID)
+	if err != nil || found {
+		return asset, found, err
+	}
+	if strict {
+		return nil, false, nil
+	}
+	return model.GetVideoAssetByPublicID(userID, assetID)
+}
+
+func requireVVDanceAssetMapping(c *gin.Context, modelName string) (bool, error) {
+	groups := []string{common.GetContextKeyString(c, constant.ContextKeyUsingGroup)}
+	if groups[0] == "" {
+		groups[0] = common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	}
+	if groups[0] == "auto" {
+		groups = service.GetUserAutoGroup(common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+	}
+	for _, group := range groups {
+		required, err := model.HasEnabledChannelTypeForGroupModel(group, modelName, constant.ChannelTypeVVDance)
+		if err != nil {
+			return false, err
+		}
+		if required {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func videoAssetAllowedGroup(c *gin.Context, modelName string, channelID int) string {

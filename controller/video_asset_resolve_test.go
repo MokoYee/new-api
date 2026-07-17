@@ -101,11 +101,58 @@ func newVideoAssetResolveContext(t *testing.T, body string) *gin.Context {
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/video/generations", strings.NewReader(body))
 	ctx.Request.Header.Set("Content-Type", "application/json")
 	ctx.Set("id", 7)
+	ctx.Set("token_id", 8)
 	common.SetContextKey(ctx, constant.ContextKeyUserId, 7)
 	common.SetContextKey(ctx, constant.ContextKeyUserGroup, "default")
 	common.SetContextKey(ctx, constant.ContextKeyUsingGroup, "default")
 	common.SetContextKey(ctx, constant.ContextKeyTokenModelLimitEnabled, false)
 	return ctx
+}
+
+func TestResolveVideoAssetsForTaskRejectsUnknownVVDanceAsset(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+
+	const modelName = "dreamina-seedance-2-0-260128"
+	insertVideoAssetResolveChannel(t, 10, "default", modelName)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 10).Update("type", constant.ChannelTypeVVDance).Error)
+
+	ctx := newVideoAssetResolveContext(t, `{
+		"model":"dreamina-seedance-2-0-260128",
+		"content":[{"type":"image_url","image_url":{"url":"asset://unknown"}}]
+	}`)
+	info := &relaycommon.RelayInfo{OriginModelName: modelName}
+
+	taskErr := resolveVideoAssetsForTask(ctx, info)
+	require.NotNil(t, taskErr)
+	require.Equal(t, "resolve_video_assets_failed", taskErr.Code)
+}
+
+func TestResolveVideoAssetsForTaskRejectsOtherTokenVVDanceAsset(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+
+	const modelName = "dreamina-seedance-2-0-260128"
+	insertVideoAssetResolveChannel(t, 10, "default", modelName)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 10).Update("type", constant.ChannelTypeVVDance).Error)
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID:    "asset-other-token",
+		UserID:           7,
+		TokenID:          9,
+		ChannelID:        10,
+		Provider:         model.VideoAssetProviderVVDance,
+		AssetType:        "image",
+		Status:           "completed",
+		UpstreamAssetID:  "upstream-other-token",
+		UpstreamAssetURL: "asset://upstream-other-token",
+	}))
+
+	ctx := newVideoAssetResolveContext(t, `{
+		"model":"dreamina-seedance-2-0-260128",
+		"content":[{"type":"image_url","image_url":{"url":"asset://asset-other-token"}}]
+	}`)
+	taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
+
+	require.NotNil(t, taskErr)
+	require.Equal(t, "resolve_video_assets_failed", taskErr.Code)
 }
 
 func readVideoAssetResolveBody(t *testing.T, ctx *gin.Context) string {
