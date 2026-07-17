@@ -405,7 +405,7 @@ func buildUsageChannelStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
 func usageChannelStatsGroupFields(groupBy string) (string, string) {
 	switch groupBy {
 	case UsageStatsGroupByDate:
-		return "stat_date", "stat_date"
+		return "stat_date, channel_id", "stat_date, channel_id"
 	case UsageStatsGroupByChannel:
 		return "channel_id", "channel_id"
 	default:
@@ -416,8 +416,8 @@ func usageChannelStatsGroupFields(groupBy string) (string, string) {
 func usageChannelStatsSelectFields(groupBy string) (string, string) {
 	switch groupBy {
 	case UsageStatsGroupByDate:
-		return "stat_date, 0 as channel_id, '' as channel_name, '' as model_name, '' as upstream_model_name,",
-			"stat_date"
+		return "stat_date, channel_id, max(channel_name_snapshot) as channel_name, '' as model_name, '' as upstream_model_name,",
+			"stat_date, channel_id"
 	case UsageStatsGroupByChannel:
 		return "'' as stat_date, channel_id, max(channel_name_snapshot) as channel_name, '' as model_name, '' as upstream_model_name,",
 			"channel_id"
@@ -430,7 +430,7 @@ func usageChannelStatsSelectFields(groupBy string) (string, string) {
 func usageChannelStatsDefaultOrderBy(groupBy string) string {
 	switch groupBy {
 	case UsageStatsGroupByDate:
-		return "stat_date desc"
+		return "stat_date desc, net_quota desc, channel_id asc"
 	case UsageStatsGroupByChannel:
 		return "net_quota desc, channel_id asc"
 	default:
@@ -487,7 +487,7 @@ func buildUsageUserStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
 func usageUserStatsGroupFields(groupBy string) (string, string) {
 	switch groupBy {
 	case UsageStatsGroupByDate:
-		return "stat_date", "stat_date"
+		return "stat_date, user_id", "stat_date, user_id"
 	case UsageStatsGroupByUser:
 		return "user_id", "user_id"
 	default:
@@ -499,8 +499,8 @@ func usageUserStatsGroupFields(groupBy string) (string, string) {
 func usageUserStatsSelectFields(groupBy string) (string, string) {
 	switch groupBy {
 	case UsageStatsGroupByDate:
-		return "stat_date, 0 as user_id, '' as username, 0 as token_id, '' as token_name, '' as model_name, '' as upstream_model_name, '' as billing_source,",
-			"stat_date"
+		return "stat_date, user_id, max(username_snapshot) as username, 0 as token_id, '' as token_name, '' as model_name, '' as upstream_model_name, '' as billing_source,",
+			"stat_date, user_id"
 	case UsageStatsGroupByUser:
 		return "'' as stat_date, user_id, max(username_snapshot) as username, 0 as token_id, '' as token_name, '' as model_name, '' as upstream_model_name, '' as billing_source,",
 			"user_id"
@@ -513,7 +513,7 @@ func usageUserStatsSelectFields(groupBy string) (string, string) {
 func usageUserStatsDefaultOrderBy(groupBy string) string {
 	switch groupBy {
 	case UsageStatsGroupByDate:
-		return "stat_date desc"
+		return "stat_date desc, net_quota desc, user_id asc"
 	case UsageStatsGroupByUser:
 		return "net_quota desc, user_id asc"
 	default:

@@ -342,7 +342,6 @@ func SetApiRouter(router *gin.Engine) {
 			usageStatsRoute.GET("/profit", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.GetUsageProfitStats)
 			usageStatsRoute.GET("/profit/export", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.ExportUsageProfitStats)
 			usageStatsRoute.GET("/intraday/user", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.GetUsageIntradayUserStats)
-			usageStatsRoute.GET("/self/intraday/user", middleware.UserAuth(), controller.GetSelfUsageIntradayUserStats)
 			usageStatsRoute.GET("/self/user", middleware.UserAuth(), controller.GetSelfUsageUserStats)
 			usageStatsRoute.GET("/self/user/export", middleware.UserAuth(), controller.ExportSelfUsageUserStats)
 			usageStatsRoute.GET("/self/summary", middleware.UserAuth(), controller.GetSelfUsageSummaryStats)

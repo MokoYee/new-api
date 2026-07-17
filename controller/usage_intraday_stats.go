@@ -9,40 +9,29 @@ import (
 )
 
 type usageIntradayStatsResponse struct {
-	Items        any    `json:"items"`
-	Totals       any    `json:"totals"`
-	Total        int64  `json:"total"`
-	Page         int    `json:"page"`
-	PageSize     int    `json:"page_size"`
-	StatDate     string `json:"stat_date"`
-	GroupBy      string `json:"group_by"`
-	AsOf         int64  `json:"as_of"`
-	Provisional  bool   `json:"provisional"`
-	QuotaPerUnit int64  `json:"quota_per_unit"`
+	Items        []model.UsageUserStats  `json:"items"`
+	Totals       *model.UsageStatsTotals `json:"totals"`
+	Total        int64                   `json:"total"`
+	Page         int                     `json:"page"`
+	PageSize     int                     `json:"page_size"`
+	StatDate     string                  `json:"stat_date"`
+	GroupBy      string                  `json:"group_by"`
+	AsOf         int64                   `json:"as_of"`
+	Provisional  bool                    `json:"provisional"`
+	QuotaPerUnit int64                   `json:"quota_per_unit"`
 }
 
 // GetUsageIntradayUserStats 返回具备用量分析权限的用户可查看的全局今日用量。
 func GetUsageIntradayUserStats(c *gin.Context) {
-	query, err := parseUsageIntradayUserQuery(c, false)
+	query, err := parseUsageIntradayUserQuery(c)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	writeUsageIntradayUserStats(c, query, false)
+	writeUsageIntradayUserStats(c, query)
 }
 
-// GetSelfUsageIntradayUserStats 返回当前登录用户自己的今日用量。
-func GetSelfUsageIntradayUserStats(c *gin.Context) {
-	query, err := parseUsageIntradayUserQuery(c, true)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	query.UserId = c.GetInt("id")
-	writeUsageIntradayUserStats(c, query, true)
-}
-
-func parseUsageIntradayUserQuery(c *gin.Context, self bool) (model.UsageStatsQuery, error) {
+func parseUsageIntradayUserQuery(c *gin.Context) (model.UsageStatsQuery, error) {
 	today := time.Now().Format("2006-01-02")
 	query := model.UsageStatsQuery{
 		StartDate:     today,
@@ -54,9 +43,6 @@ func parseUsageIntradayUserQuery(c *gin.Context, self bool) (model.UsageStatsQue
 		GroupBy:       model.UsageStatsGroupByUser,
 		SortBy:        normalizeUsageStatsSortBy(c.Query("sort_by"), false),
 		SortOrder:     c.Query("sort_order"),
-	}
-	if self {
-		return query, nil
 	}
 	channelId, err := parseOptionalPositiveInt(c, "channel_id")
 	if err != nil {
@@ -72,7 +58,8 @@ func parseUsageIntradayUserQuery(c *gin.Context, self bool) (model.UsageStatsQue
 	query.UserRemark = c.Query("user_remark")
 	return query, nil
 }
-func writeUsageIntradayUserStats(c *gin.Context, query model.UsageStatsQuery, self bool) {
+
+func writeUsageIntradayUserStats(c *gin.Context, query model.UsageStatsQuery) {
 	c.Header("Cache-Control", "private, no-store")
 	pageInfo := common.GetPageQuery(c)
 	if pageInfo.Page < 1 {
@@ -102,16 +89,9 @@ func writeUsageIntradayUserStats(c *gin.Context, query model.UsageStatsQuery, se
 	if state != nil && state.StatDate == query.StartDate {
 		asOf = state.AsOf
 	}
-	items := any(rows)
-	totalsPayload := any(totals)
-	if self {
-		clearUsageUserStatsRemarks(rows)
-		items = buildSelfUsageUserStatsRows(rows)
-		totalsPayload = buildSelfUsageStatsTotals(totals)
-	}
 	common.ApiSuccess(c, usageIntradayStatsResponse{
-		Items:        items,
-		Totals:       totalsPayload,
+		Items:        rows,
+		Totals:       totals,
 		Total:        total,
 		Page:         pageInfo.GetPage(),
 		PageSize:     pageInfo.GetPageSize(),

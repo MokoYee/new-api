@@ -161,7 +161,7 @@ func buildChannelStatsCSVHeader(groupBy string) []string {
 	header := []string{}
 	switch groupBy {
 	case model.UsageStatsGroupByDate:
-		header = append(header, "日期")
+		header = append(header, "日期", "渠道名称")
 	case model.UsageStatsGroupByChannel:
 		header = append(header, "渠道名称")
 	default:
@@ -178,7 +178,7 @@ func buildChannelStatsCSVRecord(row model.UsageChannelStats, groupBy string) []s
 	record := []string{}
 	switch groupBy {
 	case model.UsageStatsGroupByDate:
-		record = append(record, row.StatDate)
+		record = append(record, row.StatDate, displayNameOrId(row.ChannelName, row.ChannelId))
 	case model.UsageStatsGroupByChannel:
 		record = append(record, displayNameOrId(row.ChannelName, row.ChannelId))
 	default:
@@ -300,6 +300,9 @@ func buildUserStatsCSVHeader(includeUser bool, groupBy string) []string {
 	switch groupBy {
 	case model.UsageStatsGroupByDate:
 		header = append(header, "日期")
+		if includeUser {
+			header = append(header, "用户名", "用户备注")
+		}
 	case model.UsageStatsGroupByUser:
 		header = append(header, "用户名", "用户备注")
 	default:
@@ -322,6 +325,9 @@ func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool, groupBy
 	switch groupBy {
 	case model.UsageStatsGroupByDate:
 		record = append(record, row.StatDate)
+		if includeUser {
+			record = append(record, displayNameOrId(row.Username, row.UserId), row.UserRemark)
+		}
 	case model.UsageStatsGroupByUser:
 		record = append(record, displayNameOrId(row.Username, row.UserId), row.UserRemark)
 	default:

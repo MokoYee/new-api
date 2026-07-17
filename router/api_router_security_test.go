@@ -49,19 +49,13 @@ func TestAnonymousPerfMetricsResponseDisablesSharedCaching(t *testing.T) {
 
 func TestIntradayUsageRoutesRejectAnonymousRequests(t *testing.T) {
 	engine := newSecurityTestAPIRouter()
-	paths := []string{
-		"/api/usage-stats/intraday/user",
-		"/api/usage-stats/self/intraday/user",
-	}
-	for _, path := range paths {
-		recorder := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodGet, path, nil)
-		engine.ServeHTTP(recorder, request)
-		require.Equal(t, http.StatusUnauthorized, recorder.Code, path)
-	}
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/usage-stats/intraday/user", nil)
+	engine.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
-func TestIntradayGlobalRouteRequiresAnalyticsScopeWhileSelfRouteDoesNot(t *testing.T) {
+func TestIntradayUsageRouteMatchesAnalyticsScopePermission(t *testing.T) {
 	originalDB := model.DB
 	originalLogDB := model.LOG_DB
 	originalMainType := common.MainDatabaseType()
@@ -122,8 +116,7 @@ func TestIntradayGlobalRouteRequiresAnalyticsScopeWhileSelfRouteDoesNot(t *testi
 	require.Equal(t, http.StatusOK, globalRecorder.Code)
 	require.Contains(t, globalRecorder.Body.String(), `"success":false`)
 	selfRecorder := perform("/api/usage-stats/self/intraday/user")
-	require.Equal(t, http.StatusOK, selfRecorder.Code)
-	require.Contains(t, selfRecorder.Body.String(), `"success":true`)
+	require.Equal(t, http.StatusNotFound, selfRecorder.Code)
 
 	require.NoError(t, model.UpdateUserSetting(user.Id, dto.UserSetting{AnalyticsScope: "all"}))
 	globalRecorder = perform("/api/usage-stats/intraday/user")

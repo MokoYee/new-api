@@ -165,6 +165,74 @@ func TestGetUsageUserStatsPageCountsGroupedRows(t *testing.T) {
 	assert.EqualValues(t, 2, tokenStats[0].RequestCount)
 }
 
+func TestUsageUserStatsDateGroupAggregatesEachUserPerDay(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	truncateUsageDailyStatsForTest(t)
+	require.NoError(t, DB.Create(&[]UsageDailyStats{
+		{StatDate: "2026-06-01", UserId: 1, UsernameSnapshot: "alice", TokenId: 10, ModelName: "gpt-a", NetQuota: 400},
+		{StatDate: "2026-06-01", UserId: 1, UsernameSnapshot: "alice", TokenId: 11, ModelName: "gpt-b", NetQuota: 600},
+		{StatDate: "2026-06-01", UserId: 2, UsernameSnapshot: "bob", TokenId: 20, ModelName: "gpt-a", NetQuota: 1500},
+		{StatDate: "2026-06-02", UserId: 1, UsernameSnapshot: "alice", TokenId: 10, ModelName: "gpt-a", NetQuota: 100},
+		{StatDate: "2026-05-31", UserId: 3, UsernameSnapshot: "outside", TokenId: 30, ModelName: "gpt-a", NetQuota: 9999},
+	}).Error)
+
+	stats, total, err := GetUsageUserStatsPage(UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-02",
+		GroupBy:   UsageStatsGroupByDate,
+		SortBy:    UsageStatsSortByDate,
+		SortOrder: UsageStatsSortOrderDesc,
+	}, 0, 10)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, total)
+	require.Len(t, stats, 3)
+	assert.Equal(t, "2026-06-02", stats[0].StatDate)
+	assert.Equal(t, 1, stats[0].UserId)
+	assert.EqualValues(t, 100, stats[0].NetQuota)
+	assert.Equal(t, "2026-06-01", stats[1].StatDate)
+	assert.Equal(t, 2, stats[1].UserId)
+	assert.Equal(t, "bob", stats[1].Username)
+	assert.EqualValues(t, 1500, stats[1].NetQuota)
+	assert.Equal(t, 1, stats[2].UserId)
+	assert.Equal(t, "alice", stats[2].Username)
+	assert.EqualValues(t, 1000, stats[2].NetQuota)
+}
+
+func TestUsageChannelStatsDateGroupAggregatesEachChannelPerDay(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	truncateUsageDailyStatsForTest(t)
+	require.NoError(t, DB.Create(&[]UsageDailyStats{
+		{StatDate: "2026-06-01", UserId: 1, TokenId: 10, ChannelId: 10, ChannelNameSnapshot: "channel-a", ModelName: "gpt-a", NetQuota: 300},
+		{StatDate: "2026-06-01", UserId: 2, TokenId: 20, ChannelId: 10, ChannelNameSnapshot: "channel-a", ModelName: "gpt-b", NetQuota: 700},
+		{StatDate: "2026-06-01", UserId: 1, TokenId: 10, ChannelId: 20, ChannelNameSnapshot: "channel-b", ModelName: "gpt-a", NetQuota: 1200},
+		{StatDate: "2026-06-02", UserId: 1, TokenId: 10, ChannelId: 10, ChannelNameSnapshot: "channel-a", ModelName: "gpt-a", NetQuota: 50},
+		{StatDate: "2026-05-31", UserId: 1, TokenId: 10, ChannelId: 30, ChannelNameSnapshot: "outside", ModelName: "gpt-a", NetQuota: 9999},
+	}).Error)
+
+	stats, total, err := GetUsageChannelStatsPage(UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-02",
+		GroupBy:   UsageStatsGroupByDate,
+		SortBy:    UsageStatsSortByDate,
+		SortOrder: UsageStatsSortOrderDesc,
+	}, 0, 10)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, total)
+	require.Len(t, stats, 3)
+	assert.Equal(t, "2026-06-02", stats[0].StatDate)
+	assert.Equal(t, 10, stats[0].ChannelId)
+	assert.EqualValues(t, 50, stats[0].NetQuota)
+	assert.Equal(t, "2026-06-01", stats[1].StatDate)
+	assert.Equal(t, 20, stats[1].ChannelId)
+	assert.Equal(t, "channel-b", stats[1].ChannelName)
+	assert.EqualValues(t, 1200, stats[1].NetQuota)
+	assert.Equal(t, 10, stats[2].ChannelId)
+	assert.Equal(t, "channel-a", stats[2].ChannelName)
+	assert.EqualValues(t, 1000, stats[2].NetQuota)
+}
+
 func TestUsageStatsOrderByUsesAllowListedSort(t *testing.T) {
 	orderBy := usageStatsOrderBy(UsageStatsQuery{
 		GroupBy:   UsageStatsGroupByDetail,

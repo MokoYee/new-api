@@ -25,16 +25,12 @@ import type {
 } from './types'
 
 export async function getIntradayUsageStats(
-  params: IntradayUsageStatsParams,
-  canViewAll: boolean
+  params: IntradayUsageStatsParams
 ): Promise<GetIntradayUsageStatsResponse> {
   const queryParams = buildQueryParams(
     params as unknown as Record<string, unknown>
   )
-  const endpoint = canViewAll
-    ? '/api/usage-stats/intraday/user'
-    : '/api/usage-stats/self/intraday/user'
-  const res = await api.get(`${endpoint}?${queryParams}`, {
+  const res = await api.get(`/api/usage-stats/intraday/user?${queryParams}`, {
     skipBusinessError: true,
     skipErrorHandler: true,
   })

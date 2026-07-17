@@ -95,7 +95,6 @@ const defaultFilters: IntradayFilters = {
 }
 
 interface IntradayUsageStatisticsTableProps {
-  canViewAll: boolean
   columns: ColumnDef<UsageStatsRow>[]
   reportTypeFilter: ReactNode
 }
@@ -126,18 +125,12 @@ export function IntradayUsageStatisticsTable(
       group_by: 'user',
       model_name: appliedFilters.modelName || undefined,
       token_name: appliedFilters.tokenName || undefined,
-      username:
-        props.canViewAll && appliedFilters.username
-          ? appliedFilters.username
-          : undefined,
-      user_remark:
-        props.canViewAll && appliedFilters.userRemark
-          ? appliedFilters.userRemark
-          : undefined,
+      username: appliedFilters.username || undefined,
+      user_remark: appliedFilters.userRemark || undefined,
       sort_by: sortBy,
       sort_order: sortOrder,
     }
-  }, [appliedFilters, props.canViewAll, sorting])
+  }, [appliedFilters, sorting])
   const params = useMemo<IntradayUsageStatsParams>(
     () => ({
       ...baseParams,
@@ -148,10 +141,10 @@ export function IntradayUsageStatisticsTable(
   )
 
   const { data, isLoading, isFetching, refetch } = useQuery({
-    queryKey: ['usage-statistics', 'intraday', params, props.canViewAll],
+    queryKey: ['usage-statistics', 'intraday', params],
     queryFn: async () => {
       try {
-        const result = await getIntradayUsageStats(params, props.canViewAll)
+        const result = await getIntradayUsageStats(params)
         if (!result?.success) {
           toast.error(result?.message || t('Failed to load usage statistics'))
         }
@@ -175,10 +168,7 @@ export function IntradayUsageStatisticsTable(
         }
       }
     },
-    placeholderData: (previousData, previousQuery) =>
-      previousQuery?.queryKey[3] === props.canViewAll
-        ? previousData
-        : undefined,
+    placeholderData: (previousData) => previousData,
     refetchInterval: 60_000,
   })
 
@@ -287,7 +277,7 @@ export function IntradayUsageStatisticsTable(
       />
     </LogsFilterField>
   )
-  const usernameFilter = props.canViewAll ? (
+  const usernameFilter = (
     <LogsFilterField>
       <LogsFilterInput
         placeholder={t('Username')}
@@ -301,8 +291,8 @@ export function IntradayUsageStatisticsTable(
         }
       />
     </LogsFilterField>
-  ) : null
-  const userRemarkFilter = props.canViewAll ? (
+  )
+  const userRemarkFilter = (
     <LogsFilterField>
       <LogsFilterInput
         placeholder={t('User Remark')}
@@ -316,7 +306,7 @@ export function IntradayUsageStatisticsTable(
         }
       />
     </LogsFilterField>
-  ) : null
+  )
   const reportFilters = (
     <>
       {usernameFilter}
@@ -332,9 +322,7 @@ export function IntradayUsageStatisticsTable(
     currentSort?.desc !== defaultSort?.desc
   const hasActiveFilters =
     !intradayFiltersEqual(filters, defaultFilters) || hasCustomSorting
-  const advancedFilterCount = Number(
-    props.canViewAll && filters.userRemark !== ''
-  )
+  const advancedFilterCount = Number(filters.userRemark !== '')
   const statsBar = (
     <div className='flex flex-wrap items-center gap-1.5'>
       {data?.data?.stat_date && (
@@ -388,7 +376,7 @@ export function IntradayUsageStatisticsTable(
     <div className='flex h-full min-h-0 flex-col gap-3'>
       <LogsFilterToolbar
         table={table}
-        viewOptionsKey={`intraday:user:${props.canViewAll}`}
+        viewOptionsKey='intraday:user:all'
         primaryFilters={
           <>
             {props.reportTypeFilter}
@@ -410,7 +398,7 @@ export function IntradayUsageStatisticsTable(
         mobileFilterCount={
           Number(filters.modelName !== '') +
           Number(filters.tokenName !== '') +
-          Number(props.canViewAll && filters.username !== '') +
+          Number(filters.username !== '') +
           advancedFilterCount
         }
         onReset={handleReset}

@@ -219,6 +219,34 @@ func TestWriteProfitStatsCSVDateGroupUsesDateDimension(t *testing.T) {
 	assert.Len(t, records[1], len(records[0]))
 }
 
+func TestUsageStatsCSVDateGroupIncludesScopedEntity(t *testing.T) {
+	assert.Equal(t,
+		[]string{"日期", "用户名", "用户备注"},
+		buildUserStatsCSVHeader(true, model.UsageStatsGroupByDate)[:3],
+	)
+	assert.Equal(t,
+		[]string{"2026-06-02", "alice", "重点客户"},
+		buildUserStatsCSVRecord(model.UsageUserStats{
+			StatDate:   "2026-06-02",
+			UserId:     1,
+			Username:   "alice",
+			UserRemark: "重点客户",
+		}, true, model.UsageStatsGroupByDate)[:3],
+	)
+	assert.Equal(t,
+		[]string{"日期", "渠道名称"},
+		buildChannelStatsCSVHeader(model.UsageStatsGroupByDate)[:2],
+	)
+	assert.Equal(t,
+		[]string{"2026-06-02", "channel-a"},
+		buildChannelStatsCSVRecord(model.UsageChannelStats{
+			StatDate:    "2026-06-02",
+			ChannelId:   10,
+			ChannelName: "channel-a",
+		}, model.UsageStatsGroupByDate)[:2],
+	)
+}
+
 func TestNormalizeUsageStatsSortByKeepsCostSortOnlyForProfit(t *testing.T) {
 	assert.Equal(t, "", normalizeUsageStatsSortBy(model.UsageStatsSortByCost, false))
 	assert.Equal(t, "", normalizeUsageStatsSortBy(model.UsageStatsSortByProfit, false))

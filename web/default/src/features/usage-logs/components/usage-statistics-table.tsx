@@ -95,8 +95,8 @@ import { UsageStatsDateRangePicker } from './usage-stats-date-range-picker'
 type UsageStatsViewType = UsageStatsReportType | 'intraday'
 
 const reportTypes: UsageStatsViewType[] = [
-  'summary',
   'intraday',
+  'summary',
   'user',
   'channel',
   'profit',
@@ -151,7 +151,7 @@ function getDefaultUsageStatsFilters(): UsageStatsFilters {
   yesterday.setHours(23, 59, 59, 999)
 
   const start = new Date(yesterday)
-  start.setDate(yesterday.getDate() - 6)
+  start.setDate(yesterday.getDate() - 29)
   start.setHours(0, 0, 0, 0)
 
   return {
@@ -176,7 +176,9 @@ export function UsageStatisticsTable() {
   const [defaultFilters] = useState<UsageStatsFilters>(() =>
     getDefaultUsageStatsFilters()
   )
-  const [reportType, setReportType] = useState<UsageStatsViewType>('summary')
+  const [reportType, setReportType] = useState<UsageStatsViewType>(() =>
+    canViewAllUsageStatistics ? 'intraday' : 'summary'
+  )
   const [groupBy, setGroupBy] = useState<UsageStatsGroupBy>(
     usageStatsGroupByDetail
   )
@@ -194,9 +196,13 @@ export function UsageStatisticsTable() {
   const [rebuildOpen, setRebuildOpen] = useState(false)
   const [rebuilding, setRebuilding] = useState(false)
 
-  const isIntraday = reportType === 'intraday'
+  const effectiveViewType =
+    reportType === 'intraday' && !canViewAllUsageStatistics
+      ? 'summary'
+      : reportType
+  const isIntraday = effectiveViewType === 'intraday'
   const effectiveReportType = getEffectiveUsageStatsReportType(
-    reportType,
+    effectiveViewType,
     canViewAllUsageStatistics
   )
   const effectiveGroupBy = getEffectiveUsageStatsGroupBy(
@@ -382,16 +388,19 @@ export function UsageStatisticsTable() {
   }
 
   const handleReset = () => {
-    setReportType('summary')
-    setGroupBy(usageStatsGroupByDetail)
+    const defaultGroupBy = getDefaultUsageStatsGroupBy(
+      effectiveReportType,
+      canViewAllUsageStatistics
+    )
+    setGroupBy(defaultGroupBy)
     setFilters(defaultFilters)
     setAppliedFilters(defaultFilters)
     setPagination(defaultUsageStatsPagination)
     setColumnVisibility(defaultUsageStatsColumnVisibility)
     setSorting(
       getDefaultUsageStatsSorting(
-        'summary',
-        usageStatsGroupByDetail,
+        effectiveReportType,
+        defaultGroupBy,
         canViewAllUsageStatistics
       )
     )
@@ -449,8 +458,9 @@ export function UsageStatisticsTable() {
   }
 
   const handleReportTypeChange = (nextType: UsageStatsViewType) => {
-    if (nextType === reportType) return
+    if (nextType === effectiveViewType) return
     if (nextType === 'intraday') {
+      if (!canViewAllUsageStatistics) return
       setReportType(nextType)
       return
     }
@@ -494,7 +504,7 @@ export function UsageStatisticsTable() {
         .filter(
           (type) =>
             canViewAllUsageStatistics ||
-            (type !== 'channel' && type !== 'profit')
+            (type !== 'intraday' && type !== 'channel' && type !== 'profit')
         )
         .map((type) => ({
           value: type,
@@ -511,7 +521,7 @@ export function UsageStatisticsTable() {
         className='no-scrollbar border-border bg-muted text-muted-foreground inline-flex h-8 max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border p-[3px]'
       >
         {reportTypeItems.map((item) => {
-          const active = item.value === reportType
+          const active = item.value === effectiveViewType
           return (
             <button
               key={item.value}
@@ -741,7 +751,13 @@ export function UsageStatisticsTable() {
       filters.userRemark !== ''
   )
   const canReset =
-    hasActiveFilters || hasCustomSorting || effectiveReportType !== 'summary'
+    hasActiveFilters ||
+    hasCustomSorting ||
+    effectiveGroupBy !==
+      getDefaultUsageStatsGroupBy(
+        effectiveReportType,
+        canViewAllUsageStatistics
+      )
   const totals = loadFailed ? undefined : data?.data?.totals
   const statsBar = (
     <div className='flex flex-wrap items-center gap-1.5'>
@@ -803,7 +819,6 @@ export function UsageStatisticsTable() {
   if (isIntraday) {
     return (
       <IntradayUsageStatisticsTable
-        canViewAll={canViewAllUsageStatistics}
         columns={intradayColumns}
         reportTypeFilter={reportTypeFilter}
       />
@@ -817,8 +832,8 @@ export function UsageStatisticsTable() {
         viewOptionsKey={`${effectiveReportType}:${effectiveGroupBy}:${canViewAllUsageStatistics}:${isAdmin}`}
         primaryFilters={
           <>
-            {dateRangeFilter}
             {reportTypeFilter}
+            {dateRangeFilter}
             {groupByFilter}
             {reportFilters}
           </>
@@ -826,8 +841,8 @@ export function UsageStatisticsTable() {
         advancedFilters={advancedFilters}
         mobilePinnedFilters={
           <>
-            {dateRangeFilter}
             {reportTypeFilter}
+            {dateRangeFilter}
             {groupByFilter}
           </>
         }
@@ -1126,14 +1141,17 @@ function useUsageStatisticsColumns(
     }
 
     if (reportType === 'channel') {
-      if (groupBy === 'channel' || groupBy === 'detail') {
+      if (groupBy === 'channel' || groupBy === 'date' || groupBy === 'detail') {
         baseColumns.push(channelColumn(t('Channel')))
       }
       if (groupBy === 'detail') {
         baseColumns.push(modelColumn(t('Model')))
       }
     } else if (reportType === 'user') {
-      if (canViewAll && (groupBy === 'user' || groupBy === 'detail')) {
+      if (
+        canViewAll &&
+        (groupBy === 'user' || groupBy === 'date' || groupBy === 'detail')
+      ) {
         baseColumns.push(userColumn(t, canOpenUserDialog))
       }
       if (groupBy === 'detail') {
@@ -2070,9 +2088,13 @@ function getDefaultUsageStatsGroupBy(
   canViewAll: boolean
 ): UsageStatsGroupBy {
   if (!canViewAll) return usageStatsGroupByDetail
-  if (reportType === 'user') return 'user'
-  if (reportType === 'channel') return 'channel'
-  if (reportType === 'profit') return 'user'
+  if (
+    reportType === 'user' ||
+    reportType === 'channel' ||
+    reportType === 'profit'
+  ) {
+    return 'date'
+  }
   return usageStatsGroupByDetail
 }
 
@@ -2083,23 +2105,23 @@ function getUsageStatsGroupByItems(
   if (!canViewAll) return []
   if (reportType === 'user') {
     return [
-      { value: 'user', label: 'User' },
       { value: 'date', label: 'Date' },
+      { value: 'user', label: 'User' },
       { value: 'detail', label: 'Detail' },
     ]
   }
   if (reportType === 'channel') {
     return [
-      { value: 'channel', label: 'Channel' },
       { value: 'date', label: 'Date' },
+      { value: 'channel', label: 'Channel' },
       { value: 'detail', label: 'Detail' },
     ]
   }
   if (reportType === 'profit') {
     return [
+      { value: 'date', label: 'Date' },
       { value: 'user', label: 'User' },
       { value: 'channel', label: 'Channel' },
-      { value: 'date', label: 'Date' },
       { value: 'detail', label: 'Detail' },
     ]
   }
