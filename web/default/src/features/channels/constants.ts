@@ -79,7 +79,7 @@ export const CHANNEL_TYPES = {
   58: 'Advanced Custom',
   10001: 'GenericVideo',
   10020: 'TurboVideo',
-  10021: 'VVDance',
+  10021: 'VVDanceVideo',
 } as const
 
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [

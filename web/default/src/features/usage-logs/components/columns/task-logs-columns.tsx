@@ -58,7 +58,7 @@ function parseTaskData(data: unknown): unknown[] {
 
 function taskPlatformLabel(platform: string): string {
   if (platform === '10020') return 'TurboVideo'
-  if (platform === '10021') return 'VVDance'
+  if (platform === '10021') return 'VVDanceVideo'
   return platform
 }
 
