@@ -37,7 +37,7 @@ func setupVideoAssetServiceTestDB(t *testing.T) {
 	require.NoError(t, err)
 	model.DB = db
 	model.LOG_DB = db
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.VideoAsset{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.VideoAsset{}, &model.VideoAssetGroup{}))
 
 	t.Cleanup(func() {
 		sqlDB, err := db.DB()

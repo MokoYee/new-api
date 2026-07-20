@@ -57,7 +57,8 @@ func Distribute() func(c *gin.Context) {
 			// Select a channel for the user
 			// check token model mapping
 			modelLimitEnable := common.GetContextKeyBool(c, constant.ContextKeyTokenModelLimitEnabled)
-			if modelLimitEnable {
+			unknownOfficialVideoTask := relayconstant.IsOfficialVideoTaskDetailPath(c.Request.URL.Path) && modelRequest.Model == ""
+			if modelLimitEnable && !unknownOfficialVideoTask {
 				s, ok := common.GetContextKey(c, constant.ContextKeyTokenModelLimit)
 				if !ok {
 					// token model limit is empty, all models are not allowed
@@ -335,7 +336,7 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 		if _, ok := c.Get("relay_mode"); !ok {
 			c.Set("relay_mode", relayMode)
 		}
-	} else if strings.HasPrefix(c.Request.URL.Path, "/api/v3/contents/generations/tasks") {
+	} else if relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) || relayconstant.IsOfficialVideoTaskDetailPath(c.Request.URL.Path) {
 		if c.Request.Method == http.MethodPost {
 			req, err := getModelFromRequest(c)
 			if err != nil {
@@ -343,6 +344,10 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 			}
 			modelRequest.Model = req.Model
 			c.Set("relay_mode", relayconstant.RelayModeVideoSubmit)
+		} else if c.Request.Method == http.MethodGet && c.Param("task_id") != "" {
+			modelRequest.Model = getTaskOriginModelName(c)
+			shouldSelectChannel = false
+			c.Set("relay_mode", relayconstant.RelayModeVideoFetchByID)
 		}
 	} else if strings.HasPrefix(c.Request.URL.Path, "/v1beta/models/") || strings.HasPrefix(c.Request.URL.Path, "/v1/models/") {
 		// Gemini API 路径处理: /v1beta/models/gemini-2.0-flash:generateContent
@@ -444,6 +449,10 @@ func getTaskOriginModelName(c *gin.Context) string {
 
 	userId := c.GetInt("id")
 	if task, exist, err := model.GetByTaskId(userId, taskId); err == nil && exist && task != nil {
+		if relayconstant.IsOfficialVideoTaskDetailPath(c.Request.URL.Path) &&
+			(task.PrivateData.TokenId <= 0 || task.PrivateData.TokenId != c.GetInt("token_id")) {
+			return ""
+		}
 		return task.Properties.OriginModelName
 	}
 	return ""

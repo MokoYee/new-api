@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 type TaskSubmitResult struct {
@@ -387,6 +388,19 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 
 	isOpenAIVideoAPI := strings.HasPrefix(c.Request.RequestURI, "/v1/videos/")
 
+	if relayconstant.IsOfficialVideoTaskDetailPath(c.Request.URL.Path) {
+		// 统一 Seedance 门面以 Token 为租户边界；同一用户的其他 Token 不能读取该任务。
+		if originTask.PrivateData.TokenId <= 0 || originTask.PrivateData.TokenId != c.GetInt("token_id") {
+			taskResp = service.TaskErrorWrapperLocal(errors.New("task_not_exist"), "task_not_exist", http.StatusBadRequest)
+			return
+		}
+		respBody, err = common.Marshal(TaskModel2VideoGenerationTask(originTask))
+		if err != nil {
+			taskResp = service.TaskErrorWrapper(err, "marshal_response_failed", http.StatusInternalServerError)
+		}
+		return
+	}
+
 	// Gemini/Vertex 支持实时查询：用户 fetch 时直接从上游拉取最新状态
 	if realtimeResp := tryRealtimeFetch(originTask, isOpenAIVideoAPI); len(realtimeResp) > 0 {
 		respBody = realtimeResp
@@ -570,4 +584,81 @@ func TaskModel2Dto(task *model.Task) *dto.TaskDto {
 		Username:   task.Username,
 		Data:       task.Data,
 	}
+}
+
+// TaskModel2VideoGenerationTask 将内部任务转换为统一视频任务公开契约。
+func TaskModel2VideoGenerationTask(task *model.Task) *dto.VideoGenerationTaskResponse {
+	createdAt := task.CreatedAt
+	if createdAt == 0 {
+		createdAt = task.SubmitTime
+	}
+	updatedAt := task.UpdatedAt
+	if updatedAt == 0 {
+		updatedAt = createdAt
+	}
+	modelName := task.Properties.OriginModelName
+	if modelName == "" {
+		modelName = task.Properties.UpstreamModelName
+	}
+
+	response := &dto.VideoGenerationTaskResponse{
+		ID:        task.TaskID,
+		Model:     modelName,
+		Status:    videoGenerationTaskStatus(task.Status),
+		CreatedAt: createdAt,
+		UpdatedAt: updatedAt,
+	}
+	if task.Status == model.TaskStatusSuccess {
+		videoURL := strings.TrimSpace(task.GetResultURL())
+		if videoURL == "" {
+			videoURL = firstTaskDataString(task.Data,
+				"content.video_url",
+				"data.content.video_url",
+				"data.data.content.video_url",
+			)
+		}
+		if videoURL != "" {
+			response.Content = &dto.VideoGenerationTaskContent{VideoURL: videoURL}
+		}
+		completionTokens, totalTokens := relaycommon.ExtractTaskUsageTokens(task.Data)
+		if completionTokens > 0 || totalTokens > 0 {
+			response.Usage = &dto.VideoGenerationTaskUsage{
+				CompletionTokens: completionTokens,
+				TotalTokens:      totalTokens,
+			}
+		}
+	}
+	if task.Status == model.TaskStatusFailure {
+		response.Error = &dto.VideoGenerationTaskError{
+			Code:    "task_failed",
+			Message: "The video generation task failed.",
+		}
+	}
+	return response
+}
+
+func videoGenerationTaskStatus(status model.TaskStatus) string {
+	switch status {
+	case model.TaskStatusSuccess:
+		return "succeeded"
+	case model.TaskStatusFailure:
+		return "failed"
+	case model.TaskStatusInProgress:
+		return "running"
+	default:
+		return "queued"
+	}
+}
+
+func firstTaskDataString(data []byte, paths ...string) string {
+	for _, path := range paths {
+		value := gjson.GetBytes(data, path)
+		if !value.Exists() || (value.Type != gjson.String && value.Type != gjson.Number) {
+			continue
+		}
+		if text := strings.TrimSpace(value.String()); text != "" {
+			return text
+		}
+	}
+	return ""
 }

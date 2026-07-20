@@ -488,6 +488,15 @@ func RelayNotFound(c *gin.Context) {
 func RelayTaskFetch(c *gin.Context) {
 	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatTask, nil, nil)
 	if err != nil {
+		if relayconstant.IsOfficialVideoTaskDetailPath(c.Request.URL.Path) {
+			respondTaskError(c, &dto.TaskError{
+				Code:       "gen_relay_info_failed",
+				Message:    err.Error(),
+				StatusCode: http.StatusInternalServerError,
+				Error:      err,
+			})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, &dto.TaskError{
 			Code:       "gen_relay_info_failed",
 			Message:    err.Error(),
@@ -503,6 +512,15 @@ func RelayTaskFetch(c *gin.Context) {
 func RelayTask(c *gin.Context) {
 	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatTask, nil, nil)
 	if err != nil {
+		if relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) {
+			respondTaskError(c, &dto.TaskError{
+				Code:       "gen_relay_info_failed",
+				Message:    err.Error(),
+				StatusCode: http.StatusInternalServerError,
+				Error:      err,
+			})
+			return
+		}
 		c.JSON(http.StatusInternalServerError, &dto.TaskError{
 			Code:       "gen_relay_info_failed",
 			Message:    err.Error(),
@@ -524,6 +542,7 @@ func RelayTask(c *gin.Context) {
 
 	var result *relay.TaskSubmitResult
 	var taskErr *dto.TaskError
+	isOfficialVideoTask := relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
 	defer func() {
 		if taskErr != nil && relayInfo.Billing != nil {
 			relayInfo.Billing.Refund(c)
@@ -571,9 +590,19 @@ func RelayTask(c *gin.Context) {
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
 
-		result, taskErr = relay.RelayTaskSubmit(c, relayInfo)
+		if isOfficialVideoTask {
+			suppressTaskProviderResponse(c, func() {
+				result, taskErr = relay.RelayTaskSubmit(c, relayInfo)
+			})
+		} else {
+			result, taskErr = relay.RelayTaskSubmit(c, relayInfo)
+		}
 		if taskErr == nil {
 			break
+		}
+		if retryTurboVideoAssetWithSourceURL(c, relayInfo, taskErr) {
+			retryParam.ResetRetryNextTry()
+			continue
 		}
 
 		if !taskErr.LocalError {
@@ -594,13 +623,8 @@ func RelayTask(c *gin.Context) {
 		logger.LogInfo(c, retryLogStr)
 	}
 
-	// ── 成功：结算 + 日志 + 插入任务 ──
+	// ── 成功：先持久化任务，再结算并记录消费 ──
 	if taskErr == nil {
-		if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
-			common.SysError("settle task billing error: " + settleErr.Error())
-		}
-		service.LogTaskConsumption(c, relayInfo)
-
 		task := model.InitTask(result.Platform, relayInfo)
 		task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
 		task.PrivateData.BillingSource = relayInfo.BillingSource
@@ -626,6 +650,22 @@ func RelayTask(c *gin.Context) {
 		task.Action = relayInfo.Action
 		if insertErr := task.Insert(); insertErr != nil {
 			common.SysError("insert task error: " + insertErr.Error())
+			if isOfficialVideoTask {
+				taskErr = service.TaskErrorWrapperLocal(
+					fmt.Errorf("video task state could not be saved"),
+					"task_persist_failed",
+					http.StatusInternalServerError,
+				)
+			}
+		}
+		if taskErr == nil {
+			if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
+				common.SysError("settle task billing error: " + settleErr.Error())
+			}
+			service.LogTaskConsumption(c, relayInfo)
+			if isOfficialVideoTask {
+				c.JSON(http.StatusOK, dto.VideoGenerationTaskCreatedResponse{ID: task.TaskID})
+			}
 		}
 	}
 
@@ -634,8 +674,145 @@ func RelayTask(c *gin.Context) {
 	}
 }
 
+type suppressedTaskResponseWriter struct {
+	gin.ResponseWriter
+	header http.Header
+	status int
+	size   int
+}
+
+func suppressTaskProviderResponse(c *gin.Context, submit func()) {
+	originalWriter := c.Writer
+	c.Writer = &suppressedTaskResponseWriter{
+		ResponseWriter: originalWriter,
+		header:         make(http.Header),
+		status:         http.StatusOK,
+		size:           -1,
+	}
+	defer func() {
+		c.Writer = originalWriter
+	}()
+	submit()
+}
+
+func (w *suppressedTaskResponseWriter) Header() http.Header {
+	return w.header
+}
+
+func (w *suppressedTaskResponseWriter) WriteHeader(code int) {
+	if code > 0 && !w.Written() {
+		w.status = code
+	}
+}
+
+func (w *suppressedTaskResponseWriter) WriteHeaderNow() {
+	if !w.Written() {
+		w.size = 0
+	}
+}
+
+func (w *suppressedTaskResponseWriter) Write(data []byte) (int, error) {
+	w.WriteHeaderNow()
+	w.size += len(data)
+	return len(data), nil
+}
+
+func (w *suppressedTaskResponseWriter) WriteString(data string) (int, error) {
+	return w.Write([]byte(data))
+}
+
+func (w *suppressedTaskResponseWriter) Status() int {
+	return w.status
+}
+
+func (w *suppressedTaskResponseWriter) Size() int {
+	return w.size
+}
+
+func (w *suppressedTaskResponseWriter) Written() bool {
+	return w.size >= 0
+}
+
+func (w *suppressedTaskResponseWriter) Flush() {
+	w.WriteHeaderNow()
+}
+
+func retryTurboVideoAssetWithSourceURL(c *gin.Context, info *relaycommon.RelayInfo, taskErr *dto.TaskError) bool {
+	if taskErr == nil || info == nil || info.TaskRelayInfo == nil {
+		return false
+	}
+	taskInfo := info.TaskRelayInfo
+	if taskInfo.TurboAssetFallbackTried {
+		if !taskInfo.TurboAssetFailureLogged {
+			taskInfo.TurboAssetFailureLogged = true
+			payload, err := common.Marshal(map[string]any{
+				"event":            "turbo_asset_source_fallback",
+				"request_id":       c.GetString(common.RequestIdKey),
+				"token_id":         c.GetInt("token_id"),
+				"channel_id":       info.ChannelId,
+				"public_asset_ids": taskInfo.TurboAssetPublicIDs,
+				"result":           "fallback_failed",
+				"status_code":      taskErr.StatusCode,
+				"error_code":       taskErr.Code,
+			})
+			if err != nil {
+				logger.LogWarn(c, "turbo_asset_source_fallback fallback_failed")
+			} else {
+				logger.LogWarn(c, string(payload))
+			}
+		}
+		return false
+	}
+	if len(taskInfo.TurboAssetFallbackBody) == 0 {
+		return false
+	}
+	message := strings.ToLower(strings.TrimSpace(taskErr.Message))
+	if taskErr.StatusCode != http.StatusBadRequest || !strings.Contains(message, "asset") || !strings.Contains(message, "not found") {
+		return false
+	}
+	taskInfo.TurboAssetFallbackTried = true
+	if err := replaceVideoAssetRequestBody(c, taskInfo.TurboAssetFallbackBody); err != nil {
+		logger.LogWarn(c, "turbo_asset_source_fallback failed to replace request body: "+err.Error())
+		return false
+	}
+	payload, err := common.Marshal(map[string]any{
+		"event":            "turbo_asset_source_fallback",
+		"request_id":       c.GetString(common.RequestIdKey),
+		"token_id":         c.GetInt("token_id"),
+		"channel_id":       info.ChannelId,
+		"public_asset_ids": taskInfo.TurboAssetPublicIDs,
+		"result":           "retrying_with_source_url",
+	})
+	if err != nil {
+		logger.LogWarn(c, "turbo_asset_source_fallback")
+		return true
+	}
+	logger.LogWarn(c, string(payload))
+	return true
+}
+
 // respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
 func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
+	path := c.Request.URL.Path
+	sanitizeOfficialError := !taskErr.LocalError || taskErr.StatusCode >= http.StatusInternalServerError
+	if sanitizeOfficialError && relayconstant.IsOfficialVideoTaskCollectionPath(path) {
+		c.JSON(taskErr.StatusCode, &dto.TaskError{
+			Code:       "video_task_submit_failed",
+			Message:    "视频任务提交失败，请稍后重试。",
+			Data:       nil,
+			StatusCode: taskErr.StatusCode,
+		})
+		return
+	}
+	if sanitizeOfficialError && relayconstant.IsOfficialVideoTaskDetailPath(path) {
+		c.JSON(taskErr.StatusCode, &dto.TaskError{
+			Code:       "video_task_query_failed",
+			Message:    "视频任务查询失败，请稍后重试。",
+			Data:       nil,
+			StatusCode: taskErr.StatusCode,
+		})
+		return
+	}
 	if taskErr.StatusCode == http.StatusTooManyRequests {
 		taskErr.Message = "当前分组上游负载已饱和，请稍后再试"
 	}

@@ -1,0 +1,794 @@
+package service
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func setupUnifiedVideoMaterialTestDB(t *testing.T) {
+	t.Helper()
+	setupVVDanceAssetTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
+}
+
+func newUnifiedVideoMaterialTestContext(t *testing.T, tokenID int, group string) *gin.Context {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=CreateAsset&Version=2024-01-01", nil)
+	ctx.Set("id", 7)
+	ctx.Set("token_id", tokenID)
+	common.SetContextKey(ctx, constant.ContextKeyUserGroup, group)
+	common.SetContextKey(ctx, constant.ContextKeyUsingGroup, group)
+	return ctx
+}
+
+func insertUnifiedTurboChannel(t *testing.T, id int, baseURL, group string, multiKey bool) {
+	t.Helper()
+	setting, err := common.Marshal(dto.ChannelSettings{AssetBaseURL: baseURL})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Create(&model.Channel{
+		Id:      id,
+		Type:    constant.ChannelTypeTurboVideo,
+		Key:     "upstream-key",
+		Status:  common.ChannelStatusEnabled,
+		Name:    "turbo-material",
+		Group:   group,
+		Setting: common.GetPointer(string(setting)),
+		ChannelInfo: model.ChannelInfo{
+			IsMultiKey: multiKey,
+		},
+	}).Error)
+}
+
+func TestUnifiedVideoMaterialCreateGroupIsIdempotent(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var upstreamCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/api/v1/groups", r.URL.Path)
+		_, _ = w.Write([]byte(`{"id":"upstream-idempotent-group"}`))
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 81, server.URL, "default", false)
+	request := dto.VolcArkCreateAssetGroupRequest{Name: "campaign", Description: "demo"}
+
+	firstContext := newUnifiedVideoMaterialTestContext(t, 801, "default")
+	firstContext.Request.Header.Set(videoMaterialIdempotencyHeader, "group-request-1")
+	firstGroup, materialErr := CreateUnifiedVideoAssetGroup(firstContext, request)
+	require.Nil(t, materialErr)
+
+	secondContext := newUnifiedVideoMaterialTestContext(t, 801, "default")
+	secondContext.Request.Header.Set(videoMaterialIdempotencyHeader, "group-request-1")
+	secondGroup, materialErr := CreateUnifiedVideoAssetGroup(secondContext, request)
+	require.Nil(t, materialErr)
+	require.Equal(t, firstGroup.PublicGroupID, secondGroup.PublicGroupID)
+	assert.Equal(t, int32(1), upstreamCalls.Load())
+
+	conflictContext := newUnifiedVideoMaterialTestContext(t, 801, "default")
+	conflictContext.Request.Header.Set(videoMaterialIdempotencyHeader, "group-request-1")
+	conflictGroup, materialErr := CreateUnifiedVideoAssetGroup(conflictContext, dto.VolcArkCreateAssetGroupRequest{Name: "different"})
+	require.Nil(t, conflictGroup)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "idempotency_key_conflict", materialErr.Code)
+	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
+	assert.Equal(t, int32(1), upstreamCalls.Load())
+}
+
+func TestConcurrentUnifiedVideoMaterialCreateGroupCallsUpstreamOnce(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	firstUpstreamCall := make(chan struct{})
+	releaseFirstCall := make(chan struct{})
+	var upstreamCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		call := upstreamCalls.Add(1)
+		if call == 1 {
+			close(firstUpstreamCall)
+			<-releaseFirstCall
+		}
+		_, _ = w.Write([]byte(`{"id":"upstream-concurrent-group"}`))
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 83, server.URL, "default", false)
+	request := dto.VolcArkCreateAssetGroupRequest{Name: "concurrent"}
+
+	firstContext := newUnifiedVideoMaterialTestContext(t, 803, "default")
+	firstContext.Request.Header.Set(videoMaterialIdempotencyHeader, "group-concurrent-request")
+	firstResult := make(chan *model.VideoAssetGroup, 1)
+	firstError := make(chan *UnifiedVideoMaterialError, 1)
+	go func() {
+		group, materialErr := CreateUnifiedVideoAssetGroup(firstContext, request)
+		firstResult <- group
+		firstError <- materialErr
+	}()
+	<-firstUpstreamCall
+
+	secondContext := newUnifiedVideoMaterialTestContext(t, 803, "default")
+	secondContext.Request.Header.Set(videoMaterialIdempotencyHeader, "group-concurrent-request")
+	secondGroup, materialErr := CreateUnifiedVideoAssetGroup(secondContext, request)
+	require.Nil(t, secondGroup)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "idempotency_request_in_progress", materialErr.Code)
+	assert.Equal(t, int32(1), upstreamCalls.Load())
+
+	close(releaseFirstCall)
+	require.Nil(t, <-firstError)
+	createdGroup := <-firstResult
+	require.NotNil(t, createdGroup)
+
+	retryContext := newUnifiedVideoMaterialTestContext(t, 803, "default")
+	retryContext.Request.Header.Set(videoMaterialIdempotencyHeader, "group-concurrent-request")
+	replayedGroup, materialErr := CreateUnifiedVideoAssetGroup(retryContext, request)
+	require.Nil(t, materialErr)
+	require.Equal(t, createdGroup.PublicGroupID, replayedGroup.PublicGroupID)
+	assert.Equal(t, int32(1), upstreamCalls.Load())
+}
+
+func TestUnifiedVideoMaterialCreateAssetIsIdempotent(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var assetCreateCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/groups":
+			_, _ = w.Write([]byte(`{"id":"upstream-group"}`))
+		case "/api/v1/assets":
+			assetCreateCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":"upstream-idempotent-asset","status":"completed"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 82, server.URL, "default", false)
+	groupContext := newUnifiedVideoMaterialTestContext(t, 802, "default")
+	group, materialErr := CreateUnifiedVideoAssetGroup(groupContext, dto.VolcArkCreateAssetGroupRequest{Name: "campaign"})
+	require.Nil(t, materialErr)
+	request := dto.VolcArkCreateAssetRequest{
+		GroupID: group.PublicGroupID,
+		Name:    "reference",
+		URL:     "https://cdn.example.com/reference.png",
+	}
+
+	firstContext := newUnifiedVideoMaterialTestContext(t, 802, "default")
+	firstContext.Request.Header.Set(videoMaterialIdempotencyHeader, "asset-request-1")
+	firstRecord, materialErr := CreateUnifiedVideoAsset(firstContext, request)
+	require.Nil(t, materialErr)
+
+	secondContext := newUnifiedVideoMaterialTestContext(t, 802, "default")
+	secondContext.Request.Header.Set(videoMaterialIdempotencyHeader, "asset-request-1")
+	secondRecord, materialErr := CreateUnifiedVideoAsset(secondContext, request)
+	require.Nil(t, materialErr)
+	require.Equal(t, firstRecord.Asset.PublicAssetID, secondRecord.Asset.PublicAssetID)
+	assert.Equal(t, int32(1), assetCreateCalls.Load())
+
+	conflictContext := newUnifiedVideoMaterialTestContext(t, 802, "default")
+	conflictContext.Request.Header.Set(videoMaterialIdempotencyHeader, "asset-request-1")
+	conflictingRequest := request
+	conflictingRequest.URL = "https://cdn.example.com/other.png"
+	conflictRecord, materialErr := CreateUnifiedVideoAsset(conflictContext, conflictingRequest)
+	require.Nil(t, conflictRecord)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "idempotency_key_conflict", materialErr.Code)
+	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
+	assert.Equal(t, int32(1), assetCreateCalls.Load())
+}
+
+func TestUnifiedTurboVideoMaterialLifecycleUsesLocalPublicIDs(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+
+	collectionListCalls := 0
+	assetDeleteCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "Bearer upstream-key", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"name":"campaign","description":"demo"}`, string(body))
+			assert.NotContains(t, string(body), "bot-")
+			_, _ = w.Write([]byte(`{"id":"upstream-group","name":"campaign"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"group_id":"upstream-group","asset_type":"Image","url":"https://cdn.example.com/reference.png","name":"reference"}`, string(body))
+			assert.NotContains(t, string(body), "bot-")
+			_, _ = w.Write([]byte(`{"id":"upstream-asset","status":"processing"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets":
+			collectionListCalls++
+			_, _ = w.Write([]byte(`{"items":[]}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/upstream-asset":
+			_, _ = w.Write([]byte(`{"id":"upstream-asset","name":"reference","status":"completed"}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/assets/upstream-asset":
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"name":"renamed"}`, string(body))
+			_, _ = w.Write([]byte(`{"id":"upstream-asset","name":"renamed","status":"completed"}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/assets/upstream-asset":
+			assetDeleteCalls++
+			_, _ = w.Write([]byte(`{}`))
+		case r.Method == http.MethodDelete && r.URL.Path == "/api/v1/groups/upstream-group":
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 1, server.URL, "default", false)
+	ctx := newUnifiedVideoMaterialTestContext(t, 8, "default")
+
+	group, materialErr := CreateUnifiedVideoAssetGroup(ctx, dto.VolcArkCreateAssetGroupRequest{Name: "campaign", Description: "demo"})
+	require.Nil(t, materialErr)
+	require.Regexp(t, `^group-`, group.PublicGroupID)
+	assert.Equal(t, "upstream-group", group.UpstreamGroupID)
+	assert.Equal(t, model.VideoAssetGroupStatusActive, group.Status)
+
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		GroupID: group.PublicGroupID,
+		URL:     "https://cdn.example.com/reference.png",
+	})
+	require.Nil(t, materialErr)
+	require.NotEqual(t, "upstream-asset", record.Asset.PublicAssetID)
+	assert.Equal(t, "upstream-asset", record.Asset.UpstreamAssetID)
+	assert.Equal(t, group.ID, record.Asset.GroupID)
+	assert.Equal(t, group.ProjectName, record.Asset.ProjectName)
+	assert.Equal(t, "pending", record.Asset.Status)
+
+	records, total, _, _, materialErr := ListUnifiedVideoAssets(ctx, dto.VolcArkListAssetsRequest{
+		Filter: dto.VolcArkAssetFilter{GroupIDs: []string{group.PublicGroupID}},
+	})
+	require.Nil(t, materialErr)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, records, 1)
+	assert.Equal(t, record.Asset.PublicAssetID, records[0].Asset.PublicAssetID)
+	assert.Zero(t, collectionListCalls, "统一列表只能查询本地表")
+
+	otherToken := newUnifiedVideoMaterialTestContext(t, 9, "default")
+	_, _, _, _, materialErr = ListUnifiedVideoAssets(otherToken, dto.VolcArkListAssetsRequest{
+		Filter: dto.VolcArkAssetFilter{GroupIDs: []string{group.PublicGroupID}},
+	})
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_not_found", materialErr.Code)
+
+	refreshed, materialErr := GetUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, "")
+	require.Nil(t, materialErr)
+	assert.Equal(t, "completed", refreshed.Asset.Status)
+
+	newName := "renamed"
+	updated, materialErr := UpdateUnifiedVideoAsset(ctx, dto.VolcArkUpdateAssetRequest{ID: record.Asset.PublicAssetID, Name: &newName})
+	require.Nil(t, materialErr)
+	assert.Equal(t, newName, updated.Asset.DisplayName)
+
+	require.Nil(t, DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, ""))
+	require.Nil(t, DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, ""))
+	assert.Equal(t, 1, assetDeleteCalls, "重复删除不能再次调用上游")
+	require.Nil(t, DeleteUnifiedVideoAssetGroup(ctx, group.PublicGroupID, ""))
+	_, found, err := model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
+	require.NoError(t, err)
+	assert.False(t, found)
+	assert.Zero(t, collectionListCalls)
+}
+
+func TestUnifiedVVDanceUsesVirtualGroupAndFixedChannel(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+
+	requestMethods := make([]string, 0, 2)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requestMethods = append(requestMethods, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodPost:
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			assert.Contains(t, string(body), `"url":"https://cdn.example.com/portrait.png"`)
+			assert.NotContains(t, string(body), "GroupId")
+			_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-1","assetId":"upstream-1","status":"ready"}}}`))
+		case http.MethodDelete:
+			_, _ = w.Write([]byte(`{"success":true,"deletedCount":1}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertVVDanceAssetTestChannel(t, 21, server.URL, "default", common.ChannelStatusEnabled)
+	ctx := newUnifiedVideoMaterialTestContext(t, 18, "default")
+
+	group, materialErr := CreateUnifiedVideoAssetGroup(ctx, dto.VolcArkCreateAssetGroupRequest{Name: "virtual"})
+	require.Nil(t, materialErr)
+	assert.Empty(t, group.UpstreamGroupID)
+	assert.Empty(t, requestMethods, "VVDance 素材组必须只在本地创建")
+
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		GroupID: group.PublicGroupID,
+		Name:    "portrait",
+		URL:     "https://cdn.example.com/portrait.png",
+	})
+	require.Nil(t, materialErr)
+	assert.Equal(t, 21, record.Asset.ChannelID)
+	assert.Equal(t, "completed", record.Asset.Status)
+	require.Equal(t, []string{"POST /api/open/v1/local-assets"}, requestMethods)
+
+	records, total, _, _, materialErr := ListUnifiedVideoAssets(ctx, dto.VolcArkListAssetsRequest{
+		Filter: dto.VolcArkAssetFilter{GroupIDs: []string{group.PublicGroupID}},
+	})
+	require.Nil(t, materialErr)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, records, 1)
+	require.Len(t, requestMethods, 1, "VVDance 列表不能访问共享上游列表")
+
+	require.Nil(t, DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, ""))
+	require.Equal(t, []string{"POST /api/open/v1/local-assets", "DELETE /api/open/v1/local-assets"}, requestMethods)
+	require.Nil(t, DeleteUnifiedVideoAssetGroup(ctx, group.PublicGroupID, ""))
+}
+
+func TestSelectUnifiedVideoMaterialChannelRejectsAmbiguousAndMultiKey(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 1, server.URL, "default", false)
+	insertVVDanceAssetTestChannel(t, 2, server.URL, "default", common.ChannelStatusEnabled)
+	ctx := newUnifiedVideoMaterialTestContext(t, 8, "default")
+
+	channel, _, materialErr := SelectUnifiedVideoMaterialChannel(ctx)
+	require.Nil(t, channel)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_channel_ambiguous", materialErr.Code)
+	assert.NotContains(t, materialErr.Message, "Turbo")
+	assert.NotContains(t, materialErr.Message, "VVDance")
+
+	ctx.Set(string(constant.ContextKeyTokenSpecificChannelId), "1")
+	channel, _, materialErr = SelectUnifiedVideoMaterialChannel(ctx)
+	require.Nil(t, materialErr)
+	require.Equal(t, 1, channel.Id)
+
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("channel_info", model.ChannelInfo{IsMultiKey: true}).Error)
+	channel, _, materialErr = SelectUnifiedVideoMaterialChannel(ctx)
+	require.Nil(t, channel)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_channel_unavailable", materialErr.Code)
+}
+
+func TestCreateUnifiedVideoAssetRejectsChannelOutsideCurrentGroup(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var upstreamCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 61, server.URL, "vip", false)
+	group := &model.VideoAssetGroup{
+		PublicGroupID:   "group-old-channel",
+		UserID:          7,
+		TokenID:         8,
+		ChannelID:       61,
+		Provider:        model.VideoAssetProviderTurboVideo,
+		UpstreamGroupID: "upstream-old-group",
+		Name:            "old-channel",
+		Status:          model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	ctx := newUnifiedVideoMaterialTestContext(t, group.TokenID, "default")
+
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		GroupID: group.PublicGroupID,
+		Name:    "reference",
+		URL:     "https://cdn.example.com/reference.png",
+	})
+
+	require.Nil(t, record)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_channel_unavailable", materialErr.Code)
+	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
+	assert.Contains(t, materialErr.Message, "重新创建素材组和素材")
+	assert.Zero(t, upstreamCalls.Load())
+}
+
+func TestCreateUnifiedVideoAssetRejectsDifferentSpecificChannel(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var upstreamCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 61, server.URL, "default", false)
+	insertUnifiedTurboChannel(t, 62, server.URL, "default", false)
+	group := &model.VideoAssetGroup{
+		PublicGroupID:   "group-old-specific-channel",
+		UserID:          7,
+		TokenID:         8,
+		ChannelID:       61,
+		Provider:        model.VideoAssetProviderTurboVideo,
+		UpstreamGroupID: "upstream-old-group",
+		Name:            "old-specific-channel",
+		Status:          model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	ctx := newUnifiedVideoMaterialTestContext(t, group.TokenID, "default")
+	ctx.Set(string(constant.ContextKeyTokenSpecificChannelId), "62")
+
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		GroupID: group.PublicGroupID,
+		Name:    "reference",
+		URL:     "https://cdn.example.com/reference.png",
+	})
+
+	require.Nil(t, record)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_channel_unavailable", materialErr.Code)
+	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
+	assert.Contains(t, materialErr.Message, "重新创建素材组和素材")
+	assert.NotContains(t, materialErr.Message, "61")
+	assert.NotContains(t, materialErr.Message, "62")
+	assert.Zero(t, upstreamCalls.Load())
+}
+
+func TestDeleteUnifiedVVDancePendingAssetRequiresCompletion(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	group := &model.VideoAssetGroup{
+		PublicGroupID: "group-pending",
+		UserID:        7,
+		TokenID:       8,
+		ChannelID:     21,
+		Provider:      model.VideoAssetProviderVVDance,
+		Name:          "pending",
+		Status:        model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	asset := &model.VideoAsset{
+		PublicAssetID:    "asset-pending",
+		UserID:           7,
+		TokenID:          8,
+		GroupID:          group.ID,
+		ChannelID:        group.ChannelID,
+		Provider:         group.Provider,
+		AssetType:        "Image",
+		Status:           "pending",
+		UpstreamRecordID: "record-pending",
+	}
+	require.NoError(t, model.InsertVideoAsset(asset))
+	ctx := newUnifiedVideoMaterialTestContext(t, 8, "default")
+
+	materialErr := DeleteUnifiedVideoAsset(ctx, asset.PublicAssetID, "")
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_not_ready", materialErr.Code)
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "pending", stored.Status)
+}
+
+func TestUnifiedVideoMaterialProjectIsolationAndOptionalGroupFilter(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+
+	groups := []*model.VideoAssetGroup{
+		{
+			PublicGroupID: "group-default-project",
+			UserID:        7,
+			TokenID:       8,
+			ChannelID:     31,
+			Provider:      model.VideoAssetProviderTurboVideo,
+			Name:          "default-project",
+			Status:        model.VideoAssetGroupStatusActive,
+		},
+		{
+			PublicGroupID: "group-other-project",
+			UserID:        7,
+			TokenID:       8,
+			ChannelID:     31,
+			Provider:      model.VideoAssetProviderTurboVideo,
+			Name:          "other-project",
+			ProjectName:   "project-b",
+			Status:        model.VideoAssetGroupStatusActive,
+		},
+	}
+	for _, group := range groups {
+		require.NoError(t, model.InsertVideoAssetGroup(group))
+		require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+			PublicAssetID: "asset-" + group.Name,
+			UserID:        group.UserID,
+			TokenID:       group.TokenID,
+			GroupID:       group.ID,
+			ProjectName:   group.ProjectName,
+			ChannelID:     group.ChannelID,
+			Provider:      group.Provider,
+			AssetType:     "Image",
+			Status:        "completed",
+			DisplayName:   group.Name,
+		}))
+	}
+	ctx := newUnifiedVideoMaterialTestContext(t, 8, "default")
+
+	listedGroups, groupTotal, _, _, materialErr := ListUnifiedVideoAssetGroups(ctx, dto.VolcArkListAssetGroupsRequest{})
+	require.Nil(t, materialErr)
+	assert.Equal(t, int64(1), groupTotal)
+	require.Len(t, listedGroups, 1)
+	assert.Equal(t, groups[0].PublicGroupID, listedGroups[0].PublicGroupID)
+
+	listedGroups, groupTotal, _, _, materialErr = ListUnifiedVideoAssetGroups(ctx, dto.VolcArkListAssetGroupsRequest{ProjectName: "project-b"})
+	require.Nil(t, materialErr)
+	assert.Equal(t, int64(1), groupTotal)
+	require.Len(t, listedGroups, 1)
+	assert.Equal(t, groups[1].PublicGroupID, listedGroups[0].PublicGroupID)
+
+	_, materialErr = GetUnifiedVideoAssetGroup(ctx, groups[0].PublicGroupID, "project-b")
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_not_found", materialErr.Code)
+
+	records, total, _, _, materialErr := ListUnifiedVideoAssets(ctx, dto.VolcArkListAssetsRequest{})
+	require.Nil(t, materialErr)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, records, 1)
+	assert.Equal(t, "asset-default-project", records[0].Asset.PublicAssetID)
+
+	records, total, _, _, materialErr = ListUnifiedVideoAssets(ctx, dto.VolcArkListAssetsRequest{ProjectName: "project-b"})
+	require.Nil(t, materialErr)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, records, 1)
+	assert.Equal(t, "asset-other-project", records[0].Asset.PublicAssetID)
+
+	_, materialErr = GetUnifiedVideoAsset(ctx, "asset-default-project", "project-b")
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_not_found", materialErr.Code)
+
+	_, materialErr = CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		GroupID:     groups[0].PublicGroupID,
+		ProjectName: "project-b",
+		URL:         "https://cdn.example.com/reference.png",
+	})
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_not_found", materialErr.Code)
+}
+
+func TestDeleteUnifiedVVDanceAssetTreatsUpstreamNotFoundAsSuccess(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodDelete, r.Method)
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer server.Close()
+	insertVVDanceAssetTestChannel(t, 41, server.URL, "default", common.ChannelStatusEnabled)
+	group := &model.VideoAssetGroup{
+		PublicGroupID: "group-vvdance-not-found",
+		UserID:        7,
+		TokenID:       8,
+		ChannelID:     41,
+		Provider:      model.VideoAssetProviderVVDance,
+		Name:          "not-found",
+		Status:        model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	asset := &model.VideoAsset{
+		PublicAssetID:   "asset-vvdance-not-found",
+		UserID:          group.UserID,
+		TokenID:         group.TokenID,
+		GroupID:         group.ID,
+		ChannelID:       group.ChannelID,
+		Provider:        group.Provider,
+		AssetType:       "Image",
+		Status:          "completed",
+		UpstreamAssetID: "upstream-vvdance-missing",
+	}
+	require.NoError(t, model.InsertVideoAssetForActiveGroup(group, asset))
+	ctx := newUnifiedVideoMaterialTestContext(t, group.TokenID, "default")
+
+	require.Nil(t, DeleteUnifiedVideoAsset(ctx, asset.PublicAssetID, ""))
+	_, found, err := model.GetVideoAssetByTokenAndPublicID(group.TokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestConcurrentUnifiedAssetDeleteCallsUpstreamOnce(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	firstDeleteStarted := make(chan struct{})
+	secondDeleteStarted := make(chan struct{})
+	releaseDelete := make(chan struct{})
+	var deleteCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			_, _ = w.Write([]byte(`{"id":"upstream-concurrent","status":"completed"}`))
+		case http.MethodDelete:
+			call := deleteCalls.Add(1)
+			if call == 1 {
+				close(firstDeleteStarted)
+			} else if call == 2 {
+				close(secondDeleteStarted)
+			}
+			<-releaseDelete
+			_, _ = w.Write([]byte(`{}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 51, server.URL, "default", false)
+	group := &model.VideoAssetGroup{
+		PublicGroupID:   "group-concurrent-delete",
+		UserID:          7,
+		TokenID:         8,
+		ChannelID:       51,
+		Provider:        model.VideoAssetProviderTurboVideo,
+		UpstreamGroupID: "upstream-group",
+		Name:            "concurrent-delete",
+		Status:          model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	asset := &model.VideoAsset{
+		PublicAssetID:    "asset-concurrent-delete",
+		UserID:           group.UserID,
+		TokenID:          group.TokenID,
+		GroupID:          group.ID,
+		ChannelID:        group.ChannelID,
+		Provider:         group.Provider,
+		AssetType:        "Image",
+		Status:           "completed",
+		UpstreamAssetID:  "upstream-concurrent",
+		UpstreamAssetURL: "asset://upstream-concurrent",
+	}
+	require.NoError(t, model.InsertVideoAssetForActiveGroup(group, asset))
+	firstContext := newUnifiedVideoMaterialTestContext(t, group.TokenID, "default")
+	secondContext := newUnifiedVideoMaterialTestContext(t, group.TokenID, "default")
+
+	firstResult := make(chan *UnifiedVideoMaterialError, 1)
+	go func() {
+		firstResult <- DeleteUnifiedVideoAsset(firstContext, asset.PublicAssetID, "")
+	}()
+	<-firstDeleteStarted
+
+	secondResult := make(chan *UnifiedVideoMaterialError, 1)
+	go func() {
+		secondResult <- DeleteUnifiedVideoAsset(secondContext, asset.PublicAssetID, "")
+	}()
+
+	var secondErr *UnifiedVideoMaterialError
+	select {
+	case secondErr = <-secondResult:
+		require.NotNil(t, secondErr)
+		assert.Equal(t, "asset_delete_in_progress", secondErr.Code)
+	case <-secondDeleteStarted:
+		assert.Fail(t, "并发删除重复调用了上游")
+	case <-time.After(5 * time.Second):
+		assert.Fail(t, "并发删除未及时返回")
+	}
+	close(releaseDelete)
+	require.Nil(t, <-firstResult)
+	assert.Equal(t, int32(1), deleteCalls.Load())
+}
+
+func TestUnifiedVideoMaterialListsOnlyActiveGroups(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	statuses := []string{
+		model.VideoAssetGroupStatusActive,
+		model.VideoAssetGroupStatusCreating,
+		model.VideoAssetGroupStatusFailed,
+		model.VideoAssetGroupStatusDeleting,
+	}
+	groups := make(map[string]*model.VideoAssetGroup, len(statuses))
+	for index, status := range statuses {
+		group := &model.VideoAssetGroup{
+			PublicGroupID: "group-" + status,
+			UserID:        7,
+			TokenID:       8,
+			ChannelID:     100 + index,
+			Provider:      model.VideoAssetProviderTurboVideo,
+			Name:          status,
+			Status:        status,
+		}
+		require.NoError(t, model.InsertVideoAssetGroup(group))
+		groups[status] = group
+	}
+	ctx := newUnifiedVideoMaterialTestContext(t, 8, "default")
+	creatingGroup := groups[model.VideoAssetGroupStatusCreating]
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID: "asset-hidden-creating-group",
+		UserID:        7,
+		TokenID:       8,
+		GroupID:       creatingGroup.ID,
+		ProjectName:   creatingGroup.ProjectName,
+		ChannelID:     creatingGroup.ChannelID,
+		Provider:      creatingGroup.Provider,
+		Status:        "completed",
+	}))
+
+	listed, total, _, _, materialErr := ListUnifiedVideoAssetGroups(ctx, dto.VolcArkListAssetGroupsRequest{})
+	require.Nil(t, materialErr)
+	require.Equal(t, int64(1), total)
+	require.Len(t, listed, 1)
+	require.Equal(t, groups[model.VideoAssetGroupStatusActive].PublicGroupID, listed[0].PublicGroupID)
+	assets, assetTotal, _, _, materialErr := ListUnifiedVideoAssets(ctx, dto.VolcArkListAssetsRequest{})
+	require.Nil(t, materialErr)
+	require.Zero(t, assetTotal)
+	require.Empty(t, assets)
+
+	_, _, _, _, materialErr = ListUnifiedVideoAssetGroups(ctx, dto.VolcArkListAssetGroupsRequest{
+		Filter: dto.VolcArkAssetGroupFilter{GroupIDs: []string{groups[model.VideoAssetGroupStatusFailed].PublicGroupID}},
+	})
+	require.NotNil(t, materialErr)
+	require.Equal(t, "asset_not_found", materialErr.Code)
+
+	_, _, _, _, materialErr = ListUnifiedVideoAssets(ctx, dto.VolcArkListAssetsRequest{
+		Filter: dto.VolcArkAssetFilter{GroupIDs: []string{groups[model.VideoAssetGroupStatusCreating].PublicGroupID}},
+	})
+	require.NotNil(t, materialErr)
+	require.Equal(t, "asset_not_found", materialErr.Code)
+}
+
+func TestUnifiedVideoMaterialNameLimitIs64Characters(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	ctx := newUnifiedVideoMaterialTestContext(t, 8, "default")
+	group := &model.VideoAssetGroup{
+		PublicGroupID: "group-name-limit",
+		UserID:        7,
+		TokenID:       8,
+		ChannelID:     99,
+		Provider:      model.VideoAssetProviderTurboVideo,
+		Name:          "name-limit",
+		Status:        model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	asset := &model.VideoAsset{
+		PublicAssetID: "asset-name-limit",
+		UserID:        group.UserID,
+		TokenID:       group.TokenID,
+		GroupID:       group.ID,
+		ProjectName:   group.ProjectName,
+		ChannelID:     group.ChannelID,
+		Provider:      group.Provider,
+		Status:        "completed",
+		DisplayName:   "reference",
+	}
+	require.NoError(t, model.InsertVideoAssetForActiveGroup(group, asset))
+	validName := strings.Repeat("名", 64)
+	invalidName := strings.Repeat("名", 65)
+
+	_, _, _, _, materialErr := ListUnifiedVideoAssetGroups(ctx, dto.VolcArkListAssetGroupsRequest{
+		Filter: dto.VolcArkAssetGroupFilter{Name: validName},
+	})
+	require.Nil(t, materialErr)
+	_, _, _, _, materialErr = ListUnifiedVideoAssets(ctx, dto.VolcArkListAssetsRequest{
+		Filter: dto.VolcArkAssetFilter{Name: validName},
+	})
+	require.Nil(t, materialErr)
+
+	_, _, _, _, materialErr = ListUnifiedVideoAssetGroups(ctx, dto.VolcArkListAssetGroupsRequest{
+		Filter: dto.VolcArkAssetGroupFilter{Name: invalidName},
+	})
+	require.NotNil(t, materialErr)
+	require.Equal(t, "invalid_request", materialErr.Code)
+	_, _, _, _, materialErr = ListUnifiedVideoAssets(ctx, dto.VolcArkListAssetsRequest{
+		Filter: dto.VolcArkAssetFilter{Name: invalidName},
+	})
+	require.NotNil(t, materialErr)
+	require.Equal(t, "invalid_request", materialErr.Code)
+
+	_, materialErr = CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		GroupID: group.PublicGroupID,
+		Name:    invalidName,
+		URL:     "https://example.com/reference.png",
+	})
+	require.NotNil(t, materialErr)
+	require.Equal(t, "invalid_request", materialErr.Code)
+	_, materialErr = UpdateUnifiedVideoAsset(ctx, dto.VolcArkUpdateAssetRequest{
+		ID:   asset.PublicAssetID,
+		Name: &invalidName,
+	})
+	require.NotNil(t, materialErr)
+	require.Equal(t, "invalid_request", materialErr.Code)
+}

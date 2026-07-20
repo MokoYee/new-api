@@ -26,7 +26,7 @@ func CreateVideoAsset(c *gin.Context) {
 
 func GetVideoAsset(c *gin.Context) {
 	assetID := c.Param("asset_id")
-	asset, ok, err := model.GetVideoAssetByPublicID(c.GetInt("id"), assetID)
+	asset, ok, err := getVideoAssetForToken(c.GetInt("id"), c.GetInt("token_id"), assetID, false)
 	if err != nil {
 		videoAssetError(c, http.StatusInternalServerError, err.Error())
 		return

@@ -1,0 +1,268 @@
+package controller
+
+import (
+	"bytes"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+)
+
+func TestUnifiedVideoMaterialRejectsUnknownActionInVolcArkEnvelope(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=UnknownAssetAction&Version=2024-01-01", strings.NewReader(`{}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(common.RequestIdKey, "req-action-test")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Equal(t, "req-action-test", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String())
+	assert.Equal(t, "UnknownAssetAction", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Action").String())
+	assert.Equal(t, "invalid_action", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.False(t, gjson.GetBytes(recorder.Body.Bytes(), "Result").Exists())
+}
+
+func TestUnifiedVideoMaterialDeleteIsIdempotentAndReturnsEmptyResult(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=DeleteAsset&Version=2024-01-01", strings.NewReader(`{"Id":"asset-missing"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	c.Set(common.RequestIdKey, "req-delete-test")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "DeleteAsset", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Action").String())
+	result := gjson.GetBytes(recorder.Body.Bytes(), "Result")
+	require.True(t, result.Exists())
+	assert.Equal(t, "{}", result.Raw)
+}
+
+func TestUnifiedVideoMaterialLogsJSONRequestAndResponse(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
+
+	var logBuffer bytes.Buffer
+	common.LogWriterMu.Lock()
+	originalWriter := gin.DefaultWriter
+	originalErrorWriter := gin.DefaultErrorWriter
+	gin.DefaultWriter = &logBuffer
+	gin.DefaultErrorWriter = &logBuffer
+	common.LogWriterMu.Unlock()
+	t.Cleanup(func() {
+		common.LogWriterMu.Lock()
+		gin.DefaultWriter = originalWriter
+		gin.DefaultErrorWriter = originalErrorWriter
+		common.LogWriterMu.Unlock()
+	})
+
+	requestBody := `{"Id":"asset-missing","ProjectName":"default"}`
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=DeleteAsset&Version=2024-01-01", strings.NewReader(requestBody))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Request.Header.Set("Authorization", "Bearer sk-client-secret")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	c.Set(common.RequestIdKey, "req-unified-material-log")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	marker := "video_material_proxy "
+	logOutput := logBuffer.String()
+	markerIndex := strings.LastIndex(logOutput, marker)
+	require.NotEqual(t, -1, markerIndex)
+	entry := logOutput[markerIndex+len(marker):]
+	assert.Equal(t, "unified", gjson.Get(entry, "mode").String())
+	assert.Equal(t, "req-unified-material-log", gjson.Get(entry, "request_id").String())
+	assert.Equal(t, "/api/v3/?Action=DeleteAsset&Version=2024-01-01", gjson.Get(entry, "uri").String())
+	assert.Equal(t, "DeleteAsset", gjson.Get(entry, "action").String())
+	assert.JSONEq(t, requestBody, gjson.Get(entry, "request_body").String())
+	assert.JSONEq(t, recorder.Body.String(), gjson.Get(entry, "response_body").String())
+	assert.NotContains(t, logOutput, "sk-client-secret")
+}
+
+func TestUnifiedVideoMaterialDeleteGroupReturnsEmptyResult(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=DeleteAssetGroup&Version=2024-01-01", strings.NewReader(`{"Id":"group-missing"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	c.Set(common.RequestIdKey, "req-delete-group-test")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	result := gjson.GetBytes(recorder.Body.Bytes(), "Result")
+	require.True(t, result.Exists())
+	assert.Equal(t, "{}", result.Raw)
+}
+
+func TestUnifiedVideoMaterialListAssetsAllowsEmptyGroupFilter(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=ListAssets&Version=2024-01-01", strings.NewReader(`{}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	c.Set(common.RequestIdKey, "req-list-assets-test")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, int64(0), gjson.GetBytes(recorder.Body.Bytes(), "Result.TotalCount").Int())
+	assert.Equal(t, 0, len(gjson.GetBytes(recorder.Body.Bytes(), "Result.Items").Array()))
+}
+
+func TestUnifiedVideoMaterialRejectsLegacyUnknownFilterField(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=ListAssets&Version=2024-01-01", strings.NewReader(`{"Filter":{"Ids":["asset-legacy"]}}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	c.Set(common.RequestIdKey, "req-unknown-field-test")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Equal(t, "invalid_request", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+}
+
+func TestUnifiedVideoMaterialCreateGroupRequiresOfficialName(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=CreateAssetGroup&Version=2024-01-01", strings.NewReader(`{}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	c.Set(common.RequestIdKey, "req-group-name-test")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Equal(t, "invalid_request", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "Name is required", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
+}
+
+func TestUnifiedVideoMaterialRejectsMissingResourceIDs(t *testing.T) {
+	tests := []struct {
+		name   string
+		action string
+		body   string
+	}{
+		{name: "get group", action: videoMaterialActionGetGroup, body: `{}`},
+		{name: "update group", action: videoMaterialActionUpdateGroup, body: `{"Name":"renamed"}`},
+		{name: "delete group", action: videoMaterialActionDeleteGroup, body: `{}`},
+		{name: "create asset", action: videoMaterialActionCreateAsset, body: `{"URL":"https://example.com/reference.png"}`},
+		{name: "get asset", action: videoMaterialActionGetAsset, body: `{}`},
+		{name: "update asset", action: videoMaterialActionUpdateAsset, body: `{"Name":"renamed"}`},
+		{name: "delete asset", action: videoMaterialActionDeleteAsset, body: `{}`},
+		{name: "empty group filter", action: videoMaterialActionListGroups, body: `{"Filter":{"GroupIds":[""]}}`},
+		{name: "empty asset group filter", action: videoMaterialActionListAssets, body: `{"Filter":{"GroupIds":[""]}}`},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action="+test.action+"&Version=2024-01-01", strings.NewReader(test.body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Set("id", 7)
+			c.Set("token_id", 8)
+
+			UnifiedVideoMaterialVolcArk(c)
+
+			assert.Equal(t, http.StatusBadRequest, recorder.Code)
+			assert.Equal(t, "invalid_request", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+			assert.Contains(t, gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String(), "required")
+		})
+	}
+}
+
+func TestUnifiedVideoMaterialGroupTitleOnlyAppearsInList(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
+	group := &model.VideoAssetGroup{
+		PublicGroupID: "group-title-contract",
+		UserID:        7,
+		TokenID:       8,
+		ChannelID:     10,
+		Provider:      model.VideoAssetProviderTurboVideo,
+		Name:          "campaign",
+		Status:        model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+
+	listRecorder := httptest.NewRecorder()
+	listContext, _ := gin.CreateTestContext(listRecorder)
+	listContext.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=ListAssetGroups&Version=2024-01-01", strings.NewReader(`{}`))
+	listContext.Request.Header.Set("Content-Type", "application/json")
+	listContext.Set("id", group.UserID)
+	listContext.Set("token_id", group.TokenID)
+	UnifiedVideoMaterialVolcArk(listContext)
+
+	require.Equal(t, http.StatusOK, listRecorder.Code)
+	assert.Equal(t, group.Name, gjson.GetBytes(listRecorder.Body.Bytes(), "Result.Items.0.Title").String())
+
+	detailRecorder := httptest.NewRecorder()
+	detailContext, _ := gin.CreateTestContext(detailRecorder)
+	detailContext.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=GetAssetGroup&Version=2024-01-01", strings.NewReader(`{"Id":"group-title-contract"}`))
+	detailContext.Request.Header.Set("Content-Type", "application/json")
+	detailContext.Set("id", group.UserID)
+	detailContext.Set("token_id", group.TokenID)
+	UnifiedVideoMaterialVolcArk(detailContext)
+
+	require.Equal(t, http.StatusOK, detailRecorder.Code)
+	assert.Equal(t, group.Name, gjson.GetBytes(detailRecorder.Body.Bytes(), "Result.Name").String())
+	assert.False(t, gjson.GetBytes(detailRecorder.Body.Bytes(), "Result.Title").Exists())
+}
+
+func TestUnifiedVideoMaterialAssetResponseHidesStoredSourceAndUpstreamIDs(t *testing.T) {
+	record := service.UnifiedVideoAssetRecord{
+		Asset: &model.VideoAsset{
+			PublicAssetID:    "asset-public",
+			DisplayName:      "portrait",
+			AssetType:        "Image",
+			Status:           "completed",
+			SourceURL:        "https://private.example.com/source.png",
+			UpstreamAssetID:  "upstream-secret",
+			UpstreamAssetURL: "asset://upstream-secret",
+			CreatedAt:        100,
+			UpdatedAt:        200,
+		},
+		Group: &model.VideoAssetGroup{PublicGroupID: "group-public", ProjectName: "default"},
+	}
+
+	item := unifiedVideoMaterialAssetToDTO(record)
+	body, err := common.Marshal(dto.VolcArkResponse[dto.VolcArkAssetItem]{Result: item})
+	require.NoError(t, err)
+
+	assert.Equal(t, "asset://asset-public", item.URL)
+	assert.NotContains(t, string(body), "private.example.com")
+	assert.NotContains(t, string(body), "upstream-secret")
+}

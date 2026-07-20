@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"net/url"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
@@ -49,7 +51,11 @@ func ProxyVideoMaterialAvatarSessionStatus(c *gin.Context) {
 }
 
 func ProxyVideoMaterialVolcArk(c *gin.Context) {
-	resp, proxyErr := service.ProxySignedVideoMaterial(c, "/api/v3/")
+	if common.GetContextKeyBool(c, constant.ContextKeyUnifiedVideoMaterial) {
+		UnifiedVideoMaterialVolcArk(c)
+		return
+	}
+	resp, proxyErr := service.ProxySignedVideoMaterial(c, c.Request.URL.Path)
 	if proxyErr != nil {
 		videoMaterialProxyError(c, proxyErr.StatusCode, proxyErr.Message)
 		return

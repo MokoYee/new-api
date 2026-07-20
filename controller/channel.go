@@ -1021,10 +1021,17 @@ func UpdateChannel(c *gin.Context) {
 		})
 		return
 	}
+	typeProvided := false
+	if _, typeProvided = requestData["type"]; !typeProvided {
+		// 渠道列表的优先级、权重等内联编辑只提交变更字段。
+		// 继承原类型，避免把未提交的 int 零值误判为渠道类型切换。
+		channel.Type = originChannel.Type
+	}
 
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
 	if originChannel.Type == constant.ChannelTypeVVDance &&
+		typeProvided &&
 		channel.Type != constant.ChannelTypeVVDance &&
 		strings.TrimSpace(channel.Key) == "" {
 		c.JSON(http.StatusOK, gin.H{

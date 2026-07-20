@@ -5,6 +5,9 @@ import (
 	"strings"
 )
 
+// OfficialVideoTaskPath 是统一视频任务协议对外公开的集合路由。
+const OfficialVideoTaskPath = "/api/v3/contents/generations/tasks"
+
 const (
 	RelayModeUnknown = iota
 	RelayModeChatCompletions
@@ -86,12 +89,26 @@ func Path2RelayMode(path string) int {
 		relayMode = RelayModeRerank
 	} else if strings.HasPrefix(path, "/v1/realtime") {
 		relayMode = RelayModeRealtime
+	} else if IsOfficialVideoTaskCollectionPath(path) {
+		relayMode = RelayModeVideoSubmit
+	} else if IsOfficialVideoTaskDetailPath(path) {
+		relayMode = RelayModeVideoFetchByID
 	} else if strings.HasPrefix(path, "/v1beta/models") || strings.HasPrefix(path, "/v1/models") {
 		relayMode = RelayModeGemini
 	} else if strings.HasPrefix(path, "/mj") {
 		relayMode = Path2RelayModeMidjourney(path)
 	}
 	return relayMode
+}
+
+// IsOfficialVideoTaskCollectionPath 判断请求是否命中统一视频任务创建路由。
+func IsOfficialVideoTaskCollectionPath(path string) bool {
+	return path == OfficialVideoTaskPath || path == OfficialVideoTaskPath+"/"
+}
+
+// IsOfficialVideoTaskDetailPath 判断请求是否命中统一视频任务详情路由。
+func IsOfficialVideoTaskDetailPath(path string) bool {
+	return strings.HasPrefix(path, OfficialVideoTaskPath+"/") && !IsOfficialVideoTaskCollectionPath(path)
 }
 
 func Path2RelayModeMidjourney(path string) int {

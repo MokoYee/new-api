@@ -45,3 +45,38 @@ type VideoTaskError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 }
+
+// VideoGenerationTaskResponse 是统一视频任务接口的火山方舟兼容响应。
+// 该结构只暴露稳定的公开任务字段，禁止携带内部渠道、用户或上游任务标识。
+type VideoGenerationTaskResponse struct {
+	ID        string                      `json:"id"`
+	Model     string                      `json:"model"`
+	Status    string                      `json:"status"`
+	CreatedAt int64                       `json:"created_at"`
+	UpdatedAt int64                       `json:"updated_at"`
+	Content   *VideoGenerationTaskContent `json:"content"`
+	Usage     *VideoGenerationTaskUsage   `json:"usage"`
+	Error     *VideoGenerationTaskError   `json:"error"`
+}
+
+// VideoGenerationTaskCreatedResponse 是统一视频任务创建成功后的最小响应。
+type VideoGenerationTaskCreatedResponse struct {
+	ID string `json:"id"`
+}
+
+// VideoGenerationTaskContent 保存成功任务的视频结果。
+type VideoGenerationTaskContent struct {
+	VideoURL string `json:"video_url"`
+}
+
+// VideoGenerationTaskUsage 保存上游返回的视频生成 Token 用量。
+type VideoGenerationTaskUsage struct {
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+// VideoGenerationTaskError 保存失败任务的稳定错误信息。
+type VideoGenerationTaskError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}

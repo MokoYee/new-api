@@ -1,0 +1,305 @@
+package relay
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
+	"gorm.io/gorm"
+)
+
+func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) {
+	originalDB := model.DB
+	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	model.DB = db
+	require.NoError(t, db.AutoMigrate(&model.Task{}))
+	t.Cleanup(func() {
+		model.DB = originalDB
+		sqlDB, dbErr := db.DB()
+		if dbErr == nil {
+			_ = sqlDB.Close()
+		}
+	})
+
+	platform := constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTurboVideo))
+	tasks := []model.Task{
+		{
+			TaskID:    "task_shared_id",
+			UserId:    101,
+			Platform:  platform,
+			Status:    model.TaskStatusSuccess,
+			CreatedAt: 100,
+			UpdatedAt: 200,
+			PrivateData: model.TaskPrivateData{
+				TokenId: 1001,
+			},
+		},
+		{
+			TaskID:    "task_shared_id",
+			UserId:    202,
+			Platform:  platform,
+			Status:    model.TaskStatusInProgress,
+			CreatedAt: 110,
+			UpdatedAt: 120,
+			Properties: model.Properties{
+				OriginModelName: "doubao-seedance-2-0-mini-260615",
+			},
+			PrivateData: model.TaskPrivateData{
+				TokenId: 2002,
+			},
+		},
+		{
+			TaskID:     "task_succeeded",
+			UserId:     202,
+			Platform:   platform,
+			Status:     model.TaskStatusSuccess,
+			CreatedAt:  210,
+			UpdatedAt:  220,
+			FinishTime: 230,
+			Properties: model.Properties{
+				OriginModelName: "doubao-seedance-2-0-fast-260128",
+			},
+			PrivateData: model.TaskPrivateData{TokenId: 2002, ResultURL: "https://example.com/video.mp4"},
+			Data:        []byte(`{"usage":{"completion_tokens":110000,"total_tokens":120000}}`),
+		},
+		{
+			TaskID:    "task_failed",
+			UserId:    202,
+			Platform:  platform,
+			Status:    model.TaskStatusFailure,
+			CreatedAt: 310,
+			UpdatedAt: 320,
+			Properties: model.Properties{
+				OriginModelName: "doubao-seedance-2-0-260128",
+			},
+			PrivateData: model.TaskPrivateData{TokenId: 2002},
+			FailReason:  "upstream task upstream-task-secret failed at https://provider.example.com",
+			Data:        []byte(`{"error":{"code":"CONTENT_POLICY","message":"asset asset-upstream-secret was not found"}}`),
+		},
+		{
+			TaskID:     "task_without_token",
+			UserId:     202,
+			Platform:   platform,
+			Status:     model.TaskStatusInProgress,
+			Properties: model.Properties{OriginModelName: "doubao-seedance-2-0-mini-260615"},
+		},
+	}
+	for i := range tasks {
+		require.NoError(t, db.Create(&tasks[i]).Error)
+	}
+
+	tests := []struct {
+		name                 string
+		taskID               string
+		wantStatus           string
+		wantModel            string
+		wantURL              string
+		wantCompletionTokens int
+		wantTotalTokens      int
+		wantErrorCode        string
+		wantErrorMessage     string
+	}{
+		{
+			name:       "processing",
+			taskID:     "task_shared_id",
+			wantStatus: "running",
+			wantModel:  "doubao-seedance-2-0-mini-260615",
+		},
+		{
+			name:                 "succeeded",
+			taskID:               "task_succeeded",
+			wantStatus:           "succeeded",
+			wantModel:            "doubao-seedance-2-0-fast-260128",
+			wantURL:              "https://example.com/video.mp4",
+			wantCompletionTokens: 110000,
+			wantTotalTokens:      120000,
+		},
+		{
+			name:             "failed",
+			taskID:           "task_failed",
+			wantStatus:       "failed",
+			wantModel:        "doubao-seedance-2-0-260128",
+			wantErrorCode:    "task_failed",
+			wantErrorMessage: "The video generation task failed.",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := newVideoTaskFetchContext(tt.taskID, 202, 2002, "/api/v3/contents/generations/tasks/"+tt.taskID)
+			responseBody, taskErr := videoFetchByIDRespBodyBuilder(c)
+			require.Nil(t, taskErr)
+
+			var response dto.VideoGenerationTaskResponse
+			require.NoError(t, common.Unmarshal(responseBody, &response))
+			assert.Equal(t, tt.taskID, response.ID)
+			assert.Equal(t, tt.wantModel, response.Model)
+			assert.Equal(t, tt.wantStatus, response.Status)
+			assert.True(t, response.CreatedAt > 0)
+			assert.True(t, response.UpdatedAt > 0)
+			assert.False(t, gjson.GetBytes(responseBody, "completed_at").Exists())
+			assert.False(t, gjson.GetBytes(responseBody, "code").Exists())
+			assert.False(t, gjson.GetBytes(responseBody, "data").Exists())
+			assert.False(t, gjson.GetBytes(responseBody, "task_id").Exists())
+			assert.False(t, gjson.GetBytes(responseBody, "object").Exists())
+			assert.False(t, gjson.GetBytes(responseBody, "progress").Exists())
+			assert.True(t, gjson.GetBytes(responseBody, "content").Exists())
+			assert.True(t, gjson.GetBytes(responseBody, "usage").Exists())
+			assert.True(t, gjson.GetBytes(responseBody, "error").Exists())
+
+			if tt.wantURL == "" {
+				assert.Nil(t, response.Content)
+			} else {
+				require.NotNil(t, response.Content)
+				assert.Equal(t, tt.wantURL, response.Content.VideoURL)
+			}
+			if tt.wantCompletionTokens == 0 && tt.wantTotalTokens == 0 {
+				assert.Nil(t, response.Usage)
+			} else {
+				require.NotNil(t, response.Usage)
+				assert.Equal(t, tt.wantCompletionTokens, response.Usage.CompletionTokens)
+				assert.Equal(t, tt.wantTotalTokens, response.Usage.TotalTokens)
+			}
+			if tt.wantErrorCode == "" {
+				assert.Nil(t, response.Error)
+			} else {
+				require.NotNil(t, response.Error)
+				assert.Equal(t, tt.wantErrorCode, response.Error.Code)
+				assert.Equal(t, tt.wantErrorMessage, response.Error.Message)
+				assert.NotContains(t, string(responseBody), "asset-upstream-secret")
+				assert.NotContains(t, string(responseBody), "upstream-task-secret")
+				assert.NotContains(t, string(responseBody), "provider.example.com")
+			}
+		})
+	}
+
+	otherUserContext := newVideoTaskFetchContext("task_shared_id", 303, 2002, "/api/v3/contents/generations/tasks/task_shared_id")
+	_, taskErr := videoFetchByIDRespBodyBuilder(otherUserContext)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "task_not_exist", taskErr.Code)
+
+	otherTokenContext := newVideoTaskFetchContext("task_shared_id", 202, 2003, "/api/v3/contents/generations/tasks/task_shared_id")
+	_, taskErr = videoFetchByIDRespBodyBuilder(otherTokenContext)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "task_not_exist", taskErr.Code)
+
+	withoutTokenContext := newVideoTaskFetchContext("task_without_token", 202, 2002, "/api/v3/contents/generations/tasks/task_without_token")
+	_, taskErr = videoFetchByIDRespBodyBuilder(withoutTokenContext)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "task_not_exist", taskErr.Code)
+
+	unknownContext := newVideoTaskFetchContext("task_unknown", 202, 2002, "/api/v3/contents/generations/tasks/task_unknown")
+	_, taskErr = videoFetchByIDRespBodyBuilder(unknownContext)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "task_not_exist", taskErr.Code)
+}
+
+func TestLegacyVideoTaskFetchKeepsPlatformTaskResponse(t *testing.T) {
+	originalDB := model.DB
+	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	model.DB = db
+	require.NoError(t, db.AutoMigrate(&model.Task{}))
+	t.Cleanup(func() {
+		model.DB = originalDB
+		sqlDB, dbErr := db.DB()
+		if dbErr == nil {
+			_ = sqlDB.Close()
+		}
+	})
+
+	task := model.Task{
+		TaskID:   "task_legacy_fetch",
+		UserId:   404,
+		Platform: constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTurboVideo)),
+		Status:   model.TaskStatusInProgress,
+		Progress: "35%",
+	}
+	require.NoError(t, db.Create(&task).Error)
+
+	c := newVideoTaskFetchContext(task.TaskID, task.UserId, 0, "/v1/video/generations/"+task.TaskID)
+	responseBody, taskErr := videoFetchByIDRespBodyBuilder(c)
+	require.Nil(t, taskErr)
+
+	var response dto.TaskResponse[dto.TaskDto]
+	require.NoError(t, common.Unmarshal(responseBody, &response))
+	assert.Equal(t, dto.TaskSuccessCode, response.Code)
+	assert.Equal(t, task.TaskID, response.Data.TaskID)
+	assert.Equal(t, string(model.TaskStatusInProgress), response.Data.Status)
+	assert.Equal(t, "35%", response.Data.Progress)
+}
+
+func TestOfficialVideoTaskFetchDoesNotCallRealtimeUpstream(t *testing.T) {
+	originalDB := model.DB
+	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	model.DB = db
+	require.NoError(t, db.AutoMigrate(&model.Task{}, &model.Channel{}))
+	t.Cleanup(func() {
+		model.DB = originalDB
+		sqlDB, dbErr := db.DB()
+		if dbErr == nil {
+			_ = sqlDB.Close()
+		}
+	})
+
+	requestCount := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requestCount++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	baseURL := server.URL
+	channel := model.Channel{
+		Type:    constant.ChannelTypeGemini,
+		Key:     "test-key",
+		BaseURL: &baseURL,
+		Status:  common.ChannelStatusEnabled,
+	}
+	require.NoError(t, db.Create(&channel).Error)
+
+	task := model.Task{
+		TaskID:    "task_local_only",
+		UserId:    505,
+		ChannelId: channel.Id,
+		Platform:  constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeGemini)),
+		Status:    model.TaskStatusInProgress,
+		Properties: model.Properties{
+			OriginModelName: "veo-3.0-generate-preview",
+		},
+		PrivateData: model.TaskPrivateData{TokenId: 5050},
+	}
+	require.NoError(t, db.Create(&task).Error)
+
+	c := newVideoTaskFetchContext(task.TaskID, task.UserId, 5050, "/api/v3/contents/generations/tasks/"+task.TaskID)
+	responseBody, taskErr := videoFetchByIDRespBodyBuilder(c)
+	require.Nil(t, taskErr)
+	assert.Equal(t, 0, requestCount)
+	assert.Equal(t, "running", gjson.GetBytes(responseBody, "status").String())
+}
+
+func newVideoTaskFetchContext(taskID string, userID, tokenID int, path string) *gin.Context {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, path, nil)
+	c.Params = gin.Params{{Key: "task_id", Value: taskID}}
+	c.Set("id", userID)
+	c.Set("token_id", tokenID)
+	return c
+}

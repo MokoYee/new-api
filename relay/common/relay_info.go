@@ -686,6 +686,12 @@ type TaskRelayInfo struct {
 	BillingDuration      int
 	BillingInputHasVideo *bool
 
+	// TurboAssetFallback* 仅在当前请求内保存素材 URL 降级信息，不写入任务或日志数据库。
+	TurboAssetFallbackBody  []byte
+	TurboAssetPublicIDs     []string
+	TurboAssetFallbackTried bool
+	TurboAssetFailureLogged bool
+
 	UpstreamRequestID string
 
 	ConsumeQuota bool

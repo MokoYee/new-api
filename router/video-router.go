@@ -18,6 +18,7 @@ func SetVideoRouter(router *gin.Engine) {
 
 	videoV1Router := router.Group("/v1")
 	videoV1Router.Use(middleware.RouteTag("relay"))
+	videoV1Router.Use(middleware.VideoProxyLog("task"))
 	videoV1Router.Use(middleware.TokenAuth(), middleware.Distribute())
 	{
 		videoV1Router.POST("/video/generations", controller.RelayTask)
@@ -34,14 +35,17 @@ func SetVideoRouter(router *gin.Engine) {
 	turboVideoRouter := router.Group("/api/v3")
 	turboVideoRouter.Use(middleware.RouteTag("relay"))
 	turboVideoRouter.Use(middleware.SystemPerformanceCheck())
+	turboVideoRouter.Use(middleware.VideoProxyLog("task"))
 	turboVideoRouter.Use(middleware.TokenAuth(), middleware.Distribute())
 	{
 		turboVideoRouter.POST("/contents/generations/tasks", controller.RelayTask)
+		turboVideoRouter.GET("/contents/generations/tasks/:task_id", controller.RelayTaskFetch)
 	}
 
 	turboVideoMaterialRouter := router.Group("/api/v3")
 	turboVideoMaterialRouter.Use(middleware.RouteTag("relay"))
 	turboVideoMaterialRouter.Use(middleware.SystemPerformanceCheck())
+	turboVideoMaterialRouter.Use(middleware.VideoMaterialAuthDispatch())
 	{
 		turboVideoMaterialRouter.POST("", controller.ProxyVideoMaterialVolcArk)
 		turboVideoMaterialRouter.POST("/", controller.ProxyVideoMaterialVolcArk)
@@ -49,6 +53,7 @@ func SetVideoRouter(router *gin.Engine) {
 
 	videoAssetRouter := router.Group("/v1/video/assets")
 	videoAssetRouter.Use(middleware.RouteTag("relay"))
+	videoAssetRouter.Use(middleware.VideoProxyLog("asset"))
 	videoAssetRouter.Use(middleware.TokenAuth())
 	{
 		videoAssetRouter.POST("", controller.CreateVideoAsset)
@@ -80,6 +85,7 @@ func SetVideoRouter(router *gin.Engine) {
 
 	klingV1Router := router.Group("/kling/v1")
 	klingV1Router.Use(middleware.RouteTag("relay"))
+	klingV1Router.Use(middleware.VideoProxyLog("task"))
 	klingV1Router.Use(middleware.KlingRequestConvert(), middleware.TokenAuth(), middleware.Distribute())
 	{
 		klingV1Router.POST("/videos/text2video", controller.RelayTask)
@@ -91,6 +97,7 @@ func SetVideoRouter(router *gin.Engine) {
 	// Jimeng official API routes - direct mapping to official API format
 	jimengOfficialGroup := router.Group("jimeng")
 	jimengOfficialGroup.Use(middleware.RouteTag("relay"))
+	jimengOfficialGroup.Use(middleware.VideoProxyLog("task"))
 	jimengOfficialGroup.Use(middleware.JimengRequestConvert(), middleware.TokenAuth(), middleware.Distribute())
 	{
 		// Maps to: /?Action=CVSync2AsyncSubmitTask&Version=2022-08-31 and /?Action=CVSync2AsyncGetResult&Version=2022-08-31
