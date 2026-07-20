@@ -242,6 +242,35 @@ func TestLegacyVideoTaskFetchKeepsPlatformTaskResponse(t *testing.T) {
 	assert.Equal(t, task.TaskID, response.Data.TaskID)
 	assert.Equal(t, string(model.TaskStatusInProgress), response.Data.Status)
 	assert.Equal(t, "35%", response.Data.Progress)
+
+	completedTask := model.Task{
+		TaskID:    "task_legacy_completed",
+		UserId:    task.UserId,
+		Platform:  task.Platform,
+		Status:    model.TaskStatusSuccess,
+		Progress:  "100%",
+		CreatedAt: 1779381684,
+		Properties: model.Properties{
+			OriginModelName: "dreamina-seedance-2-0",
+		},
+		PrivateData: model.TaskPrivateData{
+			ResultURL: "https://example.com/generated-video.mp4",
+		},
+	}
+	require.NoError(t, db.Create(&completedTask).Error)
+
+	openAIContext := newVideoTaskFetchContext(completedTask.TaskID, completedTask.UserId, 0, "/v1/videos/"+completedTask.TaskID)
+	responseBody, taskErr = videoFetchByIDRespBodyBuilder(openAIContext)
+	require.Nil(t, taskErr)
+
+	var videoResponse dto.OpenAIVideo
+	require.NoError(t, common.Unmarshal(responseBody, &videoResponse))
+	assert.Equal(t, completedTask.TaskID, videoResponse.ID)
+	assert.Equal(t, completedTask.TaskID, videoResponse.TaskID)
+	assert.Equal(t, completedTask.Properties.OriginModelName, videoResponse.Model)
+	assert.Equal(t, dto.VideoStatusCompleted, videoResponse.Status)
+	assert.Equal(t, 100, videoResponse.Progress)
+	assert.Equal(t, completedTask.PrivateData.ResultURL, videoResponse.Metadata["url"])
 }
 
 func TestOfficialVideoTaskFetchDoesNotCallRealtimeUpstream(t *testing.T) {

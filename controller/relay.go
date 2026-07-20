@@ -664,7 +664,7 @@ func RelayTask(c *gin.Context) {
 			}
 			service.LogTaskConsumption(c, relayInfo)
 			if isOfficialVideoTask {
-				c.JSON(http.StatusOK, dto.VideoGenerationTaskCreatedResponse{ID: task.TaskID})
+				c.JSON(http.StatusOK, officialVideoTaskCreatedResponse(task))
 			}
 		}
 	}
@@ -672,6 +672,23 @@ func RelayTask(c *gin.Context) {
 	if taskErr != nil {
 		respondTaskError(c, taskErr)
 	}
+}
+
+// officialVideoTaskCreatedResponse 保留 TurboVideo 已发布的任务创建响应契约。
+// id 与 task_id 均使用平台公开任务 ID，不得回传上游任务标识。
+func officialVideoTaskCreatedResponse(task *model.Task) *dto.OpenAIVideo {
+	response := dto.NewOpenAIVideo()
+	if task == nil {
+		return response
+	}
+	response.ID = task.TaskID
+	response.TaskID = task.TaskID
+	response.Model = task.Properties.OriginModelName
+	response.CreatedAt = task.CreatedAt
+	if response.CreatedAt == 0 {
+		response.CreatedAt = task.SubmitTime
+	}
+	return response
 }
 
 type suppressedTaskResponseWriter struct {

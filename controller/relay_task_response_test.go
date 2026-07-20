@@ -8,13 +8,14 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
 
-func TestOfficialVideoTaskSubmitSuppressesProviderResponse(t *testing.T) {
+func TestOfficialVideoTaskSubmitPreservesLegacyResponseContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -31,13 +32,21 @@ func TestOfficialVideoTaskSubmitSuppressesProviderResponse(t *testing.T) {
 		c.JSON(http.StatusCreated, providerResponse)
 	})
 
-	response := dto.VideoGenerationTaskCreatedResponse{ID: "task_public_id"}
+	response := officialVideoTaskCreatedResponse(&model.Task{
+		TaskID:     "task_public_id",
+		SubmitTime: 1779381684,
+		Properties: model.Properties{OriginModelName: "dreamina-seedance-2-0"},
+	})
 	c.JSON(http.StatusOK, response)
 
-	var decoded dto.VideoGenerationTaskCreatedResponse
+	var decoded dto.OpenAIVideo
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &decoded))
 	assert.Equal(t, response.ID, decoded.ID)
-	assert.Len(t, gjson.ParseBytes(recorder.Body.Bytes()).Map(), 1)
+	assert.Equal(t, response.ID, decoded.TaskID)
+	assert.Equal(t, "dreamina-seedance-2-0", decoded.Model)
+	assert.Equal(t, dto.VideoStatusQueued, decoded.Status)
+	assert.Equal(t, int64(1779381684), decoded.CreatedAt)
+	assert.Contains(t, gjson.ParseBytes(recorder.Body.Bytes()).Map(), "task_id")
 	assert.NotContains(t, recorder.Body.String(), "upstream-id")
 	assert.Equal(t, http.StatusOK, recorder.Code)
 	assert.Empty(t, recorder.Header().Get("Content-Disposition"))

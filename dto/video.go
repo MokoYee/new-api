@@ -59,11 +59,6 @@ type VideoGenerationTaskResponse struct {
 	Error     *VideoGenerationTaskError   `json:"error"`
 }
 
-// VideoGenerationTaskCreatedResponse 是统一视频任务创建成功后的最小响应。
-type VideoGenerationTaskCreatedResponse struct {
-	ID string `json:"id"`
-}
-
 // VideoGenerationTaskContent 保存成功任务的视频结果。
 type VideoGenerationTaskContent struct {
 	VideoURL string `json:"video_url"`
