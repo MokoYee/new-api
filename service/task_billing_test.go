@@ -331,6 +331,7 @@ func TestLogTaskConsumptionIncludesUpstreamRequestID(t *testing.T) {
 
 	c, _ := gin.CreateTestContext(nil)
 	c.Set("username", "test_user")
+	c.Set(common.RequestIdKey, "req-task-submit")
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
 
 	info := &relaycommon.RelayInfo{
@@ -339,12 +340,14 @@ func TestLogTaskConsumptionIncludesUpstreamRequestID(t *testing.T) {
 		OriginModelName: "happyhorse-1.0-t2v",
 		TokenId:         tokenID,
 		UsingGroup:      "default",
+		RequestId:       "req-task-submit",
 		PriceData: types.PriceData{
 			Quota:      123,
 			ModelPrice: 0.01,
 		},
 		TaskRelayInfo: &relaycommon.TaskRelayInfo{
 			Action:            "video_generation",
+			PublicTaskID:      "task-public",
 			UpstreamRequestID: "a9922866-075d-9797-8eb0-7b72d5cbd528",
 		},
 	}
@@ -353,11 +356,84 @@ func TestLogTaskConsumptionIncludesUpstreamRequestID(t *testing.T) {
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
+	assert.Equal(t, "req-task-submit", log.RequestId)
 	assert.Contains(t, log.Content, "上游 request_id: a9922866-075d-9797-8eb0-7b72d5cbd528")
 
 	var other map[string]interface{}
 	require.NoError(t, json.Unmarshal([]byte(log.Other), &other))
+	assert.Equal(t, "task-public", other["task_id"])
 	assert.Equal(t, "a9922866-075d-9797-8eb0-7b72d5cbd528", other["upstream_request_id"])
+}
+
+func TestTaskConsumeAndRefundLogsShareCorrelationIDs(t *testing.T) {
+	truncate(t)
+
+	const userID, channelID, tokenID = 33, 33, 33
+	const requestID = "req-task-billing-chain"
+	const taskID = "task_billing_chain"
+	const quota = 1200
+	seedUser(t, userID, 10000)
+	seedToken(t, tokenID, userID, "sk-task-billing-chain", 5000)
+	seedChannel(t, channelID)
+
+	c, _ := gin.CreateTestContext(nil)
+	c.Set("username", "test_user")
+	c.Set(common.RequestIdKey, requestID)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+
+	info := &relaycommon.RelayInfo{
+		UserId:          userID,
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: channelID},
+		OriginModelName: "test-model",
+		TokenId:         tokenID,
+		UsingGroup:      "default",
+		RequestId:       requestID,
+		PriceData: types.PriceData{
+			Quota:      quota,
+			ModelPrice: 0.01,
+		},
+		TaskRelayInfo: &relaycommon.TaskRelayInfo{
+			Action:       "video_generation",
+			PublicTaskID: taskID,
+		},
+	}
+	task := makeTask(userID, channelID, quota, tokenID, BillingSourceWallet, 0)
+	task.TaskID = taskID
+	task.PrivateData.RequestId = requestID
+
+	LogTaskConsumption(c, info)
+	RefundTaskQuota(context.Background(), task, "task failed")
+
+	logs, total, err := model.GetAllLogs(
+		model.LogTypeUnknown, 0, 0, "", "", "", 0, 10, 0, "", requestID, "",
+	)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), total)
+	require.Len(t, logs, 2)
+	logTypes := make(map[int]bool, len(logs))
+	for _, log := range logs {
+		logTypes[log.Type] = true
+		assert.Equal(t, requestID, log.RequestId)
+		var other map[string]interface{}
+		require.NoError(t, common.Unmarshal([]byte(log.Other), &other))
+		assert.Equal(t, taskID, other["task_id"])
+	}
+	assert.True(t, logTypes[model.LogTypeConsume])
+	assert.True(t, logTypes[model.LogTypeRefund])
+
+	userLogs, userTotal, err := model.GetUserLogs(
+		userID, model.LogTypeUnknown, 0, 0, "", "", 0, 10, "", requestID, "",
+	)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), userTotal)
+	assert.Len(t, userLogs, 2)
+
+	otherUserLogs, otherUserTotal, err := model.GetUserLogs(
+		userID+1, model.LogTypeUnknown, 0, 0, "", "", 0, 10, "", requestID, "",
+	)
+	require.NoError(t, err)
+	assert.Zero(t, otherUserTotal)
+	assert.Empty(t, otherUserLogs)
 }
 
 func TestLogTaskConsumptionOmitsEmptyUpstreamRequestID(t *testing.T) {
@@ -430,6 +506,7 @@ func TestRefundTaskQuota_Wallet(t *testing.T) {
 	assert.Equal(t, model.LogTypeRefund, log.Type)
 	assert.Equal(t, preConsumed, log.Quota)
 	assert.Equal(t, "test-model", log.ModelName)
+	assert.NotEmpty(t, log.RequestId)
 }
 
 func TestRefundTaskQuota_Subscription(t *testing.T) {
@@ -520,6 +597,7 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 	seedChannel(t, channelID)
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
+	task.PrivateData.RequestId = "req-task-recalculate"
 
 	RecalculateTaskQuota(ctx, task, actualQuota, "adaptor adjustment")
 
@@ -537,6 +615,7 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeConsume, log.Type)
 	assert.Equal(t, actualQuota-preConsumed, log.Quota)
+	assert.Equal(t, "req-task-recalculate", log.RequestId)
 }
 
 func TestRecalculate_NegativeDelta(t *testing.T) {

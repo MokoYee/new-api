@@ -39,6 +39,9 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 	}
 	other := make(map[string]interface{})
 	other["is_task"] = true
+	if info.PublicTaskID != "" {
+		other["task_id"] = info.PublicTaskID
+	}
 	other["request_path"] = c.Request.URL.Path
 	other["model_price"] = info.PriceData.ModelPrice
 	if info.PriceData.ModelRatio > 0 {
@@ -190,6 +193,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) {
 		UserId:    task.UserId,
 		LogType:   model.LogTypeRefund,
 		Content:   "",
+		RequestId: task.PrivateData.RequestId,
 		ChannelId: task.ChannelId,
 		ModelName: taskModelName(task),
 		Quota:     quota,
@@ -260,6 +264,7 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		UserId:    task.UserId,
 		LogType:   logType,
 		Content:   reason,
+		RequestId: task.PrivateData.RequestId,
 		ChannelId: task.ChannelId,
 		ModelName: taskModelName(task),
 		Quota:     logQuota,

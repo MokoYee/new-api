@@ -100,6 +100,7 @@ type TaskPrivateData struct {
 	Key            string `json:"key,omitempty"`
 	UpstreamTaskID string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
 	ResultURL      string `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
+	RequestId      string `json:"request_id,omitempty"`       // 任务创建请求 ID，用于关联异步计费日志
 	// 计费上下文：用于异步退款/差额结算（轮询阶段读取）
 	BillingSource  string              `json:"billing_source,omitempty"`  // "wallet" 或 "subscription"
 	SubscriptionId int                 `json:"subscription_id,omitempty"` // 订阅 ID，用于订阅退款
@@ -175,7 +176,7 @@ type SyncTaskQueryParams struct {
 
 func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) *Task {
 	properties := Properties{}
-	privateData := TaskPrivateData{}
+	privateData := TaskPrivateData{RequestId: relayInfo.RequestId}
 	if relayInfo != nil && relayInfo.ChannelMeta != nil {
 		if relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.PollingKey != "" {
 			privateData.Key = relayInfo.TaskRelayInfo.PollingKey

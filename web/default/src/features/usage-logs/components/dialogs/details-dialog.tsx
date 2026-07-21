@@ -636,6 +636,10 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
+          {other?.task_id ? (
+            <DetailRow label={t('Task ID')} value={other.task_id} mono />
+          ) : null}
+
           {props.isAdmin && props.log.channel > 0 && (
             <DetailRow
               label={t('Channel')}
@@ -835,14 +839,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
         )}
 
         {/* Refund details (type=6) */}
-        {isRefund && other && (other.task_id || other.reason) && (
+        {isRefund && other?.reason && (
           <DetailSection label={t('Refund Details')}>
-            {other.task_id && (
-              <DetailRow label={t('Task ID')} value={other.task_id} mono />
-            )}
-            {other.reason && (
-              <DetailRow label={t('Reason')} value={other.reason} />
-            )}
+            <DetailRow label={t('Reason')} value={other.reason} />
           </DetailSection>
         )}
 

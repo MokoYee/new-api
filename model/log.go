@@ -407,6 +407,7 @@ type RecordTaskBillingLogParams struct {
 	UserId    int
 	LogType   int
 	Content   string
+	RequestId string
 	ChannelId int
 	ModelName string
 	Quota     int
@@ -440,6 +441,7 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 		ChannelId: params.ChannelId,
 		TokenId:   params.TokenId,
 		Group:     params.Group,
+		RequestId: params.RequestId,
 		Other:     common.MapToJsonStr(params.Other),
 	}
 	err := createLog(log)
