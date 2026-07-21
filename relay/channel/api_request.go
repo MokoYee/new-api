@@ -508,7 +508,12 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 
 	resp, err := client.Do(req)
 	if err != nil {
-		logger.LogError(c, "do request failed: "+err.Error())
+		if req.Body != nil {
+			_ = req.Body.Close()
+		}
+		if c == nil || c.Request == nil || !constant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) {
+			logger.LogError(c, "do request failed: "+err.Error())
+		}
 		return nil, types.NewError(err, types.ErrorCodeDoRequestFailed, types.ErrOptionWithHideErrMsg("upstream error: do request failed"))
 	}
 	if resp == nil {
@@ -529,22 +534,60 @@ func DoTaskApiRequest(a TaskAdaptor, c *gin.Context, info *common.RelayInfo, req
 	if err != nil {
 		return nil, err
 	}
+	logUpstream := c != nil && c.Request != nil && constant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
+	attempt := 0
+	if logUpstream {
+		attempt = c.GetInt(videoUpstreamAttemptContextKey) + 1
+		c.Set(videoUpstreamAttemptContextKey, attempt)
+	}
 	req, err := http.NewRequest(c.Request.Method, fullRequestURL, requestBody)
 	if err != nil {
 		return nil, fmt.Errorf("new request failed: %w", err)
 	}
 	applyUpstreamContentLength(req, info)
-	req.GetBody = func() (io.ReadCloser, error) {
-		return io.NopCloser(requestBody), nil
-	}
-
 	err = a.BuildRequestHeader(c, req, info)
 	if err != nil {
 		return nil, fmt.Errorf("setup request header failed: %w", err)
 	}
+	if logUpstream {
+		if req.Body == nil {
+			logVideoUpstreamRequest(c, info, a.GetChannelName(), attempt, fullRequestURL, nil, 0, true, nil)
+		} else {
+			req.Body = &videoUpstreamCapturedBody{
+				ReadCloser: req.Body,
+				limit:      videoUpstreamLogBodyLimit,
+				expected:   req.ContentLength,
+				finish: func(preview []byte, total int64, complete bool, readErr error) {
+					logVideoUpstreamRequest(c, info, a.GetChannelName(), attempt, fullRequestURL, preview, total, complete, readErr)
+				},
+			}
+		}
+	}
+	startedAt := time.Now()
 	resp, err := doRequest(c, req, info)
 	if err != nil {
+		if logUpstream {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf(
+				"video_upstream_response request_id=%q stage=%q attempt=%d method=%q target=%q status_code=0 duration_ms=%d channel_id=%d channel_name=%q provider=%q error=%q body=%s",
+				c.GetString(common2.RequestIdKey), "submit", attempt, c.Request.Method, common.SanitizeURLForLog(fullRequestURL), time.Since(startedAt).Milliseconds(), info.ChannelId,
+				c.GetString("channel_name"), a.GetChannelName(), err.Error(), logger.FormatPayloadForLog(""),
+			))
+		}
 		return nil, fmt.Errorf("do request failed: %w", err)
+	}
+	if logUpstream {
+		if resp.Body == nil {
+			logVideoUpstreamResponse(c, info, a.GetChannelName(), attempt, fullRequestURL, startedAt, resp.StatusCode, nil, 0, true, nil)
+		} else {
+			resp.Body = &videoUpstreamCapturedBody{
+				ReadCloser: resp.Body,
+				limit:      videoUpstreamLogBodyLimit,
+				expected:   resp.ContentLength,
+				finish: func(preview []byte, total int64, complete bool, readErr error) {
+					logVideoUpstreamResponse(c, info, a.GetChannelName(), attempt, fullRequestURL, startedAt, resp.StatusCode, preview, total, complete, readErr)
+				},
+			}
+		}
 	}
 	return resp, nil
 }

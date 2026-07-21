@@ -33,6 +33,7 @@ type vvdanceAssetClient struct {
 	credentials vvdancepkg.Credentials
 	httpClient  *http.Client
 	now         func() time.Time
+	channel     *model.Channel
 }
 
 type vvdanceUpstreamAsset struct {
@@ -98,7 +99,7 @@ func newVVDanceAssetClient(channel *model.Channel) (*vvdanceAssetClient, error) 
 	if httpClient == nil {
 		httpClient = http.DefaultClient
 	}
-	return &vvdanceAssetClient{baseURL: baseURL, credentials: credentials, httpClient: httpClient, now: time.Now}, nil
+	return &vvdanceAssetClient{baseURL: baseURL, credentials: credentials, httpClient: httpClient, now: time.Now, channel: channel}, nil
 }
 
 type vvdanceAssetDeleteError struct {
@@ -214,12 +215,15 @@ func (c *vvdanceAssetClient) do(ctx context.Context, method, path string, query 
 	req.Header.Set("X-Timestamp", timestamp)
 	req.Header.Set("X-Signature", vvdancepkg.Sign(c.credentials.APISecret, method, path, timestamp, body))
 	req.Header.Set("Content-Type", "application/json")
+	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(ctx, c.channel, model.VideoAssetProviderVVDance, method, requestURL, body)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
+		upstreamCall.finish(ctx, 0, nil, err)
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
 	responseBody, err := io.ReadAll(resp.Body)
+	upstreamCall.finish(ctx, resp.StatusCode, responseBody, err)
 	return resp.StatusCode, responseBody, err
 }
 

@@ -79,7 +79,7 @@ func TestRespondTaskErrorNormalizesProviderErrors(t *testing.T) {
 			statusCode:  http.StatusBadRequest,
 			wantCode:    "***.PrivacyInformation",
 			wantMessage: "The request failed because the input image may contain real person",
-			wantLog:     true,
+			wantLog:     false,
 		},
 		{
 			name:          "unified VVDance top-level 503 error",
@@ -92,7 +92,7 @@ func TestRespondTaskErrorNormalizesProviderErrors(t *testing.T) {
 			wantMessage:   "audio contains sensitive information",
 			wantDataField: "data.stage",
 			wantDataValue: "audio",
-			wantLog:       true,
+			wantLog:       false,
 		},
 		{
 			name:        "unified query nested 502 error",
@@ -126,7 +126,7 @@ func TestRespondTaskErrorNormalizesProviderErrors(t *testing.T) {
 			statusCode:  http.StatusBadGateway,
 			wantCode:    "fail_to_fetch_task",
 			wantMessage: "upstream gateway timeout",
-			wantLog:     true,
+			wantLog:     false,
 		},
 		{
 			name:          "official local validation error",

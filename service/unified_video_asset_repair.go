@@ -42,6 +42,10 @@ func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if strings.TrimSpace(requestIDFromContext(ctx)) == "" && strings.TrimSpace(requestID) != "" {
+		ctx = context.WithValue(ctx, common.RequestIdKey, strings.TrimSpace(requestID))
+	}
+	ctx = WithUnifiedVideoMaterialUpstreamLogging(ctx, "RepairAsset")
 	if tokenID <= 0 || channelID <= 0 || len(expectedBindings) == 0 || len(expectedBindings) > maxUnifiedVideoAssetRepairsPerTask {
 		return false, invalidUnifiedVideoMaterialRequest(fmt.Errorf("invalid video asset repair request"))
 	}

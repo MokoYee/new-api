@@ -1,0 +1,112 @@
+package channel_test
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/relay/channel/task/turbovideo"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestDoTaskApiRequestLogsUnifiedUpstreamRequestAndResponse(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	service.InitHttpClient()
+	logBuffer := captureTaskUpstreamLogs(t)
+	requestBody := `{"model":"doubao-seedance-2-0","content":[{"type":"text","text":"test"}]}`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		assert.JSONEq(t, requestBody, string(body))
+		assert.Equal(t, int64(len(requestBody)), r.ContentLength)
+		assert.Equal(t, "Bearer upstream-secret", r.Header.Get("Authorization"))
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"error":{"code":"InvalidParameter","message":"invalid material"}}`))
+	}))
+	defer server.Close()
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, relayconstant.OfficialVideoTaskPath, nil)
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(common.RequestIdKey, "req-video-upstream")
+	c.Set("channel_name", "seedance-primary")
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), common.RequestIdKey, "req-video-upstream"))
+
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+		ChannelType:    constant.ChannelTypeTurboVideo,
+		ChannelId:      90,
+		ChannelBaseUrl: server.URL,
+		ApiKey:         "upstream-secret",
+	}}
+	adaptor := &turbovideo.TaskAdaptor{}
+	adaptor.Init(info)
+
+	resp, err := adaptor.DoRequest(c, info, strings.NewReader(requestBody))
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	responseBody, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+	assert.JSONEq(t, `{"error":{"code":"InvalidParameter","message":"invalid material"}}`, string(responseBody))
+
+	logOutput := logBuffer.String()
+	requestLine := taskUpstreamLogLine(t, logOutput, "video_upstream_request")
+	responseLine := taskUpstreamLogLine(t, logOutput, "video_upstream_response")
+	assert.Contains(t, requestLine, `request_id="req-video-upstream"`)
+	assert.Contains(t, requestLine, `stage="submit" attempt=1`)
+	assert.Contains(t, requestLine, `method="POST"`)
+	assert.Contains(t, requestLine, `channel_id=90`)
+	assert.Contains(t, requestLine, `channel_name="seedance-primary"`)
+	assert.Contains(t, requestLine, `provider="turbo-video"`)
+	assert.Contains(t, requestLine, "body="+requestBody)
+	assert.Contains(t, responseLine, `method="POST"`)
+	assert.Contains(t, responseLine, `target="`+server.URL+`/api/v3/contents/generations/tasks"`)
+	assert.Contains(t, responseLine, `status_code=400`)
+	assert.Contains(t, responseLine, `body={"error":{"code":"InvalidParameter","message":"invalid material"}}`)
+	assert.Less(t, strings.Index(logOutput, "video_upstream_request "), strings.Index(logOutput, "video_upstream_response "))
+	assert.Equal(t, 1, strings.Count(logOutput, "video_upstream_request "))
+	assert.Equal(t, 1, strings.Count(logOutput, "video_upstream_response "))
+	assert.NotContains(t, logOutput, "upstream-secret")
+}
+
+func captureTaskUpstreamLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	logBuffer := &bytes.Buffer{}
+	common.LogWriterMu.Lock()
+	originalWriter := gin.DefaultWriter
+	originalErrorWriter := gin.DefaultErrorWriter
+	gin.DefaultWriter = logBuffer
+	gin.DefaultErrorWriter = logBuffer
+	common.LogWriterMu.Unlock()
+	t.Cleanup(func() {
+		common.LogWriterMu.Lock()
+		gin.DefaultWriter = originalWriter
+		gin.DefaultErrorWriter = originalErrorWriter
+		common.LogWriterMu.Unlock()
+	})
+	return logBuffer
+}
+
+func taskUpstreamLogLine(t *testing.T, output, event string) string {
+	t.Helper()
+	markerIndex := strings.Index(output, event+" ")
+	require.NotEqual(t, -1, markerIndex)
+	line := output[markerIndex:]
+	if end := strings.IndexByte(line, '\n'); end >= 0 {
+		line = line[:end]
+	}
+	return line
+}

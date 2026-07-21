@@ -85,6 +85,49 @@ func TestVVDanceAssetClientExcludesQueryFromSignature(t *testing.T) {
 	assert.Equal(t, http.StatusOK, statusCode)
 }
 
+func TestVVDanceAssetClientLogsUnifiedUpstreamCallWithoutCredentials(t *testing.T) {
+	logBuffer := captureVideoMaterialTestLogs(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "api-key", r.Header.Get("X-API-Key"))
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"success":false,"message":"invalid asset URL"}`))
+	}))
+	defer server.Close()
+
+	client := &vvdanceAssetClient{
+		baseURL:     server.URL,
+		credentials: vvdancepkg.Credentials{APIKey: "api-key", APISecret: "api-secret"},
+		httpClient:  server.Client(),
+		now:         func() time.Time { return time.UnixMilli(1784170000000) },
+		channel:     &model.Channel{Id: 91, Name: "seedance-overseas"},
+	}
+	ctx := context.WithValue(context.Background(), common.RequestIdKey, "req-material-upstream")
+	ctx = WithUnifiedVideoMaterialUpstreamLogging(ctx, "CreateAsset")
+	requestBody := []byte(`{"kind":"image","url":"https://example.com/source.jpg"}`)
+
+	statusCode, responseBody, err := client.do(ctx, http.MethodPost, vvdanceAssetPath, url.Values{"access_token": {"query-secret"}}, requestBody)
+
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusBadRequest, statusCode)
+	assert.JSONEq(t, `{"success":false,"message":"invalid asset URL"}`, string(responseBody))
+	logOutput := logBuffer.String()
+	requestLine := lastVideoMaterialLogLine(t, logOutput, "video_material_upstream_request")
+	responseLine := lastVideoMaterialLogLine(t, logOutput, "video_material_upstream_response")
+	assert.Contains(t, requestLine, `request_id="req-material-upstream"`)
+	assert.Contains(t, requestLine, `stage="CreateAsset" attempt=1`)
+	assert.Contains(t, requestLine, `channel_id=91`)
+	assert.Contains(t, requestLine, `channel_name="seedance-overseas"`)
+	assert.Contains(t, requestLine, `provider="vvdance"`)
+	assert.Contains(t, requestLine, "body="+string(requestBody))
+	assert.Contains(t, requestLine, "access_token=%2A%2A%2Amasked%2A%2A%2A")
+	assert.Contains(t, responseLine, `status_code=400`)
+	assert.Contains(t, responseLine, `body={"success":false,"message":"invalid asset URL"}`)
+	assert.Equal(t, 1, strings.Count(logOutput, "video_material_upstream_request "))
+	assert.Equal(t, 1, strings.Count(logOutput, "video_material_upstream_response "))
+	assert.NotContains(t, logOutput, "api-secret")
+	assert.NotContains(t, logOutput, "query-secret")
+}
+
 func TestCheckVVDanceAssetChannelUsesSignedCapacityRequest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, http.MethodGet, r.Method)

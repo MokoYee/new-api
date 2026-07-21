@@ -267,7 +267,8 @@ func (a turboVideoMaterialAdapter) do(ctx context.Context, channel *model.Channe
 	if client == nil {
 		client = http.DefaultClient
 	}
-	req, err := http.NewRequestWithContext(ctx, method, videoMaterialBaseURL(channel)+requestPath, bytes.NewReader(body))
+	target := videoMaterialBaseURL(channel) + requestPath
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
@@ -276,10 +277,13 @@ func (a turboVideoMaterialAdapter) do(ctx context.Context, channel *model.Channe
 	if len(body) > 0 {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(ctx, channel, a.Provider(), method, target, body)
 	response, err := executeVideoMaterialRequest(client, req)
 	if err != nil {
+		upstreamCall.finish(ctx, 0, nil, err)
 		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
 	}
+	upstreamCall.finish(ctx, response.StatusCode, response.Body, nil)
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return nil, &videoMaterialAdapterError{
 			Cause:          fmt.Errorf("upstream HTTP %d", response.StatusCode),

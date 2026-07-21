@@ -52,6 +52,7 @@ func UnifiedVideoMaterialVolcArk(c *gin.Context) {
 		writeUnifiedVideoMaterialError(c, action, version, requestErr)
 		return
 	}
+	c.Request = c.Request.WithContext(service.WithUnifiedVideoMaterialUpstreamLogging(c.Request.Context(), action))
 	switch action {
 	case videoMaterialActionCreateGroup:
 		var req dto.VolcArkCreateAssetGroupRequest
