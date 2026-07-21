@@ -31,25 +31,6 @@ const (
 	unifiedVideoMaterialStartedAtKey = "unified_video_material_started_at"
 )
 
-type unifiedVideoMaterialLog struct {
-	Type         string `json:"type"`
-	Mode         string `json:"mode"`
-	RequestID    string `json:"request_id,omitempty"`
-	Method       string `json:"method"`
-	Path         string `json:"path"`
-	URI          string `json:"uri"`
-	Action       string `json:"action,omitempty"`
-	Version      string `json:"version,omitempty"`
-	UserID       int    `json:"user_id,omitempty"`
-	TokenID      int    `json:"token_id,omitempty"`
-	ChannelID    int    `json:"channel_id,omitempty"`
-	ChannelName  string `json:"channel_name,omitempty"`
-	StatusCode   int    `json:"status_code"`
-	DurationMs   int64  `json:"duration_ms"`
-	RequestBody  string `json:"request_body,omitempty"`
-	ResponseBody string `json:"response_body,omitempty"`
-}
-
 var unifiedVideoMaterialActions = map[string]struct{}{
 	videoMaterialActionCreateGroup: {},
 	videoMaterialActionListGroups:  {},
@@ -66,6 +47,7 @@ var unifiedVideoMaterialActions = map[string]struct{}{
 func UnifiedVideoMaterialVolcArk(c *gin.Context) {
 	c.Set(unifiedVideoMaterialStartedAtKey, time.Now())
 	action, version, requestErr := validateUnifiedVideoMaterialAction(c)
+	logUnifiedVideoMaterialRequest(c, action, version)
 	if requestErr != nil {
 		writeUnifiedVideoMaterialError(c, action, version, requestErr)
 		return
@@ -280,15 +262,10 @@ func writeUnifiedVideoMaterialJSON(c *gin.Context, action, version string, statu
 		return
 	}
 	c.Data(statusCode, "application/json; charset=utf-8", body)
-	logUnifiedVideoMaterial(c, action, version, statusCode, body)
+	logUnifiedVideoMaterialResponse(c, action, version, statusCode, body)
 }
 
-func logUnifiedVideoMaterial(c *gin.Context, action, version string, statusCode int, responseBody []byte) {
-	startedAt, ok := c.Get(unifiedVideoMaterialStartedAtKey)
-	startedTime, validStartedAt := startedAt.(time.Time)
-	if !ok || !validStartedAt {
-		startedTime = time.Now()
-	}
+func logUnifiedVideoMaterialRequest(c *gin.Context, action, version string) {
 	if version == "" {
 		version = service.UnifiedVideoMaterialVersion
 	}
@@ -302,30 +279,40 @@ func logUnifiedVideoMaterial(c *gin.Context, action, version string, statusCode 
 			requestURI = c.Request.URL.RequestURI()
 		}
 	}
-	entry := unifiedVideoMaterialLog{
-		Type:         "video_material_proxy",
-		Mode:         "unified",
-		RequestID:    c.GetString(common.RequestIdKey),
-		Method:       method,
-		Path:         requestPath,
-		URI:          requestURI,
-		Action:       action,
-		Version:      version,
-		UserID:       c.GetInt("id"),
-		TokenID:      c.GetInt("token_id"),
-		ChannelID:    c.GetInt("channel_id"),
-		ChannelName:  c.GetString("channel_name"),
-		StatusCode:   statusCode,
-		DurationMs:   time.Since(startedTime).Milliseconds(),
-		RequestBody:  unifiedVideoMaterialRequestBody(c),
-		ResponseBody: truncateUnifiedVideoMaterialLogValue(string(responseBody), unifiedVideoMaterialLogBodyLimit),
+	requestID := c.GetString(common.RequestIdKey)
+	logger.LogInfo(c.Request.Context(), fmt.Sprintf(
+		"video_material_proxy_context request_id=%q mode=%q method=%q path=%q uri=%q action=%q version=%q user_id=%d token_id=%d",
+		requestID, "unified", method, requestPath, requestURI, action, version, c.GetInt("id"), c.GetInt("token_id"),
+	))
+	logger.LogInfo(c.Request.Context(), fmt.Sprintf(
+		"video_material_proxy_request request_id=%q body=%s",
+		requestID, logger.FormatPayloadForLog(unifiedVideoMaterialRequestBody(c)),
+	))
+}
+
+func logUnifiedVideoMaterialResponse(c *gin.Context, action, version string, statusCode int, responseBody []byte) {
+	startedAt, ok := c.Get(unifiedVideoMaterialStartedAtKey)
+	startedTime, validStartedAt := startedAt.(time.Time)
+	if !ok || !validStartedAt {
+		startedTime = time.Now()
 	}
-	payload, err := common.Marshal(entry)
-	if err != nil {
-		logger.LogWarn(c.Request.Context(), "unified video material log marshal failed: "+err.Error())
-		return
+	if version == "" {
+		version = service.UnifiedVideoMaterialVersion
 	}
-	message := "video_material_proxy " + string(payload)
+	message := fmt.Sprintf(
+		"video_material_proxy_response request_id=%q mode=%q action=%q version=%q status_code=%d duration_ms=%d user_id=%d token_id=%d channel_id=%d channel_name=%q body=%s",
+		c.GetString(common.RequestIdKey),
+		"unified",
+		action,
+		version,
+		statusCode,
+		time.Since(startedTime).Milliseconds(),
+		c.GetInt("id"),
+		c.GetInt("token_id"),
+		c.GetInt("channel_id"),
+		c.GetString("channel_name"),
+		logger.FormatPayloadForLog(truncateUnifiedVideoMaterialLogValue(string(responseBody), unifiedVideoMaterialLogBodyLimit)),
+	)
 	if statusCode >= http.StatusBadRequest {
 		logger.LogWarn(c.Request.Context(), message)
 		return
@@ -417,6 +404,12 @@ func unifiedVideoMaterialAssetToDTO(record service.UnifiedVideoAssetRecord) dto.
 	case "stale":
 		processingError.Code = "asset_unavailable"
 		processingError.Message = "素材不可用，请重新上传。"
+	case model.VideoAssetStatusRepairFailed:
+		processingError.Code = "asset_reupload_required"
+		processingError.Message = "素材恢复失败，请重新上传。"
+	case model.VideoAssetStatusRepairUnknown:
+		processingError.Code = "asset_reupload_required"
+		processingError.Message = "素材恢复结果未知，请重新上传。"
 	case "failed":
 		processingError.Code = "asset_processing_failed"
 		processingError.Message = "素材处理失败，请重新上传。"
@@ -440,7 +433,7 @@ func unifiedVideoMaterialStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "completed", "active", "ready":
 		return "Active"
-	case "failed", "stale", "deleted":
+	case "failed", "stale", model.VideoAssetStatusRepairFailed, model.VideoAssetStatusRepairUnknown, "deleted":
 		return "Failed"
 	default:
 		return "Processing"

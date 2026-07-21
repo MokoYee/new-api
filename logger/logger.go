@@ -2,11 +2,13 @@ package logger
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -92,6 +94,23 @@ func LogDebug(ctx context.Context, msg string, args ...any) {
 		}
 		logHelper(ctx, loggerDebug, msg)
 	}
+}
+
+// FormatPayloadForLog 将 JSON 压缩为单行原文，避免作为外层 JSON 字符串时产生二次转义。
+// 非 JSON 或被截断的内容只转义控制换行，确保一次调用始终对应一条物理日志。
+func FormatPayloadForLog(payload string) string {
+	payload = strings.TrimSpace(payload)
+	if payload == "" {
+		return "<empty>"
+	}
+	var raw json.RawMessage
+	if err := common.Unmarshal([]byte(payload), &raw); err == nil {
+		if compact, marshalErr := common.Marshal(raw); marshalErr == nil {
+			return string(compact)
+		}
+	}
+	replacer := strings.NewReplacer("\r", `\r`, "\n", `\n`, "\t", `\t`)
+	return replacer.Replace(payload)
 }
 
 func logHelper(ctx context.Context, level string, msg string) {

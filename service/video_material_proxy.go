@@ -78,27 +78,6 @@ type VideoMaterialProxyError struct {
 	Message    string
 }
 
-type videoMaterialProxyLog struct {
-	Type             string `json:"type"`
-	Mode             string `json:"mode"`
-	RequestID        string `json:"request_id,omitempty"`
-	Method           string `json:"method"`
-	Path             string `json:"path"`
-	URI              string `json:"uri"`
-	UpstreamPath     string `json:"upstream_path"`
-	Model            string `json:"model,omitempty"`
-	UserID           int    `json:"user_id,omitempty"`
-	TokenID          int    `json:"token_id,omitempty"`
-	ChannelID        int    `json:"channel_id,omitempty"`
-	ChannelName      string `json:"channel_name,omitempty"`
-	StatusCode       int    `json:"status_code"`
-	DurationMs       int64  `json:"duration_ms"`
-	Error            string `json:"error,omitempty"`
-	RequestBody      string `json:"request_body,omitempty"`
-	ResponseBody     string `json:"response_body,omitempty"`
-	UpstreamResponse string `json:"upstream_response,omitempty"`
-}
-
 func (e *VideoMaterialProxyError) Error() string {
 	if e == nil {
 		return ""
@@ -113,15 +92,17 @@ func ProxyVideoMaterial(c *gin.Context, upstreamPath string) (proxyResp *VideoMa
 	var modelName string
 	var clientRequestBodyLog string
 	var upstreamResponseSnippet string
+	logVideoMaterialProxyContext(c, "material", requestedUpstreamPath)
 	defer func() {
-		logVideoMaterialProxy(c, "material", startedAt, requestedUpstreamPath, modelName, channel, proxyResp, proxyErr, clientRequestBodyLog, upstreamResponseSnippet)
+		logVideoMaterialProxyResponse(c, "material", startedAt, modelName, channel, proxyResp, proxyErr, upstreamResponseSnippet)
 	}()
 
 	rawRequestBody, err := readVideoMaterialRequestBody(c)
+	clientRequestBodyLog = videoMaterialJSONRequestBody(c, rawRequestBody)
+	logVideoMaterialProxyRequest(c, clientRequestBodyLog, err)
 	if err != nil {
 		return nil, newVideoMaterialProxyError(http.StatusBadRequest, "read request body failed: "+err.Error())
 	}
-	clientRequestBodyLog = videoMaterialJSONRequestBody(c, rawRequestBody)
 	body := rawRequestBody
 	if c.Request.Method != http.MethodPost && c.Request.Method != http.MethodPut && c.Request.Method != http.MethodPatch {
 		// 日志读取不应改变历史代理行为：原本不转发的请求体只用于审计。
@@ -451,8 +432,13 @@ func ProxySignedVideoMaterial(c *gin.Context, upstreamPath string) (proxyResp *V
 	var channel *model.Channel
 	var clientRequestBodyLog string
 	var upstreamResponseSnippet string
+	requestLogged := false
+	logVideoMaterialProxyContext(c, "signed", upstreamPath)
 	defer func() {
-		logVideoMaterialProxy(c, "signed", startedAt, upstreamPath, "", channel, proxyResp, proxyErr, clientRequestBodyLog, upstreamResponseSnippet)
+		if !requestLogged {
+			logVideoMaterialProxyRequest(c, clientRequestBodyLog, nil)
+		}
+		logVideoMaterialProxyResponse(c, "signed", startedAt, "", channel, proxyResp, proxyErr, upstreamResponseSnippet)
 	}()
 
 	if upstreamPath != "/api/v3" && upstreamPath != "/api/v3/" {
@@ -470,10 +456,12 @@ func ProxySignedVideoMaterial(c *gin.Context, upstreamPath string) (proxyResp *V
 		return nil, newVideoMaterialProxyError(http.StatusUnauthorized, "invalid Authorization scheme")
 	}
 	body, err := readVideoMaterialRequestBody(c)
+	clientRequestBodyLog = videoMaterialJSONRequestBody(c, body)
+	logVideoMaterialProxyRequest(c, clientRequestBodyLog, err)
+	requestLogged = true
 	if err != nil {
 		return nil, newVideoMaterialProxyError(http.StatusBadRequest, "read request body failed: "+err.Error())
 	}
-	clientRequestBodyLog = videoMaterialJSONRequestBody(c, body)
 	channel, err = selectDefaultVideoMaterialChannel()
 	if err != nil {
 		return nil, newVideoMaterialProxyError(http.StatusBadRequest, err.Error())
@@ -1305,7 +1293,33 @@ func executeVideoMaterialRequest(client *http.Client, req *http.Request) (*Video
 	}, nil
 }
 
-func logVideoMaterialProxy(c *gin.Context, mode string, startedAt time.Time, upstreamPath string, modelName string, channel *model.Channel, resp *VideoMaterialProxyResponse, proxyErr *VideoMaterialProxyError, requestBody string, upstreamResponse string) {
+func logVideoMaterialProxyContext(c *gin.Context, mode, upstreamPath string) {
+	logger.LogInfo(c.Request.Context(), fmt.Sprintf(
+		"video_material_proxy_context request_id=%q mode=%q method=%q path=%q uri=%q upstream_path=%q user_id=%d token_id=%d",
+		c.GetString(common.RequestIdKey),
+		mode,
+		c.Request.Method,
+		videoMaterialLogPath(c),
+		videoMaterialLogURI(c),
+		videoMaterialLogPathValue(upstreamPath),
+		c.GetInt("id"),
+		c.GetInt("token_id"),
+	))
+}
+
+func logVideoMaterialProxyRequest(c *gin.Context, requestBody string, requestErr error) {
+	message := fmt.Sprintf(
+		"video_material_proxy_request request_id=%q body=%s",
+		c.GetString(common.RequestIdKey),
+		logger.FormatPayloadForLog(truncateVideoMaterialLogValue(requestBody, videoMaterialLogBodyLimit)),
+	)
+	if requestErr != nil {
+		message += fmt.Sprintf(" body_error=%q", requestErr.Error())
+	}
+	logger.LogInfo(c.Request.Context(), message)
+}
+
+func logVideoMaterialProxyResponse(c *gin.Context, mode string, startedAt time.Time, modelName string, channel *model.Channel, resp *VideoMaterialProxyResponse, proxyErr *VideoMaterialProxyError, upstreamResponse string) {
 	statusCode := 0
 	errMessage := ""
 	responseBody := ""
@@ -1326,39 +1340,36 @@ func logVideoMaterialProxy(c *gin.Context, mode string, startedAt time.Time, ups
 			responseBody = truncateVideoMaterialLogValue(string(body), videoMaterialLogBodyLimit)
 		}
 	}
-	entry := videoMaterialProxyLog{
-		Type:             "video_material_proxy",
-		Mode:             mode,
-		RequestID:        c.GetString(common.RequestIdKey),
-		Method:           c.Request.Method,
-		Path:             videoMaterialLogPath(c),
-		URI:              videoMaterialLogURI(c),
-		UpstreamPath:     videoMaterialLogPathValue(upstreamPath),
-		Model:            modelName,
-		UserID:           c.GetInt("id"),
-		TokenID:          c.GetInt("token_id"),
-		StatusCode:       statusCode,
-		DurationMs:       time.Since(startedAt).Milliseconds(),
-		Error:            truncateVideoMaterialLogValue(errMessage, 512),
-		RequestBody:      truncateVideoMaterialLogValue(requestBody, videoMaterialLogBodyLimit),
-		ResponseBody:     responseBody,
-		UpstreamResponse: upstreamResponse,
-	}
+	channelID := 0
+	channelName := ""
 	if channel != nil {
-		entry.ChannelID = channel.Id
-		entry.ChannelName = channel.Name
+		channelID = channel.Id
+		channelName = channel.Name
 	}
-	payload, err := common.Marshal(entry)
-	if err != nil {
-		logger.LogWarn(c.Request.Context(), "video_material_proxy log marshal failed: "+err.Error())
-		return
+	message := fmt.Sprintf(
+		"video_material_proxy_response request_id=%q mode=%q status_code=%d duration_ms=%d model=%q user_id=%d token_id=%d channel_id=%d channel_name=%q body=%s",
+		c.GetString(common.RequestIdKey),
+		mode,
+		statusCode,
+		time.Since(startedAt).Milliseconds(),
+		modelName,
+		c.GetInt("id"),
+		c.GetInt("token_id"),
+		channelID,
+		channelName,
+		logger.FormatPayloadForLog(responseBody),
+	)
+	if errMessage != "" {
+		message += fmt.Sprintf(" error=%q", truncateVideoMaterialLogValue(errMessage, 512))
 	}
-	msg := "video_material_proxy " + string(payload)
+	if strings.TrimSpace(upstreamResponse) != "" {
+		message += " upstream_body=" + logger.FormatPayloadForLog(upstreamResponse)
+	}
 	if proxyErr != nil || statusCode >= http.StatusBadRequest {
-		logger.LogWarn(c.Request.Context(), msg)
+		logger.LogWarn(c.Request.Context(), message)
 		return
 	}
-	logger.LogInfo(c.Request.Context(), msg)
+	logger.LogInfo(c.Request.Context(), message)
 }
 
 func videoMaterialJSONRequestBody(c *gin.Context, body []byte) string {

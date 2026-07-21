@@ -40,7 +40,8 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		return nil
 	}
 
-	strictAssetMapping := relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
+	officialVideoTask := relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
+	strictAssetMapping := officialVideoTask
 	if !strictAssetMapping {
 		strictAssetMapping, err = requireVVDanceAssetMapping(c, info.OriginModelName)
 		if err != nil {
@@ -55,10 +56,22 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		resetVideoAssetRequestBody(c, storage)
 		return nil
 	}
+	repairBindings := make(map[string]string)
 	for _, rewrite := range rewrites {
-		if !strings.EqualFold(strings.TrimSpace(rewrite.Asset.Status), "completed") {
+		status := strings.TrimSpace(rewrite.Asset.Status)
+		if !strings.EqualFold(status, model.VideoAssetStatusCompleted) {
+			if officialVideoTask && rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo &&
+				(strings.EqualFold(status, model.VideoAssetStatusRepairFailed) || strings.EqualFold(status, model.VideoAssetStatusRepairUnknown)) {
+				return service.TaskErrorWrapperLocal(fmt.Errorf("asset must be uploaded again"), "asset_reupload_required", http.StatusConflict)
+			}
 			if rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo &&
-				strings.EqualFold(strings.TrimSpace(rewrite.Asset.Status), "stale") {
+				strings.EqualFold(status, model.VideoAssetStatusStale) {
+				continue
+			}
+			if officialVideoTask && rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo &&
+				strings.EqualFold(status, model.VideoAssetStatusRepairing) &&
+				rewrite.Asset.RepairLeaseUntil <= common.GetTimestamp() {
+				repairBindings[rewrite.Asset.PublicAssetID] = rewrite.Asset.UpstreamAssetID
 				continue
 			}
 			return service.TaskErrorWrapperLocal(fmt.Errorf("asset %s is not completed", rewrite.Asset.PublicAssetID), "asset_not_ready", http.StatusConflict)
@@ -99,6 +112,38 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if !service.TokenCanUseModel(c, info.OriginModelName) {
 		return service.TaskErrorWrapperLocal(fmt.Errorf("token is not allowed to use model %s", info.OriginModelName), "model_forbidden", http.StatusForbidden)
 	}
+	if len(repairBindings) > 0 {
+		repaired, repairErr := service.RepairUnifiedTurboVideoAssets(c.Request.Context(), c.GetInt("token_id"), channelID, repairBindings, c.GetString(common.RequestIdKey))
+		if repairErr != nil {
+			return service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
+		}
+		if !repaired {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("asset repair did not complete"), "asset_repair_in_progress", http.StatusConflict)
+		}
+
+		var refreshedPayload any
+		if err := common.Unmarshal(body, &refreshedPayload); err != nil {
+			return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
+		}
+		refreshedRewrites := make([]videoAssetRewrite, 0, len(rewrites))
+		if err := rewriteVideoAssetValue(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, &refreshedPayload, &refreshedRewrites); err != nil {
+			return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
+		}
+		if len(refreshedRewrites) != len(rewrites) {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("asset repair mapping changed unexpectedly"), "asset_repair_state_changed", http.StatusConflict)
+		}
+		for _, rewrite := range refreshedRewrites {
+			status := strings.TrimSpace(rewrite.Asset.Status)
+			if !strings.EqualFold(status, model.VideoAssetStatusCompleted) && !(rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo && strings.EqualFold(status, model.VideoAssetStatusStale)) {
+				return service.TaskErrorWrapperLocal(fmt.Errorf("asset %s is not completed", rewrite.Asset.PublicAssetID), "asset_not_ready", http.StatusConflict)
+			}
+			if rewrite.Asset.ChannelID != channelID || rewrite.Asset.Provider != provider {
+				return service.TaskErrorWrapperLocal(fmt.Errorf("asset binding changed during repair"), "asset_repair_state_changed", http.StatusConflict)
+			}
+		}
+		payload = refreshedPayload
+		rewrites = refreshedRewrites
+	}
 
 	updated, err := common.Marshal(payload)
 	if err != nil {
@@ -110,12 +155,20 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
 	}
-	fallbackBody, fallbackIDs, err := buildTurboVideoAssetFallbackBody(body, rewrites)
-	if err != nil {
-		return service.TaskErrorWrapperLocal(err, "build_asset_fallback_failed", http.StatusInternalServerError)
+	if officialVideoTask {
+		originalBody, bindings := buildUnifiedTurboVideoAssetRepairContext(body, rewrites)
+		info.TaskRelayInfo.TurboAssetRepairOriginalBody = originalBody
+		info.TaskRelayInfo.TurboAssetRepairBindings = bindings
+		info.TaskRelayInfo.TurboAssetFallbackBody = nil
+		info.TaskRelayInfo.TurboAssetPublicIDs = nil
+	} else {
+		fallbackBody, fallbackIDs, err := buildTurboVideoAssetFallbackBody(body, rewrites)
+		if err != nil {
+			return service.TaskErrorWrapperLocal(err, "build_asset_fallback_failed", http.StatusInternalServerError)
+		}
+		info.TaskRelayInfo.TurboAssetFallbackBody = fallbackBody
+		info.TaskRelayInfo.TurboAssetPublicIDs = fallbackIDs
 	}
-	info.TaskRelayInfo.TurboAssetFallbackBody = fallbackBody
-	info.TaskRelayInfo.TurboAssetPublicIDs = fallbackIDs
 
 	if common.GetContextKeyString(c, constant.ContextKeyUsingGroup) == "auto" && allowedGroup != "" {
 		common.SetContextKey(c, constant.ContextKeyAutoGroup, allowedGroup)
@@ -126,6 +179,39 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	info.LockedChannel = channel
 	info.ChannelMeta = nil
 	return nil
+}
+
+func buildUnifiedTurboVideoAssetRepairContext(body []byte, rewrites []videoAssetRewrite) ([]byte, map[string]string) {
+	bindings := make(map[string]string)
+	replacements := make(map[string]string)
+	for _, rewrite := range rewrites {
+		asset := rewrite.Asset
+		if asset == nil || asset.Provider != model.VideoAssetProviderTurboVideo {
+			return nil, nil
+		}
+		publicAssetID := model.NormalizeVideoAssetID(asset.PublicAssetID)
+		upstreamAssetID := model.NormalizeVideoAssetID(asset.UpstreamAssetID)
+		if publicAssetID == "" || upstreamAssetID == "" {
+			return nil, nil
+		}
+		bindings[publicAssetID] = upstreamAssetID
+		publicAssetURL := model.VideoAssetURLPrefix + publicAssetID
+		replacements[publicAssetURL] = publicAssetURL
+		replacements[model.VideoAssetURLPrefix+upstreamAssetID] = publicAssetURL
+	}
+	if len(bindings) == 0 {
+		return nil, nil
+	}
+	var payload any
+	if err := common.Unmarshal(body, &payload); err != nil {
+		return nil, nil
+	}
+	rewriteTurboVideoAssetFallbackValues(&payload, replacements)
+	canonicalBody, err := common.Marshal(payload)
+	if err != nil {
+		return nil, nil
+	}
+	return canonicalBody, bindings
 }
 
 func buildTurboVideoAssetFallbackBody(body []byte, rewrites []videoAssetRewrite) ([]byte, []string, error) {
@@ -329,10 +415,17 @@ func replaceVideoAssetRequestBody(c *gin.Context, body []byte) error {
 	if err != nil {
 		return err
 	}
+	var previous common.BodyStorage
+	if cached, exists := c.Get(common.KeyBodyStorage); exists {
+		previous, _ = cached.(common.BodyStorage)
+	}
 	c.Set(common.KeyBodyStorage, storage)
 	c.Set(common.KeyRequestBody, body)
 	resetVideoAssetRequestBody(c, storage)
 	c.Request.ContentLength = int64(len(body))
+	if previous != nil {
+		_ = previous.Close()
+	}
 	return nil
 }
 

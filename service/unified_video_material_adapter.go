@@ -13,7 +13,9 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/tidwall/gjson"
 )
 
 type videoMaterialGroupInput struct {
@@ -40,8 +42,13 @@ type videoMaterialAssetBinding struct {
 
 type videoMaterialAdapterError struct {
 	Cause          error
+	StatusCode     int
+	ResponseBody   []byte
 	OutcomeUnknown bool
 	NotFound       bool
+	// CapacityExhausted 预留给经过真实上游样本验证的容量错误分类。
+	// 未确认结构化错误码前必须保持 false，禁止按模糊文案触发素材淘汰。
+	CapacityExhausted bool
 }
 
 func (e *videoMaterialAdapterError) Error() string {
@@ -142,8 +149,12 @@ func (a turboVideoMaterialAdapter) DeleteGroup(ctx context.Context, channel *mod
 }
 
 func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *model.Channel, input videoMaterialAssetInput) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
+	var upstreamGroupID *string
+	if value := strings.TrimSpace(input.UpstreamGroupID); value != "" {
+		upstreamGroupID = common.GetPointer(value)
+	}
 	body, err := common.Marshal(videoMaterialAssetCreateRequest{
-		GroupID:   common.GetPointer(input.UpstreamGroupID),
+		GroupID:   upstreamGroupID,
 		AssetType: common.GetPointer(input.AssetType),
 		URL:       common.GetPointer(input.URL),
 		Name:      common.GetPointer(input.Name),
@@ -152,6 +163,20 @@ func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *mod
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
 	response, requestErr := a.do(ctx, channel, http.MethodPost, "/api/v1/assets", body)
+	if requestErr != nil && strings.TrimSpace(input.UpstreamGroupID) != "" && isTurboVideoMissingGroupError(requestErr) {
+		// Turbo 的 group_id 只是素材网关本地归类且为可选字段。平台已有自己的逻辑组，
+		// 上游组记录丢失时省略该字段即可保留平台分组，同时恢复素材创建能力。
+		body, err = common.Marshal(videoMaterialAssetCreateRequest{
+			AssetType: common.GetPointer(input.AssetType),
+			URL:       common.GetPointer(input.URL),
+			Name:      common.GetPointer(input.Name),
+		})
+		if err != nil {
+			return nil, &videoMaterialAdapterError{Cause: err}
+		}
+		logger.LogWarn(ctx, fmt.Sprintf("turbo material group unavailable, retrying asset create without upstream group channel_id=%d", channel.Id))
+		response, requestErr = a.do(ctx, channel, http.MethodPost, "/api/v1/assets", body)
+	}
 	if requestErr != nil {
 		return nil, requestErr
 	}
@@ -166,6 +191,21 @@ func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *mod
 		RawResponse:      string(response.Body),
 		Error:            videoMaterialResponseError(response.Body),
 	}, nil
+}
+
+func isTurboVideoMissingGroupError(err *videoMaterialAdapterError) bool {
+	if err == nil || len(err.ResponseBody) == 0 {
+		return false
+	}
+	message := strings.TrimSpace(gjson.GetBytes(err.ResponseBody, "error.message").String())
+	if message == "" {
+		message = strings.TrimSpace(gjson.GetBytes(err.ResponseBody, "error").String())
+	}
+	message = strings.ToLower(message)
+	if err.StatusCode == http.StatusForbidden {
+		return strings.Contains(message, "group not owned") && strings.Contains(message, "ownership: not found")
+	}
+	return err.StatusCode == http.StatusNotFound && message == "material resource not found"
 }
 
 func (a turboVideoMaterialAdapter) RefreshAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
@@ -243,6 +283,8 @@ func (a turboVideoMaterialAdapter) do(ctx context.Context, channel *model.Channe
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return nil, &videoMaterialAdapterError{
 			Cause:          fmt.Errorf("upstream HTTP %d", response.StatusCode),
+			StatusCode:     response.StatusCode,
+			ResponseBody:   append([]byte(nil), response.Body...),
 			OutcomeUnknown: response.StatusCode >= http.StatusInternalServerError,
 			NotFound:       response.StatusCode == http.StatusNotFound,
 		}
@@ -297,12 +339,18 @@ func (a vvdanceVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *m
 	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
 		return nil, &videoMaterialAdapterError{
 			Cause:          fmt.Errorf("upstream HTTP %d", statusCode),
+			StatusCode:     statusCode,
+			ResponseBody:   append([]byte(nil), responseBody...),
 			OutcomeUnknown: statusCode >= http.StatusInternalServerError,
 			NotFound:       statusCode == http.StatusNotFound,
 		}
 	}
 	if !vvdanceResponseSucceeded(responseBody) {
-		return nil, &videoMaterialAdapterError{Cause: fmt.Errorf("upstream rejected asset create")}
+		return nil, &videoMaterialAdapterError{
+			Cause:        fmt.Errorf("upstream rejected asset create"),
+			StatusCode:   statusCode,
+			ResponseBody: append([]byte(nil), responseBody...),
+		}
 	}
 	upstreamAsset, err := parseVVDanceCreateResponse(responseBody)
 	if err != nil || (upstreamAsset.ID == "" && upstreamAsset.AssetID == "") {

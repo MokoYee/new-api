@@ -600,6 +600,13 @@ func RelayTask(c *gin.Context) {
 		if taskErr == nil {
 			break
 		}
+		if retry, repairErr := retryUnifiedTurboVideoAsset(c, relayInfo, taskErr); repairErr != nil {
+			taskErr = repairErr
+			break
+		} else if retry {
+			retryParam.ResetRetryNextTry()
+			continue
+		}
 		if retryTurboVideoAssetWithSourceURL(c, relayInfo, taskErr) {
 			retryParam.ResetRetryNextTry()
 			continue
@@ -610,6 +617,9 @@ func RelayTask(c *gin.Context) {
 				*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey,
 					common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()),
 				types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode))
+		}
+		if relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.TurboAssetRepairRetried {
+			break
 		}
 
 		if !shouldRetryTaskRelay(c, channel.Id, taskErr, common.RetryTimes-retryParam.GetRetry()) {
@@ -672,6 +682,102 @@ func RelayTask(c *gin.Context) {
 	if taskErr != nil {
 		respondTaskError(c, taskErr)
 	}
+}
+
+type turboVideoTaskErrorEnvelope struct {
+	Error struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func retryUnifiedTurboVideoAsset(c *gin.Context, info *relaycommon.RelayInfo, taskErr *dto.TaskError) (bool, *dto.TaskError) {
+	if taskErr == nil || info == nil || info.TaskRelayInfo == nil || info.ChannelType != constant.ChannelTypeTurboVideo {
+		return false, nil
+	}
+	taskInfo := info.TaskRelayInfo
+	if taskInfo.TurboAssetRepairTried || len(taskInfo.TurboAssetRepairOriginalBody) == 0 || len(taskInfo.TurboAssetRepairBindings) == 0 {
+		return false, nil
+	}
+	missingBindings := confirmedTurboVideoAssetNotFoundBindings(taskErr, taskInfo.TurboAssetRepairBindings)
+	if len(missingBindings) == 0 {
+		return false, nil
+	}
+
+	// 在任何上游修复写操作前锁定请求级重试次数，避免失败路径再次创建素材。
+	taskInfo.TurboAssetRepairTried = true
+	repaired, repairErr := service.RepairUnifiedTurboVideoAssets(
+		c.Request.Context(),
+		c.GetInt("token_id"),
+		info.ChannelId,
+		missingBindings,
+		c.GetString(common.RequestIdKey),
+	)
+	if repairErr != nil {
+		return false, service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
+	}
+	if !repaired {
+		return false, nil
+	}
+	if err := replaceVideoAssetRequestBody(c, taskInfo.TurboAssetRepairOriginalBody); err != nil {
+		return false, service.TaskErrorWrapperLocal(err, "asset_repair_request_restore_failed", http.StatusInternalServerError)
+	}
+	if resolveErr := resolveVideoAssetsForTask(c, info); resolveErr != nil {
+		return false, resolveErr
+	}
+	taskInfo.TurboAssetRepairRetried = true
+	return true, nil
+}
+
+func isConfirmedTurboVideoAssetNotFound(taskErr *dto.TaskError, bindings map[string]string) bool {
+	return len(confirmedTurboVideoAssetNotFoundBindings(taskErr, bindings)) > 0
+}
+
+func confirmedTurboVideoAssetNotFoundBindings(taskErr *dto.TaskError, bindings map[string]string) map[string]string {
+	if taskErr == nil || taskErr.StatusCode != http.StatusBadRequest || taskErr.Code != "fail_to_fetch_task" || len(bindings) == 0 {
+		return nil
+	}
+	var envelope turboVideoTaskErrorEnvelope
+	if err := common.Unmarshal([]byte(strings.TrimSpace(taskErr.Message)), &envelope); err != nil {
+		return nil
+	}
+	code := strings.ToLower(strings.TrimSpace(envelope.Error.Code))
+	message := strings.ToLower(strings.TrimSpace(envelope.Error.Message))
+	missingAsset := strings.Contains(message, "specified asset") && strings.Contains(message, "not found")
+	invalidSID := strings.Contains(message, "sid[") && strings.Contains(message, "] is invalid")
+	if !strings.HasPrefix(code, "invalidparameter") || (!missingAsset && !invalidSID) {
+		return nil
+	}
+	matched := make(map[string]string)
+	for publicAssetID, upstreamAssetID := range bindings {
+		upstreamAssetID = model.NormalizeVideoAssetID(upstreamAssetID)
+		if upstreamAssetID != "" && containsExactTurboVideoAssetID(message, strings.ToLower(upstreamAssetID)) {
+			matched[publicAssetID] = upstreamAssetID
+		}
+	}
+	return matched
+}
+
+func containsExactTurboVideoAssetID(message, assetID string) bool {
+	for offset := 0; offset < len(message); {
+		index := strings.Index(message[offset:], assetID)
+		if index < 0 {
+			return false
+		}
+		index += offset
+		end := index + len(assetID)
+		beforeDelimited := index == 0 || !isTurboVideoAssetIDByte(message[index-1])
+		afterDelimited := end == len(message) || !isTurboVideoAssetIDByte(message[end])
+		if beforeDelimited && afterDelimited {
+			return true
+		}
+		offset = index + 1
+	}
+	return false
+}
+
+func isTurboVideoAssetIDByte(value byte) bool {
+	return value >= 'a' && value <= 'z' || value >= '0' && value <= '9' || value == '-' || value == '_'
 }
 
 // officialVideoTaskCreatedResponse 保留 TurboVideo 已发布的任务创建响应契约。

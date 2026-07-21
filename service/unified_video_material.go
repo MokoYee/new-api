@@ -116,8 +116,11 @@ func replayUnifiedVideoAsset(tokenID int, idempotencyKey *string, fingerprint st
 		return nil, true, unifiedVideoMaterialStorageError("asset_idempotency_state_invalid", "素材幂等状态异常，请联系平台运营。", fmt.Errorf("idempotent asset group binding mismatch"))
 	}
 	status := strings.ToLower(strings.TrimSpace(asset.Status))
-	if asset.DeletedAt != 0 || status == "failed" || status == model.VideoAssetStatusDeleting || status == model.VideoAssetStatusDeleted {
+	if asset.DeletedAt != 0 || status == "failed" || status == model.VideoAssetStatusRepairFailed || status == model.VideoAssetStatusRepairUnknown || status == model.VideoAssetStatusDeleting || status == model.VideoAssetStatusDeleted {
 		return nil, true, newUnifiedVideoMaterialError("idempotency_request_failed", "The previous idempotent request did not complete successfully. Use a new Idempotency-Key.", http.StatusConflict, nil)
+	}
+	if status == model.VideoAssetStatusRepairing {
+		return nil, true, newUnifiedVideoMaterialError("idempotency_request_in_progress", "The idempotent request is still being processed.", http.StatusConflict, nil)
 	}
 	if strings.TrimSpace(asset.UpstreamRecordID) == "" && strings.TrimSpace(asset.UpstreamAssetID) == "" {
 		return nil, true, newUnifiedVideoMaterialError("idempotency_request_in_progress", "The idempotent request is still being processed.", http.StatusConflict, nil)
@@ -711,7 +714,9 @@ func GetUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 	}
 
 	channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider, false)
-	if channelErr == nil && asset.Status != model.VideoAssetStatusDeleting {
+	status := strings.ToLower(strings.TrimSpace(asset.Status))
+	refreshAllowed := status != model.VideoAssetStatusDeleting && status != model.VideoAssetStatusRepairing && status != model.VideoAssetStatusRepairFailed && status != model.VideoAssetStatusRepairUnknown
+	if channelErr == nil && refreshAllowed {
 		binding, adapterErr := adapter.RefreshAsset(c.Request.Context(), channel, asset)
 		if adapterErr != nil && adapterErr.NotFound {
 			updated, updateErr := model.UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, model.VideoAssetUpdate{
@@ -744,6 +749,9 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 	record, assetErr := GetUnifiedVideoAsset(c, req.ID, req.ProjectName)
 	if assetErr != nil {
 		return nil, assetErr
+	}
+	if record.Asset.Status == model.VideoAssetStatusRepairing {
+		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在恢复，暂时无法更新。", http.StatusConflict, nil)
 	}
 	name := strings.TrimSpace(*req.Name)
 	if err := validateUnifiedVideoMaterialName(name); err != nil {
@@ -781,6 +789,9 @@ func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) 
 		return assetErr
 	}
 	asset := record.Asset
+	if asset.Status == model.VideoAssetStatusRepairing {
+		return newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在恢复，暂时无法删除。", http.StatusConflict, nil)
+	}
 	if asset.Status == model.VideoAssetStatusDeleting {
 		return newUnifiedVideoMaterialError("asset_delete_in_progress", "素材删除结果正在确认，请联系平台运营并提供请求 ID。", http.StatusConflict, nil)
 	}
@@ -1014,11 +1025,11 @@ func normalizeUnifiedVideoMaterialStatuses(values []string) ([]string, error) {
 		var statuses []string
 		switch strings.ToLower(value) {
 		case "processing":
-			statuses = []string{"pending"}
+			statuses = []string{"pending", model.VideoAssetStatusRepairing}
 		case "active":
 			statuses = []string{"completed"}
 		case "failed":
-			statuses = []string{"failed", "stale"}
+			statuses = []string{"failed", model.VideoAssetStatusStale, model.VideoAssetStatusRepairFailed, model.VideoAssetStatusRepairUnknown}
 		default:
 			return nil, fmt.Errorf("Filter.Statuses contains an invalid status")
 		}

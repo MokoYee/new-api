@@ -16,25 +16,6 @@ import (
 
 const videoProxyLogBodyLimit = 16 * 1024
 
-type videoProxyLogEntry struct {
-	Type             string `json:"type"`
-	Mode             string `json:"mode"`
-	RequestID        string `json:"request_id,omitempty"`
-	Method           string `json:"method"`
-	Path             string `json:"path"`
-	URI              string `json:"uri"`
-	Model            string `json:"model,omitempty"`
-	UserID           int    `json:"user_id,omitempty"`
-	TokenID          int    `json:"token_id,omitempty"`
-	ChannelID        int    `json:"channel_id,omitempty"`
-	ChannelName      string `json:"channel_name,omitempty"`
-	StatusCode       int    `json:"status_code"`
-	DurationMs       int64  `json:"duration_ms"`
-	RequestBody      string `json:"request_body,omitempty"`
-	RequestBodyError string `json:"request_body_error,omitempty"`
-	ResponseBody     string `json:"response_body,omitempty"`
-}
-
 type videoProxyLogResponseWriter struct {
 	gin.ResponseWriter
 	body      bytes.Buffer
@@ -64,13 +45,6 @@ func VideoProxyLog(mode string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		startedAt := time.Now()
 		requestBody, requestBodyErr := readVideoProxyJSONRequestBody(c)
-
-		originalWriter := c.Writer
-		responseWriter := &videoProxyLogResponseWriter{ResponseWriter: originalWriter}
-		c.Writer = responseWriter
-		c.Next()
-		c.Writer = originalWriter
-
 		path := strings.TrimSpace(c.FullPath())
 		uri := ""
 		method := ""
@@ -83,31 +57,40 @@ func VideoProxyLog(mode string) gin.HandlerFunc {
 				}
 			}
 		}
-		entry := videoProxyLogEntry{
-			Type:             "video_proxy",
-			Mode:             mode,
-			RequestID:        c.GetString(common.RequestIdKey),
-			Method:           method,
-			Path:             path,
-			URI:              uri,
-			Model:            c.GetString("original_model"),
-			UserID:           c.GetInt("id"),
-			TokenID:          c.GetInt("token_id"),
-			ChannelID:        c.GetInt("channel_id"),
-			ChannelName:      c.GetString("channel_name"),
-			StatusCode:       responseWriter.Status(),
-			DurationMs:       time.Since(startedAt).Milliseconds(),
-			RequestBody:      requestBody,
-			RequestBodyError: requestBodyErr,
-			ResponseBody:     videoProxyResponseLogBody(responseWriter),
+		requestID := c.GetString(common.RequestIdKey)
+		logger.LogInfo(c.Request.Context(), fmt.Sprintf(
+			"video_proxy_context request_id=%q mode=%q method=%q path=%q uri=%q",
+			requestID, mode, method, path, uri,
+		))
+		requestMessage := fmt.Sprintf(
+			"video_proxy_request request_id=%q body=%s",
+			requestID, logger.FormatPayloadForLog(requestBody),
+		)
+		if requestBodyErr != "" {
+			requestMessage += fmt.Sprintf(" body_error=%q", requestBodyErr)
 		}
-		payload, err := common.Marshal(entry)
-		if err != nil {
-			logger.LogWarn(c.Request.Context(), "video_proxy log marshal failed: "+err.Error())
-			return
-		}
-		message := "video_proxy " + string(payload)
-		if entry.StatusCode >= http.StatusBadRequest {
+		logger.LogInfo(c.Request.Context(), requestMessage)
+
+		originalWriter := c.Writer
+		responseWriter := &videoProxyLogResponseWriter{ResponseWriter: originalWriter}
+		c.Writer = responseWriter
+		c.Next()
+		c.Writer = originalWriter
+
+		statusCode := responseWriter.Status()
+		message := fmt.Sprintf(
+			"video_proxy_response request_id=%q status_code=%d duration_ms=%d model=%q user_id=%d token_id=%d channel_id=%d channel_name=%q body=%s",
+			requestID,
+			statusCode,
+			time.Since(startedAt).Milliseconds(),
+			c.GetString("original_model"),
+			c.GetInt("id"),
+			c.GetInt("token_id"),
+			c.GetInt("channel_id"),
+			c.GetString("channel_name"),
+			logger.FormatPayloadForLog(videoProxyResponseLogBody(responseWriter)),
+		)
+		if statusCode >= http.StatusBadRequest {
 			logger.LogWarn(c.Request.Context(), message)
 			return
 		}

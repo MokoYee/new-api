@@ -12,43 +12,56 @@ import (
 const VideoAssetURLPrefix = "asset://"
 
 const (
-	VideoAssetProviderVVDance    = "vvdance"
-	VideoAssetProviderTurboVideo = "turbo_video"
-	VideoAssetStatusDeleting     = "deleting"
-	VideoAssetStatusDeleted      = "deleted"
+	VideoAssetProviderVVDance     = "vvdance"
+	VideoAssetProviderTurboVideo  = "turbo_video"
+	VideoAssetStatusCompleted     = "completed"
+	VideoAssetStatusStale         = "stale"
+	VideoAssetStatusRepairing     = "repairing"
+	VideoAssetStatusRepairFailed  = "repair_failed"
+	VideoAssetStatusRepairUnknown = "repair_unknown"
+	VideoAssetStatusDeleting      = "deleting"
+	VideoAssetStatusDeleted       = "deleted"
 )
 
 var ErrVideoAssetNotReady = errors.New("video asset is not ready")
 
 type VideoAsset struct {
-	ID                 int     `json:"-" gorm:"primaryKey"`
-	PublicAssetID      string  `json:"id" gorm:"type:varchar(64);uniqueIndex;not null"`
-	UserID             int     `json:"user_id" gorm:"index;not null"`
-	TokenID            int     `json:"token_id" gorm:"index;index:idx_video_assets_token_channel,priority:1;index:idx_video_assets_token_group,priority:1;uniqueIndex:idx_video_assets_token_idem,priority:1"`
-	IdempotencyKey     *string `json:"-" gorm:"type:varchar(128);uniqueIndex:idx_video_assets_token_idem,priority:2"`
-	RequestFingerprint string  `json:"-" gorm:"type:varchar(64)"`
-	GroupID            int     `json:"-" gorm:"index;index:idx_video_assets_token_group,priority:2"`
-	ProjectName        string  `json:"project_name,omitempty" gorm:"type:varchar(255)"`
-	Model              string  `json:"model" gorm:"type:varchar(255);index;not null"`
-	ModelFamily        string  `json:"model_family" gorm:"type:varchar(128);index"`
-	ChannelID          int     `json:"channel_id" gorm:"index;not null;index:idx_video_assets_token_channel,priority:2"`
-	Provider           string  `json:"provider" gorm:"type:varchar(64);index"`
-	AssetType          string  `json:"asset_type" gorm:"type:varchar(32)"`
-	Status             string  `json:"status" gorm:"type:varchar(32);index;index:idx_video_assets_poll,priority:1"`
-	DisplayName        string  `json:"display_name" gorm:"type:varchar(255)"`
-	MimeType           string  `json:"mime_type" gorm:"type:varchar(128)"`
-	ImageCategory      string  `json:"image_category" gorm:"type:varchar(64)"`
-	SourceURL          string  `json:"source_url" gorm:"type:text"`
-	UpstreamRecordID   string  `json:"upstream_record_id" gorm:"type:varchar(128);index"`
-	UpstreamAssetID    string  `json:"upstream_asset_id" gorm:"type:varchar(128);index"`
-	UpstreamAssetURL   string  `json:"upstream_asset_url" gorm:"type:text;not null"`
-	RawResponse        string  `json:"raw_response" gorm:"type:text"`
-	Error              string  `json:"error" gorm:"type:text"`
-	NextPollAt         int64   `json:"next_poll_at" gorm:"bigint;not null;default:0;index:idx_video_assets_poll,priority:2"`
-	PollAttempts       int     `json:"poll_attempts" gorm:"not null;default:0"`
-	DeletedAt          int64   `json:"deleted_at" gorm:"bigint;not null;default:0;index;index:idx_video_assets_poll,priority:3;index:idx_video_assets_token_group,priority:3"`
-	CreatedAt          int64   `json:"created_at" gorm:"bigint"`
-	UpdatedAt          int64   `json:"updated_at" gorm:"bigint"`
+	ID                     int     `json:"-" gorm:"primaryKey"`
+	PublicAssetID          string  `json:"id" gorm:"type:varchar(64);uniqueIndex;not null"`
+	UserID                 int     `json:"user_id" gorm:"index;not null"`
+	TokenID                int     `json:"token_id" gorm:"index;index:idx_video_assets_token_channel,priority:1;index:idx_video_assets_token_group,priority:1;uniqueIndex:idx_video_assets_token_idem,priority:1"`
+	IdempotencyKey         *string `json:"-" gorm:"type:varchar(128);uniqueIndex:idx_video_assets_token_idem,priority:2"`
+	RequestFingerprint     string  `json:"-" gorm:"type:varchar(64)"`
+	GroupID                int     `json:"-" gorm:"index;index:idx_video_assets_token_group,priority:2"`
+	ProjectName            string  `json:"project_name,omitempty" gorm:"type:varchar(255)"`
+	Model                  string  `json:"model" gorm:"type:varchar(255);index;not null"`
+	ModelFamily            string  `json:"model_family" gorm:"type:varchar(128);index"`
+	ChannelID              int     `json:"channel_id" gorm:"index;not null;index:idx_video_assets_token_channel,priority:2"`
+	Provider               string  `json:"provider" gorm:"type:varchar(64);index"`
+	AssetType              string  `json:"asset_type" gorm:"type:varchar(32)"`
+	Status                 string  `json:"status" gorm:"type:varchar(32);index;index:idx_video_assets_poll,priority:1"`
+	DisplayName            string  `json:"display_name" gorm:"type:varchar(255)"`
+	MimeType               string  `json:"mime_type" gorm:"type:varchar(128)"`
+	ImageCategory          string  `json:"image_category" gorm:"type:varchar(64)"`
+	SourceURL              string  `json:"source_url" gorm:"type:text"`
+	UpstreamRecordID       string  `json:"upstream_record_id" gorm:"type:varchar(128);index"`
+	UpstreamAssetID        string  `json:"upstream_asset_id" gorm:"type:varchar(128);index"`
+	UpstreamAssetURL       string  `json:"upstream_asset_url" gorm:"type:text;not null"`
+	BindingVersion         int64   `json:"-" gorm:"bigint;not null;default:0"`
+	RepairLeaseOwner       string  `json:"-" gorm:"type:varchar(128)"`
+	RepairLeaseUntil       int64   `json:"-" gorm:"bigint;not null;default:0"`
+	RepairCreateStartedAt  int64   `json:"-" gorm:"bigint;not null;default:0"`
+	RepairUpstreamRecordID string  `json:"-" gorm:"type:varchar(128)"`
+	RepairUpstreamAssetID  string  `json:"-" gorm:"type:varchar(128)"`
+	RepairUpstreamAssetURL string  `json:"-" gorm:"type:text"`
+	LastRepairedAt         int64   `json:"-" gorm:"bigint;not null;default:0"`
+	RawResponse            string  `json:"raw_response" gorm:"type:text"`
+	Error                  string  `json:"error" gorm:"type:text"`
+	NextPollAt             int64   `json:"next_poll_at" gorm:"bigint;not null;default:0;index:idx_video_assets_poll,priority:2"`
+	PollAttempts           int     `json:"poll_attempts" gorm:"not null;default:0"`
+	DeletedAt              int64   `json:"deleted_at" gorm:"bigint;not null;default:0;index;index:idx_video_assets_poll,priority:3;index:idx_video_assets_token_group,priority:3"`
+	CreatedAt              int64   `json:"created_at" gorm:"bigint"`
+	UpdatedAt              int64   `json:"updated_at" gorm:"bigint"`
 }
 
 func (a *VideoAsset) PublicAssetURL() string {
@@ -179,6 +192,18 @@ func GetUniqueTurboVideoAssetByTokenAndUpstreamID(tokenID int, upstreamAssetID s
 		return nil, false, gorm.ErrInvalidData
 	}
 	return assets[0], true, nil
+}
+
+// GetRepairableTurboVideoAssetsByTokenAndPublicIDs 批量读取当前 Token 实际上传并登记过的 Turbo 素材。
+// 同时包含统一 Action 素材和历史 /api/v1/assets 门面素材，不允许回退到 UserID。
+func GetRepairableTurboVideoAssetsByTokenAndPublicIDs(tokenID int, publicAssetIDs []string) ([]*VideoAsset, error) {
+	if tokenID <= 0 || len(publicAssetIDs) == 0 {
+		return nil, nil
+	}
+	var assets []*VideoAsset
+	err := DB.Where("token_id = ? and public_asset_id IN ? and provider = ? and deleted_at = ?", tokenID, publicAssetIDs, VideoAssetProviderTurboVideo, 0).
+		Find(&assets).Error
+	return assets, err
 }
 
 // TurboVideoAssetMappingUpdate 描述一次上游素材状态快照更新。
@@ -364,6 +389,208 @@ type VideoAssetUpdate struct {
 	RequireStatus    *string
 }
 
+// VideoAssetRepairBinding 是素材修复完成后准备原子替换的上游绑定。
+type VideoAssetRepairBinding struct {
+	UpstreamRecordID string
+	UpstreamAssetID  string
+	UpstreamAssetURL string
+	Status           string
+	RawResponse      string
+	Error            string
+}
+
+// ClaimVideoAssetRepair 通过绑定版本和旧上游 ID原子抢占有限期修复租约。
+// 调用方只能在抢占成功后访问上游，且不得在数据库事务内执行远程调用。
+func ClaimVideoAssetRepair(tokenID int, publicAssetID string, channelID int, provider, expectedUpstreamAssetID string, expectedBindingVersion int64, leaseOwner string, leaseUntil int64) (*VideoAsset, bool, error) {
+	publicAssetID = NormalizeVideoAssetID(publicAssetID)
+	provider = strings.TrimSpace(provider)
+	expectedUpstreamAssetID = NormalizeVideoAssetID(expectedUpstreamAssetID)
+	leaseOwner = strings.TrimSpace(leaseOwner)
+	if tokenID <= 0 || publicAssetID == "" || channelID <= 0 || provider == "" || expectedUpstreamAssetID == "" || expectedBindingVersion < 0 || leaseOwner == "" || leaseUntil <= common.GetTimestamp() {
+		return nil, false, gorm.ErrInvalidData
+	}
+
+	now := common.GetTimestamp()
+	baseQuery := func() *gorm.DB {
+		return DB.Model(&VideoAsset{}).
+			Where("token_id = ? and public_asset_id = ? and channel_id = ? and provider = ? and binding_version = ? and upstream_asset_id = ? and deleted_at = ?", tokenID, publicAssetID, channelID, provider, expectedBindingVersion, expectedUpstreamAssetID, 0)
+	}
+	claimResult := baseQuery().
+		Where("status IN ?", []string{VideoAssetStatusCompleted, VideoAssetStatusStale}).
+		Updates(map[string]any{
+			"status":                    VideoAssetStatusRepairing,
+			"repair_lease_owner":        leaseOwner,
+			"repair_lease_until":        leaseUntil,
+			"repair_create_started_at":  0,
+			"repair_upstream_record_id": "",
+			"repair_upstream_asset_id":  "",
+			"repair_upstream_asset_url": "",
+			"error":                     "",
+			"updated_at":                now,
+		})
+	if claimResult.Error != nil {
+		return nil, false, claimResult.Error
+	}
+	if claimResult.RowsAffected == 1 {
+		asset, found, err := GetVideoAssetByTokenAndPublicID(tokenID, publicAssetID)
+		return asset, found, err
+	}
+
+	asset, found, err := GetVideoAssetByTokenAndPublicID(tokenID, publicAssetID)
+	if err != nil || !found {
+		return asset, false, err
+	}
+	if asset.ChannelID != channelID || asset.Provider != provider || asset.BindingVersion != expectedBindingVersion || NormalizeVideoAssetID(asset.UpstreamAssetID) != expectedUpstreamAssetID {
+		return asset, false, nil
+	}
+	if asset.Status != VideoAssetStatusRepairing || asset.RepairLeaseUntil > now {
+		return asset, false, nil
+	}
+
+	expiredLeaseQuery := baseQuery().
+		Where("status = ? and repair_lease_owner = ? and repair_lease_until = ?", VideoAssetStatusRepairing, asset.RepairLeaseOwner, asset.RepairLeaseUntil)
+	// CreateAsset 已开始但没有候选 ID时，无法判断 POST 是否成功；禁止过期接管后重复创建。
+	if asset.RepairCreateStartedAt > 0 && NormalizeVideoAssetID(asset.RepairUpstreamAssetID) == "" {
+		unknownResult := expiredLeaseQuery.Updates(map[string]any{
+			"status":             VideoAssetStatusRepairUnknown,
+			"repair_lease_owner": "",
+			"repair_lease_until": 0,
+			"error":              "upstream asset repair result is unknown",
+			"updated_at":         now,
+		})
+		if unknownResult.Error != nil {
+			return nil, false, unknownResult.Error
+		}
+		latest, latestFound, lookupErr := GetVideoAssetByTokenAndPublicID(tokenID, publicAssetID)
+		if lookupErr != nil || latestFound {
+			return latest, false, lookupErr
+		}
+		return nil, false, gorm.ErrRecordNotFound
+	}
+
+	claimResult = expiredLeaseQuery.Updates(map[string]any{
+		"repair_lease_owner": leaseOwner,
+		"repair_lease_until": leaseUntil,
+		"error":              "",
+		"updated_at":         now,
+	})
+	if claimResult.Error != nil {
+		return nil, false, claimResult.Error
+	}
+	latest, latestFound, lookupErr := GetVideoAssetByTokenAndPublicID(tokenID, publicAssetID)
+	if lookupErr != nil || latestFound {
+		return latest, claimResult.RowsAffected == 1, lookupErr
+	}
+	return nil, false, gorm.ErrRecordNotFound
+}
+
+// MarkVideoAssetRepairCreateStarted 在发送不可安全重试的 CreateAsset 前持久化阶段标记。
+func MarkVideoAssetRepairCreateStarted(tokenID int, publicAssetID, leaseOwner string, bindingVersion int64) (bool, error) {
+	if tokenID <= 0 || bindingVersion < 0 || strings.TrimSpace(leaseOwner) == "" {
+		return false, gorm.ErrInvalidData
+	}
+	now := common.GetTimestamp()
+	result := DB.Model(&VideoAsset{}).
+		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and repair_create_started_at = ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, 0, 0).
+		Updates(map[string]any{
+			"repair_create_started_at": now,
+			"updated_at":               now,
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
+// SaveVideoAssetRepairCandidate 保存已经创建但尚未确认可用的新上游素材。
+func SaveVideoAssetRepairCandidate(tokenID int, publicAssetID, leaseOwner string, bindingVersion int64, upstreamRecordID, upstreamAssetID, upstreamAssetURL string) (bool, error) {
+	upstreamAssetID = NormalizeVideoAssetID(upstreamAssetID)
+	if tokenID <= 0 || bindingVersion < 0 || strings.TrimSpace(leaseOwner) == "" || upstreamAssetID == "" {
+		return false, gorm.ErrInvalidData
+	}
+	result := DB.Model(&VideoAsset{}).
+		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and repair_create_started_at > ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, 0, 0).
+		Updates(map[string]any{
+			"repair_upstream_record_id": strings.TrimSpace(upstreamRecordID),
+			"repair_upstream_asset_id":  upstreamAssetID,
+			"repair_upstream_asset_url": strings.TrimSpace(upstreamAssetURL),
+			"updated_at":                common.GetTimestamp(),
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
+// ExpireVideoAssetRepairLease 提前结束当前租约但保留候选绑定，供后续请求安全续查。
+func ExpireVideoAssetRepairLease(tokenID int, publicAssetID, leaseOwner string, bindingVersion int64) (bool, error) {
+	if tokenID <= 0 || bindingVersion < 0 || strings.TrimSpace(leaseOwner) == "" {
+		return false, gorm.ErrInvalidData
+	}
+	result := DB.Model(&VideoAsset{}).
+		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, 0).
+		Updates(map[string]any{
+			"repair_lease_until": 0,
+			"updated_at":         common.GetTimestamp(),
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
+// CompleteVideoAssetRepair 仅允许当前租约持有者替换预期版本的绑定。
+func CompleteVideoAssetRepair(tokenID int, publicAssetID, leaseOwner string, bindingVersion int64, binding VideoAssetRepairBinding) (bool, error) {
+	status := strings.TrimSpace(binding.Status)
+	if status == "" {
+		status = VideoAssetStatusCompleted
+	}
+	upstreamAssetID := NormalizeVideoAssetID(binding.UpstreamAssetID)
+	if tokenID <= 0 || bindingVersion < 0 || strings.TrimSpace(leaseOwner) == "" || upstreamAssetID == "" || status != VideoAssetStatusCompleted {
+		return false, gorm.ErrInvalidData
+	}
+	now := common.GetTimestamp()
+	result := DB.Model(&VideoAsset{}).
+		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and repair_upstream_asset_id = ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, upstreamAssetID, 0).
+		Updates(map[string]any{
+			"upstream_record_id":        strings.TrimSpace(binding.UpstreamRecordID),
+			"upstream_asset_id":         upstreamAssetID,
+			"upstream_asset_url":        strings.TrimSpace(binding.UpstreamAssetURL),
+			"status":                    status,
+			"raw_response":              binding.RawResponse,
+			"error":                     binding.Error,
+			"binding_version":           bindingVersion + 1,
+			"repair_lease_owner":        "",
+			"repair_lease_until":        0,
+			"repair_create_started_at":  0,
+			"repair_upstream_record_id": "",
+			"repair_upstream_asset_id":  "",
+			"repair_upstream_asset_url": "",
+			"last_repaired_at":          now,
+			"next_poll_at":              0,
+			"poll_attempts":             0,
+			"updated_at":                now,
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
+// FailVideoAssetRepair 释放当前修复租约；结果未知时使用 repair_unknown 阻止自动重复 POST。
+func FailVideoAssetRepair(tokenID int, publicAssetID, leaseOwner string, bindingVersion int64, status, message string, clearCandidate bool) (bool, error) {
+	status = strings.TrimSpace(status)
+	if tokenID <= 0 || bindingVersion < 0 || strings.TrimSpace(leaseOwner) == "" ||
+		(status != VideoAssetStatusStale && status != VideoAssetStatusRepairFailed && status != VideoAssetStatusRepairUnknown) {
+		return false, gorm.ErrInvalidData
+	}
+	updates := map[string]any{
+		"status":             status,
+		"error":              message,
+		"repair_lease_owner": "",
+		"repair_lease_until": 0,
+		"updated_at":         common.GetTimestamp(),
+	}
+	if clearCandidate {
+		updates["repair_create_started_at"] = 0
+		updates["repair_upstream_record_id"] = ""
+		updates["repair_upstream_asset_id"] = ""
+		updates["repair_upstream_asset_url"] = ""
+	}
+	result := DB.Model(&VideoAsset{}).
+		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, 0).
+		Updates(updates)
+	return result.RowsAffected == 1, result.Error
+}
+
 // UpdateVideoAssetByTokenAndPublicID 按 Token 权限边界更新统一素材记录。
 func UpdateVideoAssetByTokenAndPublicID(tokenID int, publicAssetID string, update VideoAssetUpdate) (bool, error) {
 	publicAssetID = NormalizeVideoAssetID(publicAssetID)
@@ -450,7 +677,7 @@ func ClaimVideoAssetDeletion(tokenID int, publicAssetID string) (*VideoAsset, bo
 		if asset.Status == VideoAssetStatusDeleting || asset.Status == VideoAssetStatusDeleted {
 			return nil
 		}
-		if asset.Status == "pending" && strings.TrimSpace(asset.UpstreamRecordID) != "" && strings.TrimSpace(asset.UpstreamAssetID) == "" {
+		if asset.Status == VideoAssetStatusRepairing || (asset.Status == "pending" && strings.TrimSpace(asset.UpstreamRecordID) != "" && strings.TrimSpace(asset.UpstreamAssetID) == "") {
 			return ErrVideoAssetNotReady
 		}
 		updateResult := tx.Model(&VideoAsset{}).

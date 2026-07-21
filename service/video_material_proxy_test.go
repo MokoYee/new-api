@@ -124,17 +124,17 @@ func TestProxyVideoMaterialLogsJSONRequestAndClientResponse(t *testing.T) {
 	require.Nil(t, proxyErr)
 	require.NotNil(t, resp)
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
-	marker := "video_material_proxy "
 	logOutput := logBuffer.String()
-	markerIndex := strings.LastIndex(logOutput, marker)
-	require.NotEqual(t, -1, markerIndex)
-	entry := logOutput[markerIndex+len(marker):]
-	assert.Equal(t, "material", gjson.Get(entry, "mode").String())
-	assert.Equal(t, "req-material-log", gjson.Get(entry, "request_id").String())
-	assert.Equal(t, "/api/v1/assets?model=seedance-video", gjson.Get(entry, "uri").String())
-	assert.JSONEq(t, requestBody, gjson.Get(entry, "request_body").String())
-	assert.JSONEq(t, `{"error":"InvalidParameter.DownloadFailed"}`, gjson.Get(entry, "response_body").String())
-	assert.JSONEq(t, `{"error":"InvalidParameter.DownloadFailed"}`, gjson.Get(entry, "upstream_response").String())
+	contextLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_context")
+	requestLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_request")
+	responseLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_response")
+	assert.Contains(t, contextLine, `mode="material"`)
+	assert.Contains(t, contextLine, `request_id="req-material-log"`)
+	assert.Contains(t, contextLine, `uri="/api/v1/assets?model=seedance-video"`)
+	assert.Contains(t, requestLine, "body="+requestBody)
+	assert.Contains(t, responseLine, `body={"error":"InvalidParameter.DownloadFailed"}`)
+	assert.Contains(t, responseLine, `upstream_body={"error":"InvalidParameter.DownloadFailed"}`)
+	assert.NotContains(t, requestLine, `\"model\"`)
 	assert.NotContains(t, logOutput, "upstream-key")
 }
 
@@ -160,15 +160,14 @@ func TestProxyVideoMaterialLogsPutJSONRequest(t *testing.T) {
 	require.Nil(t, proxyErr)
 	require.NotNil(t, resp)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	marker := "video_material_proxy "
 	logOutput := logBuffer.String()
-	markerIndex := strings.LastIndex(logOutput, marker)
-	require.NotEqual(t, -1, markerIndex)
-	entry := logOutput[markerIndex+len(marker):]
-	assert.Equal(t, http.MethodPut, gjson.Get(entry, "method").String())
-	assert.Equal(t, "/api/v1/groups/own?model=seedance-video", gjson.Get(entry, "uri").String())
-	assert.JSONEq(t, requestBody, gjson.Get(entry, "request_body").String())
-	assert.JSONEq(t, `{"group_id":"own","name":"renamed"}`, gjson.Get(entry, "response_body").String())
+	contextLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_context")
+	requestLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_request")
+	responseLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_response")
+	assert.Contains(t, contextLine, `method="PUT"`)
+	assert.Contains(t, contextLine, `uri="/api/v1/groups/own?model=seedance-video"`)
+	assert.Contains(t, requestLine, "body="+requestBody)
+	assert.Contains(t, responseLine, `body={"group_id":"own","name":"renamed"}`)
 }
 
 func TestProxyVideoMaterialLogsDeleteJSONRequest(t *testing.T) {
@@ -198,15 +197,14 @@ func TestProxyVideoMaterialLogsDeleteJSONRequest(t *testing.T) {
 	require.NotNil(t, resp)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	assert.Empty(t, upstreamDeleteBody, "日志读取不能改变该方法原有的上游请求体")
-	marker := "video_material_proxy "
 	logOutput := logBuffer.String()
-	markerIndex := strings.LastIndex(logOutput, marker)
-	require.NotEqual(t, -1, markerIndex)
-	entry := logOutput[markerIndex+len(marker):]
-	assert.Equal(t, http.MethodDelete, gjson.Get(entry, "method").String())
-	assert.Equal(t, "/api/v1/assets/own?model=seedance-video", gjson.Get(entry, "uri").String())
-	assert.JSONEq(t, requestBody, gjson.Get(entry, "request_body").String())
-	assert.JSONEq(t, `{}`, gjson.Get(entry, "response_body").String())
+	contextLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_context")
+	requestLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_request")
+	responseLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_response")
+	assert.Contains(t, contextLine, `method="DELETE"`)
+	assert.Contains(t, contextLine, `uri="/api/v1/assets/own?model=seedance-video"`)
+	assert.Contains(t, requestLine, "body="+requestBody)
+	assert.Contains(t, responseLine, "body={}")
 }
 
 func TestProxyVideoMaterialLogsGetURIAndResponseWithoutRequestBody(t *testing.T) {
@@ -225,15 +223,14 @@ func TestProxyVideoMaterialLogsGetURIAndResponseWithoutRequestBody(t *testing.T)
 	require.Nil(t, proxyErr)
 	require.NotNil(t, resp)
 	require.Equal(t, http.StatusOK, resp.StatusCode)
-	marker := "video_material_proxy "
 	logOutput := logBuffer.String()
-	markerIndex := strings.LastIndex(logOutput, marker)
-	require.NotEqual(t, -1, markerIndex)
-	entry := logOutput[markerIndex+len(marker):]
-	assert.Equal(t, http.MethodGet, gjson.Get(entry, "method").String())
-	assert.Equal(t, "/api/v1/groups/group-own", gjson.Get(entry, "uri").String())
-	assert.False(t, gjson.Get(entry, "request_body").Exists())
-	assert.JSONEq(t, `{"group_id":"group-own","name":"campaign"}`, gjson.Get(entry, "response_body").String())
+	contextLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_context")
+	requestLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_request")
+	responseLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_response")
+	assert.Contains(t, contextLine, `method="GET"`)
+	assert.Contains(t, contextLine, `uri="/api/v1/groups/group-own"`)
+	assert.Contains(t, requestLine, "body=<empty>")
+	assert.Contains(t, responseLine, `body={"group_id":"group-own","name":"campaign"}`)
 }
 
 func TestProxyVideoMaterialNamespacesCreateNames(t *testing.T) {
@@ -982,13 +979,11 @@ func TestProxyVideoMaterialAuxiliaryRoutesRemainUnmodified(t *testing.T) {
 	require.Nil(t, proxyErr)
 	require.JSONEq(t, `{"access_key":"ak-test"}`, string(credentialResp.Body))
 	require.JSONEq(t, `{"name":"client-credential"}`, credentialBody)
-	marker := "video_material_proxy "
 	logOutput := logBuffer.String()
-	markerIndex := strings.LastIndex(logOutput, marker)
-	require.NotEqual(t, -1, markerIndex)
-	entry := logOutput[markerIndex+len(marker):]
-	assert.JSONEq(t, `{"name":"client-credential"}`, gjson.Get(entry, "request_body").String())
-	assert.JSONEq(t, `{"access_key":"ak-test"}`, gjson.Get(entry, "response_body").String())
+	requestLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_request")
+	responseLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_response")
+	assert.Contains(t, requestLine, `body={"name":"client-credential"}`)
+	assert.Contains(t, responseLine, `body={"access_key":"ak-test"}`)
 }
 
 func TestProxySignedVideoMaterialPreservesSignatureHeaders(t *testing.T) {
@@ -1178,6 +1173,18 @@ func captureVideoMaterialTestLogs(t *testing.T) *bytes.Buffer {
 		common.LogWriterMu.Unlock()
 	})
 	return logBuffer
+}
+
+func lastVideoMaterialLogLine(t *testing.T, output, event string) string {
+	t.Helper()
+	marker := event + " "
+	markerIndex := strings.LastIndex(output, marker)
+	require.NotEqual(t, -1, markerIndex)
+	line := output[markerIndex:]
+	if end := strings.IndexByte(line, '\n'); end >= 0 {
+		line = line[:end]
+	}
+	return line
 }
 
 func setupVideoMaterialProxyTest(t *testing.T, handler http.Handler) {

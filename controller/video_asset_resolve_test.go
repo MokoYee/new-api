@@ -39,7 +39,7 @@ func setupVideoAssetResolveTestDB(t *testing.T) {
 	require.NoError(t, err)
 	model.DB = db
 	model.LOG_DB = db
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.VideoAsset{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}, &model.VideoAssetGroup{}, &model.VideoAsset{}))
 
 	t.Cleanup(func() {
 		sqlDB, err := db.DB()
@@ -172,6 +172,80 @@ func TestOfficialVideoTaskAcceptsOwnedTurboUpstreamAssetID(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, 10, locked.Id)
 	require.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://owned-upstream-id")
+}
+
+func TestOfficialVideoTaskResumesExpiredTurboAssetRepairBeforeRelay(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	const modelName = "seedance-video"
+	var oldLookupCalls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/assets/asset-new":
+			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
+		case "/api/v1/assets/asset-old":
+			oldLookupCalls++
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertVideoAssetResolveChannel(t, 11, "default", modelName)
+	settings, err := common.Marshal(dto.ChannelSettings{AssetBaseURL: server.URL})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 11).Updates(map[string]any{
+		"type":    constant.ChannelTypeTurboVideo,
+		"setting": string(settings),
+	}).Error)
+	group := &model.VideoAssetGroup{
+		PublicGroupID:   "group-repair-resume",
+		UserID:          7,
+		TokenID:         8,
+		ChannelID:       11,
+		Provider:        model.VideoAssetProviderTurboVideo,
+		UpstreamGroupID: "upstream-group",
+		Name:            "repair-resume",
+		Status:          model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	asset := &model.VideoAsset{
+		PublicAssetID:          "asset-public",
+		UserID:                 7,
+		TokenID:                8,
+		GroupID:                group.ID,
+		ChannelID:              11,
+		Provider:               model.VideoAssetProviderTurboVideo,
+		AssetType:              "Image",
+		Status:                 model.VideoAssetStatusRepairing,
+		DisplayName:            "reference",
+		SourceURL:              "https://cdn.example.com/reference.png",
+		UpstreamAssetID:        "asset-old",
+		UpstreamAssetURL:       "asset://asset-old",
+		RepairLeaseOwner:       "expired-worker",
+		RepairLeaseUntil:       0,
+		RepairCreateStartedAt:  common.GetTimestamp(),
+		RepairUpstreamAssetID:  "asset-new",
+		RepairUpstreamAssetURL: "asset://asset-new",
+	}
+	require.NoError(t, model.InsertVideoAssetForActiveGroup(group, asset))
+	ctx := newVideoAssetResolveContext(t, `{
+		"model":"seedance-video",
+		"content":[{"type":"image_url","image_url":{"url":"asset://asset-public"}}]
+	}`)
+	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+	info := &relaycommon.RelayInfo{OriginModelName: modelName}
+
+	taskErr := resolveVideoAssetsForTask(ctx, info)
+
+	require.Nil(t, taskErr)
+	require.Zero(t, oldLookupCalls, "续查候选素材时不能重新依赖已失效的旧素材")
+	require.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://asset-new")
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
+	require.Equal(t, "asset-new", stored.UpstreamAssetID)
 }
 
 func TestResolveVideoAssetsForTaskRejectsOtherTokenVVDanceAsset(t *testing.T) {
@@ -398,6 +472,182 @@ func TestRetryTurboVideoAssetWithSourceURLOnlyRetriesMatchingErrorOnce(t *testin
 	require.False(t, retryTurboVideoAssetWithSourceURL(ctx, info, taskErr))
 }
 
+func TestIsConfirmedTurboVideoAssetNotFoundRequiresExactUpstreamFailure(t *testing.T) {
+	bindings := map[string]string{"asset-public": "asset-upstream"}
+	matchingError := `{"error":{"code":"InvalidParameter","message":"The specified asset asset-upstream is not found"}}`
+
+	tests := []struct {
+		name    string
+		taskErr *dto.TaskError
+		want    bool
+	}{
+		{
+			name: "confirmed upstream asset missing",
+			taskErr: &dto.TaskError{
+				Code:       "fail_to_fetch_task",
+				Message:    matchingError,
+				StatusCode: http.StatusBadRequest,
+			},
+			want: true,
+		},
+		{
+			name: "current turbo invalid SID response",
+			taskErr: &dto.TaskError{
+				Code:       "fail_to_fetch_task",
+				Message:    `{"error":{"code":"InvalidParameter","message":"The parameter content[1].image_url.url specified in the request is not valid: SID[asset-upstream] is invalid"}}`,
+				StatusCode: http.StatusBadRequest,
+			},
+			want: true,
+		},
+		{
+			name: "ordinary bad request",
+			taskErr: &dto.TaskError{
+				Code:       "invalid_request",
+				Message:    matchingError,
+				StatusCode: http.StatusBadRequest,
+			},
+		},
+		{
+			name: "different upstream asset",
+			taskErr: &dto.TaskError{
+				Code:       "fail_to_fetch_task",
+				Message:    `{"error":{"code":"InvalidParameter","message":"The specified asset asset-other is not found"}}`,
+				StatusCode: http.StatusBadRequest,
+			},
+		},
+		{
+			name: "asset id only shares a prefix",
+			taskErr: &dto.TaskError{
+				Code:       "fail_to_fetch_task",
+				Message:    `{"error":{"code":"InvalidParameter","message":"The specified asset asset-upstream-copy is not found"}}`,
+				StatusCode: http.StatusBadRequest,
+			},
+		},
+		{
+			name: "unrelated invalid parameter",
+			taskErr: &dto.TaskError{
+				Code:       "fail_to_fetch_task",
+				Message:    `{"error":{"code":"InvalidParameter","message":"The specified duration is not found"}}`,
+				StatusCode: http.StatusBadRequest,
+			},
+		},
+		{
+			name: "client supplied source URL cannot be downloaded",
+			taskErr: &dto.TaskError{
+				Code:       "fail_to_fetch_task",
+				Message:    `{"error":{"code":"InvalidParameter.DownloadFailed","message":"Failed to download media from the provided URL"}}`,
+				StatusCode: http.StatusBadRequest,
+			},
+		},
+		{
+			name: "local unknown asset error",
+			taskErr: &dto.TaskError{
+				Code:       "resolve_video_assets_failed",
+				Message:    "asset does not exist or is not accessible",
+				StatusCode: http.StatusBadRequest,
+			},
+		},
+		{
+			name: "unstructured upstream response",
+			taskErr: &dto.TaskError{
+				Code:       "fail_to_fetch_task",
+				Message:    "The specified asset asset-upstream is not found",
+				StatusCode: http.StatusBadRequest,
+			},
+		},
+		{
+			name: "server error",
+			taskErr: &dto.TaskError{
+				Code:       "fail_to_fetch_task",
+				Message:    matchingError,
+				StatusCode: http.StatusInternalServerError,
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.want, isConfirmedTurboVideoAssetNotFound(test.taskErr, bindings))
+		})
+	}
+}
+
+func TestConfirmedTurboVideoAssetNotFoundBindingsOnlyReturnsNamedAsset(t *testing.T) {
+	bindings := map[string]string{
+		"asset-public-a": "asset-upstream-a",
+		"asset-public-b": "asset-upstream-b",
+	}
+	taskErr := &dto.TaskError{
+		Code:       "fail_to_fetch_task",
+		Message:    `{"error":{"code":"InvalidParameter","message":"The specified asset asset-upstream-b is not found"}}`,
+		StatusCode: http.StatusBadRequest,
+	}
+
+	matched := confirmedTurboVideoAssetNotFoundBindings(taskErr, bindings)
+
+	require.Equal(t, map[string]string{"asset-public-b": "asset-upstream-b"}, matched)
+}
+
+func TestBuildUnifiedTurboVideoAssetRepairContextCanonicalizesOwnedUpstreamID(t *testing.T) {
+	originalBody := []byte(`{
+		"model":"seedance-video",
+		"content":[{"type":"image_url","image_url":{"url":"asset://asset-upstream"}}]
+	}`)
+	asset := &model.VideoAsset{
+		PublicAssetID:   "asset-public",
+		GroupID:         9,
+		Provider:        model.VideoAssetProviderTurboVideo,
+		UpstreamAssetID: "asset-upstream",
+	}
+
+	canonicalBody, bindings := buildUnifiedTurboVideoAssetRepairContext(originalBody, []videoAssetRewrite{{Asset: asset}})
+
+	require.Equal(t, map[string]string{"asset-public": "asset-upstream"}, bindings)
+	require.JSONEq(t, `{
+		"model":"seedance-video",
+		"content":[{"type":"image_url","image_url":{"url":"asset://asset-public"}}]
+	}`, string(canonicalBody))
+}
+
+func TestReplaceVideoAssetRequestBodyClosesPreviousStorage(t *testing.T) {
+	ctx := newVideoAssetResolveContext(t, `{"model":"seedance-video"}`)
+	previous, err := common.GetBodyStorage(ctx)
+	require.NoError(t, err)
+	t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+
+	require.NoError(t, replaceVideoAssetRequestBody(ctx, []byte(`{"model":"seedance-video","prompt":"updated"}`)))
+
+	_, err = previous.Bytes()
+	require.ErrorIs(t, err, common.ErrStorageClosed)
+	current, err := common.GetBodyStorage(ctx)
+	require.NoError(t, err)
+	body, err := current.Bytes()
+	require.NoError(t, err)
+	require.JSONEq(t, `{"model":"seedance-video","prompt":"updated"}`, string(body))
+}
+
+func TestRetryUnifiedTurboVideoAssetDoesNotRunForVVDance(t *testing.T) {
+	ctx := newVideoAssetResolveContext(t, `{"model":"seedance-video"}`)
+	info := &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeVVDance, ChannelId: 10},
+		TaskRelayInfo: &relaycommon.TaskRelayInfo{
+			TurboAssetRepairOriginalBody: []byte(`{"model":"seedance-video","content":[{"image_url":{"url":"asset://asset-public"}}]}`),
+			TurboAssetRepairBindings:     map[string]string{"asset-public": "asset-upstream"},
+		},
+	}
+	taskErr := &dto.TaskError{
+		Code:       "fail_to_fetch_task",
+		Message:    `{"error":{"code":"InvalidParameter","message":"The specified asset asset-upstream is not found"}}`,
+		StatusCode: http.StatusBadRequest,
+	}
+
+	retry, repairErr := retryUnifiedTurboVideoAsset(ctx, info, taskErr)
+
+	require.False(t, retry)
+	require.Nil(t, repairErr)
+	require.False(t, info.TaskRelayInfo.TurboAssetRepairTried)
+}
+
 func TestBuildTurboVideoAssetFallbackBodyKeepsUpstreamFlowWithoutSourceURL(t *testing.T) {
 	body, publicIDs, err := buildTurboVideoAssetFallbackBody(
 		[]byte(`{"content":[{"image_url":{"url":"asset://asset-public"}}]}`),
@@ -546,6 +796,34 @@ func TestResolveVideoAssetsForTaskRejectsChangedProvider(t *testing.T) {
 	require.Equal(t, "asset_channel_unavailable", taskErr.Code)
 	require.Equal(t, http.StatusConflict, taskErr.StatusCode)
 	require.Contains(t, taskErr.Message, "upload the asset again")
+	require.NotContains(t, taskErr.Message, "10")
+}
+
+func TestOfficialVideoTaskRequiresReuploadForUnknownRepairResult(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID:    "asset-repair-unknown",
+		UserID:           7,
+		TokenID:          8,
+		GroupID:          1,
+		ChannelID:        10,
+		Provider:         model.VideoAssetProviderTurboVideo,
+		Status:           model.VideoAssetStatusRepairUnknown,
+		UpstreamAssetID:  "upstream-repair-unknown",
+		UpstreamAssetURL: "asset://upstream-repair-unknown",
+	}))
+	ctx := newVideoAssetResolveContext(t, `{
+		"model":"seedance-video",
+		"content":[{"type":"image_url","image_url":{"url":"asset://asset-repair-unknown"}}]
+	}`)
+	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+
+	taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: "seedance-video"})
+
+	require.NotNil(t, taskErr)
+	require.Equal(t, "asset_reupload_required", taskErr.Code)
+	require.Equal(t, http.StatusConflict, taskErr.StatusCode)
+	require.Contains(t, taskErr.Message, "uploaded again")
 	require.NotContains(t, taskErr.Message, "10")
 }
 
