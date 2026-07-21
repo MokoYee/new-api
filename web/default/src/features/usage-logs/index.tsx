@@ -35,6 +35,7 @@ import {
 } from './components/usage-logs-provider'
 import { UsageLogsTable } from './components/usage-logs-table'
 import { UsageStatisticsTable } from './components/usage-statistics-table'
+import { UsageStatisticsWatermark } from './components/usage-statistics-watermark'
 import {
   isUsageLogsSectionId,
   USAGE_LOGS_DEFAULT_SECTION,
@@ -162,7 +163,9 @@ function UsageLogsContent() {
             )}
             <div className='min-h-0 flex-1'>
               {activeCategory === 'statistics' ? (
-                <UsageStatisticsTable />
+                <UsageStatisticsWatermark>
+                  <UsageStatisticsTable />
+                </UsageStatisticsWatermark>
               ) : (
                 <UsageLogsTable logCategory={activeCategory as LogCategory} />
               )}

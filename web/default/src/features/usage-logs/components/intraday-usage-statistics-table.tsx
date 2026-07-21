@@ -339,13 +339,6 @@ export function IntradayUsageStatisticsTable(
           copyable={false}
         />
       )}
-      {data?.data?.provisional && (
-        <StatusBadge
-          label={t('Provisional')}
-          variant='warning'
-          copyable={false}
-        />
-      )}
       <Tooltip>
         <TooltipTrigger
           render={
@@ -381,10 +374,12 @@ export function IntradayUsageStatisticsTable(
         primaryFilters={
           <>
             {props.reportTypeFilter}
-            {reportFilters}
+            <div className='grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'>
+              {reportFilters}
+              {userRemarkFilter}
+            </div>
           </>
         }
-        advancedFilters={userRemarkFilter}
         mobilePinnedFilters={props.reportTypeFilter}
         mobileFilters={
           <>
@@ -394,8 +389,6 @@ export function IntradayUsageStatisticsTable(
         }
         stats={statsBar}
         hasActiveFilters={hasActiveFilters}
-        hasAdvancedActiveFilters={advancedFilterCount > 0}
-        advancedFilterCount={advancedFilterCount}
         mobileFilterCount={
           Number(filters.modelName !== '') +
           Number(filters.tokenName !== '') +

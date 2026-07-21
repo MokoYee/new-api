@@ -556,7 +556,7 @@ export function UsageStatisticsTable() {
   )
   const groupByFilter =
     groupByItems.length > 0 ? (
-      <LogsFilterField className='sm:min-w-[9rem]'>
+      <LogsFilterField>
         <Select
           items={groupByItems}
           value={effectiveGroupBy}
@@ -589,9 +589,8 @@ export function UsageStatisticsTable() {
       </LogsFilterField>
     ) : null
   const dateRangeFilter = (
-    <LogsFilterField className='sm:max-w-[17rem]'>
+    <LogsFilterField>
       <UsageStatsDateRangePicker
-        className='sm:max-w-[17rem]'
         start={filters.startTime}
         end={filters.endTime}
         onChange={({ start, end }) => {
@@ -834,12 +833,14 @@ export function UsageStatisticsTable() {
         primaryFilters={
           <>
             {reportTypeFilter}
-            {dateRangeFilter}
-            {groupByFilter}
-            {reportFilters}
+            <div className='grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'>
+              {dateRangeFilter}
+              {groupByFilter}
+              {reportFilters}
+              {advancedFilters}
+            </div>
           </>
         }
-        advancedFilters={advancedFilters}
         mobilePinnedFilters={
           <>
             {reportTypeFilter}
@@ -855,8 +856,6 @@ export function UsageStatisticsTable() {
         }
         stats={statsBar}
         hasActiveFilters={canReset}
-        hasAdvancedActiveFilters={advancedFilterCount > 0}
-        advancedFilterCount={advancedFilterCount}
         mobileFilterCount={
           Number(reportConfig.showModelFilter && filters.modelName !== '') +
           Number(reportConfig.showUsernameFilter && filters.username !== '') +
