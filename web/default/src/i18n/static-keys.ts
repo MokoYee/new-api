@@ -532,6 +532,13 @@ export const STATIC_I18N_KEYS = [
   'Batch detection failed',
   'Batch detection complete: {{channels}} channels, {{add}} to add, {{remove}} to remove, {{fails}} failed',
 
+  // Usage statistics audit logs
+  'Exported channel usage statistics ({{startDate}} to {{endDate}})',
+  'Exported profit analysis ({{startDate}} to {{endDate}})',
+  'Exported summary usage statistics ({{startDate}} to {{endDate}})',
+  'Exported user usage statistics ({{startDate}} to {{endDate}})',
+  'Started usage statistics rebuild ({{startDate}} to {{endDate}})',
+
   // Dashboard flow stages (labels/descriptions passed to t at runtime)
   'User',
   'Node',

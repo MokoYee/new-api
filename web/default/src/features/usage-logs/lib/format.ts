@@ -330,6 +330,17 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'option.payment_compliance': 'Confirmed payment compliance',
   'option.reset_ratio': 'Reset model ratios',
   'option.clear_affinity_cache': 'Cleared channel affinity cache',
+  // Usage statistics
+  'usage_stats.export.channel':
+    'Exported channel usage statistics ({{startDate}} to {{endDate}})',
+  'usage_stats.export.profit':
+    'Exported profit analysis ({{startDate}} to {{endDate}})',
+  'usage_stats.export.summary':
+    'Exported summary usage statistics ({{startDate}} to {{endDate}})',
+  'usage_stats.export.user':
+    'Exported user usage statistics ({{startDate}} to {{endDate}})',
+  'usage_stats.rebuild':
+    'Started usage statistics rebuild ({{startDate}} to {{endDate}})',
   // Custom OAuth
   'custom_oauth.create': 'Created a custom OAuth provider',
   'custom_oauth.update': 'Updated a custom OAuth provider',

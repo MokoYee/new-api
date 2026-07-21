@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -200,6 +201,61 @@ func TestUsageProfitStatsSerializesDateOnlyForDateDimension(t *testing.T) {
 	withDate, err := common.Marshal(model.UsageProfitStats{StatDate: "2026-06-02"})
 	require.NoError(t, err)
 	assert.Contains(t, string(withDate), `"stat_date":"2026-06-02"`)
+}
+
+func TestRecordUsageStatsAuditCreatesManageLogWithDateRange(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Log{}))
+
+	user := &model.User{
+		Username: "stats-auditor",
+		Role:     common.RoleAdminUser,
+		Status:   common.UserStatusEnabled,
+	}
+	require.NoError(t, db.Create(user).Error)
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/api/usage-stats/user/export", nil)
+	ctx.Request.RemoteAddr = "203.0.113.10:12345"
+	ctx.Set("id", user.Id)
+	ctx.Set("username", user.Username)
+	ctx.Set("role", user.Role)
+
+	recordUsageStatsAudit(ctx, "usage_stats.export.user", model.UsageStatsQuery{
+		StartDate: "2026-07-01",
+		EndDate:   "2026-07-20",
+		GroupBy:   model.UsageStatsGroupByDate,
+	}, map[string]interface{}{
+		"scope": "all",
+	})
+
+	var auditLog model.Log
+	require.NoError(t, db.Order("id DESC").First(&auditLog).Error)
+	assert.Equal(t, model.LogTypeManage, auditLog.Type)
+	assert.Equal(t, user.Id, auditLog.UserId)
+	assert.Equal(t, user.Username, auditLog.Username)
+	assert.Equal(t, "203.0.113.10", auditLog.Ip)
+	assert.Equal(t, "Exported user usage statistics (2026-07-01 to 2026-07-20)", auditLog.Content)
+
+	var other struct {
+		Op struct {
+			Action string `json:"action"`
+			Params struct {
+				StartDate string `json:"startDate"`
+				EndDate   string `json:"endDate"`
+				GroupBy   string `json:"groupBy"`
+				Scope     string `json:"scope"`
+			} `json:"params"`
+		} `json:"op"`
+	}
+	require.NoError(t, common.UnmarshalJsonStr(auditLog.Other, &other))
+	assert.Equal(t, "usage_stats.export.user", other.Op.Action)
+	assert.Equal(t, "2026-07-01", other.Op.Params.StartDate)
+	assert.Equal(t, "2026-07-20", other.Op.Params.EndDate)
+	assert.Equal(t, model.UsageStatsGroupByDate, other.Op.Params.GroupBy)
+	assert.Equal(t, "all", other.Op.Params.Scope)
+	assert.True(t, common.GetContextKeyBool(ctx, constant.ContextKeyAuditLogged))
 }
 
 func TestWriteProfitStatsCSVDateGroupUsesDateDimension(t *testing.T) {

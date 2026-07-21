@@ -147,6 +147,9 @@ func ExportUsageChannelStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	recordUsageStatsAudit(c, "usage_stats.export.channel", query, map[string]interface{}{
+		"scope": "all",
+	})
 	writeCSV(c, "usage-channel-stats", buildChannelStatsCSVHeader(query.GroupBy), func(w *csv.Writer) error {
 		for _, row := range rows {
 			if err := w.Write(buildChannelStatsCSVRecord(row, query.GroupBy)); err != nil {
@@ -240,6 +243,9 @@ func ExportUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	recordUsageStatsAudit(c, "usage_stats.export.user", query, map[string]interface{}{
+		"scope": "all",
+	})
 	writeUserStatsCSV(c, rows, true, query.GroupBy)
 }
 
@@ -279,6 +285,9 @@ func ExportSelfUsageUserStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	recordUsageStatsAudit(c, "usage_stats.export.user", query, map[string]interface{}{
+		"scope": "self",
+	})
 	writeUserStatsCSV(c, rows, false, model.UsageStatsGroupByDetail)
 }
 
@@ -391,6 +400,9 @@ func ExportUsageSummaryStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	recordUsageStatsAudit(c, "usage_stats.export.summary", query, map[string]interface{}{
+		"scope": "all",
+	})
 	writeSummaryStatsCSV(c, rows, true)
 }
 
@@ -429,6 +441,9 @@ func ExportSelfUsageSummaryStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	recordUsageStatsAudit(c, "usage_stats.export.summary", query, map[string]interface{}{
+		"scope": "self",
+	})
 	writeSummaryStatsCSV(c, rows, false)
 }
 
@@ -467,6 +482,9 @@ func ExportUsageProfitStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	recordUsageStatsAudit(c, "usage_stats.export.profit", query, map[string]interface{}{
+		"scope": "all",
+	})
 	writeProfitStatsCSV(c, rows, query.GroupBy)
 }
 
@@ -508,6 +526,9 @@ func RebuildUsageStats(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	recordUsageStatsAudit(c, "usage_stats.rebuild", query, map[string]interface{}{
+		"count": len(dateStrings),
+	})
 	common.ApiSuccess(c, usageStatsRebuildResponse{
 		Count:     len(dateStrings),
 		StartDate: query.StartDate,
@@ -515,6 +536,20 @@ func RebuildUsageStats(c *gin.Context) {
 		Dates:     dateStrings,
 		Status:    model.UsageSummaryStatusRunning,
 	})
+}
+
+func recordUsageStatsAudit(c *gin.Context, action string, query model.UsageStatsQuery, extra map[string]interface{}) {
+	params := map[string]interface{}{
+		"startDate": query.StartDate,
+		"endDate":   query.EndDate,
+	}
+	if query.GroupBy != "" {
+		params["groupBy"] = query.GroupBy
+	}
+	for key, value := range extra {
+		params[key] = value
+	}
+	recordManageAudit(c, action, params)
 }
 
 func writeSummaryStatsCSV(c *gin.Context, rows []model.UsageSummaryStats, includeActiveUserAndChannel bool) {
