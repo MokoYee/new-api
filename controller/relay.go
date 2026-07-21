@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gorilla/websocket"
+	"github.com/tidwall/gjson"
 )
 
 func relayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
@@ -914,24 +916,50 @@ func retryTurboVideoAssetWithSourceURL(c *gin.Context, info *relaycommon.RelayIn
 	return true
 }
 
-// respondTaskError 统一输出 Task 错误响应（含 429 限流提示改写）
+// respondTaskError 统一输出 Task 错误响应。
 func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 	path := c.Request.URL.Path
-	sanitizeOfficialError := !taskErr.LocalError || taskErr.StatusCode >= http.StatusInternalServerError
+	requestID := c.GetString(common.RequestIdKey)
+	upstreamHTTPError := !taskErr.LocalError && taskErr.Code == "fail_to_fetch_task"
+	sanitizeOfficialError := !upstreamHTTPError && taskErr.StatusCode >= http.StatusInternalServerError
+	sanitizedCode := ""
+	sanitizedMessage := ""
 	if sanitizeOfficialError && relayconstant.IsOfficialVideoTaskCollectionPath(path) {
-		c.JSON(taskErr.StatusCode, &dto.TaskError{
-			Code:       "video_task_submit_failed",
-			Message:    "视频任务提交失败，请稍后重试。",
-			Data:       nil,
-			StatusCode: taskErr.StatusCode,
-		})
+		sanitizedCode = "video_task_submit_failed"
+		sanitizedMessage = "视频任务提交失败，请稍后重试。"
+	} else if sanitizeOfficialError && relayconstant.IsOfficialVideoTaskDetailPath(path) {
+		sanitizedCode = "video_task_query_failed"
+		sanitizedMessage = "视频任务查询失败，请稍后重试。"
+	}
+	if !taskErr.LocalError || sanitizeOfficialError {
+		logger.LogError(c.Request.Context(), fmt.Sprintf(
+			"video_task_error request_id=%q method=%q path=%q status_code=%d internal_code=%q local_error=%t user_id=%d token_id=%d channel_id=%d channel_name=%q reason=%s",
+			requestID,
+			c.Request.Method,
+			path,
+			taskErr.StatusCode,
+			taskErr.Code,
+			taskErr.LocalError,
+			c.GetInt("id"),
+			c.GetInt("token_id"),
+			c.GetInt("channel_id"),
+			c.GetString("channel_name"),
+			logger.FormatPayloadForLog(common.LocalLogPreview(taskErr.Message)),
+		))
+	}
+
+	// 上游 HTTP 错误只提取稳定字段，状态码保持不变，避免渠道切换改变公开错误结构。
+	if upstreamHTTPError {
+		c.JSON(taskErr.StatusCode, normalizeUpstreamTaskError(taskErr, requestID))
 		return
 	}
-	if sanitizeOfficialError && relayconstant.IsOfficialVideoTaskDetailPath(path) {
+
+	if sanitizedCode != "" {
 		c.JSON(taskErr.StatusCode, &dto.TaskError{
-			Code:       "video_task_query_failed",
-			Message:    "视频任务查询失败，请稍后重试。",
+			Code:       sanitizedCode,
+			Message:    sanitizedMessage,
 			Data:       nil,
+			RequestID:  requestID,
 			StatusCode: taskErr.StatusCode,
 		})
 		return
@@ -939,7 +967,62 @@ func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 	if taskErr.StatusCode == http.StatusTooManyRequests {
 		taskErr.Message = "当前分组上游负载已饱和，请稍后再试"
 	}
+	taskErr.RequestID = requestID
 	c.JSON(taskErr.StatusCode, taskErr)
+}
+
+// normalizeUpstreamTaskError 将不同供应商的错误字段映射到平台固定的 Task 错误协议。
+func normalizeUpstreamTaskError(taskErr *dto.TaskError, requestID string) *dto.TaskError {
+	response := &dto.TaskError{
+		Code:       taskErr.Code,
+		Message:    taskErr.Message,
+		Data:       nil,
+		RequestID:  requestID,
+		StatusCode: taskErr.StatusCode,
+	}
+	upstreamError := gjson.Parse(strings.TrimSpace(taskErr.Message))
+	if !upstreamError.IsObject() {
+		return response
+	}
+	mapped := false
+	messageMapped := false
+	for _, field := range []string{"error.code", "code", "error.type", "error_code", "errorCode", "status_code", "statusCode"} {
+		if code := strings.TrimSpace(upstreamError.Get(field).String()); code != "" {
+			response.Code = code
+			mapped = true
+			break
+		}
+	}
+	for _, field := range []string{"error.message", "message", "msg", "error_msg", "errorMessage", "detail", "status_msg", "statusMessage"} {
+		if message := strings.TrimSpace(upstreamError.Get(field).String()); message != "" {
+			response.Message = message
+			mapped = true
+			messageMapped = true
+			break
+		}
+	}
+	if !messageMapped {
+		errorValue := upstreamError.Get("error")
+		if errorValue.Type == gjson.String && strings.TrimSpace(errorValue.String()) != "" {
+			response.Message = strings.TrimSpace(errorValue.String())
+			mapped = true
+			messageMapped = true
+		}
+	}
+	if !mapped {
+		return response
+	}
+	if !messageMapped {
+		response.Message = response.Code
+	}
+	data := upstreamError.Get("data")
+	if !data.Exists() {
+		data = upstreamError.Get("error.data")
+	}
+	if data.Exists() {
+		response.Data = json.RawMessage(data.Raw)
+	}
+	return response
 }
 
 func shouldRetryTaskRelay(c *gin.Context, channelId int, taskErr *dto.TaskError, retryTimes int) bool {

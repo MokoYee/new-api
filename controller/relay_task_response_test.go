@@ -1,9 +1,9 @@
 package controller
 
 import (
+	"bytes"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -54,99 +54,172 @@ func TestOfficialVideoTaskSubmitPreservesLegacyResponseContract(t *testing.T) {
 	assert.Empty(t, recorder.Header().Get("X-Upstream-Task"))
 }
 
-func TestRespondTaskErrorSanitizesOnlyOfficialProviderErrors(t *testing.T) {
+func TestRespondTaskErrorNormalizesProviderErrors(t *testing.T) {
 	tests := []struct {
-		name        string
-		method      string
-		path        string
-		localError  bool
-		wantCode    string
-		wantMessage string
-		wantData    bool
-		wantSecret  bool
-		statusCode  int
+		name          string
+		method        string
+		path          string
+		code          string
+		message       string
+		data          any
+		localError    bool
+		statusCode    int
+		wantCode      string
+		wantMessage   string
+		wantDataField string
+		wantDataValue string
+		wantLog       bool
 	}{
 		{
-			name:        "official provider error",
+			name:        "unified Turbo nested 400 error",
 			method:      http.MethodPost,
 			path:        "/api/v3/contents/generations/tasks",
-			wantCode:    "video_task_submit_failed",
-			wantMessage: "视频任务提交失败，请稍后重试。",
+			code:        "fail_to_fetch_task",
+			message:     `{"error":{"code":"***.PrivacyInformation","message":"The request failed because the input image may contain real person"}}`,
+			statusCode:  http.StatusBadRequest,
+			wantCode:    "***.PrivacyInformation",
+			wantMessage: "The request failed because the input image may contain real person",
+			wantLog:     true,
 		},
 		{
-			name:        "official query provider error",
+			name:          "unified VVDance top-level 503 error",
+			method:        http.MethodPost,
+			path:          "/api/v3/contents/generations/tasks",
+			code:          "fail_to_fetch_task",
+			message:       `{"code":"CONTENT_POLICY","message":"audio contains sensitive information","data":{"stage":"audio"}}`,
+			statusCode:    http.StatusServiceUnavailable,
+			wantCode:      "CONTENT_POLICY",
+			wantMessage:   "audio contains sensitive information",
+			wantDataField: "data.stage",
+			wantDataValue: "audio",
+			wantLog:       true,
+		},
+		{
+			name:        "unified query nested 502 error",
 			method:      http.MethodGet,
 			path:        "/api/v3/contents/generations/tasks/task-public",
-			wantCode:    "video_task_query_failed",
-			wantMessage: "视频任务查询失败，请稍后重试。",
+			code:        "fail_to_fetch_task",
+			message:     `{"error":{"code":"UPSTREAM_TIMEOUT","message":"task query timed out"}}`,
+			statusCode:  http.StatusBadGateway,
+			wantCode:    "UPSTREAM_TIMEOUT",
+			wantMessage: "task query timed out",
+			wantLog:     true,
 		},
 		{
-			name:        "legacy provider error",
+			name:        "legacy Turbo nested 400 error",
 			method:      http.MethodPost,
 			path:        "/v1/video/generations",
-			wantCode:    "provider_error",
-			wantMessage: "asset asset-upstream-secret failed at https://provider.example.com",
-			wantData:    true,
-			wantSecret:  true,
+			code:        "fail_to_fetch_task",
+			message:     `{"error":{"code":"InvalidParameter","message":"asset asset-client-visible is not found"}}`,
+			statusCode:  http.StatusBadRequest,
+			wantCode:    "InvalidParameter",
+			wantMessage: "asset asset-client-visible is not found",
+			wantLog:     true,
 		},
 		{
-			name:        "official local validation error",
+			name:        "provider plain-text 502 error",
 			method:      http.MethodPost,
 			path:        "/api/v3/contents/generations/tasks",
-			localError:  true,
-			wantCode:    "invalid_duration",
-			wantMessage: "duration must be between 4 and 15",
-			wantData:    true,
-			statusCode:  http.StatusBadRequest,
+			code:        "fail_to_fetch_task",
+			message:     "upstream gateway timeout",
+			data:        map[string]any{"upstream_task_id": "internal-task-id"},
+			statusCode:  http.StatusBadGateway,
+			wantCode:    "fail_to_fetch_task",
+			wantMessage: "upstream gateway timeout",
+			wantLog:     true,
+		},
+		{
+			name:          "official local validation error",
+			method:        http.MethodPost,
+			path:          "/api/v3/contents/generations/tasks",
+			code:          "invalid_duration",
+			message:       "duration must be between 4 and 15",
+			data:          map[string]any{"field": "duration"},
+			localError:    true,
+			statusCode:    http.StatusBadRequest,
+			wantCode:      "invalid_duration",
+			wantMessage:   "duration must be between 4 and 15",
+			wantDataField: "data.field",
+			wantDataValue: "duration",
 		},
 		{
 			name:        "official local internal error",
 			method:      http.MethodPost,
 			path:        "/api/v3/contents/generations/tasks",
+			code:        "task_persist_failed",
+			message:     "database connection failed",
 			localError:  true,
+			statusCode:  http.StatusInternalServerError,
 			wantCode:    "video_task_submit_failed",
 			wantMessage: "视频任务提交失败，请稍后重试。",
+			wantLog:     true,
+		},
+		{
+			name:        "official unmarked platform internal error",
+			method:      http.MethodPost,
+			path:        "/api/v3/contents/generations/tasks",
+			code:        "gen_relay_info_failed",
+			message:     "database connection failed with internal details",
 			statusCode:  http.StatusInternalServerError,
+			wantCode:    "video_task_submit_failed",
+			wantMessage: "视频任务提交失败，请稍后重试。",
+			wantLog:     true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			gin.SetMode(gin.TestMode)
+			var logBuffer bytes.Buffer
+			common.LogWriterMu.Lock()
+			originalWriter := gin.DefaultWriter
+			originalErrorWriter := gin.DefaultErrorWriter
+			gin.DefaultWriter = &logBuffer
+			gin.DefaultErrorWriter = &logBuffer
+			common.LogWriterMu.Unlock()
+			t.Cleanup(func() {
+				common.LogWriterMu.Lock()
+				gin.DefaultWriter = originalWriter
+				gin.DefaultErrorWriter = originalErrorWriter
+				common.LogWriterMu.Unlock()
+			})
+
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(tt.method, tt.path, nil)
+			c.Set(common.RequestIdKey, "req-video-task-error")
+			c.Set("id", 101)
+			c.Set("token_id", 1001)
+			c.Set("channel_id", 90)
+			c.Set("channel_name", "video-upstream")
 
-			code := "provider_error"
-			message := "asset asset-upstream-secret failed at https://provider.example.com"
-			if tt.localError {
-				code = "invalid_duration"
-				message = "duration must be between 4 and 15"
-			}
-			data := map[string]any{"upstream_task_id": "upstream-task-secret"}
-			if tt.localError {
-				data = map[string]any{"field": "duration"}
-			}
-			statusCode := tt.statusCode
-			if statusCode == 0 {
-				statusCode = http.StatusBadGateway
-			}
 			respondTaskError(c, &dto.TaskError{
-				Code:       code,
-				Message:    message,
-				Data:       data,
-				StatusCode: statusCode,
+				Code:       tt.code,
+				Message:    tt.message,
+				Data:       tt.data,
+				StatusCode: tt.statusCode,
 				LocalError: tt.localError,
 			})
 
-			assert.Equal(t, statusCode, recorder.Code)
+			assert.Equal(t, tt.statusCode, recorder.Code)
 			assert.Equal(t, tt.wantCode, gjson.GetBytes(recorder.Body.Bytes(), "code").String())
 			assert.Equal(t, tt.wantMessage, gjson.GetBytes(recorder.Body.Bytes(), "message").String())
-			assert.Equal(t, tt.wantData, gjson.GetBytes(recorder.Body.Bytes(), "data").IsObject())
-			assert.Equal(t, tt.wantSecret, strings.Contains(recorder.Body.String(), "asset-upstream-secret"))
-			if !tt.wantSecret {
-				assert.NotContains(t, recorder.Body.String(), "upstream-task-secret")
-				assert.NotContains(t, recorder.Body.String(), "provider.example.com")
+			assert.Equal(t, "req-video-task-error", gjson.GetBytes(recorder.Body.Bytes(), "request_id").String())
+			if tt.wantDataField != "" {
+				assert.Equal(t, tt.wantDataValue, gjson.GetBytes(recorder.Body.Bytes(), tt.wantDataField).String())
+			} else {
+				assert.Equal(t, "null", gjson.GetBytes(recorder.Body.Bytes(), "data").Raw)
+			}
+			assert.NotContains(t, recorder.Body.String(), "internal-task-id")
+			assert.NotContains(t, recorder.Body.String(), "upstream_response")
+			if tt.wantLog {
+				assert.Contains(t, logBuffer.String(), `video_task_error request_id="req-video-task-error"`)
+				assert.Contains(t, logBuffer.String(), `status_code=`)
+				assert.Contains(t, logBuffer.String(), `internal_code="`+tt.code+`"`)
+				assert.Contains(t, logBuffer.String(), `channel_id=90`)
+				assert.Contains(t, logBuffer.String(), `reason=`+tt.message)
+			} else {
+				assert.NotContains(t, logBuffer.String(), "video_task_error")
 			}
 		})
 	}
