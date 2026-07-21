@@ -173,6 +173,24 @@ func TestPricingAdvancedCustomMissingConfigFallsBackToChannelType(t *testing.T) 
 	assert.Equal(t, []constant.EndpointType{constant.EndpointTypeOpenAI}, byModel["gpt-4o"])
 }
 
+func TestPricingSeedanceChannelsExposeUnifiedEndpoint(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+
+	insertPricingEndpointChannel(t, 105, constant.ChannelTypeTurboVideo, dto.ChannelOtherSettings{})
+	insertPricingEndpointChannel(t, 106, constant.ChannelTypeVVDance, dto.ChannelOtherSettings{})
+	insertPricingEndpointAbility(t, 105, "dreamina-seedance-2-0-260128")
+	insertPricingEndpointAbility(t, 106, "doubao-seedance-2-0-mini-260615")
+
+	byModel := pricingEndpointTypesByModel(t)
+
+	assert.Equal(t, []constant.EndpointType{constant.EndpointTypeSeedance}, byModel["dreamina-seedance-2-0-260128"])
+	assert.Equal(t, []constant.EndpointType{constant.EndpointTypeSeedance}, byModel["doubao-seedance-2-0-mini-260615"])
+	assert.Equal(t, common.EndpointInfo{
+		Path:   "/api/v3/contents/generations/tasks",
+		Method: "POST",
+	}, GetSupportedEndpointMap()[string(constant.EndpointTypeSeedance)])
+}
+
 func TestPricingNativeChannelEndpointTypesUnchanged(t *testing.T) {
 	resetPricingEndpointTestTables(t)
 

@@ -9,13 +9,32 @@ import (
 
 func TestGetEndpointTypesByChannelTypeGenericVideo(t *testing.T) {
 	got := GetEndpointTypesByChannelType(constant.ChannelTypeGenericVideo, "dreamina-seedance-2-0-260128")
-	if len(got) != 1 || got[0] != constant.EndpointTypeOpenAIVideo {
-		t.Fatalf("endpoint types = %#v, want openai-video only", got)
+
+	require.Equal(t, []constant.EndpointType{constant.EndpointTypeOpenAIVideo}, got)
+}
+
+func TestGetEndpointTypesByChannelTypeSeedanceChannels(t *testing.T) {
+	testCases := []struct {
+		name        string
+		channelType int
+	}{
+		{name: "doubao video", channelType: constant.ChannelTypeDoubaoVideo},
+		{name: "turbo video", channelType: constant.ChannelTypeTurboVideo},
+		{name: "vvdance", channelType: constant.ChannelTypeVVDance},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := GetEndpointTypesByChannelType(testCase.channelType, "dreamina-seedance-2-0-260128")
+
+			require.Equal(t, []constant.EndpointType{constant.EndpointTypeSeedance}, got)
+		})
 	}
 }
 
-func TestGetEndpointTypesByChannelTypeTurboVideo(t *testing.T) {
-	got := GetEndpointTypesByChannelType(constant.ChannelTypeTurboVideo, "dreamina-seedance-2-0-260128")
+func TestGetDefaultEndpointInfoSeedance(t *testing.T) {
+	info, ok := GetDefaultEndpointInfo(constant.EndpointTypeSeedance)
 
-	require.Equal(t, []constant.EndpointType{constant.EndpointTypeOpenAIVideo}, got)
+	require.True(t, ok)
+	require.Equal(t, EndpointInfo{Path: "/api/v3/contents/generations/tasks", Method: "POST"}, info)
 }

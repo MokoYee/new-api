@@ -76,6 +76,11 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	if constant.EndpointType(strings.TrimSpace(endpointType)) == constant.EndpointTypeSeedance {
+		return testResult{
+			localErr: errors.New("seedance channel test is not supported"),
+		}
+	}
 	tik := time.Now()
 	if channel.Type == constant.ChannelTypeVVDance {
 		w := httptest.NewRecorder()

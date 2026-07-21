@@ -423,6 +423,74 @@ function buildImageSample(lang: Lang, ctx: SampleContext): string {
   ].join('\n')
 }
 
+function buildSeedanceSample(lang: Lang, ctx: SampleContext): string {
+  const url = `${ctx.baseUrl}${ctx.endpointPath}`
+  const prompt =
+    'A cinematic tracking shot of a paper boat floating through a rain-soaked city street.'
+  const bodyJson = JSON.stringify(
+    {
+      model: ctx.modelName,
+      content: [{ type: 'text', text: prompt }],
+      ratio: '16:9',
+      resolution: '720p',
+      duration: 5,
+      generate_audio: false,
+    },
+    null,
+    2
+  )
+
+  if (lang === 'curl') {
+    return [
+      `curl ${url} \\`,
+      `  -H "Authorization: Bearer $${ctx.apiKeyEnv}" \\`,
+      `  -H "Content-Type: application/json" \\`,
+      `  -d '${bodyJson.replaceAll('\n', '\n     ')}'`,
+    ].join('\n')
+  }
+
+  if (lang === 'python') {
+    return [
+      'import os',
+      'import requests',
+      '',
+      `url = "${url}"`,
+      `api_key = os.environ["${ctx.apiKeyEnv}"]`,
+      'payload = {',
+      `    "model": "${ctx.modelName}",`,
+      `    "content": [{"type": "text", "text": "${prompt}"}],`,
+      '    "ratio": "16:9",',
+      '    "resolution": "720p",',
+      '    "duration": 5,',
+      '    "generate_audio": False,',
+      '}',
+      '',
+      'response = requests.post(',
+      '    url,',
+      '    headers={"Authorization": f"Bearer {api_key}"},',
+      '    json=payload,',
+      '    timeout=120,',
+      ')',
+      'response.raise_for_status()',
+      'print(response.json())',
+    ].join('\n')
+  }
+
+  return [
+    `const response = await fetch('${url}', {`,
+    `  method: 'POST',`,
+    `  headers: {`,
+    `    Authorization: \`Bearer \${process.env.${ctx.apiKeyEnv}}\`,`,
+    `    'Content-Type': 'application/json',`,
+    `  },`,
+    `  body: JSON.stringify(${bodyJson}),`,
+    `})`,
+    '',
+    `if (!response.ok) throw new Error(await response.text())`,
+    `console.log(await response.json())`,
+  ].join('\n')
+}
+
 function buildSample(
   lang: Lang,
   endpointType: string,
@@ -433,6 +501,7 @@ function buildSample(
   if (endpointType === 'embeddings' || endpointType === 'jina-rerank')
     return buildEmbeddingSample(lang, ctx)
   if (endpointType === 'image-generation') return buildImageSample(lang, ctx)
+  if (endpointType === 'seedance') return buildSeedanceSample(lang, ctx)
   return buildChatSample(lang, ctx)
 }
 

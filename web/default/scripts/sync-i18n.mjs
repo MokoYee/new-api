@@ -80,6 +80,7 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'QuantumNous',
   'Quota:',
   'Replicate',
+  'Seedance',
   'SiliconFlow',
   'Stripe',
   'Submodel',

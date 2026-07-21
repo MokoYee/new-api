@@ -134,6 +134,13 @@ func TestValidateVVDanceChannel(t *testing.T) {
 	require.ErrorContains(t, validateChannel(&multiKey, true), "不支持多密钥")
 }
 
+func TestSeedanceEndpointChannelTestIsRejectedBeforeRelay(t *testing.T) {
+	result := testChannel(context.Background(), &model.Channel{}, 0, "seedance-test", string(constant.EndpointTypeSeedance), false)
+
+	require.ErrorContains(t, result.localErr, "seedance channel test is not supported")
+	require.Nil(t, result.newAPIError)
+}
+
 func TestVVDanceChannelTestUsesAssetCapacityCheck(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/api/open/v1/local-assets/capacity", r.URL.Path)
