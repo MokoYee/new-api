@@ -1,0 +1,4 @@
+interface:
+  display_name: "Extend Seedance Provider"
+  short_description: "Add providers behind the unified Seedance API"
+  default_prompt: "Use $extend-seedance-provider to add or modify a Seedance video and material provider without changing the public API."
