@@ -410,16 +410,16 @@ func unifiedVideoMaterialAssetToDTO(record service.UnifiedVideoAssetRecord) dto.
 	switch strings.ToLower(strings.TrimSpace(record.Asset.Status)) {
 	case "stale":
 		processingError.Code = "asset_unavailable"
-		processingError.Message = "素材不可用，请重新上传。"
+		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "素材不可用，请重新上传。")
 	case model.VideoAssetStatusRepairFailed:
 		processingError.Code = "asset_reupload_required"
-		processingError.Message = "素材恢复失败，请重新上传。"
+		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "素材恢复失败，请重新上传。")
 	case model.VideoAssetStatusRepairUnknown:
 		processingError.Code = "asset_reupload_required"
-		processingError.Message = "素材恢复结果未知，请重新上传。"
+		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "素材恢复结果未知，请重新上传。")
 	case "failed":
 		processingError.Code = "asset_processing_failed"
-		processingError.Message = "素材处理失败，请重新上传。"
+		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "素材处理失败，请重新上传。")
 	}
 	return dto.VolcArkAssetItem{
 		ID:          record.Asset.PublicAssetID,
@@ -434,6 +434,15 @@ func unifiedVideoMaterialAssetToDTO(record service.UnifiedVideoAssetRecord) dto.
 		UpdateTime:  unifiedVideoMaterialTimestamp(record.Asset.UpdatedAt),
 		ProjectName: projectName,
 	}
+}
+
+func unifiedVideoMaterialAssetErrorMessage(asset *model.VideoAsset, fallback string) string {
+	if asset != nil {
+		if message := strings.TrimSpace(asset.Error); message != "" {
+			return message
+		}
+	}
+	return fallback
 }
 
 func unifiedVideoMaterialStatus(status string) string {

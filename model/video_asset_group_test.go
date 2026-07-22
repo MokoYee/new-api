@@ -546,6 +546,34 @@ func TestVideoAssetDeleteStateMachinePreventsLateStatusOverwrite(t *testing.T) {
 	assert.False(t, found)
 }
 
+func TestVideoAssetDeleteStateMachineAllowsUngroupedFailedAsset(t *testing.T) {
+	resetVideoAssetGroupTestTables(t)
+
+	asset := &VideoAsset{
+		PublicAssetID: "asset-ungrouped-failed",
+		UserID:        7,
+		TokenID:       708,
+		GroupID:       0,
+		ChannelID:     7002,
+		Provider:      VideoAssetProviderVVDance,
+		Status:        "failed",
+		Error:         "InvalidSource: source URL is not reachable",
+	}
+	require.NoError(t, InsertVideoAsset(asset))
+
+	claimedAsset, claimed, err := ClaimVideoAssetDeletion(asset.TokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	assert.Equal(t, "failed", claimedAsset.Status)
+
+	deleted, err := CompleteVideoAssetDeletion(asset.TokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	assert.True(t, deleted)
+	_, found, err := GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
 func TestNewVideoAssetGroupIDUsesPublicContract(t *testing.T) {
 	first := NewVideoAssetGroupID()
 	second := NewVideoAssetGroupID()

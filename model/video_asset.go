@@ -665,7 +665,7 @@ func ClaimVideoAssetDeletion(tokenID int, publicAssetID string) (*VideoAsset, bo
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		var asset VideoAsset
 		result := lockForUpdate(tx).
-			Where("token_id = ? and public_asset_id = ? and group_id > ? and deleted_at = ?", tokenID, publicAssetID, 0, 0).
+			Where("token_id = ? and public_asset_id = ? and deleted_at = ?", tokenID, publicAssetID, 0).
 			Limit(1).Find(&asset)
 		if result.Error != nil {
 			return result.Error

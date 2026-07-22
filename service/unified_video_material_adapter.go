@@ -41,14 +41,38 @@ type videoMaterialAssetBinding struct {
 }
 
 type videoMaterialAdapterError struct {
-	Cause          error
-	StatusCode     int
-	ResponseBody   []byte
-	OutcomeUnknown bool
-	NotFound       bool
+	Cause           error
+	StatusCode      int
+	ResponseBody    []byte
+	UpstreamMessage string
+	OutcomeUnknown  bool
+	NotFound        bool
 	// CapacityExhausted 预留给经过真实上游样本验证的容量错误分类。
 	// 未确认结构化错误码前必须保持 false，禁止按模糊文案触发素材淘汰。
 	CapacityExhausted bool
+}
+
+// normalizedVideoMaterialUpstreamMessage 只提取可公开的上游错误码和文案，
+// 不返回原始响应，避免把供应商内部 ID 或其它私有字段带到统一协议。
+func normalizedVideoMaterialUpstreamMessage(body []byte) string {
+	message := strings.TrimSpace(videoMaterialResponseError(body))
+	code := ""
+	for _, path := range []string{"error.code", "code", "data.error.code", "data.code"} {
+		value := gjson.GetBytes(body, path)
+		if value.Exists() && value.Type == gjson.String {
+			code = strings.TrimSpace(value.String())
+			if code != "" {
+				break
+			}
+		}
+	}
+	if code == "" {
+		return message
+	}
+	if message == "" || message == code {
+		return code
+	}
+	return code + ": " + message
 }
 
 func (e *videoMaterialAdapterError) Error() string {
@@ -286,11 +310,12 @@ func (a turboVideoMaterialAdapter) do(ctx context.Context, channel *model.Channe
 	upstreamCall.finish(ctx, response.StatusCode, response.Body, nil)
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return nil, &videoMaterialAdapterError{
-			Cause:          fmt.Errorf("upstream HTTP %d", response.StatusCode),
-			StatusCode:     response.StatusCode,
-			ResponseBody:   append([]byte(nil), response.Body...),
-			OutcomeUnknown: response.StatusCode >= http.StatusInternalServerError,
-			NotFound:       response.StatusCode == http.StatusNotFound,
+			Cause:           fmt.Errorf("upstream HTTP %d", response.StatusCode),
+			StatusCode:      response.StatusCode,
+			ResponseBody:    append([]byte(nil), response.Body...),
+			UpstreamMessage: normalizedVideoMaterialUpstreamMessage(response.Body),
+			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError,
+			NotFound:        response.StatusCode == http.StatusNotFound,
 		}
 	}
 	return response, nil
@@ -342,18 +367,20 @@ func (a vvdanceVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *m
 	}
 	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
 		return nil, &videoMaterialAdapterError{
-			Cause:          fmt.Errorf("upstream HTTP %d", statusCode),
-			StatusCode:     statusCode,
-			ResponseBody:   append([]byte(nil), responseBody...),
-			OutcomeUnknown: statusCode >= http.StatusInternalServerError,
-			NotFound:       statusCode == http.StatusNotFound,
+			Cause:           fmt.Errorf("upstream HTTP %d", statusCode),
+			StatusCode:      statusCode,
+			ResponseBody:    append([]byte(nil), responseBody...),
+			UpstreamMessage: normalizedVideoMaterialUpstreamMessage(responseBody),
+			OutcomeUnknown:  statusCode >= http.StatusInternalServerError,
+			NotFound:        statusCode == http.StatusNotFound,
 		}
 	}
 	if !vvdanceResponseSucceeded(responseBody) {
 		return nil, &videoMaterialAdapterError{
-			Cause:        fmt.Errorf("upstream rejected asset create"),
-			StatusCode:   statusCode,
-			ResponseBody: append([]byte(nil), responseBody...),
+			Cause:           fmt.Errorf("upstream rejected asset create"),
+			StatusCode:      statusCode,
+			ResponseBody:    append([]byte(nil), responseBody...),
+			UpstreamMessage: normalizedVideoMaterialUpstreamMessage(responseBody),
 		}
 	}
 	upstreamAsset, err := parseVVDanceCreateResponse(responseBody)
@@ -410,10 +437,20 @@ func (vvdanceVideoMaterialAdapter) DeleteAsset(ctx context.Context, channel *mod
 	if err := deleteVVDanceUpstreamAssets(ctx, client, []string{asset.UpstreamAssetID}); err != nil {
 		var deleteErr *vvdanceAssetDeleteError
 		outcomeUnknown := true
+		statusCode := 0
+		var responseBody []byte
 		if errors.As(err, &deleteErr) {
 			outcomeUnknown = deleteErr.outcomeUnknown
+			statusCode = deleteErr.statusCode
+			responseBody = append([]byte(nil), deleteErr.responseBody...)
 		}
-		return &videoMaterialAdapterError{Cause: err, OutcomeUnknown: outcomeUnknown}
+		return &videoMaterialAdapterError{
+			Cause:           err,
+			StatusCode:      statusCode,
+			ResponseBody:    responseBody,
+			UpstreamMessage: normalizedVideoMaterialUpstreamMessage(responseBody),
+			OutcomeUnknown:  outcomeUnknown,
+		}
 	}
 	return nil
 }

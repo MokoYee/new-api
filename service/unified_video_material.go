@@ -287,7 +287,7 @@ func CreateUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 			code = "asset_group_create_result_unknown"
 			message = "素材组创建结果未知，请勿立即重复创建，请联系平台运营并提供请求 ID。"
 		}
-		return nil, newUnifiedVideoMaterialError(code, message, http.StatusBadGateway, adapterErr)
+		return nil, unifiedVideoMaterialUpstreamError(code, message, adapterErr)
 	}
 	updated, err := model.UpdateVideoAssetGroup(group.TokenID, group.PublicGroupID, model.VideoAssetGroupUpdate{
 		UpstreamGroupID: common.GetPointer(upstreamGroupID),
@@ -471,7 +471,7 @@ func DeleteUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, projectName str
 				if stateErr := model.RecordVideoAssetGroupDeleteUnknown(group.TokenID, group.PublicGroupID, adapterErr.Error()); stateErr != nil {
 					return unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", fmt.Errorf("record unknown upstream delete result: %w", stateErr))
 				}
-				return newUnifiedVideoMaterialError("asset_group_delete_result_unknown", "素材组删除结果未知，请勿重复创建素材，请联系平台运营并提供请求 ID。", http.StatusBadGateway, adapterErr)
+				return unifiedVideoMaterialUpstreamError("asset_group_delete_result_unknown", "素材组删除结果未知，请勿重复创建素材，请联系平台运营并提供请求 ID。", adapterErr)
 			}
 			restored, stateErr := model.RestoreVideoAssetGroupAfterDeleteFailure(group.TokenID, group.PublicGroupID, claimedGroup.Status, adapterErr.Error())
 			if stateErr != nil || !restored {
@@ -600,7 +600,7 @@ func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) 
 				}
 				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", fmt.Errorf("save state after unknown upstream create result: %w", stateErr))
 			}
-			return nil, newUnifiedVideoMaterialError("asset_create_result_unknown", "素材创建结果未知，请勿立即重复上传，请联系平台运营并提供请求 ID。", http.StatusBadGateway, adapterErr)
+			return nil, unifiedVideoMaterialUpstreamError("asset_create_result_unknown", "素材创建结果未知，请勿立即重复上传，请联系平台运营并提供请求 ID。", adapterErr)
 		}
 		stateSaved, stateErr := model.UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, model.VideoAssetUpdate{
 			Status: common.GetPointer("failed"),
@@ -862,7 +862,7 @@ func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) 
 				if stateErr := model.RecordVideoAssetDeleteUnknown(asset.TokenID, asset.PublicAssetID, adapterErr.Error()); stateErr != nil {
 					return unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", fmt.Errorf("record unknown upstream delete result: %w", stateErr))
 				}
-				return newUnifiedVideoMaterialError("asset_delete_result_unknown", "素材删除结果未知，请勿重复上传，请联系平台运营并提供请求 ID。", http.StatusBadGateway, adapterErr)
+				return unifiedVideoMaterialUpstreamError("asset_delete_result_unknown", "素材删除结果未知，请勿重复上传，请联系平台运营并提供请求 ID。", adapterErr)
 			}
 			restored, stateErr := model.RestoreVideoAssetAfterDeleteFailure(asset.TokenID, asset.PublicAssetID, claimedAsset.Status, adapterErr.Error())
 			if stateErr != nil || !restored {
@@ -1157,8 +1157,15 @@ func unifiedVideoMaterialStorageError(code, message string, err error) *UnifiedV
 
 func unifiedVideoMaterialUpstreamError(code, message string, err *videoMaterialAdapterError) *UnifiedVideoMaterialError {
 	statusCode := http.StatusBadGateway
-	if err != nil && err.NotFound {
-		statusCode = http.StatusNotFound
+	if err != nil {
+		if err.StatusCode >= http.StatusBadRequest && err.StatusCode <= 599 {
+			statusCode = err.StatusCode
+		} else if err.NotFound {
+			statusCode = http.StatusNotFound
+		}
+		if upstreamMessage := strings.TrimSpace(err.UpstreamMessage); upstreamMessage != "" {
+			message = upstreamMessage
+		}
 	}
 	return newUnifiedVideoMaterialError(code, message, statusCode, err)
 }

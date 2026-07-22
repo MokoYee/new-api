@@ -304,3 +304,21 @@ func TestUnifiedVideoMaterialAssetResponseMarksRepairTerminalStatesAsFailed(t *t
 		})
 	}
 }
+
+func TestUnifiedVideoMaterialAssetResponseUsesNormalizedUpstreamError(t *testing.T) {
+	item := unifiedVideoMaterialAssetToDTO(service.UnifiedVideoAssetRecord{
+		Asset: &model.VideoAsset{
+			PublicAssetID: "asset-failed",
+			Status:        "failed",
+			Error:         "InvalidSource: source URL is not reachable",
+			RawResponse:   `{"upstream_asset_id":"must-not-leak"}`,
+		},
+	})
+	body, err := common.Marshal(item)
+	require.NoError(t, err)
+
+	assert.Equal(t, "Failed", item.Status)
+	assert.Equal(t, "asset_processing_failed", item.Error.Code)
+	assert.Equal(t, "InvalidSource: source URL is not reachable", item.Error.Message)
+	assert.NotContains(t, string(body), "must-not-leak")
+}

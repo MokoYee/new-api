@@ -104,6 +104,8 @@ func newVVDanceAssetClient(channel *model.Channel) (*vvdanceAssetClient, error) 
 
 type vvdanceAssetDeleteError struct {
 	cause          error
+	statusCode     int
+	responseBody   []byte
 	outcomeUnknown bool
 }
 
@@ -137,6 +139,8 @@ func deleteVVDanceUpstreamAssets(ctx context.Context, client *vvdanceAssetClient
 	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
 		return &vvdanceAssetDeleteError{
 			cause:          fmt.Errorf("upstream HTTP %d", statusCode),
+			statusCode:     statusCode,
+			responseBody:   append([]byte(nil), responseBody...),
 			outcomeUnknown: statusCode >= http.StatusInternalServerError,
 		}
 	}
@@ -157,7 +161,11 @@ func deleteVVDanceUpstreamAssets(ctx context.Context, client *vvdanceAssetClient
 		if *response.Success {
 			return nil
 		}
-		return &vvdanceAssetDeleteError{cause: fmt.Errorf("upstream rejected asset delete")}
+		return &vvdanceAssetDeleteError{
+			cause:        fmt.Errorf("upstream rejected asset delete"),
+			statusCode:   statusCode,
+			responseBody: append([]byte(nil), responseBody...),
+		}
 	}
 	if response.DeletedCount == nil && response.Data.DeletedCount == nil {
 		return &vvdanceAssetDeleteError{cause: fmt.Errorf("invalid upstream asset delete response"), outcomeUnknown: true}

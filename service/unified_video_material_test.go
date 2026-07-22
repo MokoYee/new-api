@@ -245,13 +245,21 @@ func TestUnifiedVideoMaterialCreateUngroupedTurboAsset(t *testing.T) {
 
 func TestUnifiedVideoMaterialCreateUngroupedVVDanceAsset(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
+	var deleteCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, http.MethodPost, r.Method)
 		require.Equal(t, "/api/open/v1/local-assets", r.URL.Path)
-		body, err := io.ReadAll(r.Body)
-		require.NoError(t, err)
-		assert.NotContains(t, string(body), "GroupId")
-		_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-ungrouped","assetId":"upstream-ungrouped","status":"ready"}}}`))
+		switch r.Method {
+		case http.MethodPost:
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			assert.NotContains(t, string(body), "GroupId")
+			_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-ungrouped","assetId":"upstream-ungrouped","status":"ready"}}}`))
+		case http.MethodDelete:
+			deleteCalls.Add(1)
+			_, _ = w.Write([]byte(`{"success":true,"deletedCount":1}`))
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer server.Close()
 	insertVVDanceAssetTestChannel(t, 22, server.URL, "default", common.ChannelStatusEnabled)
@@ -268,6 +276,126 @@ func TestUnifiedVideoMaterialCreateUngroupedVVDanceAsset(t *testing.T) {
 	assert.Nil(t, record.Group)
 	assert.Equal(t, 22, record.Asset.ChannelID)
 	assert.Equal(t, model.VideoAssetProviderVVDance, record.Asset.Provider)
+
+	require.Nil(t, DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, ""))
+	_, found, err := model.GetVideoAssetByTokenAndPublicID(record.Asset.TokenID, record.Asset.PublicAssetID)
+	require.NoError(t, err)
+	assert.False(t, found)
+	require.Nil(t, DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, ""))
+	assert.Equal(t, int32(1), deleteCalls.Load(), "幂等删除不能重复调用上游")
+}
+
+func TestUnifiedVideoMaterialPropagatesTurboUpstreamError(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/api/v1/assets", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"error":{"code":"InvalidParameter.DownloadFailed","message":"source URL download failed"},"internal_id":"must-not-leak"}`))
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 23, server.URL, "default", false)
+
+	ctx := newUnifiedVideoMaterialTestContext(t, 808, "default")
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		URL: "https://cdn.example.com/unavailable.png",
+	})
+
+	require.Nil(t, record)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_create_failed", materialErr.Code)
+	assert.Equal(t, http.StatusUnprocessableEntity, materialErr.StatusCode)
+	assert.Equal(t, "InvalidParameter.DownloadFailed: source URL download failed", materialErr.Message)
+	assert.NotContains(t, materialErr.Message, "must-not-leak")
+}
+
+func TestUnifiedVideoMaterialPropagatesVVDanceUpstreamError(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/api/open/v1/local-assets", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(`{"success":false,"error":{"code":"InvalidSource","message":"source URL is not reachable"},"upstream_asset_id":"must-not-leak"}`))
+	}))
+	defer server.Close()
+	insertVVDanceAssetTestChannel(t, 24, server.URL, "default", common.ChannelStatusEnabled)
+
+	ctx := newUnifiedVideoMaterialTestContext(t, 809, "default")
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		URL: "https://cdn.example.com/unavailable.png",
+	})
+
+	require.Nil(t, record)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_create_failed", materialErr.Code)
+	assert.Equal(t, http.StatusBadRequest, materialErr.StatusCode)
+	assert.Equal(t, "InvalidSource: source URL is not reachable", materialErr.Message)
+	assert.NotContains(t, materialErr.Message, "must-not-leak")
+}
+
+func TestUnifiedVideoMaterialPropagatesVVDanceDeleteErrorAndRestoresState(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/api/open/v1/local-assets", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodPost:
+			_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-delete-error","assetId":"upstream-delete-error","status":"ready"}}}`))
+		case http.MethodDelete:
+			w.WriteHeader(http.StatusConflict)
+			_, _ = w.Write([]byte(`{"success":false,"error":{"code":"AssetBusy","message":"asset is still processing"},"internal_id":"must-not-leak"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertVVDanceAssetTestChannel(t, 26, server.URL, "default", common.ChannelStatusEnabled)
+
+	ctx := newUnifiedVideoMaterialTestContext(t, 811, "default")
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		URL: "https://cdn.example.com/reference.png",
+	})
+	require.Nil(t, materialErr)
+	require.NotNil(t, record)
+
+	materialErr = DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, "")
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_delete_failed", materialErr.Code)
+	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
+	assert.Equal(t, "AssetBusy: asset is still processing", materialErr.Message)
+	assert.NotContains(t, materialErr.Message, "must-not-leak")
+
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(record.Asset.TokenID, record.Asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "completed", stored.Status)
+}
+
+func TestUnifiedVideoMaterialFallsBackWhenUpstreamErrorHasNoPublicMessage(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/api/v1/assets", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"internal_id":"must-not-leak"}`))
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 25, server.URL, "default", false)
+
+	ctx := newUnifiedVideoMaterialTestContext(t, 810, "default")
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		URL: "https://cdn.example.com/unavailable.png",
+	})
+
+	require.Nil(t, record)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_create_result_unknown", materialErr.Code)
+	assert.Equal(t, http.StatusBadGateway, materialErr.StatusCode)
+	assert.Equal(t, "素材创建结果未知，请勿立即重复上传，请联系平台运营并提供请求 ID。", materialErr.Message)
+	assert.NotContains(t, materialErr.Message, "must-not-leak")
 }
 
 func TestUnifiedTurboCreateAssetFallsBackWhenUpstreamGroupWasRemoved(t *testing.T) {

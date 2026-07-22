@@ -200,6 +200,37 @@ func TestRunVVDanceAssetPollingOnceCompletesPendingAsset(t *testing.T) {
 	assert.Equal(t, "upstream-1", stored.UpstreamAssetID)
 }
 
+func TestRunVVDanceAssetPollingOncePersistsFailureReason(t *testing.T) {
+	setupVVDanceAssetTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"items":[{"id":"dla-record-failed","status":"failed","error":{"code":"InvalidSource","message":"source URL is not reachable"}}]}}`))
+	}))
+	defer server.Close()
+	insertVVDanceAssetTestChannel(t, 1, server.URL, "default", common.ChannelStatusEnabled)
+	asset := &model.VideoAsset{
+		PublicAssetID:    "asset-public-failed",
+		UserID:           7,
+		TokenID:          8,
+		ChannelID:        1,
+		Provider:         model.VideoAssetProviderVVDance,
+		AssetType:        "image",
+		Status:           "pending",
+		UpstreamRecordID: "dla-record-failed",
+		NextPollAt:       0,
+	}
+	require.NoError(t, model.InsertVideoAsset(asset))
+
+	summary, err := RunVVDanceAssetPollingOnce(context.Background(), "test-owner")
+	require.NoError(t, err)
+	assert.Equal(t, 1, summary.Updated)
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "failed", stored.Status)
+	assert.Equal(t, "InvalidSource: source URL is not reachable", stored.Error)
+	assert.Contains(t, stored.RawResponse, `"status":"failed"`)
+}
+
 func TestRunVVDanceAssetPollingOnceFetchesChannelListOnce(t *testing.T) {
 	setupVVDanceAssetTestDB(t)
 	var calls atomic.Int32
