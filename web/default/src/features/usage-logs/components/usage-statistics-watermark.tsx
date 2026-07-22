@@ -70,7 +70,7 @@ export function UsageStatisticsWatermark(props: UsageStatisticsWatermarkProps) {
     <div className='relative h-full min-h-0'>
       <div
         aria-hidden='true'
-        className='pointer-events-none absolute inset-0 z-20 opacity-[0.16] select-none dark:opacity-20'
+        className='pointer-events-none absolute inset-0 z-20 opacity-[0.09] select-none dark:opacity-[0.12]'
         style={{
           backgroundImage,
           backgroundRepeat: 'repeat',

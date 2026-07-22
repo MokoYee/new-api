@@ -116,6 +116,7 @@ const usageStatsSortableColumnMap: Record<string, UsageStatsSortBy> = {
   net_quota: 'net_quota',
   cost_quota: 'cost_quota',
   gross_profit_quota: 'gross_profit_quota',
+  profit_rate: 'profit_rate',
 }
 
 interface UsageStatsFilters {
@@ -1906,25 +1907,16 @@ function profitRateColumn(
 ): ColumnDef<UsageStatsRow> {
   return {
     id: 'profit_rate',
-    accessorFn: (row) => getUsageProfitRow(row)?.gross_profit_quota || 0,
+    accessorFn: (row) => getUsageProfitRate(getUsageProfitRow(row)),
+    enableSorting: true,
     header: ({ column }) => (
       <DataTableColumnHeader column={column} title={t('Gross Margin')} />
     ),
     cell: ({ row }) => {
-      const original = getUsageProfitRow(row.original)
-      if (
-        !original ||
-        (original.cost_unconfigured_count || 0) > 0 ||
-        (hasExcludedCost(original) && (original.channel_id || 0) > 0)
-      ) {
+      const rate = getUsageProfitRate(getUsageProfitRow(row.original))
+      if (rate === undefined) {
         return <span className='text-muted-foreground/60 text-xs'>-</span>
       }
-      const profitNetQuota =
-        original.net_quota - (original.excluded_net_quota || 0)
-      if (profitNetQuota === 0) {
-        return <span className='text-muted-foreground/60 text-xs'>-</span>
-      }
-      const rate = ((original.gross_profit_quota || 0) / profitNetQuota) * 100
       return (
         <span
           className={cn(
@@ -1934,13 +1926,28 @@ function profitRateColumn(
               : 'text-emerald-700 dark:text-emerald-300'
           )}
         >
-          {rate.toFixed(2)}%
+          {(rate * 100).toFixed(2)}%
         </span>
       )
     },
     meta: { label: t('Gross Margin') },
     size: 104,
   }
+}
+
+function getUsageProfitRate(
+  row: UsageProfitStatsRow | undefined
+): number | undefined {
+  if (
+    !row ||
+    (row.cost_unconfigured_count || 0) > 0 ||
+    (hasExcludedCost(row) && (row.channel_id || 0) > 0)
+  ) {
+    return undefined
+  }
+  const effectiveNetQuota = row.net_quota - (row.excluded_net_quota || 0)
+  if (effectiveNetQuota === 0) return undefined
+  return (row.gross_profit_quota || 0) / effectiveNetQuota
 }
 
 function splitQuotaDisplay(value: string): { prefix: string; amount: string } {
@@ -2063,6 +2070,7 @@ function getUsageStatsSortableColumns(
   if (canViewAll && reportType === 'profit') {
     columns.add('cost_quota')
     columns.add('gross_profit_quota')
+    columns.add('profit_rate')
   }
   if (shouldShowUsageStatsDateColumn(reportType, groupBy, canViewAll)) {
     columns.add('stat_date')

@@ -29,6 +29,7 @@ const (
 	UsageStatsSortByCache      = "cache_tokens"
 	UsageStatsSortByCost       = "cost_quota"
 	UsageStatsSortByProfit     = "gross_profit_quota"
+	UsageStatsSortByProfitRate = "profit_rate"
 	UsageStatsSortOrderAsc     = "asc"
 	UsageStatsSortOrderDesc    = "desc"
 	usageStatsMaxRangeDays     = 120
@@ -630,7 +631,12 @@ func buildUsageProfitStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
 	if err != nil {
 		return nil, err
 	}
-	return tx.Group(groupBy).Order(usageStatsOrderBy(query, usageProfitStatsDefaultOrderBy(query.GroupBy))), nil
+	defaultOrderBy := usageProfitStatsDefaultOrderBy(query.GroupBy)
+	orderBy := usageStatsOrderBy(query, defaultOrderBy)
+	if strings.TrimSpace(query.SortBy) == UsageStatsSortByProfitRate {
+		orderBy = usageProfitRateOrderBy(query.GroupBy, query.SortOrder, defaultOrderBy)
+	}
+	return tx.Group(groupBy).Order(orderBy), nil
 }
 
 func buildUsageProfitStatsTotalsQuery() *gorm.DB {
@@ -702,6 +708,24 @@ func usageProfitStatsDefaultOrderBy(groupBy string) string {
 	default:
 		return "gross_profit_quota desc, user_id asc"
 	}
+}
+
+// usageProfitRateOrderBy 按前端展示口径计算毛利率，并将无法计算的记录稳定放到末尾。
+// 使用聚合表达式而不是 SELECT 别名，保证 PostgreSQL、MySQL 和 SQLite 行为一致。
+func usageProfitRateOrderBy(groupBy, sortOrder, defaultOrderBy string) string {
+	unconfiguredCount := fmt.Sprintf("sum(case when cost_ratio_snapshot = %d then 1 else 0 end)", usageCostUnknownRatio)
+	excludedCount := fmt.Sprintf("sum(case when cost_ratio_snapshot = %d then 1 else 0 end)", usageCostDeletedChannel)
+	excludedNetQuota := fmt.Sprintf("sum(case when cost_ratio_snapshot = %d then net_quota else 0 end)", usageCostDeletedChannel)
+	effectiveNetQuota := fmt.Sprintf("(sum(net_quota) - %s)", excludedNetQuota)
+	grossProfitQuota := fmt.Sprintf("sum(case when cost_ratio_snapshot = %d then 0 else gross_profit_quota end)", usageCostDeletedChannel)
+
+	invalidConditions := []string{unconfiguredCount + " > 0", effectiveNetQuota + " = 0"}
+	if groupBy == UsageStatsGroupByChannel || groupBy == UsageStatsGroupByDetail {
+		invalidConditions = append(invalidConditions, excludedCount+" > 0")
+	}
+	invalidRank := "case when " + strings.Join(invalidConditions, " or ") + " then 1 else 0 end"
+	rate := fmt.Sprintf("(1.0 * %s / case when %s = 0 then 1 else %s end)", grossProfitQuota, effectiveNetQuota, effectiveNetQuota)
+	return fmt.Sprintf("%s asc, %s %s, %s", invalidRank, rate, usageStatsSortOrder(sortOrder), defaultOrderBy)
 }
 
 func fillUsageProfitStatsRemarks(rows []UsageProfitStats) error {

@@ -793,6 +793,56 @@ func TestUsageProfitStatsGroupsByDateAndOrdersNewestFirst(t *testing.T) {
 	assert.Zero(t, stats[1].ChannelId)
 }
 
+func TestUsageProfitStatsOrdersByGrossMarginAndKeepsUnavailableRowsLast(t *testing.T) {
+	truncateUsageDailyStatsForTest(t)
+	require.NoError(t, DB.Create(&[]UsageDailyStats{
+		{
+			StatDate:          "2026-06-01",
+			UserId:            1,
+			UsernameSnapshot:  "high-margin",
+			NetQuota:          1000,
+			CostRatioSnapshot: 500000,
+			GrossProfitQuota:  500,
+		},
+		{
+			StatDate:          "2026-06-01",
+			UserId:            2,
+			UsernameSnapshot:  "low-margin",
+			NetQuota:          1000,
+			CostRatioSnapshot: 800000,
+			GrossProfitQuota:  200,
+		},
+		{
+			StatDate:          "2026-06-01",
+			UserId:            3,
+			UsernameSnapshot:  "unconfigured",
+			NetQuota:          1000,
+			CostRatioSnapshot: usageCostUnknownRatio,
+			GrossProfitQuota:  900,
+		},
+	}).Error)
+
+	query := UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-01",
+		GroupBy:   UsageStatsGroupByUser,
+		SortBy:    UsageStatsSortByProfitRate,
+		SortOrder: UsageStatsSortOrderDesc,
+	}
+	stats, total, err := GetUsageProfitStatsPage(query, 0, 10)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, total)
+	require.Len(t, stats, 3)
+	assert.Equal(t, []int{1, 2, 3}, []int{stats[0].UserId, stats[1].UserId, stats[2].UserId})
+
+	query.SortOrder = UsageStatsSortOrderAsc
+	stats, total, err = GetUsageProfitStatsPage(query, 0, 10)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, total)
+	require.Len(t, stats, 3)
+	assert.Equal(t, []int{2, 1, 3}, []int{stats[0].UserId, stats[1].UserId, stats[2].UserId})
+}
+
 func truncateUsageDailyStatsForTest(t *testing.T) {
 	t.Helper()
 	require.NoError(t, DB.Exec("DELETE FROM usage_daily_stats").Error)

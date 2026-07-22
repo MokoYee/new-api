@@ -763,7 +763,7 @@ func normalizeUsageStatsSortBy(sortBy string, allowCostSort bool) string {
 		return sortBy
 	}
 	switch strings.TrimSpace(sortBy) {
-	case model.UsageStatsSortByCost, model.UsageStatsSortByProfit:
+	case model.UsageStatsSortByCost, model.UsageStatsSortByProfit, model.UsageStatsSortByProfitRate:
 		return ""
 	default:
 		return sortBy

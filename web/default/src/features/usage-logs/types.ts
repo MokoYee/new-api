@@ -382,6 +382,7 @@ export type UsageStatsSortBy =
   | 'cache_tokens'
   | 'cost_quota'
   | 'gross_profit_quota'
+  | 'profit_rate'
 export type UsageStatsSortOrder = 'asc' | 'desc'
 
 export interface UsageStatsParams {

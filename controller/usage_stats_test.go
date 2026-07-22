@@ -306,7 +306,9 @@ func TestUsageStatsCSVDateGroupIncludesScopedEntity(t *testing.T) {
 func TestNormalizeUsageStatsSortByKeepsCostSortOnlyForProfit(t *testing.T) {
 	assert.Equal(t, "", normalizeUsageStatsSortBy(model.UsageStatsSortByCost, false))
 	assert.Equal(t, "", normalizeUsageStatsSortBy(model.UsageStatsSortByProfit, false))
+	assert.Equal(t, "", normalizeUsageStatsSortBy(model.UsageStatsSortByProfitRate, false))
 	assert.Equal(t, model.UsageStatsSortByCost, normalizeUsageStatsSortBy(model.UsageStatsSortByCost, true))
+	assert.Equal(t, model.UsageStatsSortByProfitRate, normalizeUsageStatsSortBy(model.UsageStatsSortByProfitRate, true))
 	assert.Equal(t, model.UsageStatsSortByNetQuota, normalizeUsageStatsSortBy(model.UsageStatsSortByNetQuota, false))
 }
 
