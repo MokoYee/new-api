@@ -184,7 +184,6 @@ func TestUnifiedVideoMaterialRejectsMissingResourceIDs(t *testing.T) {
 		{name: "get group", action: videoMaterialActionGetGroup, body: `{}`},
 		{name: "update group", action: videoMaterialActionUpdateGroup, body: `{"Name":"renamed"}`},
 		{name: "delete group", action: videoMaterialActionDeleteGroup, body: `{}`},
-		{name: "create asset", action: videoMaterialActionCreateAsset, body: `{"URL":"https://example.com/reference.png"}`},
 		{name: "get asset", action: videoMaterialActionGetAsset, body: `{}`},
 		{name: "update asset", action: videoMaterialActionUpdateAsset, body: `{"Name":"renamed"}`},
 		{name: "delete asset", action: videoMaterialActionDeleteAsset, body: `{}`},
@@ -208,6 +207,21 @@ func TestUnifiedVideoMaterialRejectsMissingResourceIDs(t *testing.T) {
 			assert.Contains(t, gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String(), "required")
 		})
 	}
+}
+
+func TestUnifiedVideoMaterialUngroupedAssetDTOOmitsGroupID(t *testing.T) {
+	payload, err := common.Marshal(unifiedVideoMaterialAssetToDTO(service.UnifiedVideoAssetRecord{
+		Asset: &model.VideoAsset{
+			PublicAssetID: "asset-ungrouped",
+			ProjectName:   model.VideoAssetDefaultProjectName,
+			AssetType:     "Image",
+			Status:        model.VideoAssetStatusCompleted,
+		},
+	}))
+	require.NoError(t, err)
+	assert.False(t, gjson.GetBytes(payload, "GroupId").Exists())
+	assert.Equal(t, "asset-ungrouped", gjson.GetBytes(payload, "Id").String())
+	assert.Equal(t, model.VideoAssetDefaultProjectName, gjson.GetBytes(payload, "ProjectName").String())
 }
 
 func TestUnifiedVideoMaterialGroupTitleOnlyAppearsInList(t *testing.T) {

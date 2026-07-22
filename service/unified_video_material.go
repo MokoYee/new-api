@@ -112,7 +112,11 @@ func replayUnifiedVideoAsset(tokenID int, idempotencyKey *string, fingerprint st
 	if asset.RequestFingerprint != fingerprint {
 		return nil, true, newUnifiedVideoMaterialError("idempotency_key_conflict", "Idempotency-Key has already been used with different request parameters.", http.StatusConflict, nil)
 	}
-	if group == nil || asset.GroupID != group.ID {
+	expectedGroupID := 0
+	if group != nil {
+		expectedGroupID = group.ID
+	}
+	if asset.GroupID != expectedGroupID {
 		return nil, true, unifiedVideoMaterialStorageError("asset_idempotency_state_invalid", "素材幂等状态异常，请联系平台运营。", fmt.Errorf("idempotent asset group binding mismatch"))
 	}
 	status := strings.ToLower(strings.TrimSpace(asset.Status))
@@ -490,16 +494,21 @@ func DeleteUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, projectName str
 }
 
 func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
-	groupID, idErr := normalizeUnifiedVideoMaterialID(req.GroupID, "GroupId")
-	if idErr != nil {
-		return nil, invalidUnifiedVideoMaterialRequest(idErr)
+	var group *model.VideoAssetGroup
+	projectName, projectErr := normalizeUnifiedVideoMaterialProjectName(req.ProjectName)
+	if projectErr != nil {
+		return nil, invalidUnifiedVideoMaterialRequest(projectErr)
 	}
-	group, groupErr := GetUnifiedVideoAssetGroup(c, groupID, req.ProjectName)
-	if groupErr != nil {
-		return nil, groupErr
-	}
-	if group.Status != model.VideoAssetGroupStatusActive {
-		return nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, nil)
+	if groupID := strings.TrimSpace(req.GroupID); groupID != "" {
+		var groupErr *UnifiedVideoMaterialError
+		group, groupErr = GetUnifiedVideoAssetGroup(c, groupID, projectName)
+		if groupErr != nil {
+			return nil, groupErr
+		}
+		if group.Status != model.VideoAssetGroupStatusActive {
+			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, nil)
+		}
+		projectName = group.ProjectName
 	}
 	name := strings.TrimSpace(req.Name)
 	if name == "" {
@@ -516,8 +525,12 @@ func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) 
 	if err != nil {
 		return nil, invalidUnifiedVideoMaterialRequest(err)
 	}
+	publicGroupID := ""
+	if group != nil {
+		publicGroupID = group.PublicGroupID
+	}
 	idempotencyKey, requestFingerprint, idempotencyErr := unifiedVideoMaterialIdempotency(c, videoMaterialOperationCreateAsset, dto.VolcArkCreateAssetRequest{
-		GroupID: group.PublicGroupID, Name: name, URL: sourceURL, AssetType: assetType, ProjectName: group.ProjectName,
+		GroupID: publicGroupID, Name: name, URL: sourceURL, AssetType: assetType, ProjectName: projectName,
 	})
 	if idempotencyErr != nil {
 		return nil, idempotencyErr
@@ -525,9 +538,22 @@ func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) 
 	if existing, replayed, replayErr := replayUnifiedVideoAsset(c.GetInt("token_id"), idempotencyKey, requestFingerprint, group); replayed {
 		return existing, replayErr
 	}
-	channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true)
+	var channel *model.Channel
+	var adapter videoMaterialAdapter
+	var channelErr *UnifiedVideoMaterialError
+	if group == nil {
+		channel, adapter, channelErr = SelectUnifiedVideoMaterialChannel(c)
+	} else {
+		channel, adapter, channelErr = loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true)
+	}
 	if channelErr != nil {
 		return nil, channelErr
+	}
+	groupID := 0
+	upstreamGroupID := ""
+	if group != nil {
+		groupID = group.ID
+		upstreamGroupID = group.UpstreamGroupID
 	}
 	asset := &model.VideoAsset{
 		PublicAssetID:      model.NewVideoAssetID(),
@@ -535,26 +561,32 @@ func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) 
 		TokenID:            c.GetInt("token_id"),
 		IdempotencyKey:     idempotencyKey,
 		RequestFingerprint: requestFingerprint,
-		GroupID:            group.ID,
-		ProjectName:        group.ProjectName,
-		ChannelID:          group.ChannelID,
-		Provider:           group.Provider,
+		GroupID:            groupID,
+		ProjectName:        projectName,
+		ChannelID:          channel.Id,
+		Provider:           adapter.Provider(),
 		AssetType:          assetType,
 		Status:             "pending",
 		DisplayName:        name,
 		SourceURL:          sourceURL,
 	}
-	if err := model.InsertVideoAssetForActiveGroup(group, asset); err != nil {
+	var insertErr error
+	if group == nil {
+		insertErr = model.InsertVideoAsset(asset)
+	} else {
+		insertErr = model.InsertVideoAssetForActiveGroup(group, asset)
+	}
+	if insertErr != nil {
 		if existing, replayed, replayErr := replayUnifiedVideoAsset(asset.TokenID, idempotencyKey, requestFingerprint, group); replayed {
 			return existing, replayErr
 		}
-		if errors.Is(err, model.ErrVideoAssetGroupNotActive) {
-			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, err)
+		if errors.Is(insertErr, model.ErrVideoAssetGroupNotActive) {
+			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, insertErr)
 		}
-		return nil, unifiedVideoMaterialStorageError("asset_create_failed", "素材创建失败，请稍后重试。", err)
+		return nil, unifiedVideoMaterialStorageError("asset_create_failed", "素材创建失败，请稍后重试。", insertErr)
 	}
 	binding, adapterErr := adapter.CreateAsset(c.Request.Context(), channel, videoMaterialAssetInput{
-		UpstreamGroupID: group.UpstreamGroupID,
+		UpstreamGroupID: upstreamGroupID,
 		Name:            name,
 		URL:             sourceURL,
 		AssetType:       assetType,
@@ -662,6 +694,9 @@ func ListUnifiedVideoAssets(c *gin.Context, req dto.VolcArkListAssetsRequest) ([
 	pageGroupIDs := make([]int, 0, len(assets))
 	seenGroupIDs := make(map[int]struct{}, len(assets))
 	for _, asset := range assets {
+		if asset.GroupID <= 0 {
+			continue
+		}
 		if _, exists := seenGroupIDs[asset.GroupID]; exists {
 			continue
 		}
@@ -681,7 +716,7 @@ func ListUnifiedVideoAssets(c *gin.Context, req dto.VolcArkListAssetsRequest) ([
 	records := make([]UnifiedVideoAssetRecord, 0, len(assets))
 	for _, asset := range assets {
 		group := groupsByID[asset.GroupID]
-		if group == nil {
+		if asset.GroupID > 0 && group == nil {
 			return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_list_failed", "素材列表查询失败，请稍后重试。", fmt.Errorf("asset group mapping is missing"))
 		}
 		records = append(records, UnifiedVideoAssetRecord{Asset: asset, Group: group})
@@ -702,15 +737,18 @@ func GetUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 	if err != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_get_failed", "素材查询失败，请稍后重试。", err)
 	}
-	if !found || asset.GroupID <= 0 || asset.ProjectName != projectName {
+	if !found || asset.ProjectName != projectName {
 		return nil, unifiedVideoMaterialNotFound("素材不存在或无权访问。")
 	}
-	group, found, err := model.GetVideoAssetGroupByTokenAndID(asset.TokenID, asset.GroupID)
-	if err != nil {
-		return nil, unifiedVideoMaterialStorageError("asset_get_failed", "素材查询失败，请稍后重试。", err)
-	}
-	if !found || group.ProjectName != projectName {
-		return nil, unifiedVideoMaterialNotFound("素材不存在或无权访问。")
+	var group *model.VideoAssetGroup
+	if asset.GroupID > 0 {
+		group, found, err = model.GetVideoAssetGroupByTokenAndID(asset.TokenID, asset.GroupID)
+		if err != nil {
+			return nil, unifiedVideoMaterialStorageError("asset_get_failed", "素材查询失败，请稍后重试。", err)
+		}
+		if !found || group.ProjectName != projectName {
+			return nil, unifiedVideoMaterialNotFound("素材不存在或无权访问。")
+		}
 	}
 
 	channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider, false)

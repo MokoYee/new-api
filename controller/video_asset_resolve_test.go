@@ -398,13 +398,13 @@ func TestGetVideoAssetForTokenDoesNotFallbackTurboAssetAcrossTokens(t *testing.T
 	require.Nil(t, asset)
 }
 
-func TestGetVideoAssetForTokenDoesNotFallbackUnifiedAssetAcrossTokens(t *testing.T) {
+func TestGetVideoAssetForTokenDoesNotFallbackUngroupedVVDanceAssetAcrossTokens(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
 		PublicAssetID:    "asset-unified-other-token",
 		UserID:           7,
 		TokenID:          9,
-		GroupID:          99,
+		GroupID:          0,
 		ChannelID:        10,
 		Provider:         model.VideoAssetProviderVVDance,
 		Status:           "completed",
@@ -415,7 +415,7 @@ func TestGetVideoAssetForTokenDoesNotFallbackUnifiedAssetAcrossTokens(t *testing
 	asset, found, err := getVideoAssetForToken(7, 8, "asset://asset-unified-other-token", false)
 
 	require.NoError(t, err)
-	require.False(t, found, "统一素材不能因渠道配置漂移回退到同用户其它 Token")
+	require.False(t, found, "未归组 VVDance 素材也不能回退到同用户其它 Token")
 	require.Nil(t, asset)
 }
 

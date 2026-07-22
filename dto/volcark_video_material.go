@@ -74,7 +74,7 @@ type VolcArkDeleteAssetGroupRequest struct {
 }
 
 type VolcArkCreateAssetRequest struct {
-	GroupID     string `json:"GroupId"`
+	GroupID     string `json:"GroupId,omitempty"`
 	Name        string `json:"Name,omitempty"`
 	URL         string `json:"URL"`
 	AssetType   string `json:"AssetType,omitempty"`
@@ -136,7 +136,7 @@ type VolcArkAssetItem struct {
 	Name        string                      `json:"Name,omitempty"`
 	URL         string                      `json:"URL"`
 	AssetType   string                      `json:"AssetType"`
-	GroupID     string                      `json:"GroupId"`
+	GroupID     string                      `json:"GroupId,omitempty"`
 	Status      string                      `json:"Status"`
 	Moderation  VolcArkAssetModeration      `json:"Moderation"`
 	Error       VolcArkAssetProcessingError `json:"Error"`

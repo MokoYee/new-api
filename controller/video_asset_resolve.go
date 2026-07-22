@@ -363,8 +363,9 @@ func getVideoAssetForToken(userID, tokenID int, assetID string, strict bool) (*m
 	if err != nil || !found {
 		return asset, found, err
 	}
-	// 统一协议素材及 TurboVideo 旧门面都以 Token 为权限边界；仅历史其它适配器保留用户级兼容。
-	if asset.GroupID > 0 || asset.Provider == model.VideoAssetProviderTurboVideo {
+	// TurboVideo、VVDance 都是有状态素材渠道，即使素材未归组也必须以 Token 为权限边界。
+	// 仅历史其它适配器保留用户级兼容。
+	if asset.GroupID > 0 || asset.Provider == model.VideoAssetProviderTurboVideo || asset.Provider == model.VideoAssetProviderVVDance {
 		return nil, false, nil
 	}
 	return asset, true, nil

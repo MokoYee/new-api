@@ -287,7 +287,7 @@ type VideoAssetGroupAssetListQuery struct {
 	Limit          int
 }
 
-// ListVideoAssetsByTokenAndGroup 只返回当前 Token 在指定平台素材组中的本地记录。
+// ListVideoAssetsByTokenAndGroup 返回当前 Token 的本地素材记录，同时兼容未归组素材。
 func ListVideoAssetsByTokenAndGroup(query VideoAssetGroupAssetListQuery) ([]*VideoAsset, int64, error) {
 	if query.TokenID <= 0 {
 		return nil, 0, nil
@@ -300,8 +300,8 @@ func ListVideoAssetsByTokenAndGroup(query VideoAssetGroupAssetListQuery) ([]*Vid
 	assetTable := DB.NamingStrategy.TableName("VideoAsset")
 	groupTable := DB.NamingStrategy.TableName("VideoAssetGroup")
 	db := DB.Model(&VideoAsset{}).
-		Joins("JOIN "+groupTable+" AS asset_group_filter ON asset_group_filter.id = "+assetTable+".group_id AND asset_group_filter.token_id = "+assetTable+".token_id AND asset_group_filter.status = ? AND asset_group_filter.deleted_at = ?", VideoAssetGroupStatusActive, 0).
-		Where(assetTable+".token_id = ? and "+assetTable+".group_id > ? and "+assetTable+".deleted_at = ?", query.TokenID, 0, 0)
+		Joins("LEFT JOIN "+groupTable+" AS asset_group_filter ON asset_group_filter.id = "+assetTable+".group_id AND asset_group_filter.token_id = "+assetTable+".token_id AND asset_group_filter.status = ? AND asset_group_filter.deleted_at = ?", VideoAssetGroupStatusActive, 0).
+		Where(assetTable+".token_id = ? and "+assetTable+".deleted_at = ? and ("+assetTable+".group_id = ? OR asset_group_filter.id IS NOT NULL)", query.TokenID, 0, 0)
 	if len(query.GroupIDs) > 0 {
 		db = db.Where(assetTable+".group_id IN ?", query.GroupIDs)
 	} else if query.GroupID > 0 {
@@ -314,7 +314,7 @@ func ListVideoAssetsByTokenAndGroup(query VideoAssetGroupAssetListQuery) ([]*Vid
 		db = db.Where(assetTable+".project_name IN ?", query.ProjectNames)
 	}
 	if projectName := strings.TrimSpace(query.ProjectName); projectName != "" {
-		db = db.Where(assetTable+".project_name = ? and asset_group_filter.project_name = ?", projectName, projectName)
+		db = db.Where(assetTable+".project_name = ? and ("+assetTable+".group_id = ? OR asset_group_filter.project_name = ?)", projectName, 0, projectName)
 	}
 	if len(query.Names) > 0 {
 		db = db.Where(assetTable+".display_name IN ?", query.Names)
@@ -327,7 +327,7 @@ func ListVideoAssetsByTokenAndGroup(query VideoAssetGroupAssetListQuery) ([]*Vid
 		db = db.Where("("+assetTable+".display_name LIKE ? or "+assetTable+".public_asset_id LIKE ?)", "%"+keyword+"%", "%"+keyword+"%")
 	}
 	if groupType := strings.TrimSpace(query.GroupType); groupType != "" {
-		db = db.Where("asset_group_filter.group_type = ?", groupType)
+		db = db.Where("("+assetTable+".group_id = ? OR asset_group_filter.group_type = ?)", 0, groupType)
 	}
 	assetType := strings.TrimSpace(query.AssetType)
 	if assetType == "" {

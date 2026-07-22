@@ -224,6 +224,63 @@ func TestVideoAssetGroupAssetListAndUpdateAreTokenScoped(t *testing.T) {
 	assert.Equal(t, errorMessage, stored.Error)
 }
 
+func TestListVideoAssetsByTokenAndGroupIncludesUngroupedAssets(t *testing.T) {
+	resetVideoAssetGroupTestTables(t)
+	group := &VideoAssetGroup{
+		PublicGroupID: "group-filtered",
+		UserID:        2,
+		TokenID:       304,
+		ChannelID:     2002,
+		Provider:      VideoAssetProviderTurboVideo,
+		Name:          "filtered-group",
+		Status:        VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, InsertVideoAssetGroup(group))
+	grouped := &VideoAsset{
+		PublicAssetID: "asset-grouped",
+		UserID:        group.UserID,
+		TokenID:       group.TokenID,
+		GroupID:       group.ID,
+		ChannelID:     group.ChannelID,
+		Provider:      group.Provider,
+		AssetType:     "Image",
+		Status:        VideoAssetStatusCompleted,
+	}
+	ungrouped := &VideoAsset{
+		PublicAssetID: "asset-ungrouped",
+		UserID:        group.UserID,
+		TokenID:       group.TokenID,
+		ChannelID:     group.ChannelID,
+		Provider:      group.Provider,
+		AssetType:     "Image",
+		Status:        VideoAssetStatusCompleted,
+	}
+	require.NoError(t, InsertVideoAssetForActiveGroup(group, grouped))
+	require.NoError(t, InsertVideoAsset(ungrouped))
+
+	assets, total, err := ListVideoAssetsByTokenAndGroup(VideoAssetGroupAssetListQuery{
+		TokenID:     group.TokenID,
+		ProjectName: VideoAssetDefaultProjectName,
+		GroupType:   VideoAssetGroupTypeAIGC,
+		Limit:       20,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), total)
+	assert.Len(t, assets, 2)
+
+	assets, total, err = ListVideoAssetsByTokenAndGroup(VideoAssetGroupAssetListQuery{
+		TokenID:     group.TokenID,
+		GroupIDs:    []int{group.ID},
+		ProjectName: VideoAssetDefaultProjectName,
+		GroupType:   VideoAssetGroupTypeAIGC,
+		Limit:       20,
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, assets, 1)
+	assert.Equal(t, grouped.PublicAssetID, assets[0].PublicAssetID)
+}
+
 func TestVideoMaterialIdempotencyKeysAreUniquePerTokenAndResourceType(t *testing.T) {
 	resetVideoAssetGroupTestTables(t)
 

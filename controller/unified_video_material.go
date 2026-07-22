@@ -397,8 +397,14 @@ func unifiedVideoMaterialGroupToDTO(group *model.VideoAssetGroup) dto.VolcArkAss
 }
 
 func unifiedVideoMaterialAssetToDTO(record service.UnifiedVideoAssetRecord) dto.VolcArkAssetItem {
-	if record.Asset == nil || record.Group == nil {
+	if record.Asset == nil {
 		return dto.VolcArkAssetItem{}
+	}
+	groupID := ""
+	projectName := record.Asset.ProjectName
+	if record.Group != nil {
+		groupID = record.Group.PublicGroupID
+		projectName = record.Group.ProjectName
 	}
 	processingError := dto.VolcArkAssetProcessingError{}
 	switch strings.ToLower(strings.TrimSpace(record.Asset.Status)) {
@@ -420,13 +426,13 @@ func unifiedVideoMaterialAssetToDTO(record service.UnifiedVideoAssetRecord) dto.
 		Name:        record.Asset.DisplayName,
 		URL:         record.Asset.PublicAssetURL(),
 		AssetType:   record.Asset.AssetType,
-		GroupID:     record.Group.PublicGroupID,
+		GroupID:     groupID,
 		Status:      unifiedVideoMaterialStatus(record.Asset.Status),
 		Moderation:  dto.VolcArkAssetModeration{Strategy: "Default"},
 		Error:       processingError,
 		CreateTime:  unifiedVideoMaterialTimestamp(record.Asset.CreatedAt),
 		UpdateTime:  unifiedVideoMaterialTimestamp(record.Asset.UpdatedAt),
-		ProjectName: record.Group.ProjectName,
+		ProjectName: projectName,
 	}
 }
 
