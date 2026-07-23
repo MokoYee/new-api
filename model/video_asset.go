@@ -54,6 +54,8 @@ type VideoAsset struct {
 	RepairUpstreamRecordID string  `json:"-" gorm:"type:varchar(128)"`
 	RepairUpstreamAssetID  string  `json:"-" gorm:"type:varchar(128)"`
 	RepairUpstreamAssetURL string  `json:"-" gorm:"type:text"`
+	RepairTargetChannelID  int     `json:"-" gorm:"not null;default:0"`
+	RepairTargetProvider   string  `json:"-" gorm:"type:varchar(64)"`
 	LastRepairedAt         int64   `json:"-" gorm:"bigint;not null;default:0"`
 	RawResponse            string  `json:"raw_response" gorm:"type:text"`
 	Error                  string  `json:"error" gorm:"type:text"`
@@ -203,6 +205,23 @@ func GetRepairableTurboVideoAssetsByTokenAndPublicIDs(tokenID int, publicAssetID
 	var assets []*VideoAsset
 	err := DB.Where("token_id = ? and public_asset_id IN ? and provider = ? and deleted_at = ?", tokenID, publicAssetIDs, VideoAssetProviderTurboVideo, 0).
 		Find(&assets).Error
+	return assets, err
+}
+
+// GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs 读取当前 Token 真实登记过的统一视频素材。
+// 查询不按 UserID 回退，也不接受未接入统一素材适配器的普通视频资产记录。
+func GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs(tokenID int, publicAssetIDs []string) ([]*VideoAsset, error) {
+	if tokenID <= 0 || len(publicAssetIDs) == 0 || len(publicAssetIDs) > maxVideoAssetFilterItems {
+		return nil, nil
+	}
+	var assets []*VideoAsset
+	err := DB.Where(
+		"token_id = ? and public_asset_id IN ? and provider IN ? and deleted_at = ?",
+		tokenID,
+		publicAssetIDs,
+		[]string{VideoAssetProviderTurboVideo, VideoAssetProviderVVDance},
+		0,
+	).Find(&assets).Error
 	return assets, err
 }
 
@@ -391,6 +410,8 @@ type VideoAssetUpdate struct {
 
 // VideoAssetRepairBinding 是素材修复完成后准备原子替换的上游绑定。
 type VideoAssetRepairBinding struct {
+	ChannelID        int
+	Provider         string
 	UpstreamRecordID string
 	UpstreamAssetID  string
 	UpstreamAssetURL string
@@ -402,11 +423,22 @@ type VideoAssetRepairBinding struct {
 // ClaimVideoAssetRepair 通过绑定版本和旧上游 ID原子抢占有限期修复租约。
 // 调用方只能在抢占成功后访问上游，且不得在数据库事务内执行远程调用。
 func ClaimVideoAssetRepair(tokenID int, publicAssetID string, channelID int, provider, expectedUpstreamAssetID string, expectedBindingVersion int64, leaseOwner string, leaseUntil int64) (*VideoAsset, bool, error) {
+	return ClaimVideoAssetRepairToChannel(
+		tokenID, publicAssetID, channelID, provider, expectedUpstreamAssetID,
+		expectedBindingVersion, channelID, provider, leaseOwner, leaseUntil,
+	)
+}
+
+// ClaimVideoAssetRepairToChannel 以旧绑定作为 CAS 条件，并记录本次修复的目标渠道。
+// 目标渠道可以与旧绑定不同，但只有当前租约持有者能提交新的绑定。
+func ClaimVideoAssetRepairToChannel(tokenID int, publicAssetID string, channelID int, provider, expectedUpstreamAssetID string, expectedBindingVersion int64, targetChannelID int, targetProvider, leaseOwner string, leaseUntil int64) (*VideoAsset, bool, error) {
 	publicAssetID = NormalizeVideoAssetID(publicAssetID)
 	provider = strings.TrimSpace(provider)
+	targetProvider = strings.TrimSpace(targetProvider)
 	expectedUpstreamAssetID = NormalizeVideoAssetID(expectedUpstreamAssetID)
 	leaseOwner = strings.TrimSpace(leaseOwner)
-	if tokenID <= 0 || publicAssetID == "" || channelID <= 0 || provider == "" || expectedUpstreamAssetID == "" || expectedBindingVersion < 0 || leaseOwner == "" || leaseUntil <= common.GetTimestamp() {
+	if tokenID <= 0 || publicAssetID == "" || channelID <= 0 || provider == "" || expectedUpstreamAssetID == "" ||
+		expectedBindingVersion < 0 || targetChannelID <= 0 || targetProvider == "" || leaseOwner == "" || leaseUntil <= common.GetTimestamp() {
 		return nil, false, gorm.ErrInvalidData
 	}
 
@@ -425,6 +457,8 @@ func ClaimVideoAssetRepair(tokenID int, publicAssetID string, channelID int, pro
 			"repair_upstream_record_id": "",
 			"repair_upstream_asset_id":  "",
 			"repair_upstream_asset_url": "",
+			"repair_target_channel_id":  targetChannelID,
+			"repair_target_provider":    targetProvider,
 			"error":                     "",
 			"updated_at":                now,
 		})
@@ -449,8 +483,10 @@ func ClaimVideoAssetRepair(tokenID int, publicAssetID string, channelID int, pro
 
 	expiredLeaseQuery := baseQuery().
 		Where("status = ? and repair_lease_owner = ? and repair_lease_until = ?", VideoAssetStatusRepairing, asset.RepairLeaseOwner, asset.RepairLeaseUntil)
-	// CreateAsset 已开始但没有候选 ID时，无法判断 POST 是否成功；禁止过期接管后重复创建。
-	if asset.RepairCreateStartedAt > 0 && NormalizeVideoAssetID(asset.RepairUpstreamAssetID) == "" {
+	// CreateAsset 已开始但没有任何可续查的候选标识时，无法判断 POST 是否成功；
+	// 禁止过期接管后重复创建。异步供应商可能先返回记录 ID，稍后才生成最终素材 ID。
+	hasRepairCandidate := strings.TrimSpace(asset.RepairUpstreamRecordID) != "" || NormalizeVideoAssetID(asset.RepairUpstreamAssetID) != ""
+	if asset.RepairCreateStartedAt > 0 && !hasRepairCandidate {
 		unknownResult := expiredLeaseQuery.Updates(map[string]any{
 			"status":             VideoAssetStatusRepairUnknown,
 			"repair_lease_owner": "",
@@ -468,12 +504,37 @@ func ClaimVideoAssetRepair(tokenID int, publicAssetID string, channelID int, pro
 		return nil, false, gorm.ErrRecordNotFound
 	}
 
-	claimResult = expiredLeaseQuery.Updates(map[string]any{
+	updates := map[string]any{
 		"repair_lease_owner": leaseOwner,
 		"repair_lease_until": leaseUntil,
 		"error":              "",
 		"updated_at":         now,
-	})
+	}
+	targetChanged := asset.RepairTargetChannelID > 0 && asset.RepairTargetChannelID != targetChannelID ||
+		strings.TrimSpace(asset.RepairTargetProvider) != "" && strings.TrimSpace(asset.RepairTargetProvider) != targetProvider
+	if targetChanged {
+		// 旧目标已经返回可续查标识，因此不会重复创建同一个未知请求。
+		// 当前单绑定模型不保留旧渠道副本，切换目标时丢弃旧候选并在新渠道按需重传。
+		updates["repair_target_channel_id"] = targetChannelID
+		updates["repair_target_provider"] = targetProvider
+		updates["repair_create_started_at"] = 0
+		updates["repair_upstream_record_id"] = ""
+		updates["repair_upstream_asset_id"] = ""
+		updates["repair_upstream_asset_url"] = ""
+	} else if asset.RepairTargetChannelID == 0 && strings.TrimSpace(asset.RepairTargetProvider) == "" {
+		// 兼容旧版未记录目标渠道的修复候选。旧逻辑只允许同渠道修复，
+		// 因此用本次已校验的目标补齐语义不会改变原候选的归属。
+		updates["repair_target_channel_id"] = targetChannelID
+		updates["repair_target_provider"] = targetProvider
+	}
+	if !targetChanged && asset.RepairCreateStartedAt == 0 {
+		updates["repair_target_channel_id"] = targetChannelID
+		updates["repair_target_provider"] = targetProvider
+		updates["repair_upstream_record_id"] = ""
+		updates["repair_upstream_asset_id"] = ""
+		updates["repair_upstream_asset_url"] = ""
+	}
+	claimResult = expiredLeaseQuery.Updates(updates)
 	if claimResult.Error != nil {
 		return nil, false, claimResult.Error
 	}
@@ -521,14 +582,15 @@ func MarkVideoAssetRepairCreateStarted(tokenID int, publicAssetID, leaseOwner st
 
 // SaveVideoAssetRepairCandidate 保存已经创建但尚未确认可用的新上游素材。
 func SaveVideoAssetRepairCandidate(tokenID int, publicAssetID, leaseOwner string, bindingVersion int64, upstreamRecordID, upstreamAssetID, upstreamAssetURL string) (bool, error) {
+	upstreamRecordID = strings.TrimSpace(upstreamRecordID)
 	upstreamAssetID = NormalizeVideoAssetID(upstreamAssetID)
-	if tokenID <= 0 || bindingVersion < 0 || strings.TrimSpace(leaseOwner) == "" || upstreamAssetID == "" {
+	if tokenID <= 0 || bindingVersion < 0 || strings.TrimSpace(leaseOwner) == "" || (upstreamRecordID == "" && upstreamAssetID == "") {
 		return false, gorm.ErrInvalidData
 	}
 	result := DB.Model(&VideoAsset{}).
 		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and repair_create_started_at > ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, 0, 0).
 		Updates(map[string]any{
-			"repair_upstream_record_id": strings.TrimSpace(upstreamRecordID),
+			"repair_upstream_record_id": upstreamRecordID,
 			"repair_upstream_asset_id":  upstreamAssetID,
 			"repair_upstream_asset_url": strings.TrimSpace(upstreamAssetURL),
 			"updated_at":                common.GetTimestamp(),
@@ -557,13 +619,37 @@ func CompleteVideoAssetRepair(tokenID int, publicAssetID, leaseOwner string, bin
 		status = VideoAssetStatusCompleted
 	}
 	upstreamAssetID := NormalizeVideoAssetID(binding.UpstreamAssetID)
-	if tokenID <= 0 || bindingVersion < 0 || strings.TrimSpace(leaseOwner) == "" || upstreamAssetID == "" || status != VideoAssetStatusCompleted {
+	leaseOwner = strings.TrimSpace(leaseOwner)
+	if tokenID <= 0 || bindingVersion < 0 || leaseOwner == "" || upstreamAssetID == "" || status != VideoAssetStatusCompleted {
+		return false, gorm.ErrInvalidData
+	}
+	asset, found, err := GetVideoAssetByTokenAndPublicID(tokenID, publicAssetID)
+	if err != nil {
+		return false, err
+	}
+	if !found {
+		return false, nil
+	}
+	if asset.Status != VideoAssetStatusRepairing || asset.RepairLeaseOwner != leaseOwner || asset.BindingVersion != bindingVersion {
+		return false, nil
+	}
+	targetChannelID := binding.ChannelID
+	if targetChannelID <= 0 {
+		targetChannelID = asset.RepairTargetChannelID
+	}
+	targetProvider := strings.TrimSpace(binding.Provider)
+	if targetProvider == "" {
+		targetProvider = strings.TrimSpace(asset.RepairTargetProvider)
+	}
+	if targetChannelID <= 0 || targetProvider == "" {
 		return false, gorm.ErrInvalidData
 	}
 	now := common.GetTimestamp()
 	result := DB.Model(&VideoAsset{}).
-		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and repair_upstream_asset_id = ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, upstreamAssetID, 0).
+		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and repair_upstream_asset_id = ? and repair_target_channel_id = ? and repair_target_provider = ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, leaseOwner, bindingVersion, upstreamAssetID, targetChannelID, targetProvider, 0).
 		Updates(map[string]any{
+			"channel_id":                targetChannelID,
+			"provider":                  targetProvider,
 			"upstream_record_id":        strings.TrimSpace(binding.UpstreamRecordID),
 			"upstream_asset_id":         upstreamAssetID,
 			"upstream_asset_url":        strings.TrimSpace(binding.UpstreamAssetURL),
@@ -577,6 +663,8 @@ func CompleteVideoAssetRepair(tokenID int, publicAssetID, leaseOwner string, bin
 			"repair_upstream_record_id": "",
 			"repair_upstream_asset_id":  "",
 			"repair_upstream_asset_url": "",
+			"repair_target_channel_id":  0,
+			"repair_target_provider":    "",
 			"last_repaired_at":          now,
 			"next_poll_at":              0,
 			"poll_attempts":             0,
@@ -593,11 +681,13 @@ func FailVideoAssetRepair(tokenID int, publicAssetID, leaseOwner string, binding
 		return false, gorm.ErrInvalidData
 	}
 	updates := map[string]any{
-		"status":             status,
-		"error":              message,
-		"repair_lease_owner": "",
-		"repair_lease_until": 0,
-		"updated_at":         common.GetTimestamp(),
+		"status":                   status,
+		"error":                    message,
+		"repair_lease_owner":       "",
+		"repair_lease_until":       0,
+		"updated_at":               common.GetTimestamp(),
+		"repair_target_channel_id": 0,
+		"repair_target_provider":   "",
 	}
 	if clearCandidate {
 		updates["repair_create_started_at"] = 0

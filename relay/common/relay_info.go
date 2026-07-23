@@ -691,12 +691,14 @@ type TaskRelayInfo struct {
 	TurboAssetPublicIDs     []string
 	TurboAssetFallbackTried bool
 	TurboAssetFailureLogged bool
-	// TurboAssetRepair* 服务于统一及专属视频任务中的逻辑素材修复。
-	// OriginalBody 保留客户提交的平台素材 ID，Bindings 保存 public ID 到首次上游 ID 的快照。
-	TurboAssetRepairOriginalBody []byte
-	TurboAssetRepairBindings     map[string]string
-	TurboAssetRepairTried        bool
-	TurboAssetRepairRetried      bool
+	// VideoAssetRepair* 服务于统一视频任务和兼容任务入口中的逻辑素材修复。
+	// 渠道适配器明确点名本次请求使用的已登记素材 ID 不存在时，统一层最多修复并重放一次。
+	VideoAssetRepairOriginalBody   []byte
+	VideoAssetRepairBindings       map[string]string
+	VideoAssetRepairTargetChannel  int
+	VideoAssetRepairTargetProvider string
+	VideoAssetRepairTried          bool
+	VideoAssetRepairRetried        bool
 
 	UpstreamRequestID string
 

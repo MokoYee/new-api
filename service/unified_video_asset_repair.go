@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 )
@@ -26,21 +25,22 @@ const (
 )
 
 type unifiedVideoAssetRepairLog struct {
-	Event         string `json:"event"`
-	RequestID     string `json:"request_id,omitempty"`
-	TokenID       int    `json:"token_id"`
-	ChannelID     int    `json:"channel_id"`
-	PublicAssetID string `json:"public_asset_id"`
-	OldAssetID    string `json:"old_upstream_asset_id,omitempty"`
-	NewAssetID    string `json:"new_upstream_asset_id,omitempty"`
-	Result        string `json:"result"`
-	Error         string `json:"error,omitempty"`
+	Event           string `json:"event"`
+	RequestID       string `json:"request_id,omitempty"`
+	TokenID         int    `json:"token_id"`
+	SourceChannelID int    `json:"source_channel_id"`
+	TargetChannelID int    `json:"target_channel_id"`
+	PublicAssetID   string `json:"public_asset_id"`
+	OldAssetID      string `json:"old_upstream_asset_id,omitempty"`
+	NewAssetID      string `json:"new_upstream_asset_id,omitempty"`
+	Result          string `json:"result"`
+	Error           string `json:"error,omitempty"`
 }
 
-// RepairUnifiedTurboVideoAssets 在统一任务入口收到明确的素材失效错误后修复 Turbo 素材绑定。
-// 仅处理当前 Token 通过统一 Action 或历史素材门面实际上传并登记过的素材。
+// RepairUnifiedVideoAssets 在任务适配器确认具体素材失效后，将已登记的平台素材按需修复到目标渠道。
 // expectedBindings 的键是平台素材 ID，值是本次任务首次提交时使用的上游素材 ID。
-func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, expectedBindings map[string]string, requestID string) (bool, *UnifiedVideoMaterialError) {
+// 权限始终以 tokenID 为边界；运营路由只决定目标渠道，不改变素材归属。
+func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int, expectedTargetProvider string, expectedBindings, confirmedMissing map[string]string, requestID string) (bool, *UnifiedVideoMaterialError) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -48,8 +48,24 @@ func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, 
 		ctx = context.WithValue(ctx, common.RequestIdKey, strings.TrimSpace(requestID))
 	}
 	ctx = WithUnifiedVideoMaterialUpstreamLogging(ctx, "RepairAsset")
-	if tokenID <= 0 || channelID <= 0 || len(expectedBindings) == 0 || len(expectedBindings) > maxUnifiedVideoAssetRepairsPerTask {
+	expectedTargetProvider = strings.TrimSpace(expectedTargetProvider)
+	if tokenID <= 0 || targetChannelID <= 0 || expectedTargetProvider == "" || len(expectedBindings) == 0 || len(expectedBindings) > maxUnifiedVideoAssetRepairsPerTask || len(confirmedMissing) == 0 {
 		return false, invalidUnifiedVideoMaterialRequest(fmt.Errorf("invalid video asset repair request"))
+	}
+	targetChannel, err := model.GetChannelById(targetChannelID, true)
+	if err != nil || targetChannel.Status != common.ChannelStatusEnabled || targetChannel.ChannelInfo.IsMultiKey {
+		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "目标素材渠道当前不可用，请联系平台运营。", http.StatusConflict, err)
+	}
+	targetAdapter := videoMaterialAdapterForChannel(targetChannel)
+	if targetAdapter == nil {
+		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "目标素材渠道当前不可用，请联系平台运营。", http.StatusConflict, nil)
+	}
+	if err := targetAdapter.ValidateChannel(targetChannel); err != nil {
+		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "目标素材渠道当前不可用，请联系平台运营。", http.StatusConflict, err)
+	}
+	targetProvider := targetAdapter.Provider()
+	if targetProvider != expectedTargetProvider {
+		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "目标素材渠道配置已发生变化，请联系平台运营。", http.StatusConflict, nil)
 	}
 
 	publicAssetIDs := make([]string, 0, len(expectedBindings))
@@ -67,8 +83,17 @@ func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, 
 		publicAssetIDs = append(publicAssetIDs, publicAssetID)
 	}
 	sort.Strings(publicAssetIDs)
+	normalizedMissing := make(map[string]string, len(confirmedMissing))
+	for publicAssetID, upstreamAssetID := range confirmedMissing {
+		publicAssetID = model.NormalizeVideoAssetID(publicAssetID)
+		upstreamAssetID = model.NormalizeVideoAssetID(upstreamAssetID)
+		if publicAssetID == "" || upstreamAssetID == "" || normalizedExpected[publicAssetID] != upstreamAssetID {
+			return false, invalidUnifiedVideoMaterialRequest(fmt.Errorf("invalid confirmed video asset repair binding"))
+		}
+		normalizedMissing[publicAssetID] = upstreamAssetID
+	}
 
-	assets, err := model.GetRepairableTurboVideoAssetsByTokenAndPublicIDs(tokenID, publicAssetIDs)
+	assets, err := model.GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs(tokenID, publicAssetIDs)
 	if err != nil {
 		return false, unifiedVideoMaterialStorageError("asset_repair_lookup_failed", "素材恢复失败，请稍后重试。", err)
 	}
@@ -76,14 +101,17 @@ func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, 
 		return false, unifiedVideoMaterialNotFound("一个或多个素材不存在或无权访问。")
 	}
 	assetsByID := make(map[string]*model.VideoAsset, len(assets))
+	repairAssetIDs := make([]string, 0, len(assets))
 	groupIDs := make([]int, 0, len(assets))
 	seenGroupIDs := make(map[int]struct{}, len(assets))
 	for _, asset := range assets {
-		if asset.ChannelID != channelID || asset.Provider != model.VideoAssetProviderTurboVideo {
-			return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "素材绑定的渠道已发生变化，请重新上传素材。", http.StatusConflict, nil)
-		}
 		assetsByID[asset.PublicAssetID] = asset
-		if asset.GroupID > 0 {
+		_, explicitlyMissing := normalizedMissing[asset.PublicAssetID]
+		if !explicitlyMissing && asset.ChannelID == targetChannelID && asset.Provider == targetProvider {
+			continue
+		}
+		repairAssetIDs = append(repairAssetIDs, asset.PublicAssetID)
+		if asset.GroupID > 0 && asset.ChannelID == targetChannelID && asset.Provider == targetProvider {
 			if _, exists := seenGroupIDs[asset.GroupID]; exists {
 				continue
 			}
@@ -91,6 +119,7 @@ func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, 
 			groupIDs = append(groupIDs, asset.GroupID)
 		}
 	}
+	sort.Strings(repairAssetIDs)
 
 	groups, err := model.GetVideoAssetGroupsByTokenAndIDs(tokenID, groupIDs)
 	if err != nil {
@@ -98,24 +127,9 @@ func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, 
 	}
 	groupsByID := make(map[int]*model.VideoAssetGroup, len(groups))
 	for _, group := range groups {
-		if group.ChannelID == channelID && group.Provider == model.VideoAssetProviderTurboVideo && group.Status == model.VideoAssetGroupStatusActive {
+		if group.ChannelID == targetChannelID && group.Provider == targetProvider && group.Status == model.VideoAssetGroupStatusActive {
 			groupsByID[group.ID] = group
 		}
-	}
-	if len(groupsByID) != len(groupIDs) {
-		return false, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前不可用，请重新创建素材组和素材。", http.StatusConflict, nil)
-	}
-
-	channel, err := model.GetChannelById(channelID, true)
-	if err != nil || channel.Status != common.ChannelStatusEnabled || channel.Type != constant.ChannelTypeTurboVideo {
-		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "素材绑定的渠道当前不可用，请联系平台运营。", http.StatusConflict, err)
-	}
-	adapter := videoMaterialAdapterForChannel(channel)
-	if adapter == nil {
-		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "素材绑定的渠道当前不可用，请联系平台运营。", http.StatusConflict, nil)
-	}
-	if err := adapter.ValidateChannel(channel); err != nil {
-		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "素材绑定的渠道当前不可用，请联系平台运营。", http.StatusConflict, err)
 	}
 
 	leaseOwner := strings.TrimSpace(requestID) + ":" + strings.ToLower(common.GetRandomString(12))
@@ -123,12 +137,13 @@ func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, 
 		leaseOwner = leaseOwner[len(leaseOwner)-128:]
 	}
 	repaired := false
-	for _, publicAssetID := range publicAssetIDs {
+	for _, publicAssetID := range repairAssetIDs {
 		asset := assetsByID[publicAssetID]
 		expectedUpstreamAssetID := normalizedExpected[publicAssetID]
 		currentUpstreamAssetID := model.NormalizeVideoAssetID(asset.UpstreamAssetID)
 		if currentUpstreamAssetID != expectedUpstreamAssetID {
-			if asset.Status == model.VideoAssetStatusCompleted && currentUpstreamAssetID != "" {
+			if asset.Status == model.VideoAssetStatusCompleted && currentUpstreamAssetID != "" &&
+				asset.ChannelID == targetChannelID && asset.Provider == targetProvider {
 				repaired = true
 				continue
 			}
@@ -167,9 +182,8 @@ func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, 
 		if asset.Status == model.VideoAssetStatusRepairFailed || asset.Status == model.VideoAssetStatusRepairUnknown {
 			return false, newUnifiedVideoMaterialError("asset_reupload_required", "素材恢复失败，请重新上传素材。", http.StatusConflict, nil)
 		}
-
-		if asset.Status != model.VideoAssetStatusRepairing {
-			binding, adapterErr := adapter.RefreshAsset(ctx, channel, asset)
+		if asset.Status != model.VideoAssetStatusRepairing && targetProvider == model.VideoAssetProviderTurboVideo {
+			binding, adapterErr := targetAdapter.RefreshAsset(ctx, targetChannel, asset)
 			if adapterErr != nil && !adapterErr.NotFound {
 				return false, newUnifiedVideoMaterialError("asset_repair_check_failed", "素材状态确认失败，请稍后重试。", http.StatusBadGateway, adapterErr)
 			}
@@ -180,7 +194,7 @@ func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, 
 
 		// 任务创建接口已经用精确素材 ID确认该绑定不可用于生成。素材详情接口可能仍返回陈旧的 Active，
 		// 因此 GET 仅用于排除网络/服务端不确定性，不能反向否决任务端的明确失效结论。
-		assetRepaired, repairErr := repairUnifiedTurboVideoAsset(ctx, channel, adapter, groupsByID[asset.GroupID], asset, expectedUpstreamAssetID, leaseOwner, requestID, legacyGroupRecoveryRetry)
+		assetRepaired, repairErr := repairUnifiedVideoAsset(ctx, targetChannel, targetAdapter, groupsByID[asset.GroupID], asset, expectedUpstreamAssetID, leaseOwner, requestID, legacyGroupRecoveryRetry)
 		if repairErr != nil {
 			return false, repairErr
 		}
@@ -189,9 +203,17 @@ func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, 
 	return repaired, nil
 }
 
-func repairUnifiedTurboVideoAsset(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, group *model.VideoAssetGroup, snapshot *model.VideoAsset, expectedUpstreamAssetID, leaseOwner, requestID string, legacyGroupRecoveryRetry bool) (bool, *UnifiedVideoMaterialError) {
+// RepairUnifiedTurboVideoAssets 保留既有 Turbo 修复调用契约，内部复用统一编排。
+func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, expectedBindings map[string]string, requestID string) (bool, *UnifiedVideoMaterialError) {
+	return RepairUnifiedVideoAssets(ctx, tokenID, channelID, model.VideoAssetProviderTurboVideo, expectedBindings, expectedBindings, requestID)
+}
+
+func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, group *model.VideoAssetGroup, snapshot *model.VideoAsset, expectedUpstreamAssetID, leaseOwner, requestID string, legacyGroupRecoveryRetry bool) (bool, *UnifiedVideoMaterialError) {
 	leaseUntil := common.GetTimestamp() + int64(unifiedVideoAssetRepairLeaseDuration/time.Second)
-	asset, claimed, err := model.ClaimVideoAssetRepair(snapshot.TokenID, snapshot.PublicAssetID, snapshot.ChannelID, snapshot.Provider, expectedUpstreamAssetID, snapshot.BindingVersion, leaseOwner, leaseUntil)
+	asset, claimed, err := model.ClaimVideoAssetRepairToChannel(
+		snapshot.TokenID, snapshot.PublicAssetID, snapshot.ChannelID, snapshot.Provider,
+		expectedUpstreamAssetID, snapshot.BindingVersion, channel.Id, adapter.Provider(), leaseOwner, leaseUntil,
+	)
 	if err != nil {
 		return false, unifiedVideoMaterialStorageError("asset_repair_claim_failed", "素材恢复失败，请稍后重试。", err)
 	}
@@ -200,7 +222,8 @@ func repairUnifiedTurboVideoAsset(ctx context.Context, channel *model.Channel, a
 		if waitErr != nil {
 			return false, waitErr
 		}
-		if latest != nil && latest.BindingVersion > snapshot.BindingVersion && latest.Status == model.VideoAssetStatusCompleted && model.NormalizeVideoAssetID(latest.UpstreamAssetID) != "" {
+		if latest != nil && latest.BindingVersion > snapshot.BindingVersion && latest.Status == model.VideoAssetStatusCompleted &&
+			latest.ChannelID == channel.Id && latest.Provider == adapter.Provider() && model.NormalizeVideoAssetID(latest.UpstreamAssetID) != "" {
 			return true, nil
 		}
 		if latest != nil && latest.Status == model.VideoAssetStatusRepairUnknown {
@@ -211,33 +234,40 @@ func repairUnifiedTurboVideoAsset(ctx context.Context, channel *model.Channel, a
 		}
 		return false, newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在恢复，请稍后重试视频任务。", http.StatusConflict, nil)
 	}
+	if asset.RepairTargetChannelID != channel.Id || asset.RepairTargetProvider != adapter.Provider() {
+		return false, newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在切换渠道，请稍后重试视频任务。", http.StatusConflict, nil)
+	}
 
 	logUnifiedVideoAssetRepair(ctx, unifiedVideoAssetRepairLog{
-		Event:         "video_asset_repair",
-		RequestID:     requestID,
-		TokenID:       snapshot.TokenID,
-		ChannelID:     snapshot.ChannelID,
-		PublicAssetID: snapshot.PublicAssetID,
-		OldAssetID:    expectedUpstreamAssetID,
-		Result:        "claimed",
+		Event:           "video_asset_repair",
+		RequestID:       requestID,
+		TokenID:         snapshot.TokenID,
+		SourceChannelID: snapshot.ChannelID,
+		TargetChannelID: channel.Id,
+		PublicAssetID:   snapshot.PublicAssetID,
+		OldAssetID:      expectedUpstreamAssetID,
+		Result:          "claimed",
 	})
 
-	binding, repairErr := resumeOrCreateUnifiedTurboVideoAsset(ctx, channel, adapter, group, asset, leaseOwner, legacyGroupRecoveryRetry)
+	binding, repairErr := resumeOrCreateUnifiedVideoAsset(ctx, channel, adapter, group, asset, leaseOwner, legacyGroupRecoveryRetry)
 	if repairErr != nil {
 		logUnifiedVideoAssetRepair(ctx, unifiedVideoAssetRepairLog{
-			Event:         "video_asset_repair",
-			RequestID:     requestID,
-			TokenID:       snapshot.TokenID,
-			ChannelID:     snapshot.ChannelID,
-			PublicAssetID: snapshot.PublicAssetID,
-			OldAssetID:    expectedUpstreamAssetID,
-			Result:        "failed",
-			Error:         repairErr.Code,
+			Event:           "video_asset_repair",
+			RequestID:       requestID,
+			TokenID:         snapshot.TokenID,
+			SourceChannelID: snapshot.ChannelID,
+			TargetChannelID: channel.Id,
+			PublicAssetID:   snapshot.PublicAssetID,
+			OldAssetID:      expectedUpstreamAssetID,
+			Result:          "failed",
+			Error:           repairErr.Code,
 		})
 		return false, repairErr
 	}
 
 	completed, err := model.CompleteVideoAssetRepair(snapshot.TokenID, snapshot.PublicAssetID, leaseOwner, snapshot.BindingVersion, model.VideoAssetRepairBinding{
+		ChannelID:        channel.Id,
+		Provider:         adapter.Provider(),
 		UpstreamRecordID: binding.UpstreamRecordID,
 		UpstreamAssetID:  binding.UpstreamAssetID,
 		UpstreamAssetURL: binding.UpstreamAssetURL,
@@ -253,30 +283,34 @@ func repairUnifiedTurboVideoAsset(ctx context.Context, channel *model.Channel, a
 		if lookupErr != nil {
 			return false, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", lookupErr)
 		}
-		if found && latest.BindingVersion > snapshot.BindingVersion && latest.Status == model.VideoAssetStatusCompleted {
+		if found && latest.BindingVersion > snapshot.BindingVersion && latest.Status == model.VideoAssetStatusCompleted &&
+			latest.ChannelID == channel.Id && latest.Provider == adapter.Provider() {
 			return true, nil
 		}
 		return false, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", fmt.Errorf("asset repair binding CAS was not applied"))
 	}
 
 	logUnifiedVideoAssetRepair(ctx, unifiedVideoAssetRepairLog{
-		Event:         "video_asset_repair",
-		RequestID:     requestID,
-		TokenID:       snapshot.TokenID,
-		ChannelID:     snapshot.ChannelID,
-		PublicAssetID: snapshot.PublicAssetID,
-		OldAssetID:    expectedUpstreamAssetID,
-		NewAssetID:    model.NormalizeVideoAssetID(binding.UpstreamAssetID),
-		Result:        "completed",
+		Event:           "video_asset_repair",
+		RequestID:       requestID,
+		TokenID:         snapshot.TokenID,
+		SourceChannelID: snapshot.ChannelID,
+		TargetChannelID: channel.Id,
+		PublicAssetID:   snapshot.PublicAssetID,
+		OldAssetID:      expectedUpstreamAssetID,
+		NewAssetID:      model.NormalizeVideoAssetID(binding.UpstreamAssetID),
+		Result:          "completed",
 	})
 	return true, nil
 }
 
-func resumeOrCreateUnifiedTurboVideoAsset(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, group *model.VideoAssetGroup, asset *model.VideoAsset, leaseOwner string, legacyGroupRecoveryRetry bool) (*videoMaterialAssetBinding, *UnifiedVideoMaterialError) {
+func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, group *model.VideoAssetGroup, asset *model.VideoAsset, leaseOwner string, legacyGroupRecoveryRetry bool) (*videoMaterialAssetBinding, *UnifiedVideoMaterialError) {
 	var binding *videoMaterialAssetBinding
-	if candidateID := model.NormalizeVideoAssetID(asset.RepairUpstreamAssetID); candidateID != "" {
+	candidateID := model.NormalizeVideoAssetID(asset.RepairUpstreamAssetID)
+	candidateRecordID := strings.TrimSpace(asset.RepairUpstreamRecordID)
+	if candidateID != "" || candidateRecordID != "" {
 		binding = &videoMaterialAssetBinding{
-			UpstreamRecordID: asset.RepairUpstreamRecordID,
+			UpstreamRecordID: candidateRecordID,
 			UpstreamAssetID:  candidateID,
 			UpstreamAssetURL: asset.RepairUpstreamAssetURL,
 			Status:           "pending",
@@ -285,25 +319,37 @@ func resumeOrCreateUnifiedTurboVideoAsset(ctx context.Context, channel *model.Ch
 		candidate.UpstreamRecordID = asset.RepairUpstreamRecordID
 		candidate.UpstreamAssetID = candidateID
 		candidate.UpstreamAssetURL = asset.RepairUpstreamAssetURL
+		candidate.Status = "pending"
 		refreshed, adapterErr := adapter.RefreshAsset(ctx, channel, &candidate)
 		if adapterErr != nil {
 			if adapterErr.NotFound {
-				return nil, failUnifiedTurboVideoAssetRepair(asset, leaseOwner, "upstream replacement asset was not found", adapterErr)
+				return nil, failUnifiedVideoAssetRepair(asset, leaseOwner, "upstream replacement asset was not found", adapterErr)
 			}
-			return nil, pauseUnifiedTurboVideoAssetRepair(asset, leaseOwner, adapterErr)
+			return nil, pauseUnifiedVideoAssetRepair(asset, leaseOwner, adapterErr)
 		}
 		if refreshed != nil {
 			binding = refreshed
+			if strings.TrimSpace(binding.UpstreamRecordID) != strings.TrimSpace(asset.RepairUpstreamRecordID) ||
+				model.NormalizeVideoAssetID(binding.UpstreamAssetID) != model.NormalizeVideoAssetID(asset.RepairUpstreamAssetID) ||
+				strings.TrimSpace(binding.UpstreamAssetURL) != strings.TrimSpace(asset.RepairUpstreamAssetURL) {
+				if saved, saveErr := saveUnifiedVideoAssetRepairCandidate(asset, leaseOwner, binding); saveErr != nil || !saved {
+					_, _ = model.ExpireVideoAssetRepairLease(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion)
+					if saveErr == nil {
+						saveErr = fmt.Errorf("repair candidate refresh CAS was not applied")
+					}
+					return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", saveErr)
+				}
+			}
 		}
 		if binding != nil && (binding.Status == "failed" || binding.Status == model.VideoAssetStatusStale) {
-			return nil, failUnifiedTurboVideoAssetRepair(asset, leaseOwner, "upstream replacement asset is unavailable", nil)
+			return nil, failUnifiedVideoAssetRepair(asset, leaseOwner, "upstream replacement asset is unavailable", nil)
 		}
 	}
 
 	if binding == nil {
 		sourceURL, err := validateUnifiedVideoMaterialURL(asset.SourceURL)
 		if err != nil {
-			if stateErr := saveUnifiedTurboVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairFailed, "source URL is unavailable", true); stateErr != nil {
+			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairFailed, "source URL is unavailable", true); stateErr != nil {
 				return nil, stateErr
 			}
 			return nil, newUnifiedVideoMaterialError("asset_reupload_required", "素材源地址已失效，请重新上传素材。", http.StatusConflict, err)
@@ -342,7 +388,7 @@ func resumeOrCreateUnifiedTurboVideoAsset(ctx context.Context, channel *model.Ch
 			if legacyGroupRecoveryRetry {
 				failureMessage = legacyTurboGroupRepairRetryFailure
 			}
-			if stateErr := saveUnifiedTurboVideoAssetRepairFailure(asset, leaseOwner, status, failureMessage, clearCandidate); stateErr != nil {
+			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, status, failureMessage, clearCandidate); stateErr != nil {
 				return nil, stateErr
 			}
 			if adapterErr.CapacityExhausted {
@@ -356,21 +402,21 @@ func resumeOrCreateUnifiedTurboVideoAsset(ctx context.Context, channel *model.Ch
 			}
 			return nil, newUnifiedVideoMaterialError("asset_repair_failed", "素材恢复失败，请稍后重试。", http.StatusBadGateway, adapterErr)
 		}
-		if binding == nil || model.NormalizeVideoAssetID(binding.UpstreamAssetID) == "" {
-			if stateErr := saveUnifiedTurboVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "upstream asset identity is missing", false); stateErr != nil {
+		if binding == nil || (strings.TrimSpace(binding.UpstreamRecordID) == "" && model.NormalizeVideoAssetID(binding.UpstreamAssetID) == "") {
+			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "upstream asset identity is missing", false); stateErr != nil {
 				return nil, stateErr
 			}
 			return nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "素材恢复结果未知，请重新上传素材。", http.StatusBadGateway, nil)
 		}
 		if groupErr := syncUnifiedTurboVideoMaterialGroupBinding(group, binding); groupErr != nil {
-			if stateErr := saveUnifiedTurboVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "replacement upstream group binding could not be saved", false); stateErr != nil {
+			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "replacement upstream group binding could not be saved", false); stateErr != nil {
 				return nil, stateErr
 			}
 			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", groupErr)
 		}
-		saved, saveErr := model.SaveVideoAssetRepairCandidate(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion, binding.UpstreamRecordID, binding.UpstreamAssetID, binding.UpstreamAssetURL)
+		saved, saveErr := saveUnifiedVideoAssetRepairCandidate(asset, leaseOwner, binding)
 		if saveErr != nil || !saved {
-			if stateErr := saveUnifiedTurboVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "upstream asset was created but its binding could not be saved", false); stateErr != nil {
+			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "upstream asset was created but its binding could not be saved", false); stateErr != nil {
 				return nil, stateErr
 			}
 			if saveErr == nil {
@@ -380,10 +426,10 @@ func resumeOrCreateUnifiedTurboVideoAsset(ctx context.Context, channel *model.Ch
 		}
 	}
 
-	return pollUnifiedTurboVideoAssetRepair(ctx, channel, adapter, asset, binding, leaseOwner)
+	return pollUnifiedVideoAssetRepair(ctx, channel, adapter, asset, binding, leaseOwner)
 }
 
-func pollUnifiedTurboVideoAssetRepair(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, asset *model.VideoAsset, binding *videoMaterialAssetBinding, leaseOwner string) (*videoMaterialAssetBinding, *UnifiedVideoMaterialError) {
+func pollUnifiedVideoAssetRepair(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, asset *model.VideoAsset, binding *videoMaterialAssetBinding, leaseOwner string) (*videoMaterialAssetBinding, *UnifiedVideoMaterialError) {
 	deadline := time.Now().Add(unifiedVideoAssetRepairPollTimeout)
 	for {
 		if binding != nil {
@@ -391,15 +437,15 @@ func pollUnifiedTurboVideoAssetRepair(ctx context.Context, channel *model.Channe
 			case model.VideoAssetStatusCompleted:
 				return binding, nil
 			case "failed", model.VideoAssetStatusStale:
-				return nil, failUnifiedTurboVideoAssetRepair(asset, leaseOwner, "upstream replacement asset is unavailable", nil)
+				return nil, failUnifiedVideoAssetRepair(asset, leaseOwner, "upstream replacement asset is unavailable", nil)
 			}
 		}
 		if !time.Now().Before(deadline) {
-			return nil, pauseUnifiedTurboVideoAssetRepair(asset, leaseOwner, nil)
+			return nil, pauseUnifiedVideoAssetRepair(asset, leaseOwner, nil)
 		}
 
-		if binding == nil || model.NormalizeVideoAssetID(binding.UpstreamAssetID) == "" {
-			if stateErr := saveUnifiedTurboVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "upstream replacement asset identity is missing", false); stateErr != nil {
+		if binding == nil || (strings.TrimSpace(binding.UpstreamRecordID) == "" && model.NormalizeVideoAssetID(binding.UpstreamAssetID) == "") {
+			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "upstream replacement asset identity is missing", false); stateErr != nil {
 				return nil, stateErr
 			}
 			return nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "素材恢复结果未知，请重新上传素材。", http.StatusBadGateway, nil)
@@ -408,15 +454,28 @@ func pollUnifiedTurboVideoAssetRepair(ctx context.Context, channel *model.Channe
 		candidate.UpstreamRecordID = binding.UpstreamRecordID
 		candidate.UpstreamAssetID = binding.UpstreamAssetID
 		candidate.UpstreamAssetURL = binding.UpstreamAssetURL
+		candidate.Status = "pending"
 		refreshed, adapterErr := adapter.RefreshAsset(ctx, channel, &candidate)
 		if adapterErr != nil {
 			if adapterErr.NotFound {
-				return nil, failUnifiedTurboVideoAssetRepair(asset, leaseOwner, "upstream replacement asset was not found", adapterErr)
+				return nil, failUnifiedVideoAssetRepair(asset, leaseOwner, "upstream replacement asset was not found", adapterErr)
 			}
-			return nil, pauseUnifiedTurboVideoAssetRepair(asset, leaseOwner, adapterErr)
+			return nil, pauseUnifiedVideoAssetRepair(asset, leaseOwner, adapterErr)
 		}
 		if refreshed != nil {
 			binding = refreshed
+			if strings.TrimSpace(binding.UpstreamRecordID) != strings.TrimSpace(asset.RepairUpstreamRecordID) ||
+				model.NormalizeVideoAssetID(binding.UpstreamAssetID) != model.NormalizeVideoAssetID(asset.RepairUpstreamAssetID) ||
+				strings.TrimSpace(binding.UpstreamAssetURL) != strings.TrimSpace(asset.RepairUpstreamAssetURL) {
+				saved, saveErr := saveUnifiedVideoAssetRepairCandidate(asset, leaseOwner, binding)
+				if saveErr != nil || !saved {
+					_, _ = model.ExpireVideoAssetRepairLease(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion)
+					if saveErr == nil {
+						saveErr = fmt.Errorf("repair candidate refresh CAS was not applied")
+					}
+					return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", saveErr)
+				}
+			}
 		}
 		if binding != nil && binding.Status == model.VideoAssetStatusCompleted {
 			return binding, nil
@@ -428,13 +487,33 @@ func pollUnifiedTurboVideoAssetRepair(ctx context.Context, channel *model.Channe
 			if !timer.Stop() {
 				<-timer.C
 			}
-			return nil, pauseUnifiedTurboVideoAssetRepair(asset, leaseOwner, ctx.Err())
+			return nil, pauseUnifiedVideoAssetRepair(asset, leaseOwner, ctx.Err())
 		case <-timer.C:
 		}
 	}
 }
 
-func pauseUnifiedTurboVideoAssetRepair(asset *model.VideoAsset, leaseOwner string, cause error) *UnifiedVideoMaterialError {
+func saveUnifiedVideoAssetRepairCandidate(asset *model.VideoAsset, leaseOwner string, binding *videoMaterialAssetBinding) (bool, error) {
+	if asset == nil || binding == nil {
+		return false, fmt.Errorf("asset repair candidate is missing")
+	}
+	recordID := strings.TrimSpace(binding.UpstreamRecordID)
+	assetID := model.NormalizeVideoAssetID(binding.UpstreamAssetID)
+	assetURL := strings.TrimSpace(binding.UpstreamAssetURL)
+	saved, err := model.SaveVideoAssetRepairCandidate(
+		asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion,
+		recordID, assetID, assetURL,
+	)
+	if err != nil || !saved {
+		return saved, err
+	}
+	asset.RepairUpstreamRecordID = recordID
+	asset.RepairUpstreamAssetID = assetID
+	asset.RepairUpstreamAssetURL = assetURL
+	return true, nil
+}
+
+func pauseUnifiedVideoAssetRepair(asset *model.VideoAsset, leaseOwner string, cause error) *UnifiedVideoMaterialError {
 	if asset == nil {
 		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", fmt.Errorf("asset repair state is missing"))
 	}
@@ -448,14 +527,14 @@ func pauseUnifiedTurboVideoAssetRepair(asset *model.VideoAsset, leaseOwner strin
 	return newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在恢复，请稍后重试视频任务。", http.StatusConflict, cause)
 }
 
-func failUnifiedTurboVideoAssetRepair(asset *model.VideoAsset, leaseOwner, message string, cause error) *UnifiedVideoMaterialError {
-	if stateErr := saveUnifiedTurboVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairFailed, message, true); stateErr != nil {
+func failUnifiedVideoAssetRepair(asset *model.VideoAsset, leaseOwner, message string, cause error) *UnifiedVideoMaterialError {
+	if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairFailed, message, true); stateErr != nil {
 		return stateErr
 	}
 	return newUnifiedVideoMaterialError("asset_reupload_required", "素材恢复失败，请重新上传素材。", http.StatusConflict, cause)
 }
 
-func saveUnifiedTurboVideoAssetRepairFailure(asset *model.VideoAsset, leaseOwner, status, message string, clearCandidate bool) *UnifiedVideoMaterialError {
+func saveUnifiedVideoAssetRepairFailure(asset *model.VideoAsset, leaseOwner, status, message string, clearCandidate bool) *UnifiedVideoMaterialError {
 	if asset == nil {
 		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", fmt.Errorf("asset repair state is missing"))
 	}

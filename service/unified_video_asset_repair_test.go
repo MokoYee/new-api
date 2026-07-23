@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -133,6 +134,187 @@ func TestRepairUnifiedTurboVideoAssetRecreatesPollsAndSwitchesBinding(t *testing
 	require.Equal(t, int64(1), stored.BindingVersion)
 	require.Empty(t, stored.RepairLeaseOwner)
 	require.Empty(t, stored.RepairUpstreamAssetID)
+}
+
+func TestRepairUnifiedVideoAssetsMovesAllMismatchedBindingsToTargetChannel(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	const (
+		targetChannelID = 191
+		sourceChannelID = 192
+		tokenID         = 1901
+	)
+	var createCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodGet:
+			http.NotFound(w, r)
+		case http.MethodPost:
+			call := createCalls.Add(1)
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"id":"asset-new-%d","status":"Active"}`, call)))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, targetChannelID, server.URL, "default", false)
+
+	assets := []*model.VideoAsset{
+		{
+			PublicAssetID: "asset-public-a", UserID: 7, TokenID: tokenID, ChannelID: sourceChannelID,
+			Provider: model.VideoAssetProviderVVDance, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+			DisplayName: "reference-a", SourceURL: "https://cdn.example.com/a.png",
+			UpstreamAssetID: "asset-old-a", UpstreamAssetURL: "asset://asset-old-a",
+		},
+		{
+			PublicAssetID: "asset-public-b", UserID: 7, TokenID: tokenID, ChannelID: sourceChannelID,
+			Provider: model.VideoAssetProviderVVDance, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+			DisplayName: "reference-b", SourceURL: "https://cdn.example.com/b.png",
+			UpstreamAssetID: "asset-old-b", UpstreamAssetURL: "asset://asset-old-b",
+		},
+	}
+	for _, asset := range assets {
+		require.NoError(t, model.InsertVideoAsset(asset))
+	}
+	expected := map[string]string{
+		"asset-public-a": "asset-old-a",
+		"asset-public-b": "asset-old-b",
+	}
+
+	repaired, repairErr := RepairUnifiedVideoAssets(
+		context.Background(), tokenID, targetChannelID, model.VideoAssetProviderTurboVideo, expected,
+		map[string]string{"asset-public-a": "asset-old-a"}, "request-cross-provider-repair",
+	)
+
+	require.Nil(t, repairErr)
+	require.True(t, repaired)
+	require.Equal(t, int32(2), createCalls.Load(), "一个已确认失效素材应带动当前请求内其它跨渠道绑定一次修复")
+	for _, publicAssetID := range []string{"asset-public-a", "asset-public-b"} {
+		stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, publicAssetID)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, targetChannelID, stored.ChannelID)
+		require.Equal(t, model.VideoAssetProviderTurboVideo, stored.Provider)
+		require.Equal(t, int64(1), stored.BindingVersion)
+	}
+}
+
+func TestRepairUnifiedVideoAssetsWaitsForVVDanceRecordToBecomeActive(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	const (
+		targetChannelID = 193
+		sourceChannelID = 194
+		tokenID         = 1902
+	)
+	var createCalls atomic.Int32
+	var listCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method {
+		case http.MethodPost:
+			createCalls.Add(1)
+			_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-new","status":"processing"}}}`))
+		case http.MethodGet:
+			listCalls.Add(1)
+			_, _ = w.Write([]byte(`{"success":true,"data":{"items":[{"id":"record-new","assetId":"asset-new","status":"ready"}],"total":1}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertVVDanceAssetTestChannel(t, targetChannelID, server.URL, "default", 1)
+	asset := &model.VideoAsset{
+		PublicAssetID: "asset-public", UserID: 7, TokenID: tokenID, ChannelID: sourceChannelID,
+		Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+		DisplayName: "reference", SourceURL: "https://cdn.example.com/reference.png",
+		UpstreamAssetID: "asset-old", UpstreamAssetURL: "asset://asset-old",
+	}
+	require.NoError(t, model.InsertVideoAsset(asset))
+
+	repaired, repairErr := RepairUnifiedVideoAssets(
+		context.Background(), tokenID, targetChannelID, model.VideoAssetProviderVVDance,
+		map[string]string{asset.PublicAssetID: asset.UpstreamAssetID},
+		map[string]string{asset.PublicAssetID: asset.UpstreamAssetID},
+		"request-vvdance-pending-repair",
+	)
+
+	require.Nil(t, repairErr)
+	require.True(t, repaired)
+	require.Equal(t, int32(1), createCalls.Load())
+	require.Equal(t, int32(1), listCalls.Load())
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, targetChannelID, stored.ChannelID)
+	require.Equal(t, model.VideoAssetProviderVVDance, stored.Provider)
+	require.Equal(t, "record-new", stored.UpstreamRecordID)
+	require.Equal(t, "asset-new", stored.UpstreamAssetID)
+	require.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
+}
+
+func TestRepairUnifiedVideoAssetsSwitchesExpiredKnownCandidateToCurrentTarget(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	const (
+		targetChannelID   = 195
+		previousChannelID = 196
+		sourceChannelID   = 197
+		tokenID           = 1903
+	)
+	var createCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/assets" {
+			http.NotFound(w, r)
+			return
+		}
+		createCalls.Add(1)
+		_, _ = w.Write([]byte(`{"id":"asset-current-target","status":"Active"}`))
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, targetChannelID, server.URL, "default", false)
+	asset := &model.VideoAsset{
+		PublicAssetID: "asset-public", UserID: 7, TokenID: tokenID, ChannelID: sourceChannelID,
+		Provider: model.VideoAssetProviderVVDance, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+		DisplayName: "reference", SourceURL: "https://cdn.example.com/reference.png",
+		UpstreamAssetID: "asset-old", UpstreamAssetURL: "asset://asset-old",
+	}
+	require.NoError(t, model.InsertVideoAsset(asset))
+	claimedAsset, claimed, err := model.ClaimVideoAssetRepairToChannel(
+		tokenID, asset.PublicAssetID, sourceChannelID, asset.Provider, asset.UpstreamAssetID,
+		asset.BindingVersion, previousChannelID, model.VideoAssetProviderTurboVideo,
+		"previous-worker", time.Now().Unix()+60,
+	)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	marked, err := model.MarkVideoAssetRepairCreateStarted(tokenID, asset.PublicAssetID, "previous-worker", claimedAsset.BindingVersion)
+	require.NoError(t, err)
+	require.True(t, marked)
+	saved, err := model.SaveVideoAssetRepairCandidate(
+		tokenID, asset.PublicAssetID, "previous-worker", claimedAsset.BindingVersion,
+		"record-previous", "asset-previous-target", "asset://asset-previous-target",
+	)
+	require.NoError(t, err)
+	require.True(t, saved)
+	expired, err := model.ExpireVideoAssetRepairLease(tokenID, asset.PublicAssetID, "previous-worker", claimedAsset.BindingVersion)
+	require.NoError(t, err)
+	require.True(t, expired)
+
+	repaired, repairErr := RepairUnifiedVideoAssets(
+		context.Background(), tokenID, targetChannelID, model.VideoAssetProviderTurboVideo,
+		map[string]string{asset.PublicAssetID: asset.UpstreamAssetID},
+		map[string]string{asset.PublicAssetID: asset.UpstreamAssetID},
+		"request-route-changed-repair",
+	)
+
+	require.Nil(t, repairErr)
+	require.True(t, repaired)
+	require.Equal(t, int32(1), createCalls.Load())
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, targetChannelID, stored.ChannelID)
+	require.Equal(t, "asset-current-target", stored.UpstreamAssetID)
+	require.Equal(t, int64(1), stored.BindingVersion)
 }
 
 func TestRepairUnifiedTurboVideoAssetFallsBackWhenUpstreamGroupWasRemoved(t *testing.T) {

@@ -132,30 +132,56 @@ func replayUnifiedVideoAsset(tokenID int, idempotencyKey *string, fingerprint st
 	return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, true, nil
 }
 
+type unifiedVideoMaterialChannelCandidate struct {
+	channel *model.Channel
+	group   string
+}
+
 func SelectUnifiedVideoMaterialChannel(c *gin.Context) (*model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {
+	channel, adapter, _, materialErr := selectUnifiedVideoMaterialChannel(c, "")
+	return channel, adapter, materialErr
+}
+
+// SelectUnifiedVideoTaskChannel 在现有分组配置中为跨渠道素材恢复选择唯一目标。
+// 只有目标渠道同时支持请求模型时才参与候选，多个可用候选必须拒绝，不能随机迁移素材。
+func SelectUnifiedVideoTaskChannel(c *gin.Context, modelName string) (*model.Channel, string, string, *UnifiedVideoMaterialError) {
+	channel, adapter, group, materialErr := selectUnifiedVideoMaterialChannel(c, strings.TrimSpace(modelName))
+	if materialErr != nil || channel == nil || adapter == nil {
+		return nil, "", "", materialErr
+	}
+	return channel, adapter.Provider(), group, nil
+}
+
+func selectUnifiedVideoMaterialChannel(c *gin.Context, modelName string) (*model.Channel, videoMaterialAdapter, string, *UnifiedVideoMaterialError) {
 	groups := vvdanceAssetCandidateGroups(c)
 	specificChannelID, err := unifiedVideoMaterialSpecificChannelID(c)
 	if err != nil {
-		return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "指定的素材渠道不可用，请联系平台运营检查配置。", http.StatusServiceUnavailable, err)
+		return nil, nil, "", newUnifiedVideoMaterialError("asset_channel_unavailable", "指定的素材渠道不可用，请联系平台运营检查配置。", http.StatusServiceUnavailable, err)
 	}
-	allCandidates := make(map[int]*model.Channel)
+	allCandidates := make(map[int]*unifiedVideoMaterialChannelCandidate)
 	for _, group := range groups {
 		for _, channelType := range []int{constant.ChannelTypeTurboVideo, constant.ChannelTypeVVDance} {
 			channels, err := model.GetChannelsByTypeAndGroup(channelType, group)
 			if err != nil {
-				return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "当前分组的素材渠道暂不可用，请联系平台运营检查配置。", http.StatusServiceUnavailable, err)
+				return nil, nil, "", newUnifiedVideoMaterialError("asset_channel_unavailable", "当前分组的素材渠道暂不可用，请联系平台运营检查配置。", http.StatusServiceUnavailable, err)
 			}
 			for _, channel := range channels {
 				if specificChannelID > 0 && channel.Id != specificChannelID {
 					continue
 				}
-				allCandidates[channel.Id] = channel
+				if modelName != "" && !model.IsChannelEnabledForGroupModel(group, modelName, channel.Id) {
+					continue
+				}
+				if _, exists := allCandidates[channel.Id]; !exists {
+					allCandidates[channel.Id] = &unifiedVideoMaterialChannelCandidate{channel: channel, group: group}
+				}
 			}
 		}
 	}
 
-	available := make([]*model.Channel, 0, len(allCandidates))
-	for _, channel := range allCandidates {
+	available := make([]*unifiedVideoMaterialChannelCandidate, 0, len(allCandidates))
+	for _, candidate := range allCandidates {
+		channel := candidate.channel
 		adapter := videoMaterialAdapterForChannel(channel)
 		if channel.Status != common.ChannelStatusEnabled || channel.ChannelInfo.IsMultiKey || adapter == nil {
 			continue
@@ -163,9 +189,9 @@ func SelectUnifiedVideoMaterialChannel(c *gin.Context) (*model.Channel, videoMat
 		if err := adapter.ValidateChannel(channel); err != nil {
 			continue
 		}
-		available = append(available, channel)
+		available = append(available, candidate)
 	}
-	sort.Slice(available, func(i, j int) bool { return available[i].Id < available[j].Id })
+	sort.Slice(available, func(i, j int) bool { return available[i].channel.Id < available[j].channel.Id })
 
 	var selectionErr *UnifiedVideoMaterialError
 	switch {
@@ -176,10 +202,11 @@ func SelectUnifiedVideoMaterialChannel(c *gin.Context) (*model.Channel, videoMat
 	case len(available) > 1:
 		selectionErr = newUnifiedVideoMaterialError("asset_channel_ambiguous", "当前分组存在多个 channel，无法确定目标素材库，请联系平台运营检查分组配置。", http.StatusConflict, nil)
 	default:
-		channel := available[0]
+		candidate := available[0]
+		channel := candidate.channel
 		c.Set("channel_id", channel.Id)
 		c.Set("channel_name", channel.Name)
-		return channel, videoMaterialAdapterForChannel(channel), nil
+		return channel, videoMaterialAdapterForChannel(channel), candidate.group, nil
 	}
 
 	ids := make([]int, 0, len(allCandidates))
@@ -191,7 +218,7 @@ func SelectUnifiedVideoMaterialChannel(c *gin.Context) (*model.Channel, videoMat
 		"unified material channel selection failed code=%s trace_id=%s token_id=%d groups=%q candidate_ids=%v",
 		selectionErr.Code, c.GetString(common.RequestIdKey), c.GetInt("token_id"), groups, ids,
 	))
-	return nil, nil, selectionErr
+	return nil, nil, "", selectionErr
 }
 
 func unifiedVideoMaterialSpecificChannelID(c *gin.Context) (int, error) {

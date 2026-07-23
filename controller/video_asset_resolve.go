@@ -60,7 +60,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	for _, rewrite := range rewrites {
 		status := strings.TrimSpace(rewrite.Asset.Status)
 		if !strings.EqualFold(status, model.VideoAssetStatusCompleted) {
-			if officialVideoTask && rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo &&
+			if officialVideoTask &&
 				(strings.EqualFold(status, model.VideoAssetStatusRepairFailed) || strings.EqualFold(status, model.VideoAssetStatusRepairUnknown)) {
 				return service.TaskErrorWrapperLocal(fmt.Errorf("asset must be uploaded again"), "asset_reupload_required", http.StatusConflict)
 			}
@@ -68,7 +68,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 				strings.EqualFold(status, model.VideoAssetStatusStale) {
 				continue
 			}
-			if officialVideoTask && rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo &&
+			if officialVideoTask &&
 				strings.EqualFold(status, model.VideoAssetStatusRepairing) &&
 				rewrite.Asset.RepairLeaseUntil <= common.GetTimestamp() {
 				repairBindings[rewrite.Asset.PublicAssetID] = rewrite.Asset.UpstreamAssetID
@@ -78,42 +78,77 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		}
 	}
 
-	channelID := rewrites[0].Asset.ChannelID
-	provider := rewrites[0].Asset.Provider
+	sourceChannelID := rewrites[0].Asset.ChannelID
+	sourceProvider := rewrites[0].Asset.Provider
+	sameSourceBinding := true
 	for _, rewrite := range rewrites[1:] {
-		if rewrite.Asset.ChannelID != channelID {
-			return service.TaskErrorWrapperLocal(fmt.Errorf("assets belong to different channels"), "assets_channel_mismatch", http.StatusBadRequest)
-		}
-		if rewrite.Asset.Provider != provider {
-			return service.TaskErrorWrapperLocal(fmt.Errorf("assets belong to different providers"), "assets_channel_mismatch", http.StatusBadRequest)
+		if rewrite.Asset.ChannelID != sourceChannelID || rewrite.Asset.Provider != sourceProvider {
+			sameSourceBinding = false
+			break
 		}
 	}
 
-	channel, err := model.GetChannelById(channelID, true)
-	if err != nil {
-		return service.TaskErrorWrapperLocal(err, "asset_channel_not_found", http.StatusConflict)
+	var channel *model.Channel
+	provider := sourceProvider
+	allowedGroup := ""
+	var sourceBindingErr *dto.TaskError
+	if sameSourceBinding {
+		channel, err = model.GetChannelById(sourceChannelID, true)
+		switch {
+		case err != nil:
+			sourceBindingErr = service.TaskErrorWrapperLocal(err, "asset_channel_not_found", http.StatusConflict)
+			channel = nil
+		case channel.Status != common.ChannelStatusEnabled:
+			sourceBindingErr = service.TaskErrorWrapperLocal(fmt.Errorf("asset channel is currently unavailable"), "asset_channel_unavailable", http.StatusConflict)
+			channel = nil
+		default:
+			providerChanged := (sourceProvider == model.VideoAssetProviderTurboVideo && channel.Type != constant.ChannelTypeTurboVideo) ||
+				(sourceProvider == model.VideoAssetProviderVVDance && channel.Type != constant.ChannelTypeVVDance)
+			if channel.ChannelInfo.IsMultiKey || providerChanged {
+				sourceBindingErr = service.TaskErrorWrapperLocal(fmt.Errorf("asset channel binding has changed; please upload the asset again"), "asset_channel_unavailable", http.StatusConflict)
+				channel = nil
+			}
+		}
+		if channel != nil {
+			if specificChannel, exists := c.Get(string(constant.ContextKeyTokenSpecificChannelId)); exists && strings.TrimSpace(fmt.Sprint(specificChannel)) != fmt.Sprint(sourceChannelID) {
+				sourceBindingErr = service.TaskErrorWrapperLocal(fmt.Errorf("asset is no longer available for the current token; please upload it again"), "asset_channel_forbidden", http.StatusForbidden)
+				channel = nil
+			}
+		}
+		if channel != nil {
+			allowedGroup = videoAssetAllowedGroup(c, info.OriginModelName, channel.Id)
+			if allowedGroup == "" {
+				sourceBindingErr = service.TaskErrorWrapperLocal(fmt.Errorf("asset is no longer available for the current group; please upload it again"), "asset_channel_forbidden", http.StatusForbidden)
+				channel = nil
+			}
+		}
+	} else {
+		sourceBindingErr = service.TaskErrorWrapperLocal(fmt.Errorf("assets belong to different channels"), "assets_channel_mismatch", http.StatusBadRequest)
 	}
-	if channel.Status != common.ChannelStatusEnabled {
-		return service.TaskErrorWrapperLocal(fmt.Errorf("asset channel is currently unavailable"), "asset_channel_unavailable", http.StatusConflict)
-	}
-	statefulProvider := provider == model.VideoAssetProviderTurboVideo || provider == model.VideoAssetProviderVVDance
-	providerChanged := (provider == model.VideoAssetProviderTurboVideo && channel.Type != constant.ChannelTypeTurboVideo) ||
-		(provider == model.VideoAssetProviderVVDance && channel.Type != constant.ChannelTypeVVDance)
-	if statefulProvider && (channel.ChannelInfo.IsMultiKey || providerChanged) {
-		return service.TaskErrorWrapperLocal(fmt.Errorf("asset channel binding has changed; please upload the asset again"), "asset_channel_unavailable", http.StatusConflict)
-	}
-	if specificChannel, exists := c.Get(string(constant.ContextKeyTokenSpecificChannelId)); exists && strings.TrimSpace(fmt.Sprint(specificChannel)) != fmt.Sprint(channelID) {
-		return service.TaskErrorWrapperLocal(fmt.Errorf("asset is no longer available for the current token; please upload it again"), "asset_channel_forbidden", http.StatusForbidden)
-	}
-	allowedGroup := videoAssetAllowedGroup(c, info.OriginModelName, channel.Id)
-	if allowedGroup == "" {
-		return service.TaskErrorWrapperLocal(fmt.Errorf("asset is no longer available for the current group; please upload it again"), "asset_channel_forbidden", http.StatusForbidden)
+
+	if channel == nil {
+		if !officialVideoTask {
+			return sourceBindingErr
+		}
+		selectedChannel, selectedProvider, selectedGroup, selectionErr := service.SelectUnifiedVideoTaskChannel(c, info.OriginModelName)
+		if selectionErr != nil {
+			if sourceBindingErr != nil && selectionErr.Code != "asset_channel_ambiguous" {
+				return sourceBindingErr
+			}
+			return service.TaskErrorWrapperLocal(selectionErr, selectionErr.Code, selectionErr.StatusCode)
+		}
+		channel = selectedChannel
+		provider = selectedProvider
+		allowedGroup = selectedGroup
 	}
 	if !service.TokenCanUseModel(c, info.OriginModelName) {
 		return service.TaskErrorWrapperLocal(fmt.Errorf("token is not allowed to use model %s", info.OriginModelName), "model_forbidden", http.StatusForbidden)
 	}
 	if len(repairBindings) > 0 {
-		repaired, repairErr := service.RepairUnifiedTurboVideoAssets(c.Request.Context(), c.GetInt("token_id"), channelID, repairBindings, c.GetString(common.RequestIdKey))
+		repaired, repairErr := service.RepairUnifiedVideoAssets(
+			c.Request.Context(), c.GetInt("token_id"), channel.Id, provider,
+			repairBindings, repairBindings, c.GetString(common.RequestIdKey),
+		)
 		if repairErr != nil {
 			return service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
 		}
@@ -137,7 +172,8 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			if !strings.EqualFold(status, model.VideoAssetStatusCompleted) && !(rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo && strings.EqualFold(status, model.VideoAssetStatusStale)) {
 				return service.TaskErrorWrapperLocal(fmt.Errorf("asset %s is not completed", rewrite.Asset.PublicAssetID), "asset_not_ready", http.StatusConflict)
 			}
-			if rewrite.Asset.ChannelID != channelID || rewrite.Asset.Provider != provider {
+			_, repairedBinding := repairBindings[rewrite.Asset.PublicAssetID]
+			if repairedBinding && (rewrite.Asset.ChannelID != channel.Id || rewrite.Asset.Provider != provider) {
 				return service.TaskErrorWrapperLocal(fmt.Errorf("asset binding changed during repair"), "asset_repair_state_changed", http.StatusConflict)
 			}
 		}
@@ -155,13 +191,18 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
 	}
-	if provider == model.VideoAssetProviderTurboVideo {
-		originalBody, bindings := buildTurboVideoAssetRepairContext(body, rewrites)
-		info.TaskRelayInfo.TurboAssetRepairOriginalBody = originalBody
-		info.TaskRelayInfo.TurboAssetRepairBindings = bindings
+	repairEnabled := officialVideoTask || provider == model.VideoAssetProviderTurboVideo
+	if repairEnabled {
+		originalBody, bindings := buildVideoAssetRepairContext(body, rewrites)
+		info.TaskRelayInfo.VideoAssetRepairOriginalBody = originalBody
+		info.TaskRelayInfo.VideoAssetRepairBindings = bindings
+		info.TaskRelayInfo.VideoAssetRepairTargetChannel = channel.Id
+		info.TaskRelayInfo.VideoAssetRepairTargetProvider = provider
 	} else {
-		info.TaskRelayInfo.TurboAssetRepairOriginalBody = nil
-		info.TaskRelayInfo.TurboAssetRepairBindings = nil
+		info.TaskRelayInfo.VideoAssetRepairOriginalBody = nil
+		info.TaskRelayInfo.VideoAssetRepairBindings = nil
+		info.TaskRelayInfo.VideoAssetRepairTargetChannel = 0
+		info.TaskRelayInfo.VideoAssetRepairTargetProvider = ""
 	}
 	if officialVideoTask {
 		info.TaskRelayInfo.TurboAssetFallbackBody = nil
@@ -175,23 +216,33 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		info.TaskRelayInfo.TurboAssetPublicIDs = fallbackIDs
 	}
 
+	return lockUnifiedVideoTaskChannel(c, info, channel, allowedGroup)
+}
+
+func lockUnifiedVideoTaskChannel(c *gin.Context, info *relaycommon.RelayInfo, channel *model.Channel, allowedGroup string) *dto.TaskError {
+	if channel == nil {
+		return service.TaskErrorWrapperLocal(fmt.Errorf("video channel is unavailable"), "video_channel_unavailable", http.StatusConflict)
+	}
 	if common.GetContextKeyString(c, constant.ContextKeyUsingGroup) == "auto" && allowedGroup != "" {
 		common.SetContextKey(c, constant.ContextKeyAutoGroup, allowedGroup)
 	}
 	if setupErr := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName); setupErr != nil {
 		return service.TaskErrorWrapperLocal(setupErr.Err, "setup_asset_channel_failed", http.StatusInternalServerError)
 	}
+	if info.TaskRelayInfo == nil {
+		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
+	}
 	info.LockedChannel = channel
 	info.ChannelMeta = nil
 	return nil
 }
 
-func buildTurboVideoAssetRepairContext(body []byte, rewrites []videoAssetRewrite) ([]byte, map[string]string) {
+func buildVideoAssetRepairContext(body []byte, rewrites []videoAssetRewrite) ([]byte, map[string]string) {
 	bindings := make(map[string]string)
 	replacements := make(map[string]string)
 	for _, rewrite := range rewrites {
 		asset := rewrite.Asset
-		if asset == nil || asset.Provider != model.VideoAssetProviderTurboVideo {
+		if asset == nil {
 			return nil, nil
 		}
 		publicAssetID := model.NormalizeVideoAssetID(asset.PublicAssetID)

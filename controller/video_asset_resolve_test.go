@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
@@ -65,6 +66,7 @@ func insertVideoAssetResolveChannel(t *testing.T, id int, group, modelName strin
 		Key:      fmt.Sprintf("key-%d", id),
 		Status:   common.ChannelStatusEnabled,
 		Name:     fmt.Sprintf("channel-%d", id),
+		Group:    group,
 		Priority: &priority,
 		Weight:   &weight,
 	}).Error)
@@ -172,6 +174,49 @@ func TestOfficialVideoTaskAcceptsOwnedTurboUpstreamAssetID(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, 10, locked.Id)
 	require.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://owned-upstream-id")
+}
+
+func TestOfficialVideoTaskUsesUniqueCurrentChannelForStaleBinding(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	const modelName = "seedance-video"
+	insertVideoAssetResolveChannel(t, 10, "legacy", modelName)
+	insertVideoAssetResolveChannel(t, 11, "default", modelName)
+	settings, err := common.Marshal(dto.ChannelSettings{AssetBaseURL: "https://assets.example.com"})
+	require.NoError(t, err)
+	for _, channelID := range []int{10, 11} {
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelID).Updates(map[string]any{
+			"type":    constant.ChannelTypeTurboVideo,
+			"setting": string(settings),
+		}).Error)
+	}
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID:    "asset-public",
+		UserID:           7,
+		TokenID:          8,
+		ChannelID:        10,
+		Provider:         model.VideoAssetProviderTurboVideo,
+		Status:           model.VideoAssetStatusCompleted,
+		UpstreamAssetID:  "asset-upstream-old",
+		UpstreamAssetURL: "asset://asset-upstream-old",
+		SourceURL:        "https://example.com/input.jpg",
+	}))
+	ctx := newVideoAssetResolveContext(t, `{
+		"model":"seedance-video",
+		"content":[{"type":"image_url","image_url":{"url":"asset://asset-public"}}]
+	}`)
+	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+	info := &relaycommon.RelayInfo{OriginModelName: modelName}
+
+	taskErr := resolveVideoAssetsForTask(ctx, info)
+
+	require.Nil(t, taskErr)
+	locked, ok := info.LockedChannel.(*model.Channel)
+	require.True(t, ok)
+	require.Equal(t, 11, locked.Id)
+	require.Equal(t, 11, info.TaskRelayInfo.VideoAssetRepairTargetChannel)
+	require.Equal(t, model.VideoAssetProviderTurboVideo, info.TaskRelayInfo.VideoAssetRepairTargetProvider)
+	require.Equal(t, map[string]string{"asset-public": "asset-upstream-old"}, info.TaskRelayInfo.VideoAssetRepairBindings)
+	require.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://asset-upstream-old")
 }
 
 func TestOfficialVideoTaskResumesExpiredTurboAssetRepairBeforeRelay(t *testing.T) {
@@ -374,11 +419,11 @@ func TestResolveVideoAssetsForTaskBuildsTurboSourceFallback(t *testing.T) {
 			{"type":"image_url","image_url":{"url":"asset://asset-public"}},
 			{"type":"image_url","image_url":{"url":"asset://asset-without-source"}}
 		]
-	}`, string(info.TaskRelayInfo.TurboAssetRepairOriginalBody))
+	}`, string(info.TaskRelayInfo.VideoAssetRepairOriginalBody))
 	require.Equal(t, map[string]string{
 		"asset-public":         "upstream-secret",
 		"asset-without-source": "upstream-kept",
-	}, info.TaskRelayInfo.TurboAssetRepairBindings)
+	}, info.TaskRelayInfo.VideoAssetRepairBindings)
 	require.JSONEq(t, `{
 		"model":"seedance-video",
 		"content":[
@@ -578,7 +623,7 @@ func TestIsConfirmedTurboVideoAssetNotFoundRequiresExactUpstreamFailure(t *testi
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			require.Equal(t, test.want, isConfirmedTurboVideoAssetNotFound(test.taskErr, bindings))
+			require.Equal(t, test.want, len(taskcommon.ConfirmedArkMissingVideoAssetBindings(test.taskErr, bindings)) > 0)
 		})
 	}
 }
@@ -594,12 +639,12 @@ func TestConfirmedTurboVideoAssetNotFoundBindingsOnlyReturnsNamedAsset(t *testin
 		StatusCode: http.StatusBadRequest,
 	}
 
-	matched := confirmedTurboVideoAssetNotFoundBindings(taskErr, bindings)
+	matched := taskcommon.ConfirmedArkMissingVideoAssetBindings(taskErr, bindings)
 
 	require.Equal(t, map[string]string{"asset-public-b": "asset-upstream-b"}, matched)
 }
 
-func TestBuildTurboVideoAssetRepairContextCanonicalizesOwnedUpstreamID(t *testing.T) {
+func TestBuildVideoAssetRepairContextCanonicalizesOwnedUpstreamID(t *testing.T) {
 	originalBody := []byte(`{
 		"model":"seedance-video",
 		"content":[{"type":"image_url","image_url":{"url":"asset://asset-upstream"}}]
@@ -611,7 +656,7 @@ func TestBuildTurboVideoAssetRepairContextCanonicalizesOwnedUpstreamID(t *testin
 		UpstreamAssetID: "asset-upstream",
 	}
 
-	canonicalBody, bindings := buildTurboVideoAssetRepairContext(originalBody, []videoAssetRewrite{{Asset: asset}})
+	canonicalBody, bindings := buildVideoAssetRepairContext(originalBody, []videoAssetRewrite{{Asset: asset}})
 
 	require.Equal(t, map[string]string{"asset-public": "asset-upstream"}, bindings)
 	require.JSONEq(t, `{
@@ -637,13 +682,13 @@ func TestReplaceVideoAssetRequestBodyClosesPreviousStorage(t *testing.T) {
 	require.JSONEq(t, `{"model":"seedance-video","prompt":"updated"}`, string(body))
 }
 
-func TestRetryTurboVideoAssetMappingDoesNotRunForVVDance(t *testing.T) {
+func TestRetryVideoAssetMappingRequiresTargetChannel(t *testing.T) {
 	ctx := newVideoAssetResolveContext(t, `{"model":"seedance-video"}`)
 	info := &relaycommon.RelayInfo{
 		ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeVVDance, ChannelId: 10},
 		TaskRelayInfo: &relaycommon.TaskRelayInfo{
-			TurboAssetRepairOriginalBody: []byte(`{"model":"seedance-video","content":[{"image_url":{"url":"asset://asset-public"}}]}`),
-			TurboAssetRepairBindings:     map[string]string{"asset-public": "asset-upstream"},
+			VideoAssetRepairOriginalBody: []byte(`{"model":"seedance-video","content":[{"image_url":{"url":"asset://asset-public"}}]}`),
+			VideoAssetRepairBindings:     map[string]string{"asset-public": "asset-upstream"},
 		},
 	}
 	taskErr := &dto.TaskError{
@@ -652,11 +697,11 @@ func TestRetryTurboVideoAssetMappingDoesNotRunForVVDance(t *testing.T) {
 		StatusCode: http.StatusBadRequest,
 	}
 
-	retry, repairErr := retryTurboVideoAssetMapping(ctx, info, taskErr)
+	retry, repairErr := retryVideoAssetMapping(ctx, info, taskErr)
 
 	require.False(t, retry)
 	require.Nil(t, repairErr)
-	require.False(t, info.TaskRelayInfo.TurboAssetRepairTried)
+	require.False(t, info.TaskRelayInfo.VideoAssetRepairTried)
 }
 
 func TestBuildTurboVideoAssetFallbackBodyKeepsUpstreamFlowWithoutSourceURL(t *testing.T) {
