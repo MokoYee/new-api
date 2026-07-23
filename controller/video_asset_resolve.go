@@ -155,10 +155,15 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
 	}
-	if officialVideoTask {
-		originalBody, bindings := buildUnifiedTurboVideoAssetRepairContext(body, rewrites)
+	if provider == model.VideoAssetProviderTurboVideo {
+		originalBody, bindings := buildTurboVideoAssetRepairContext(body, rewrites)
 		info.TaskRelayInfo.TurboAssetRepairOriginalBody = originalBody
 		info.TaskRelayInfo.TurboAssetRepairBindings = bindings
+	} else {
+		info.TaskRelayInfo.TurboAssetRepairOriginalBody = nil
+		info.TaskRelayInfo.TurboAssetRepairBindings = nil
+	}
+	if officialVideoTask {
 		info.TaskRelayInfo.TurboAssetFallbackBody = nil
 		info.TaskRelayInfo.TurboAssetPublicIDs = nil
 	} else {
@@ -181,7 +186,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	return nil
 }
 
-func buildUnifiedTurboVideoAssetRepairContext(body []byte, rewrites []videoAssetRewrite) ([]byte, map[string]string) {
+func buildTurboVideoAssetRepairContext(body []byte, rewrites []videoAssetRewrite) ([]byte, map[string]string) {
 	bindings := make(map[string]string)
 	replacements := make(map[string]string)
 	for _, rewrite := range rewrites {

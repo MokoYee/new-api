@@ -243,6 +243,65 @@ func TestUnifiedVideoMaterialCreateUngroupedTurboAsset(t *testing.T) {
 	assert.Nil(t, records[0].Group)
 }
 
+func TestUnifiedVideoMaterialCreatesHiddenTurboGroupWhenUpstreamRequiresIt(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var assetBodies []string
+	var groupBody string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			assetBodies = append(assetBodies, string(body))
+			if len(assetBodies) == 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"group_id and url are required"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"upstream-hidden-group-asset","status":"Active"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			groupBody = string(body)
+			_, _ = w.Write([]byte(`{"id":"upstream-hidden-group"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 86, server.URL, "default", false)
+
+	ctx := newUnifiedVideoMaterialTestContext(t, 806, "default")
+	ctx.Request.Header.Set(videoMaterialIdempotencyHeader, "hidden-group-asset-request")
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		Name:      "reference",
+		URL:       "https://cdn.example.com/reference.png",
+		AssetType: "Image",
+	})
+
+	require.Nil(t, materialErr)
+	require.NotNil(t, record)
+	assert.Zero(t, record.Asset.GroupID)
+	assert.Nil(t, record.Group)
+	require.Len(t, assetBodies, 2)
+	require.JSONEq(t, `{"asset_type":"Image","url":"https://cdn.example.com/reference.png","name":"reference"}`, assetBodies[0])
+	require.JSONEq(t, `{"group_id":"upstream-hidden-group","asset_type":"Image","url":"https://cdn.example.com/reference.png","name":"reference"}`, assetBodies[1])
+	assert.Regexp(t, `^\{"name":"material-[a-zA-Z0-9]{12}","description":""\}$`, groupBody)
+
+	replayContext := newUnifiedVideoMaterialTestContext(t, 806, "default")
+	replayContext.Request.Header.Set(videoMaterialIdempotencyHeader, "hidden-group-asset-request")
+	replayed, materialErr := CreateUnifiedVideoAsset(replayContext, dto.VolcArkCreateAssetRequest{
+		Name:      "reference",
+		URL:       "https://cdn.example.com/reference.png",
+		AssetType: "Image",
+	})
+	require.Nil(t, materialErr)
+	require.NotNil(t, replayed)
+	assert.Equal(t, record.Asset.PublicAssetID, replayed.Asset.PublicAssetID)
+	assert.Len(t, assetBodies, 2)
+}
+
 func TestUnifiedVideoMaterialCreateUngroupedVVDanceAsset(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	var deleteCalls atomic.Int32
@@ -401,11 +460,17 @@ func TestUnifiedVideoMaterialFallsBackWhenUpstreamErrorHasNoPublicMessage(t *tes
 func TestUnifiedTurboCreateAssetFallsBackWhenUpstreamGroupWasRemoved(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	var assetBodies []string
+	groupCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
 		case "/api/v1/groups":
-			_, _ = w.Write([]byte(`{"id":"upstream-group"}`))
+			groupCalls++
+			if groupCalls == 1 {
+				_, _ = w.Write([]byte(`{"id":"upstream-group"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"upstream-group-rebuilt"}`))
 		case "/api/v1/assets":
 			body, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
@@ -436,9 +501,16 @@ func TestUnifiedTurboCreateAssetFallsBackWhenUpstreamGroupWasRemoved(t *testing.
 	require.Nil(t, materialErr)
 	require.NotNil(t, record)
 	require.Equal(t, "upstream-asset-new", record.Asset.UpstreamAssetID)
+	require.NotNil(t, record.Group)
+	require.Equal(t, "upstream-group-rebuilt", record.Group.UpstreamGroupID)
+	require.Equal(t, 2, groupCalls)
 	require.Len(t, assetBodies, 2)
 	require.JSONEq(t, `{"group_id":"upstream-group","asset_type":"Image","url":"https://cdn.example.com/reference.png","name":"reference"}`, assetBodies[0])
-	require.JSONEq(t, `{"asset_type":"Image","url":"https://cdn.example.com/reference.png","name":"reference"}`, assetBodies[1])
+	require.JSONEq(t, `{"group_id":"upstream-group-rebuilt","asset_type":"Image","url":"https://cdn.example.com/reference.png","name":"reference"}`, assetBodies[1])
+	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "upstream-group-rebuilt", storedGroup.UpstreamGroupID)
 }
 
 func TestUnifiedTurboVideoMaterialLifecycleUsesLocalPublicIDs(t *testing.T) {

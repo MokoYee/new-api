@@ -621,6 +621,14 @@ func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) 
 		}
 		return nil, unifiedVideoMaterialUpstreamError("asset_create_failed", "素材创建失败，请检查请求参数后重试。", adapterErr)
 	}
+	if groupErr := syncUnifiedTurboVideoMaterialGroupBinding(group, binding); groupErr != nil {
+		// 上游素材已经创建成功，先保存素材映射，保证同一幂等键可以恢复成功结果，
+		// 再向调用方报告组绑定持久化异常，避免重复调用上游 CreateAsset。
+		if applyErr := applyUnifiedVideoMaterialBinding(asset, binding); applyErr != nil {
+			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", fmt.Errorf("save asset binding after group binding failure: %w", applyErr))
+		}
+		return nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", groupErr)
+	}
 	if applyErr := applyUnifiedVideoMaterialBinding(asset, binding); applyErr != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", applyErr)
 	}
@@ -952,6 +960,30 @@ func applyUnifiedVideoMaterialBinding(asset *model.VideoAsset, binding *videoMat
 	asset.RawResponse = binding.RawResponse
 	asset.Error = binding.Error
 	asset.NextPollAt = binding.NextPollAt
+	return nil
+}
+
+// syncUnifiedTurboVideoMaterialGroupBinding 保存 Turbo 自动重建后的上游组 ID。
+// 无归组素材没有平台组记录，继续保持 GroupID=0，兜底组仅作为上游实现细节存在。
+func syncUnifiedTurboVideoMaterialGroupBinding(group *model.VideoAssetGroup, binding *videoMaterialAssetBinding) error {
+	if group == nil || binding == nil || group.Provider != model.VideoAssetProviderTurboVideo {
+		return nil
+	}
+	upstreamGroupID := strings.TrimSpace(binding.UpstreamGroupID)
+	if upstreamGroupID == "" || upstreamGroupID == strings.TrimSpace(group.UpstreamGroupID) {
+		return nil
+	}
+	updated, err := model.UpdateVideoAssetGroup(group.TokenID, group.PublicGroupID, model.VideoAssetGroupUpdate{
+		UpstreamGroupID: common.GetPointer(upstreamGroupID),
+		RequireStatus:   common.GetPointer(model.VideoAssetGroupStatusActive),
+	})
+	if err != nil {
+		return err
+	}
+	if !updated {
+		return fmt.Errorf("replacement upstream group binding was not applied")
+	}
+	group.UpstreamGroupID = upstreamGroupID
 	return nil
 }
 

@@ -484,6 +484,26 @@ func ClaimVideoAssetRepair(tokenID int, publicAssetID string, channelID int, pro
 	return nil, false, gorm.ErrRecordNotFound
 }
 
+// RequeueFailedVideoAssetRepair 对明确匹配的历史失败状态执行一次 CAS 重排队。
+// 调用方必须提供原绑定和原错误文案，避免把其它终态失败误恢复为可重试状态。
+func RequeueFailedVideoAssetRepair(tokenID int, publicAssetID string, channelID int, provider, expectedUpstreamAssetID string, expectedBindingVersion int64, expectedError string) (bool, error) {
+	publicAssetID = NormalizeVideoAssetID(publicAssetID)
+	provider = strings.TrimSpace(provider)
+	expectedUpstreamAssetID = NormalizeVideoAssetID(expectedUpstreamAssetID)
+	expectedError = strings.TrimSpace(expectedError)
+	if tokenID <= 0 || publicAssetID == "" || channelID <= 0 || provider == "" || expectedUpstreamAssetID == "" || expectedBindingVersion < 0 || expectedError == "" {
+		return false, gorm.ErrInvalidData
+	}
+	result := DB.Model(&VideoAsset{}).
+		Where("token_id = ? and public_asset_id = ? and channel_id = ? and provider = ? and binding_version = ? and upstream_asset_id = ? and status = ? and error = ? and deleted_at = ?", tokenID, publicAssetID, channelID, provider, expectedBindingVersion, expectedUpstreamAssetID, VideoAssetStatusRepairFailed, expectedError, 0).
+		Updates(map[string]any{
+			"status":     VideoAssetStatusStale,
+			"error":      "",
+			"updated_at": common.GetTimestamp(),
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
 // MarkVideoAssetRepairCreateStarted 在发送不可安全重试的 CreateAsset 前持久化阶段标记。
 func MarkVideoAssetRepairCreateStarted(tokenID int, publicAssetID, leaseOwner string, bindingVersion int64) (bool, error) {
 	if tokenID <= 0 || bindingVersion < 0 || strings.TrimSpace(leaseOwner) == "" {

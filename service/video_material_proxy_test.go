@@ -107,6 +107,102 @@ func TestProxyVideoMaterialFailedCreateDoesNotLeaveActiveMapping(t *testing.T) {
 	require.Zero(t, activeMappings)
 }
 
+func TestProxyVideoMaterialRebuildsMissingGroupForLegacyAssetCreate(t *testing.T) {
+	requests := make([]string, 0, 5)
+	assetBodies := make([]string, 0, 2)
+	var groupBody string
+	setupVideoMaterialProxyTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests = append(requests, r.Method+" "+r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/groups/removed-group":
+			http.NotFound(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			assetBodies = append(assetBodies, string(body))
+			if len(assetBodies) == 1 {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":"material resource not found"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"upstream-asset-new","asset_url":"asset://upstream-asset-new","group_id":"replacement-group","status":"Active","name":"bot-42-reference"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			groupBody = string(body)
+			_, _ = w.Write([]byte(`{"id":"replacement-group"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+
+	ctx := newVideoMaterialProxyTestContext(http.MethodPost, "/api/v1/assets", `{"group_id":"removed-group","url":"https://example.com/reference.png"}`, 42)
+	resp, proxyErr := ProxyVideoMaterial(ctx, "/api/v1/assets")
+
+	require.Nil(t, proxyErr)
+	require.NotNil(t, resp)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	publicAssetID := gjson.GetBytes(resp.Body, "id").String()
+	require.Regexp(t, `^asset-[0-9]{23}-[a-z0-9]{5}$`, publicAssetID)
+	assert.Equal(t, "replacement-group", gjson.GetBytes(resp.Body, "group_id").String())
+	require.Equal(t, []string{
+		"GET /api/v1/groups/removed-group",
+		"POST /api/v1/assets",
+		"POST /api/v1/groups",
+		"POST /api/v1/assets",
+	}, requests)
+	require.Len(t, assetBodies, 2)
+	require.JSONEq(t, `{"group_id":"removed-group","url":"https://example.com/reference.png","name":"bot-42-reference"}`, assetBodies[0])
+	require.JSONEq(t, `{"group_id":"replacement-group","url":"https://example.com/reference.png","name":"bot-42-reference"}`, assetBodies[1])
+	assert.Regexp(t, `^\{"name":"bot-42-group-[a-zA-Z0-9]{12}","description":""\}$`, groupBody)
+	stored, found, err := model.GetTurboVideoAssetByTokenAndPublicID(42, publicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "upstream-asset-new", stored.UpstreamAssetID)
+}
+
+func TestProxyVideoMaterialCreatesHiddenGroupWhenLegacyRequestOmitsGroup(t *testing.T) {
+	assetCalls := 0
+	groupCalls := 0
+	setupVideoMaterialProxyTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			assetCalls++
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			if assetCalls == 1 {
+				require.NotContains(t, string(body), "group_id")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"group_id and url are required"}`))
+				return
+			}
+			require.Contains(t, string(body), `"group_id":"replacement-group"`)
+			_, _ = w.Write([]byte(`{"id":"upstream-asset-new","asset_url":"asset://upstream-asset-new","group_id":"replacement-group","status":"Active"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
+			groupCalls++
+			_, _ = w.Write([]byte(`{"id":"replacement-group"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+
+	ctx := newVideoMaterialProxyTestContext(http.MethodPost, "/api/v1/assets", `{"url":"https://example.com/reference.png"}`, 42)
+	resp, proxyErr := ProxyVideoMaterial(ctx, "/api/v1/assets")
+
+	require.Nil(t, proxyErr)
+	require.NotNil(t, resp)
+	require.Equal(t, 2, assetCalls)
+	require.Equal(t, 1, groupCalls)
+	assert.False(t, gjson.GetBytes(resp.Body, "group_id").Exists())
+	publicAssetID := gjson.GetBytes(resp.Body, "id").String()
+	stored, found, err := model.GetTurboVideoAssetByTokenAndPublicID(42, publicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "upstream-asset-new", stored.UpstreamAssetID)
+}
+
 func TestProxyVideoMaterialLogsJSONRequestAndClientResponse(t *testing.T) {
 	setupVideoMaterialProxyTest(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

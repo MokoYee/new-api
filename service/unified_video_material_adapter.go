@@ -31,6 +31,7 @@ type videoMaterialAssetInput struct {
 }
 
 type videoMaterialAssetBinding struct {
+	UpstreamGroupID  string
 	UpstreamRecordID string
 	UpstreamAssetID  string
 	UpstreamAssetURL string
@@ -173,9 +174,10 @@ func (a turboVideoMaterialAdapter) DeleteGroup(ctx context.Context, channel *mod
 }
 
 func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *model.Channel, input videoMaterialAssetInput) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
+	resolvedGroupID := strings.TrimSpace(input.UpstreamGroupID)
 	var upstreamGroupID *string
-	if value := strings.TrimSpace(input.UpstreamGroupID); value != "" {
-		upstreamGroupID = common.GetPointer(value)
+	if resolvedGroupID != "" {
+		upstreamGroupID = common.GetPointer(resolvedGroupID)
 	}
 	body, err := common.Marshal(videoMaterialAssetCreateRequest{
 		GroupID:   upstreamGroupID,
@@ -187,10 +189,18 @@ func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *mod
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
 	response, requestErr := a.do(ctx, channel, http.MethodPost, "/api/v1/assets", body)
-	if requestErr != nil && strings.TrimSpace(input.UpstreamGroupID) != "" && isTurboVideoMissingGroupError(requestErr) {
-		// Turbo 的 group_id 只是素材网关本地归类且为可选字段。平台已有自己的逻辑组，
-		// 上游组记录丢失时省略该字段即可保留平台分组，同时恢复素材创建能力。
+	if requestErr != nil && isTurboVideoMissingGroupError(requestErr, resolvedGroupID, input.URL) {
+		// 新旧 Turbo 素材库对 group_id 的要求不同。只有上游明确报告缺组时才创建内部兜底组，
+		// 避免把普通的 URL 或素材参数错误误判为组失效并产生无意义的上游资源。
+		fallbackGroupID, groupErr := a.CreateGroup(ctx, channel, videoMaterialGroupInput{
+			Name: "material-" + strings.ToLower(common.GetRandomString(12)),
+		})
+		if groupErr != nil {
+			return nil, groupErr
+		}
+		resolvedGroupID = fallbackGroupID
 		body, err = common.Marshal(videoMaterialAssetCreateRequest{
+			GroupID:   common.GetPointer(resolvedGroupID),
 			AssetType: common.GetPointer(input.AssetType),
 			URL:       common.GetPointer(input.URL),
 			Name:      common.GetPointer(input.Name),
@@ -198,7 +208,7 @@ func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *mod
 		if err != nil {
 			return nil, &videoMaterialAdapterError{Cause: err}
 		}
-		logger.LogWarn(ctx, fmt.Sprintf("turbo material group unavailable, retrying asset create without upstream group channel_id=%d", channel.Id))
+		logger.LogWarn(ctx, fmt.Sprintf("turbo material group unavailable, retrying asset create with replacement group channel_id=%d", channel.Id))
 		response, requestErr = a.do(ctx, channel, http.MethodPost, "/api/v1/assets", body)
 	}
 	if requestErr != nil {
@@ -209,6 +219,7 @@ func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *mod
 		return nil, &videoMaterialAdapterError{Cause: fmt.Errorf("upstream response is missing asset id"), OutcomeUnknown: true}
 	}
 	return &videoMaterialAssetBinding{
+		UpstreamGroupID:  resolvedGroupID,
 		UpstreamAssetID:  assetID,
 		UpstreamAssetURL: model.VideoAssetURLPrefix + assetID,
 		Status:           normalizeTurboVideoAssetStatus(videoMaterialResponseStatus(response.Body)),
@@ -217,19 +228,33 @@ func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *mod
 	}, nil
 }
 
-func isTurboVideoMissingGroupError(err *videoMaterialAdapterError) bool {
+func isTurboVideoMissingGroupError(err *videoMaterialAdapterError, upstreamGroupID, sourceURL string) bool {
 	if err == nil || len(err.ResponseBody) == 0 {
 		return false
 	}
-	message := strings.TrimSpace(gjson.GetBytes(err.ResponseBody, "error.message").String())
-	if message == "" {
-		message = strings.TrimSpace(gjson.GetBytes(err.ResponseBody, "error").String())
+	// 已知新素材库会把缺少 group_id 和 URL 合并为同一错误。只有调用方已经提供合法 URL 时，
+	// 才能把该错误归因于缺组，防止掩盖客户自己的 URL 参数问题。
+	message := strings.ToLower(strings.TrimSpace(videoMaterialResponseError(err.ResponseBody)))
+	if strings.TrimSpace(sourceURL) == "" {
+		return false
 	}
-	message = strings.ToLower(message)
+	if (err.StatusCode == http.StatusBadRequest || err.StatusCode == http.StatusUnprocessableEntity) &&
+		strings.Contains(message, "group_id and url are required") {
+		return true
+	}
+	if strings.TrimSpace(upstreamGroupID) == "" {
+		return false
+	}
 	if err.StatusCode == http.StatusForbidden {
 		return strings.Contains(message, "group not owned") && strings.Contains(message, "ownership: not found")
 	}
-	return err.StatusCode == http.StatusNotFound && message == "material resource not found"
+	if err.StatusCode == http.StatusNotFound && message == "material resource not found" {
+		return true
+	}
+	return (err.StatusCode == http.StatusBadRequest || err.StatusCode == http.StatusForbidden ||
+		err.StatusCode == http.StatusNotFound || err.StatusCode == http.StatusUnprocessableEntity) &&
+		strings.Contains(message, "group") &&
+		(strings.Contains(message, "not found") || strings.Contains(message, "does not exist") || strings.Contains(message, "not owned"))
 }
 
 func (a turboVideoMaterialAdapter) RefreshAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {

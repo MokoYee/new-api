@@ -142,6 +142,7 @@ func TestRepairUnifiedTurboVideoAssetFallsBackWhenUpstreamGroupWasRemoved(t *tes
 		tokenID   = 906
 	)
 	var createCalls atomic.Int32
+	var groupCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -157,8 +158,11 @@ func TestRepairUnifiedTurboVideoAssetFallsBackWhenUpstreamGroupWasRemoved(t *tes
 				_, _ = w.Write([]byte(`{"error":"group not owned: ownership: not found"}`))
 				return
 			}
-			require.NotContains(t, string(body), "group_id")
+			require.Contains(t, string(body), `"group_id":"upstream-group-rebuilt"`)
 			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
+			groupCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":"upstream-group-rebuilt"}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -174,11 +178,120 @@ func TestRepairUnifiedTurboVideoAssetFallsBackWhenUpstreamGroupWasRemoved(t *tes
 	require.Nil(t, repairErr)
 	require.True(t, repaired)
 	require.Equal(t, int32(2), createCalls.Load())
+	require.Equal(t, int32(1), groupCalls.Load())
 	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, "asset-new", stored.UpstreamAssetID)
 	require.Equal(t, int64(1), stored.BindingVersion)
+	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(tokenID, "group-repair")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "upstream-group-rebuilt", storedGroup.UpstreamGroupID)
+}
+
+func TestRepairUnifiedTurboVideoAssetRetriesLegacyGroupFailureOnce(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	const (
+		channelID = 99
+		tokenID   = 909
+	)
+	var createCalls atomic.Int32
+	var groupCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-old":
+			http.NotFound(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			call := createCalls.Add(1)
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			if call == 1 {
+				require.Contains(t, string(body), `"group_id":"upstream-group"`)
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"group_id and url are required"}`))
+				return
+			}
+			require.Contains(t, string(body), `"group_id":"upstream-group-rebuilt"`)
+			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
+			groupCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":"upstream-group-rebuilt"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, channelID, server.URL, "default", false)
+	_, asset := insertUnifiedTurboRepairFixture(t, channelID, tokenID, "https://cdn.example.com/reference.png")
+	require.NoError(t, model.DB.Model(&model.VideoAsset{}).Where("id = ?", asset.ID).Updates(map[string]any{
+		"status": model.VideoAssetStatusRepairFailed,
+		"error":  legacyTurboGroupRepairFailure,
+	}).Error)
+
+	repaired, repairErr := RepairUnifiedTurboVideoAssets(context.Background(), tokenID, channelID, map[string]string{
+		asset.PublicAssetID: asset.UpstreamAssetID,
+	}, "request-repair-legacy-group-failure")
+
+	require.Nil(t, repairErr)
+	require.True(t, repaired)
+	require.Equal(t, int32(2), createCalls.Load())
+	require.Equal(t, int32(1), groupCalls.Load())
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
+	require.Equal(t, "asset-new", stored.UpstreamAssetID)
+	require.Equal(t, int64(1), stored.BindingVersion)
+}
+
+func TestRepairUnifiedTurboVideoAssetDoesNotRepeatFailedLegacyRetry(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	const (
+		channelID = 100
+		tokenID   = 910
+	)
+	var upstreamCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-old":
+			http.NotFound(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"InvalidParameter.DownloadFailed"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, channelID, server.URL, "default", false)
+	_, asset := insertUnifiedTurboRepairFixture(t, channelID, tokenID, "https://cdn.example.com/reference.png")
+	require.NoError(t, model.DB.Model(&model.VideoAsset{}).Where("id = ?", asset.ID).Updates(map[string]any{
+		"status": model.VideoAssetStatusRepairFailed,
+		"error":  legacyTurboGroupRepairFailure,
+	}).Error)
+	expected := map[string]string{asset.PublicAssetID: asset.UpstreamAssetID}
+
+	repaired, repairErr := RepairUnifiedTurboVideoAssets(context.Background(), tokenID, channelID, expected, "request-legacy-retry-failed-1")
+	require.False(t, repaired)
+	require.NotNil(t, repairErr)
+	require.Equal(t, "asset_reupload_required", repairErr.Code)
+	firstCallCount := upstreamCalls.Load()
+	require.Equal(t, int32(2), firstCallCount)
+
+	repaired, repairErr = RepairUnifiedTurboVideoAssets(context.Background(), tokenID, channelID, expected, "request-legacy-retry-failed-2")
+	require.False(t, repaired)
+	require.NotNil(t, repairErr)
+	require.Equal(t, "asset_reupload_required", repairErr.Code)
+	require.Equal(t, firstCallCount, upstreamCalls.Load())
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, model.VideoAssetStatusRepairFailed, stored.Status)
+	require.Equal(t, legacyTurboGroupRepairRetryFailure, stored.Error)
 }
 
 func TestRepairUnifiedTurboVideoAssetSupportsTokenMappedLegacyAsset(t *testing.T) {

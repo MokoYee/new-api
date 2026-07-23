@@ -371,6 +371,17 @@ func TestResolveVideoAssetsForTaskBuildsTurboSourceFallback(t *testing.T) {
 	require.JSONEq(t, `{
 		"model":"seedance-video",
 		"content":[
+			{"type":"image_url","image_url":{"url":"asset://asset-public"}},
+			{"type":"image_url","image_url":{"url":"asset://asset-without-source"}}
+		]
+	}`, string(info.TaskRelayInfo.TurboAssetRepairOriginalBody))
+	require.Equal(t, map[string]string{
+		"asset-public":         "upstream-secret",
+		"asset-without-source": "upstream-kept",
+	}, info.TaskRelayInfo.TurboAssetRepairBindings)
+	require.JSONEq(t, `{
+		"model":"seedance-video",
+		"content":[
 			{"type":"image_url","image_url":{"url":"https://example.com/reference.png"}},
 			{"type":"image_url","image_url":{"url":"asset://upstream-kept"}}
 		]
@@ -588,7 +599,7 @@ func TestConfirmedTurboVideoAssetNotFoundBindingsOnlyReturnsNamedAsset(t *testin
 	require.Equal(t, map[string]string{"asset-public-b": "asset-upstream-b"}, matched)
 }
 
-func TestBuildUnifiedTurboVideoAssetRepairContextCanonicalizesOwnedUpstreamID(t *testing.T) {
+func TestBuildTurboVideoAssetRepairContextCanonicalizesOwnedUpstreamID(t *testing.T) {
 	originalBody := []byte(`{
 		"model":"seedance-video",
 		"content":[{"type":"image_url","image_url":{"url":"asset://asset-upstream"}}]
@@ -600,7 +611,7 @@ func TestBuildUnifiedTurboVideoAssetRepairContextCanonicalizesOwnedUpstreamID(t 
 		UpstreamAssetID: "asset-upstream",
 	}
 
-	canonicalBody, bindings := buildUnifiedTurboVideoAssetRepairContext(originalBody, []videoAssetRewrite{{Asset: asset}})
+	canonicalBody, bindings := buildTurboVideoAssetRepairContext(originalBody, []videoAssetRewrite{{Asset: asset}})
 
 	require.Equal(t, map[string]string{"asset-public": "asset-upstream"}, bindings)
 	require.JSONEq(t, `{
@@ -626,7 +637,7 @@ func TestReplaceVideoAssetRequestBodyClosesPreviousStorage(t *testing.T) {
 	require.JSONEq(t, `{"model":"seedance-video","prompt":"updated"}`, string(body))
 }
 
-func TestRetryUnifiedTurboVideoAssetDoesNotRunForVVDance(t *testing.T) {
+func TestRetryTurboVideoAssetMappingDoesNotRunForVVDance(t *testing.T) {
 	ctx := newVideoAssetResolveContext(t, `{"model":"seedance-video"}`)
 	info := &relaycommon.RelayInfo{
 		ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeVVDance, ChannelId: 10},
@@ -641,7 +652,7 @@ func TestRetryUnifiedTurboVideoAssetDoesNotRunForVVDance(t *testing.T) {
 		StatusCode: http.StatusBadRequest,
 	}
 
-	retry, repairErr := retryUnifiedTurboVideoAsset(ctx, info, taskErr)
+	retry, repairErr := retryTurboVideoAssetMapping(ctx, info, taskErr)
 
 	require.False(t, retry)
 	require.Nil(t, repairErr)

@@ -604,7 +604,7 @@ func RelayTask(c *gin.Context) {
 		if taskErr == nil {
 			break
 		}
-		if retry, repairErr := retryUnifiedTurboVideoAsset(c, relayInfo, taskErr); repairErr != nil {
+		if retry, repairErr := retryTurboVideoAssetMapping(c, relayInfo, taskErr); repairErr != nil {
 			taskErr = repairErr
 			break
 		} else if retry {
@@ -696,7 +696,7 @@ type turboVideoTaskErrorEnvelope struct {
 	} `json:"error"`
 }
 
-func retryUnifiedTurboVideoAsset(c *gin.Context, info *relaycommon.RelayInfo, taskErr *dto.TaskError) (bool, *dto.TaskError) {
+func retryTurboVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr *dto.TaskError) (bool, *dto.TaskError) {
 	if taskErr == nil || info == nil || info.TaskRelayInfo == nil || info.ChannelType != constant.ChannelTypeTurboVideo {
 		return false, nil
 	}
