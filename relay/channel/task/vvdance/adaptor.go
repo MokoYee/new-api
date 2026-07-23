@@ -209,7 +209,7 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 }
 
 func (a *TaskAdaptor) ConfirmedMissingVideoAssetBindings(taskErr *dto.TaskError, bindings map[string]string) map[string]string {
-	return taskcommon.ConfirmedArkMissingVideoAssetBindings(taskErr, bindings)
+	return confirmedMissingVideoAssetBindings(taskErr, bindings)
 }
 
 func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy string) (*http.Response, error) {

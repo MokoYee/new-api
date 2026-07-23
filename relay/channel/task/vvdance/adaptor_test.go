@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
@@ -169,6 +170,70 @@ func TestDoResponsePrefersTaskID(t *testing.T) {
 	taskID, _, taskErr := (&TaskAdaptor{}).DoResponse(ctx, resp, &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "task-public"}})
 	require.Nil(t, taskErr)
 	assert.Equal(t, "task-real", taskID)
+}
+
+func TestConfirmedMissingVideoAssetBindingsUsesVVDanceContracts(t *testing.T) {
+	bindings := map[string]string{"asset-public": "asset-upstream"}
+	tests := []struct {
+		name    string
+		message string
+		want    bool
+	}{
+		{
+			name:    "vvdance local asset missing",
+			message: `{"success":false,"error":{"code":"LOCAL_ASSET_NOT_FOUND","message":"content[1] referenced local asset is missing: asset://asset-upstream"}}`,
+			want:    true,
+		},
+		{
+			name:    "underlying ark asset missing",
+			message: `{"error":{"code":"InvalidParameter","message":"The specified asset asset-upstream is not found"}}`,
+			want:    true,
+		},
+		{
+			name:    "different local asset missing",
+			message: `{"success":false,"error":{"code":"LOCAL_ASSET_NOT_FOUND","message":"content[1] referenced local asset is missing: asset://asset-other"}}`,
+		},
+		{
+			name:    "source URL import failed asynchronously",
+			message: `{"error":{"code":"LOCAL_ASSET_IMPORT_FAILED","message":"Failed to download media from the provided URL"}}`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			taskErr := &dto.TaskError{
+				Code:       "fail_to_fetch_task",
+				Message:    test.message,
+				StatusCode: http.StatusBadRequest,
+			}
+			require.Equal(t, test.want, len(confirmedMissingVideoAssetBindings(taskErr, bindings)) > 0)
+		})
+	}
+}
+
+func TestConfirmedMissingVideoAssetBindingsRejectsVVDanceErrorBoundary(t *testing.T) {
+	message := `{"success":false,"error":{"code":"LOCAL_ASSET_NOT_FOUND","message":"content[1] referenced local asset is missing: asset://asset-upstream"}}`
+	tests := []struct {
+		name       string
+		code       string
+		message    string
+		statusCode int
+	}{
+		{name: "local validation error", code: "invalid_request", message: message, statusCode: http.StatusBadRequest},
+		{name: "upstream server error", code: "fail_to_fetch_task", message: message, statusCode: http.StatusServiceUnavailable},
+		{name: "unstructured response", code: "fail_to_fetch_task", message: "asset-upstream is missing", statusCode: http.StatusBadRequest},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			taskErr := &dto.TaskError{
+				Code:       test.code,
+				Message:    test.message,
+				StatusCode: test.statusCode,
+			}
+			require.Nil(t, confirmedMissingVideoAssetBindings(taskErr, map[string]string{"asset-public": "asset-upstream"}))
+		})
+	}
 }
 
 func TestParseTaskResultPreservesFailureCodeAndMessage(t *testing.T) {

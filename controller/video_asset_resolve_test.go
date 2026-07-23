@@ -12,7 +12,6 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
@@ -526,122 +525,6 @@ func TestRetryTurboVideoAssetWithSourceURLOnlyRetriesMatchingErrorOnce(t *testin
 	require.JSONEq(t, string(info.TaskRelayInfo.TurboAssetFallbackBody), readVideoAssetResolveBody(t, ctx))
 	require.True(t, info.TaskRelayInfo.TurboAssetFallbackTried)
 	require.False(t, retryTurboVideoAssetWithSourceURL(ctx, info, taskErr))
-}
-
-func TestIsConfirmedTurboVideoAssetNotFoundRequiresExactUpstreamFailure(t *testing.T) {
-	bindings := map[string]string{"asset-public": "asset-upstream"}
-	matchingError := `{"error":{"code":"InvalidParameter","message":"The specified asset asset-upstream is not found"}}`
-
-	tests := []struct {
-		name    string
-		taskErr *dto.TaskError
-		want    bool
-	}{
-		{
-			name: "confirmed upstream asset missing",
-			taskErr: &dto.TaskError{
-				Code:       "fail_to_fetch_task",
-				Message:    matchingError,
-				StatusCode: http.StatusBadRequest,
-			},
-			want: true,
-		},
-		{
-			name: "current turbo invalid SID response",
-			taskErr: &dto.TaskError{
-				Code:       "fail_to_fetch_task",
-				Message:    `{"error":{"code":"InvalidParameter","message":"The parameter content[1].image_url.url specified in the request is not valid: SID[asset-upstream] is invalid"}}`,
-				StatusCode: http.StatusBadRequest,
-			},
-			want: true,
-		},
-		{
-			name: "ordinary bad request",
-			taskErr: &dto.TaskError{
-				Code:       "invalid_request",
-				Message:    matchingError,
-				StatusCode: http.StatusBadRequest,
-			},
-		},
-		{
-			name: "different upstream asset",
-			taskErr: &dto.TaskError{
-				Code:       "fail_to_fetch_task",
-				Message:    `{"error":{"code":"InvalidParameter","message":"The specified asset asset-other is not found"}}`,
-				StatusCode: http.StatusBadRequest,
-			},
-		},
-		{
-			name: "asset id only shares a prefix",
-			taskErr: &dto.TaskError{
-				Code:       "fail_to_fetch_task",
-				Message:    `{"error":{"code":"InvalidParameter","message":"The specified asset asset-upstream-copy is not found"}}`,
-				StatusCode: http.StatusBadRequest,
-			},
-		},
-		{
-			name: "unrelated invalid parameter",
-			taskErr: &dto.TaskError{
-				Code:       "fail_to_fetch_task",
-				Message:    `{"error":{"code":"InvalidParameter","message":"The specified duration is not found"}}`,
-				StatusCode: http.StatusBadRequest,
-			},
-		},
-		{
-			name: "client supplied source URL cannot be downloaded",
-			taskErr: &dto.TaskError{
-				Code:       "fail_to_fetch_task",
-				Message:    `{"error":{"code":"InvalidParameter.DownloadFailed","message":"Failed to download media from the provided URL"}}`,
-				StatusCode: http.StatusBadRequest,
-			},
-		},
-		{
-			name: "local unknown asset error",
-			taskErr: &dto.TaskError{
-				Code:       "resolve_video_assets_failed",
-				Message:    "asset does not exist or is not accessible",
-				StatusCode: http.StatusBadRequest,
-			},
-		},
-		{
-			name: "unstructured upstream response",
-			taskErr: &dto.TaskError{
-				Code:       "fail_to_fetch_task",
-				Message:    "The specified asset asset-upstream is not found",
-				StatusCode: http.StatusBadRequest,
-			},
-		},
-		{
-			name: "server error",
-			taskErr: &dto.TaskError{
-				Code:       "fail_to_fetch_task",
-				Message:    matchingError,
-				StatusCode: http.StatusInternalServerError,
-			},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			require.Equal(t, test.want, len(taskcommon.ConfirmedArkMissingVideoAssetBindings(test.taskErr, bindings)) > 0)
-		})
-	}
-}
-
-func TestConfirmedTurboVideoAssetNotFoundBindingsOnlyReturnsNamedAsset(t *testing.T) {
-	bindings := map[string]string{
-		"asset-public-a": "asset-upstream-a",
-		"asset-public-b": "asset-upstream-b",
-	}
-	taskErr := &dto.TaskError{
-		Code:       "fail_to_fetch_task",
-		Message:    `{"error":{"code":"InvalidParameter","message":"The specified asset asset-upstream-b is not found"}}`,
-		StatusCode: http.StatusBadRequest,
-	}
-
-	matched := taskcommon.ConfirmedArkMissingVideoAssetBindings(taskErr, bindings)
-
-	require.Equal(t, map[string]string{"asset-public-b": "asset-upstream-b"}, matched)
 }
 
 func TestBuildVideoAssetRepairContextCanonicalizesOwnedUpstreamID(t *testing.T) {

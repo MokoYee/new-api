@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -136,4 +137,75 @@ func TestValidateRequestRejectsInvalidJSON(t *testing.T) {
 	require.Equal(t, "invalid_request", taskErr.Code)
 	require.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 	require.True(t, taskErr.LocalError)
+}
+
+func TestConfirmedMissingVideoAssetBindingsUsesTurboContract(t *testing.T) {
+	bindings := map[string]string{
+		"asset-public-a": "asset-upstream-a",
+		"asset-public-b": "asset-upstream-b",
+	}
+	tests := []struct {
+		name    string
+		message string
+		want    map[string]string
+	}{
+		{
+			name:    "deleted registered asset",
+			message: `{"error":{"code":"InvalidParameter","message":"The parameter content[1].image_url.url specified in the request is not valid: The specified asset asset-upstream-b is not found"}}`,
+			want:    map[string]string{"asset-public-b": "asset-upstream-b"},
+		},
+		{
+			name:    "registered asset from another channel",
+			message: `{"error":{"code":"InvalidParameter","message":"The parameter content[1].image_url.url specified in the request is not valid: SID[asset-upstream-a] is invalid"}}`,
+			want:    map[string]string{"asset-public-a": "asset-upstream-a"},
+		},
+		{
+			name:    "never registered asset",
+			message: `{"error":{"code":"InvalidParameter","message":"The parameter content[1].image_url.url specified in the request is not valid: SID[asset-never-existed] is invalid"}}`,
+		},
+		{
+			name:    "source URL download failure",
+			message: `{"error":{"code":"InvalidParameter","message":"The parameter content[1].image_url specified in the request is not valid: resource download failed"}}`,
+		},
+		{
+			name:    "asset id prefix only",
+			message: `{"error":{"code":"InvalidParameter","message":"The specified asset asset-upstream-a-copy is not found"}}`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			taskErr := &dto.TaskError{
+				Code:       "fail_to_fetch_task",
+				Message:    test.message,
+				StatusCode: http.StatusBadRequest,
+			}
+			require.Equal(t, test.want, confirmedMissingVideoAssetBindings(taskErr, bindings))
+		})
+	}
+}
+
+func TestConfirmedMissingVideoAssetBindingsRejectsNonUpstreamBadRequest(t *testing.T) {
+	message := `{"error":{"code":"InvalidParameter","message":"The specified asset asset-upstream is not found"}}`
+	tests := []struct {
+		name       string
+		code       string
+		message    string
+		statusCode int
+	}{
+		{name: "local validation error", code: "invalid_request", message: message, statusCode: http.StatusBadRequest},
+		{name: "upstream server error", code: "fail_to_fetch_task", message: message, statusCode: http.StatusServiceUnavailable},
+		{name: "unstructured response", code: "fail_to_fetch_task", message: "The specified asset asset-upstream is not found", statusCode: http.StatusBadRequest},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			taskErr := &dto.TaskError{
+				Code:       test.code,
+				Message:    test.message,
+				StatusCode: test.statusCode,
+			}
+			require.Nil(t, confirmedMissingVideoAssetBindings(taskErr, map[string]string{"asset-public": "asset-upstream"}))
+		})
+	}
 }
