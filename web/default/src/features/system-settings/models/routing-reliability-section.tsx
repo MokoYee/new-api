@@ -17,12 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
+import { TriangleAlert, WandSparkles } from 'lucide-react'
 import { useMemo, useRef } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import * as z from 'zod'
 
+import { Button } from '@/components/ui/button'
 import {
   Form,
   FormControl,
@@ -75,6 +77,11 @@ const routingReliabilitySchema = z
     AutomaticDisableKeywords: z.string(),
     AutomaticDisableStatusCodes: z.string(),
     AutomaticRetryStatusCodes: z.string(),
+    AutomaticTaskRetryStatusCodes: z.string(),
+    retry_policy_setting: z.object({
+      safety_enabled: z.boolean(),
+      max_elapsed_seconds: z.coerce.number().int().min(0).max(3600),
+    }),
     monitor_setting: z.object({
       auto_test_channel_enabled: z.boolean(),
       auto_test_channel_minutes: z.coerce
@@ -110,6 +117,19 @@ const routingReliabilitySchema = z
         )}`,
       })
     }
+
+    const taskRetryParsed = parseHttpStatusCodeRules(
+      values.AutomaticTaskRetryStatusCodes
+    )
+    if (!taskRetryParsed.ok) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AutomaticTaskRetryStatusCodes'],
+        message: `Invalid status code rules: ${taskRetryParsed.invalidTokens.join(
+          ', '
+        )}`,
+      })
+    }
   })
 
 type RoutingReliabilityFormValues = z.output<typeof routingReliabilitySchema>
@@ -124,6 +144,9 @@ type RoutingReliabilitySectionProps = {
     AutomaticDisableKeywords: string
     AutomaticDisableStatusCodes: string
     AutomaticRetryStatusCodes: string
+    AutomaticTaskRetryStatusCodes: string
+    'retry_policy_setting.safety_enabled': boolean
+    'retry_policy_setting.max_elapsed_seconds': number
     'monitor_setting.auto_test_channel_enabled': boolean
     'monitor_setting.auto_test_channel_minutes': number
     'monitor_setting.channel_test_mode': ChannelTestMode
@@ -142,6 +165,9 @@ type NormalizedRoutingReliabilityValues = {
   AutomaticDisableKeywords: string
   AutomaticDisableStatusCodes: string
   AutomaticRetryStatusCodes: string
+  AutomaticTaskRetryStatusCodes: string
+  'retry_policy_setting.safety_enabled': boolean
+  'retry_policy_setting.max_elapsed_seconds': number
   'monitor_setting.auto_test_channel_enabled': boolean
   'monitor_setting.auto_test_channel_minutes': number
   'monitor_setting.channel_test_mode': ChannelTestMode
@@ -163,6 +189,12 @@ const buildFormDefaults = (
   ),
   AutomaticDisableStatusCodes: defaults.AutomaticDisableStatusCodes ?? '',
   AutomaticRetryStatusCodes: defaults.AutomaticRetryStatusCodes ?? '',
+  AutomaticTaskRetryStatusCodes: defaults.AutomaticTaskRetryStatusCodes ?? '',
+  retry_policy_setting: {
+    safety_enabled: defaults['retry_policy_setting.safety_enabled'],
+    max_elapsed_seconds:
+      defaults['retry_policy_setting.max_elapsed_seconds'] ?? 300,
+  },
   monitor_setting: {
     auto_test_channel_enabled:
       defaults['monitor_setting.auto_test_channel_enabled'],
@@ -190,6 +222,13 @@ const normalizeDefaults = (
   AutomaticRetryStatusCodes: parseHttpStatusCodeRules(
     defaults.AutomaticRetryStatusCodes ?? ''
   ).normalized,
+  AutomaticTaskRetryStatusCodes: parseHttpStatusCodeRules(
+    defaults.AutomaticTaskRetryStatusCodes ?? ''
+  ).normalized,
+  'retry_policy_setting.safety_enabled':
+    defaults['retry_policy_setting.safety_enabled'],
+  'retry_policy_setting.max_elapsed_seconds':
+    defaults['retry_policy_setting.max_elapsed_seconds'] ?? 300,
   'monitor_setting.auto_test_channel_enabled':
     defaults['monitor_setting.auto_test_channel_enabled'],
   'monitor_setting.auto_test_channel_minutes':
@@ -215,6 +254,13 @@ const normalizeFormValues = (
   AutomaticRetryStatusCodes: parseHttpStatusCodeRules(
     values.AutomaticRetryStatusCodes
   ).normalized,
+  AutomaticTaskRetryStatusCodes: parseHttpStatusCodeRules(
+    values.AutomaticTaskRetryStatusCodes
+  ).normalized,
+  'retry_policy_setting.safety_enabled':
+    values.retry_policy_setting.safety_enabled,
+  'retry_policy_setting.max_elapsed_seconds':
+    values.retry_policy_setting.max_elapsed_seconds,
   'monitor_setting.auto_test_channel_enabled':
     values.monitor_setting.auto_test_channel_enabled,
   'monitor_setting.auto_test_channel_minutes':
@@ -249,6 +295,8 @@ export function RoutingReliabilitySection({
 
   const autoDisableStatusCodes = form.watch('AutomaticDisableStatusCodes')
   const autoRetryStatusCodes = form.watch('AutomaticRetryStatusCodes')
+  const autoTaskRetryStatusCodes = form.watch('AutomaticTaskRetryStatusCodes')
+  const retrySafetyEnabled = form.watch('retry_policy_setting.safety_enabled')
   const channelTestMode = form.watch('monitor_setting.channel_test_mode')
   const autoDisableParsed = useMemo(
     () => parseHttpStatusCodeRules(autoDisableStatusCodes),
@@ -257,6 +305,10 @@ export function RoutingReliabilitySection({
   const autoRetryParsed = useMemo(
     () => parseHttpStatusCodeRules(autoRetryStatusCodes),
     [autoRetryStatusCodes]
+  )
+  const autoTaskRetryParsed = useMemo(
+    () => parseHttpStatusCodeRules(autoTaskRetryStatusCodes),
+    [autoTaskRetryStatusCodes]
   )
 
   const onSubmit = async (values: RoutingReliabilityFormValues) => {
@@ -294,7 +346,7 @@ export function RoutingReliabilitySection({
             <div className='flex flex-col gap-1'>
               <h4 className='text-sm font-medium'>{t('Request retry')}</h4>
             </div>
-            <div className='grid min-w-0 gap-6 xl:grid-cols-[minmax(12rem,24rem)_minmax(0,1fr)]'>
+            <div className='grid min-w-0 gap-6 lg:grid-cols-3'>
               <FormField
                 control={form.control}
                 name='RetryTimes'
@@ -311,6 +363,14 @@ export function RoutingReliabilitySection({
                     </FormControl>
                     <FormDescription>
                       {t('Number of times to retry failed requests (0-10)')}
+                      {retrySafetyEnabled && (
+                        <>
+                          {' '}
+                          {t(
+                            'A single available channel may be retried; multiple channels are tried once per round.'
+                          )}
+                        </>
+                      )}
                     </FormDescription>
                     <FormMessage />
                   </FormItem>
@@ -319,20 +379,83 @@ export function RoutingReliabilitySection({
 
               <FormField
                 control={form.control}
+                name='retry_policy_setting.safety_enabled'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Retry safety controls')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'Stop retries after client disconnect, response payload, or elapsed-time budget, and prefer untried channels within each round.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='retry_policy_setting.max_elapsed_seconds'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('Retry elapsed-time budget')}</FormLabel>
+                    <FormControl>
+                      <Input
+                        type='number'
+                        min='0'
+                        max='3600'
+                        disabled={!retrySafetyEnabled}
+                        {...safeNumberFieldProps(field)}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Maximum elapsed seconds before a new attempt starts; 0 disables the budget.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
+            <div className='grid min-w-0 gap-6 xl:grid-cols-2'>
+              <FormField
+                control={form.control}
                 name='AutomaticRetryStatusCodes'
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>{t('Auto-retry status codes')}</FormLabel>
+                    <div className='flex min-w-0 items-center justify-between gap-3'>
+                      <FormLabel>{t('Immediate requests')}</FormLabel>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        onClick={() =>
+                          field.onChange('429,500,502,503,504,524')
+                        }
+                      >
+                        <WandSparkles />
+                        {t('Use recommended')}
+                      </Button>
+                    </div>
                     <FormControl>
                       <Input
-                        placeholder={t('e.g. 401, 403, 429, 500-599')}
+                        placeholder={t('e.g. 429,500,502,503,504,524')}
                         value={field.value}
                         onChange={(event) => field.onChange(event.target.value)}
                       />
                     </FormControl>
                     <FormDescription>
                       {t(
-                        'Accepts comma-separated status codes and inclusive ranges.'
+                        'Original upstream status codes for chat, text, embeddings, and synchronous media requests.'
                       )}{' '}
                       {autoRetryParsed.ok &&
                         autoRetryParsed.normalized &&
@@ -341,6 +464,54 @@ export function RoutingReliabilitySection({
                             {t('Normalized:')} {autoRetryParsed.normalized}
                           </span>
                         )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='AutomaticTaskRetryStatusCodes'
+                render={({ field }) => (
+                  <FormItem>
+                    <div className='flex min-w-0 items-center justify-between gap-3'>
+                      <FormLabel>
+                        {t('Asynchronous task submissions')}
+                      </FormLabel>
+                      <Button
+                        type='button'
+                        variant='outline'
+                        size='sm'
+                        onClick={() => field.onChange('429')}
+                      >
+                        <WandSparkles />
+                        {t('Use conservative')}
+                      </Button>
+                    </div>
+                    <FormControl>
+                      <Input
+                        placeholder={t('e.g. 429')}
+                        value={field.value}
+                        onChange={(event) => field.onChange(event.target.value)}
+                      />
+                    </FormControl>
+                    <FormDescription className='flex items-start gap-2'>
+                      <TriangleAlert className='mt-0.5 size-4 shrink-0 text-amber-600' />
+                      <span>
+                        {t(
+                          'Retrying 408, 504, or 524 may create duplicate upstream tasks and charges.'
+                        )}{' '}
+                        {autoTaskRetryParsed.ok &&
+                          autoTaskRetryParsed.normalized &&
+                          autoTaskRetryParsed.normalized !==
+                            field.value.trim() && (
+                            <span className='text-muted-foreground'>
+                              {t('Normalized:')}{' '}
+                              {autoTaskRetryParsed.normalized}
+                            </span>
+                          )}
+                      </span>
                     </FormDescription>
                     <FormMessage />
                   </FormItem>

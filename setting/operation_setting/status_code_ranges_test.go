@@ -62,8 +62,8 @@ func TestShouldRetryByStatusCode(t *testing.T) {
 
 	require.True(t, ShouldRetryByStatusCode(429))
 	require.True(t, ShouldRetryByStatusCode(500))
-	require.False(t, ShouldRetryByStatusCode(504))
-	require.False(t, ShouldRetryByStatusCode(524))
+	require.True(t, ShouldRetryByStatusCode(504))
+	require.True(t, ShouldRetryByStatusCode(524))
 	require.False(t, ShouldRetryByStatusCode(400))
 	require.False(t, ShouldRetryByStatusCode(200))
 }
@@ -80,8 +80,30 @@ func TestShouldRetryByStatusCode_DefaultMatchesLegacyBehavior(t *testing.T) {
 	require.True(t, ShouldRetryByStatusCode(599))
 }
 
-func TestIsAlwaysSkipRetryStatusCode(t *testing.T) {
-	require.True(t, IsAlwaysSkipRetryStatusCode(504))
-	require.True(t, IsAlwaysSkipRetryStatusCode(524))
-	require.False(t, IsAlwaysSkipRetryStatusCode(500))
+func TestShouldRetryTaskByStatusCode_IsIndependent(t *testing.T) {
+	origRelay := AutomaticRetryStatusCodeRanges
+	origTask := AutomaticTaskRetryStatusCodeRanges
+	t.Cleanup(func() {
+		AutomaticRetryStatusCodeRanges = origRelay
+		AutomaticTaskRetryStatusCodeRanges = origTask
+	})
+
+	AutomaticRetryStatusCodeRanges = []StatusCodeRange{{Start: 524, End: 524}}
+	AutomaticTaskRetryStatusCodeRanges = []StatusCodeRange{{Start: 429, End: 429}}
+
+	require.True(t, ShouldRetryByStatusCode(524))
+	require.False(t, ShouldRetryTaskByStatusCode(524))
+	require.False(t, ShouldRetryByStatusCode(429))
+	require.True(t, ShouldRetryTaskByStatusCode(429))
+}
+
+func TestAutomaticTaskRetryStatusCodesFromString_AllowsAnyHTTPStatus(t *testing.T) {
+	orig := AutomaticTaskRetryStatusCodeRanges
+	t.Cleanup(func() { AutomaticTaskRetryStatusCodeRanges = orig })
+
+	require.NoError(t, AutomaticTaskRetryStatusCodesFromString("200,413,504,524"))
+	require.Equal(t, "200,413,504,524", AutomaticTaskRetryStatusCodesToString())
+	for _, code := range []int{200, 413, 504, 524} {
+		require.True(t, ShouldRetryTaskByStatusCode(code))
+	}
 }

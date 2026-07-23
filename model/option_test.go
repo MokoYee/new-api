@@ -6,9 +6,27 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/stretchr/testify/require"
 )
+
+func TestUpdateOptionMapUpdatesAutomaticTaskRetryStatusCodes(t *testing.T) {
+	oldMap := common.OptionMap
+	oldRanges := operation_setting.AutomaticTaskRetryStatusCodeRanges
+	t.Cleanup(func() {
+		common.OptionMap = oldMap
+		operation_setting.AutomaticTaskRetryStatusCodeRanges = oldRanges
+	})
+	common.OptionMap = map[string]string{}
+
+	require.NoError(t, updateOptionMap("AutomaticTaskRetryStatusCodes", "429,504,524"))
+	require.Equal(t, "429,504,524", common.OptionMap["AutomaticTaskRetryStatusCodes"])
+	require.True(t, operation_setting.ShouldRetryTaskByStatusCode(429))
+	require.True(t, operation_setting.ShouldRetryTaskByStatusCode(504))
+	require.True(t, operation_setting.ShouldRetryTaskByStatusCode(524))
+	require.False(t, operation_setting.ShouldRetryTaskByStatusCode(500))
+}
 
 func TestUpdateOptionMapUpdatesErrorLogSettings(t *testing.T) {
 	oldMap := common.OptionMap
@@ -73,6 +91,18 @@ func TestValidateOptionValueRejectsInvalidErrorLogDetailMaxBytesBeforePersist(t 
 	require.Error(t, validateOptionValue("ErrorLogDetailMaxBytes", "not-a-number"))
 	require.NoError(t, validateOptionValue("ErrorLogDetailMaxBytes", "1024"))
 	require.NoError(t, validateOptionValue("ErrorLogDetailMaxBytes", "1048576"))
+}
+
+func TestValidateOptionValueChecksRetryPolicySettings(t *testing.T) {
+	require.NoError(t, validateOptionValue("AutomaticRetryStatusCodes", "200,413,504,524"))
+	require.NoError(t, validateOptionValue("AutomaticTaskRetryStatusCodes", "429,500-503"))
+	require.Error(t, validateOptionValue("AutomaticTaskRetryStatusCodes", "99,600"))
+	require.NoError(t, validateOptionValue("retry_policy_setting.max_elapsed_seconds", "0"))
+	require.NoError(t, validateOptionValue("retry_policy_setting.max_elapsed_seconds", "3600"))
+	require.Error(t, validateOptionValue("retry_policy_setting.max_elapsed_seconds", "3601"))
+	require.Error(t, validateOptionValue("retry_policy_setting.max_elapsed_seconds", "not-a-number"))
+	require.NoError(t, validateOptionValue("retry_policy_setting.safety_enabled", "true"))
+	require.Error(t, validateOptionValue("retry_policy_setting.safety_enabled", "enabled"))
 }
 
 func TestUpdateOptionMapUpdatesCustomerServiceSettings(t *testing.T) {

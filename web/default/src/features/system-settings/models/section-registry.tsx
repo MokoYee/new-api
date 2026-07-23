@@ -79,6 +79,11 @@ const MODELS_SECTIONS = [
           AutomaticDisableKeywords: settings.AutomaticDisableKeywords,
           AutomaticDisableStatusCodes: settings.AutomaticDisableStatusCodes,
           AutomaticRetryStatusCodes: settings.AutomaticRetryStatusCodes,
+          AutomaticTaskRetryStatusCodes: settings.AutomaticTaskRetryStatusCodes,
+          'retry_policy_setting.safety_enabled':
+            settings['retry_policy_setting.safety_enabled'],
+          'retry_policy_setting.max_elapsed_seconds':
+            settings['retry_policy_setting.max_elapsed_seconds'],
           'monitor_setting.auto_test_channel_enabled':
             settings['monitor_setting.auto_test_channel_enabled'],
           'monitor_setting.auto_test_channel_minutes':

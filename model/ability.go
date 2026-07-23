@@ -146,6 +146,38 @@ func GetChannel(group string, model string, retry int, requestPath string) (*Cha
 	return &channel, err
 }
 
+func GetChannelForRetry(group string, model string, requestPath string, attempted map[int]struct{}, avoidChannelID int) (*Channel, error) {
+	var abilities []Ability
+	err := DB.Where(commonGroupCol+" = ? and model = ? and enabled = ?", group, model, true).Find(&abilities).Error
+	if err != nil {
+		return nil, err
+	}
+	abilities = filterAbilitiesByRequestPathAndModel(abilities, requestPath, model)
+
+	candidates := make([]retryChannelCandidate, 0, len(abilities))
+	for _, ability := range abilities {
+		priority := int64(0)
+		if ability.Priority != nil {
+			priority = *ability.Priority
+		}
+		candidates = append(candidates, retryChannelCandidate{
+			ChannelID: ability.ChannelId,
+			Priority:  priority,
+			Weight:    int(ability.Weight),
+		})
+	}
+	targets := retryCandidatesAtHighestPriority(candidates, attempted, avoidChannelID)
+	channelID, ok := chooseWeightedRetryCandidate(targets)
+	if !ok {
+		return nil, nil
+	}
+	channel := &Channel{}
+	if err := DB.First(channel, "id = ?", channelID).Error; err != nil {
+		return nil, err
+	}
+	return channel, nil
+}
+
 // filterAbilitiesByRequestPathAndModel restricts candidates by request path and
 // model for the DB (non-memory-cache) selection path. Only Advanced Custom
 // (type 58) channels are path-checked: kept only when one of their routes matches

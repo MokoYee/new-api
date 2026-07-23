@@ -976,7 +976,17 @@ func performChannelTests(ctx context.Context, channels []*model.Channel, testUse
 
 		// disable channel
 		if allowDisable && isChannelEnabled && shouldBanChannel && channel.GetAutoBan() {
-			processChannelError(result.context, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(result.context, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, true)
+			decision := RetryDecision{UpstreamStatusCode: newAPIError.StatusCode}
+			attempt := &AttemptSnapshot{
+				ChannelID: channel.Id, ChannelName: channel.Name, ChannelType: channel.Type,
+				IsMultiKey: channel.ChannelInfo.IsMultiKey, Duration: time.Duration(milliseconds) * time.Millisecond,
+				ClientStatusCode: newAPIError.StatusCode, UpstreamStatusCode: newAPIError.StatusCode,
+			}
+			channelFailure := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(result.context, constant.ContextKeyChannelKey), channel.GetAutoBan())
+			if markChannelPendingAutoDisable(nil, channelFailure, newAPIError) {
+				scheduleChannelAutoDisable(channelFailure, newAPIError)
+			}
+			processChannelError(result.context, channelFailure, newAPIError, nil, attempt, decision, true)
 			summary.Disabled++
 		}
 

@@ -38,3 +38,26 @@ func TestRelayInfoGetFinalRequestRelayFormatNilReceiver(t *testing.T) {
 	var info *RelayInfo
 	require.Equal(t, types.RelayFormat(""), info.GetFinalRequestRelayFormat())
 }
+
+func TestRelayInfoTracksUpstreamStatusPerAttempt(t *testing.T) {
+	info := &RelayInfo{}
+
+	info.SetUpstreamStatusCode(524)
+	require.Equal(t, 524, info.GetUpstreamStatusCode())
+
+	info.ResetAttemptState()
+	require.Zero(t, info.GetUpstreamStatusCode())
+}
+
+func TestRelayInfoMarksPayloadStartedOnce(t *testing.T) {
+	info := &RelayInfo{}
+	require.False(t, info.HasPayloadStarted())
+
+	info.MarkPayloadStarted()
+	first := info.PayloadStartedAt()
+	require.True(t, info.HasPayloadStarted())
+	require.False(t, first.IsZero())
+
+	info.MarkPayloadStarted()
+	require.Equal(t, first, info.PayloadStartedAt())
+}

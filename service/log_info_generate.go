@@ -3,7 +3,9 @@ package service
 import (
 	"encoding/base64"
 	"fmt"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -106,6 +108,7 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	}
 
 	AppendChannelAffinityAdminInfo(ctx, adminInfo)
+	AppendRetrySuccessAdminInfo(ctx, relayInfo, adminInfo)
 
 	other["admin_info"] = adminInfo
 	appendRequestPath(ctx, relayInfo, other)
@@ -115,6 +118,54 @@ func GenerateTextOtherInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, m
 	appendParamOverrideInfo(relayInfo, other)
 	appendStreamStatus(relayInfo, other)
 	return other
+}
+
+func AppendRetrySuccessAdminInfo(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, adminInfo map[string]interface{}) {
+	if ctx == nil || relayInfo == nil || adminInfo == nil {
+		return
+	}
+	route := ctx.GetStringSlice("use_channel")
+	if len(route) <= 1 && relayInfo.RetryIndex <= 0 {
+		return
+	}
+	attemptCount := len(route)
+	if attemptCount == 0 {
+		attemptCount = relayInfo.RetryIndex + 1
+	}
+	retryCount := attemptCount - 1
+	if retryCount < 0 {
+		retryCount = 0
+	}
+	sameChannelRepeats := 0
+	for i := 1; i < len(route); i++ {
+		if route[i] == route[i-1] {
+			sameChannelRepeats++
+		}
+	}
+	parseChannelID := func(value string) int {
+		channelID, _ := strconv.Atoi(value)
+		return channelID
+	}
+	initialChannelID := 0
+	finalChannelID := 0
+	if len(route) > 0 {
+		initialChannelID = parseChannelID(route[0])
+		finalChannelID = parseChannelID(route[len(route)-1])
+	}
+	totalElapsed := int64(0)
+	if !relayInfo.StartTime.IsZero() {
+		totalElapsed = time.Since(relayInfo.StartTime).Milliseconds()
+	}
+	adminInfo["retry"] = map[string]interface{}{
+		"outcome":                   "recovered_success",
+		"attempt_count":             attemptCount,
+		"retry_count":               retryCount,
+		"initial_channel_id":        initialChannelID,
+		"final_channel_id":          finalChannelID,
+		"route":                     route,
+		"same_channel_repeat_count": sameChannelRepeats,
+		"total_elapsed_ms":          totalElapsed,
+	}
 }
 
 func appendParamOverrideInfo(relayInfo *relaycommon.RelayInfo, other map[string]interface{}) {

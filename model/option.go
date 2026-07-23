@@ -200,6 +200,7 @@ func InitOptionMap() {
 	common.OptionMap["AutomaticDisableKeywords"] = operation_setting.AutomaticDisableKeywordsToString()
 	common.OptionMap["AutomaticDisableStatusCodes"] = operation_setting.AutomaticDisableStatusCodesToString()
 	common.OptionMap["AutomaticRetryStatusCodes"] = operation_setting.AutomaticRetryStatusCodesToString()
+	common.OptionMap["AutomaticTaskRetryStatusCodes"] = operation_setting.AutomaticTaskRetryStatusCodesToString()
 	common.OptionMap["ExposeRatioEnabled"] = strconv.FormatBool(ratio_setting.IsExposeRatioEnabled())
 
 	// 自动添加所有注册的模型配置
@@ -234,6 +235,18 @@ func validateOptionValue(key string, value string) error {
 	switch key {
 	case "ErrorLogDetailMaxBytes":
 		_, err := parseErrorLogDetailMaxBytes(value)
+		return err
+	case "AutomaticRetryStatusCodes", "AutomaticTaskRetryStatusCodes", "AutomaticDisableStatusCodes":
+		_, err := operation_setting.ParseHTTPStatusCodeRanges(value)
+		return err
+	case "retry_policy_setting.max_elapsed_seconds":
+		seconds, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil || seconds < 0 || seconds > 3600 {
+			return fmt.Errorf("retry max elapsed seconds must be between 0 and 3600")
+		}
+		return nil
+	case "retry_policy_setting.safety_enabled":
+		_, err := strconv.ParseBool(strings.TrimSpace(value))
 		return err
 	case "CustomerServiceTelegramQRCodeURL", "CustomerServiceWhatsAppQRCodeURL", "CustomerServiceTelegramContactURL", "CustomerServiceWhatsAppContactURL":
 		return validateCustomerServiceURL(value)
@@ -654,6 +667,8 @@ func updateOptionMap(key string, value string) (err error) {
 		err = operation_setting.AutomaticDisableStatusCodesFromString(value)
 	case "AutomaticRetryStatusCodes":
 		err = operation_setting.AutomaticRetryStatusCodesFromString(value)
+	case "AutomaticTaskRetryStatusCodes":
+		err = operation_setting.AutomaticTaskRetryStatusCodesFromString(value)
 	case "StreamCacheQueueLength":
 		setting.StreamCacheQueueLength, _ = strconv.Atoi(value)
 	case "ErrorLogDetailMaxBytes":

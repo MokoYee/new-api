@@ -175,6 +175,7 @@ func writeOpenaiImageStreamChunk(c *gin.Context, data []byte) error {
 		Type string `json:"type"`
 	}
 	_ = common.Unmarshal(data, &payload)
+	helper.MarkPayloadStarted(c)
 	if eventName := strings.TrimSpace(payload.Type); eventName != "" {
 		return helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: eventName}, string(data))
 	}
@@ -328,6 +329,27 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 	return &usageResp.Usage, nil
 }
 
+func writeOpenaiImageStreamPayload(c *gin.Context, eventName string, payload any) error {
+	data, err := common.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	helper.MarkPayloadStarted(c)
+	if eventName != "" {
+		if _, err := fmt.Fprintf(c.Writer, "event: %s\n", eventName); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintf(c.Writer, "data: %s\n\n", data); err != nil {
+		return err
+	}
+	return helper.FlushWriter(c)
+}
+
 func writeOpenaiImageStreamDone(c *gin.Context) error {
-	return helper.StringData(c, "[DONE]")
+	helper.MarkPayloadStarted(c)
+	if _, err := fmt.Fprint(c.Writer, "data: [DONE]\n\n"); err != nil {
+		return err
+	}
+	return helper.FlushWriter(c)
 }

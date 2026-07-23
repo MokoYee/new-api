@@ -208,6 +208,45 @@ func GetRandomSatisfiedChannel(group string, model string, retry int, requestPat
 	return nil, errors.New("channel not found")
 }
 
+func GetRandomSatisfiedChannelForRetry(group string, model string, requestPath string, attempted map[int]struct{}, avoidChannelID int) (*Channel, error) {
+	if !common.MemoryCacheEnabled {
+		return GetChannelForRetry(group, model, requestPath, attempted, avoidChannelID)
+	}
+
+	channelSyncLock.RLock()
+	defer channelSyncLock.RUnlock()
+
+	channelIDs := filterChannelsByRequestPathAndModel(group2model2channels[group][model], requestPath, model)
+	if len(channelIDs) == 0 {
+		normalizedModel := ratio_setting.FormatMatchingModelName(model)
+		channelIDs = filterChannelsByRequestPathAndModel(group2model2channels[group][normalizedModel], requestPath, model)
+	}
+
+	candidates := make([]retryChannelCandidate, 0, len(channelIDs))
+	for _, channelID := range channelIDs {
+		channel, ok := channelsIDM[channelID]
+		if !ok {
+			return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelID)
+		}
+		candidates = append(candidates, retryChannelCandidate{
+			ChannelID: channelID,
+			Priority:  channel.GetPriority(),
+			Weight:    channel.GetWeight(),
+		})
+	}
+
+	targets := retryCandidatesAtHighestPriority(candidates, attempted, avoidChannelID)
+	channelID, ok := chooseWeightedRetryCandidate(targets)
+	if !ok {
+		return nil, nil
+	}
+	channel, exists := channelsIDM[channelID]
+	if !exists {
+		return nil, fmt.Errorf("数据库一致性错误，渠道# %d 不存在，请联系管理员修复", channelID)
+	}
+	return channel, nil
+}
+
 // filterChannelsByRequestPathAndModel restricts candidates by request path and
 // model. Only Advanced Custom (type 58) channels are path-checked: they are kept
 // only when one of their configured routes matches requestPath and model. All

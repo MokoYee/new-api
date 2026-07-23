@@ -24,7 +24,6 @@ import (
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
-	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 
 	"github.com/bytedance/gopkg/util/gopool"
@@ -77,6 +76,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	var (
 		newAPIError *types.NewAPIError
 		ws          *websocket.Conn
+		relayInfo   *relaycommon.RelayInfo
 	)
 
 	if relayFormat == types.RelayFormatOpenAIRealtime {
@@ -92,6 +92,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	defer func() {
 		if newAPIError != nil {
 			logger.LogError(c, fmt.Sprintf("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
+			if retrySafetyEnabled() && (requestContextDone(c) || (relayInfo != nil && relayInfo.HasPayloadStarted()) || (c.Writer != nil && c.Writer.Written())) {
+				return
+			}
 			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			switch relayFormat {
 			case types.RelayFormatOpenAIRealtime:
@@ -120,11 +123,12 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		return
 	}
 
-	relayInfo, err := relaycommon.GenRelayInfo(c, relayFormat, request, ws)
+	relayInfo, err = relaycommon.GenRelayInfo(c, relayFormat, request, ws)
 	if err != nil {
 		newAPIError = types.NewError(err, types.ErrorCodeGenRelayInfoFailed)
 		return
 	}
+	relaycommon.SetRelayInfo(c, relayInfo)
 
 	needSensitiveCheck := setting.ShouldCheckPromptSensitive()
 	needCountToken := constant.CountToken
@@ -190,19 +194,44 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 	relayInfo.RetryIndex = 0
 	relayInfo.LastError = nil
+	var pendingChannel *model.Channel
+	var pendingFailure *pendingChannelFailure
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		relayInfo.RetryIndex = retryParam.GetRetry()
-		channel, channelErr := getChannel(c, relayInfo, retryParam)
-		if channelErr != nil {
-			logger.LogError(c, channelErr.Error())
-			newAPIError = channelErr
+		relayInfo.ResetAttemptState()
+		if retrySafetyEnabled() && requestContextDone(c) {
+			if pendingFailure != nil {
+				pendingFailure.stop(RetryStopClientAborted)
+				pendingFailure.record(c, relayInfo)
+				pendingFailure = nil
+			}
+			newAPIError = clientAbortedAPIError(c)
 			break
 		}
+		channel := pendingChannel
+		pendingChannel = nil
+		if channel == nil {
+			var channelErr *types.NewAPIError
+			channel, channelErr = getChannel(c, relayInfo, retryParam)
+			if channelErr != nil {
+				logger.LogError(c, channelErr.Error())
+				if relayInfo.LastError != nil && retryParam.GetRetry() > 0 {
+					newAPIError = relayInfo.LastError
+				} else {
+					newAPIError = channelErr
+				}
+				break
+			}
+		}
 
-		addUsedChannel(c, channel.Id)
 		bodyStorage, bodyErr := common.GetBodyStorage(c)
 		if bodyErr != nil {
+			if pendingFailure != nil {
+				pendingFailure.stop(RetryStopLocalError)
+				pendingFailure.record(c, relayInfo)
+				pendingFailure = nil
+			}
 			// Ensure consistent 413 for oversized bodies even when error occurs later (e.g., retry path)
 			if common.IsRequestBodyTooLargeError(bodyErr) || errors.Is(bodyErr, common.ErrRequestBodyTooLarge) {
 				newAPIError = types.NewErrorWithStatusCode(bodyErr, types.ErrorCodeReadRequestBodyFailed, http.StatusRequestEntityTooLarge, types.ErrOptionWithSkipRetry())
@@ -212,6 +241,28 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			break
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
+		if !waitBeforeChannelAttempt(c, retryParam, channel.Id) {
+			if pendingFailure != nil {
+				pendingFailure.stop(RetryStopClientAborted)
+				pendingFailure.record(c, relayInfo)
+				pendingFailure = nil
+			}
+			newAPIError = clientAbortedAPIError(c)
+			break
+		}
+		if retryParam.GetRetry() > 0 && retrySafetyBudgetExceeded(relayInfo, 0) {
+			if pendingFailure != nil {
+				pendingFailure.stop(RetryStopSafetyBudgetExceeded)
+				pendingFailure.record(c, relayInfo)
+				pendingFailure = nil
+			}
+			newAPIError = relayInfo.LastError
+			break
+		}
+		addUsedChannel(c, channel.Id)
+		retryParam.RecordAttempt(channel.Id)
+		attempt := captureAttemptSnapshot(c, channel, retryParam)
+		channelFailure := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan())
 
 		switch relayFormat {
 		case types.RelayFormatOpenAIRealtime:
@@ -223,6 +274,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		default:
 			newAPIError = relayHandler(c, relayInfo)
 		}
+		if pendingFailure != nil {
+			pendingFailure.record(c, relayInfo)
+			pendingFailure = nil
+		}
+		newAPIError = normalizeRelayResult(c, relayInfo, newAPIError)
 
 		if newAPIError == nil {
 			relayInfo.LastError = nil
@@ -231,12 +287,50 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
+		decision := decideRelayRetry(c, relayInfo, newAPIError, common.RetryTimes-retryParam.GetRetry())
+		recordFailure := shouldRecordChannelFailure(decision)
+		if recordFailure && markChannelPendingAutoDisable(retryParam, channelFailure, newAPIError) {
+			scheduleChannelAutoDisable(channelFailure, newAPIError)
+		}
+		if decision.WillRetry {
+			nextChannel, channelErr := getChannel(c, relayInfo, retryParam)
+			if channelErr != nil || nextChannel == nil {
+				if channelErr != nil {
+					logger.LogError(c, channelErr.Error())
+				}
+				decision.WillRetry = false
+				decision.StopReason = RetryStopNoEligibleChannel
+			} else if retryWouldExceedSafetyBudget(relayInfo, retryParam, nextChannel.Id) {
+				decision.WillRetry = false
+				decision.StopReason = RetryStopSafetyBudgetExceeded
+			} else {
+				pendingChannel = nextChannel
+			}
+		}
+		attempt.Finish(decision, relayInfo)
+		attempt.ClientStatusCode = newAPIError.StatusCode
 
-		processChannelError(c, *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()), newAPIError, true)
+		if recordFailure {
+			if decision.WillRetry {
+				pendingFailure = &pendingChannelFailure{
+					channelError: channelFailure,
+					err:          newAPIError,
+					attempt:      attempt,
+					decision:     decision,
+					writeLog:     true,
+				}
+			} else {
+				processChannelError(c, channelFailure, newAPIError, relayInfo, attempt, decision, true)
+			}
+		}
 
-		if !shouldRetry(c, newAPIError, common.RetryTimes-retryParam.GetRetry()) {
+		if !decision.WillRetry {
 			break
 		}
+	}
+	if pendingFailure != nil {
+		pendingFailure.stop(RetryStopRetryExhausted)
+		pendingFailure.record(c, relayInfo)
 	}
 
 	useChannel := c.GetStringSlice("use_channel")
@@ -262,6 +356,93 @@ func addUsedChannel(c *gin.Context, channelId int) {
 	useChannel := c.GetStringSlice("use_channel")
 	useChannel = append(useChannel, fmt.Sprintf("%d", channelId))
 	c.Set("use_channel", useChannel)
+}
+
+type AttemptSnapshot struct {
+	AttemptIndex        int
+	RetryRound          int
+	ChannelID           int
+	ChannelName         string
+	ChannelType         int
+	IsMultiKey          bool
+	MultiKeyIndex       int
+	ChannelAttemptCount int
+	UsedChannels        []string
+	PayloadStarted      bool
+	IsStream            bool
+	Elapsed             time.Duration
+	ChannelAffinity     any
+	StartedAt           time.Time
+	Duration            time.Duration
+	UpstreamStatusCode  int
+	ClientStatusCode    int
+}
+
+type pendingChannelFailure struct {
+	channelError types.ChannelError
+	err          *types.NewAPIError
+	attempt      *AttemptSnapshot
+	decision     RetryDecision
+	writeLog     bool
+}
+
+func (pending *pendingChannelFailure) stop(reason RetryStopReason) {
+	if pending == nil {
+		return
+	}
+	pending.decision.WillRetry = false
+	pending.decision.StopReason = reason
+}
+
+func (pending *pendingChannelFailure) record(c *gin.Context, info *relaycommon.RelayInfo) {
+	if pending == nil {
+		return
+	}
+	processChannelError(c, pending.channelError, pending.err, info, pending.attempt, pending.decision, pending.writeLog)
+}
+
+func captureAttemptSnapshot(c *gin.Context, channel *model.Channel, retryParam *service.RetryParam) *AttemptSnapshot {
+	snapshot := &AttemptSnapshot{StartedAt: time.Now()}
+	if retryParam != nil {
+		snapshot.AttemptIndex = retryParam.AttemptCount - 1
+		if snapshot.AttemptIndex < 0 {
+			snapshot.AttemptIndex = 0
+		}
+		snapshot.RetryRound = retryParam.RetryRound
+		snapshot.ChannelAttemptCount = retryParam.ChannelAttemptCounts[channel.Id]
+	}
+	if channel != nil {
+		snapshot.ChannelID = channel.Id
+		snapshot.ChannelName = channel.Name
+		snapshot.ChannelType = channel.Type
+		snapshot.IsMultiKey = channel.ChannelInfo.IsMultiKey
+	}
+	if c != nil {
+		snapshot.MultiKeyIndex = common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex)
+		snapshot.UsedChannels = append([]string(nil), c.GetStringSlice("use_channel")...)
+		affinityInfo := make(map[string]interface{})
+		service.AppendChannelAffinityAdminInfo(c, affinityInfo)
+		snapshot.ChannelAffinity = affinityInfo["channel_affinity"]
+	}
+	return snapshot
+}
+
+func (snapshot *AttemptSnapshot) Finish(decision RetryDecision, info *relaycommon.RelayInfo) {
+	if snapshot == nil {
+		return
+	}
+	snapshot.Duration = time.Since(snapshot.StartedAt)
+	snapshot.UpstreamStatusCode = decision.UpstreamStatusCode
+	if info != nil && snapshot.UpstreamStatusCode == 0 {
+		snapshot.UpstreamStatusCode = info.GetUpstreamStatusCode()
+	}
+	if info != nil {
+		snapshot.PayloadStarted = info.HasPayloadStarted()
+		snapshot.IsStream = info.IsStream
+		if !info.StartTime.IsZero() {
+			snapshot.Elapsed = time.Since(info.StartTime)
+		}
+	}
 }
 
 func fastTokenCountMetaForPricing(request dto.Request) *types.TokenCountMeta {
@@ -301,10 +482,11 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 			autoBanInt = 0
 		}
 		return &model.Channel{
-			Id:      c.GetInt("channel_id"),
-			Type:    c.GetInt("channel_type"),
-			Name:    c.GetString("channel_name"),
-			AutoBan: &autoBanInt,
+			Id:          c.GetInt("channel_id"),
+			Type:        c.GetInt("channel_type"),
+			Name:        c.GetString("channel_name"),
+			AutoBan:     &autoBanInt,
+			ChannelInfo: model.ChannelInfo{IsMultiKey: common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey)},
 		}, nil
 	}
 	channel, selectGroup, err := service.CacheGetRandomSatisfiedChannel(retryParam)
@@ -325,50 +507,11 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	return channel, nil
 }
 
-func shouldRetry(c *gin.Context, openaiErr *types.NewAPIError, retryTimes int) bool {
-	if openaiErr == nil {
-		return false
-	}
-	if service.ShouldSkipRetryAfterChannelAffinityFailure(c) {
-		return false
-	}
-	if types.IsChannelError(openaiErr) {
-		return true
-	}
-	if types.IsSkipRetryError(openaiErr) {
-		return false
-	}
-	if retryTimes <= 0 {
-		return false
-	}
-	if _, ok := c.Get("specific_channel_id"); ok {
-		return false
-	}
-	code := openaiErr.StatusCode
-	if code >= 200 && code < 300 {
-		return false
-	}
-	if code < 100 || code > 599 {
-		return true
-	}
-	if operation_setting.IsAlwaysSkipRetryCode(openaiErr.GetErrorCode()) {
-		return false
-	}
-	return operation_setting.ShouldRetryByStatusCode(code)
-}
-
-func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, writeConsoleLog bool) {
+func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo, attempt *AttemptSnapshot, decision RetryDecision, writeConsoleLog bool) {
 	if writeConsoleLog {
-		logger.LogError(c, fmt.Sprintf("channel error (channel #%d, status code: %d): %s", channelError.ChannelId, err.StatusCode, common.LocalLogPreview(err.Error())))
+		logger.LogError(c, fmt.Sprintf("channel error (channel #%d, upstream status: %d, client status: %d): %s", channelError.ChannelId, decision.UpstreamStatusCode, err.StatusCode, common.LocalLogPreview(err.Error())))
 	}
 	// 不要使用context获取渠道信息，异步处理时可能会出现渠道信息不一致的情况
-	// do not use context to get channel info, there may be inconsistent channel info when processing asynchronously
-	if service.ShouldDisableChannel(err) && channelError.AutoBan {
-		gopool.Go(func() {
-			service.DisableChannel(channelError, err.ErrorWithStatusCode())
-		})
-	}
-
 	if constant.ErrorLogEnabled && types.IsRecordErrorLog(err) {
 		// 保存错误日志到mysql中
 		userId := c.GetInt("id")
@@ -376,7 +519,7 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		modelName := c.GetString("original_model")
 		tokenId := c.GetInt("token_id")
 		userGroup := c.GetString("group")
-		channelId := c.GetInt("channel_id")
+		channelId := channelError.ChannelId
 		other := make(map[string]interface{})
 		if c.Request != nil && c.Request.URL != nil {
 			other["request_path"] = c.Request.URL.Path
@@ -384,22 +527,31 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		other["error_type"] = err.GetErrorType()
 		other["error_code"] = err.GetErrorCode()
 		other["status_code"] = err.StatusCode
+		other["upstream_status_code"] = decision.UpstreamStatusCode
 		other["channel_id"] = channelId
-		other["channel_name"] = c.GetString("channel_name")
-		other["channel_type"] = c.GetInt("channel_type")
+		other["channel_name"] = channelError.ChannelName
+		other["channel_type"] = channelError.ChannelType
 		adminInfo := make(map[string]interface{})
-		adminInfo["use_channel"] = c.GetStringSlice("use_channel")
-		isMultiKey := common.GetContextKeyBool(c, constant.ContextKeyChannelIsMultiKey)
-		if isMultiKey {
-			adminInfo["is_multi_key"] = true
-			adminInfo["multi_key_index"] = common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex)
+		if attempt != nil {
+			adminInfo["use_channel"] = attempt.UsedChannels
+		} else {
+			adminInfo["use_channel"] = c.GetStringSlice("use_channel")
 		}
-		service.AppendChannelAffinityAdminInfo(c, adminInfo)
+		if attempt != nil && attempt.IsMultiKey {
+			adminInfo["is_multi_key"] = true
+			adminInfo["multi_key_index"] = attempt.MultiKeyIndex
+		}
+		adminInfo["retry"] = buildRetryAttemptAdminInfo(c, relayInfo, attempt, decision)
+		if attempt != nil && attempt.ChannelAffinity != nil {
+			adminInfo["channel_affinity"] = attempt.ChannelAffinity
+		} else {
+			service.AppendChannelAffinityAdminInfo(c, adminInfo)
+		}
 		// 仅当上游原始状态码为 4xx + 开关开启时，记录请求体/请求头/上游响应体到 admin_info
 		// （仅管理员可见）。用 GetUpstreamStatusCode 而非 err.StatusCode：后者可能已被
 		// ResetStatusCode 按 status_code_mapping 重映射，导致与"上游 4xx"语义错配。
 		if constant.ErrorLogDetailEnabled && err != nil &&
-			err.GetUpstreamStatusCode() >= 400 && err.GetUpstreamStatusCode() < 500 {
+			decision.UpstreamStatusCode >= 400 && decision.UpstreamStatusCode < 500 {
 			detail := make(map[string]interface{})
 			if body, ok := service.ReadRequestBodyForErrorDetail(c); ok {
 				detail["request_body"] = body
@@ -421,6 +573,85 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		model.RecordErrorLog(c, userId, channelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 	}
 
+}
+
+func markChannelPendingAutoDisable(retryParam *service.RetryParam, channelError types.ChannelError, err *types.NewAPIError) bool {
+	if !channelError.AutoBan || !service.ShouldDisableChannel(err) {
+		return false
+	}
+	if retryParam != nil {
+		retryParam.ExcludeChannel(channelError.ChannelId)
+	}
+	return true
+}
+
+func scheduleChannelAutoDisable(channelError types.ChannelError, err *types.NewAPIError) {
+	// channelError is a snapshot because the request context may already point
+	// at the next selected channel when the asynchronous update runs.
+	gopool.Go(func() {
+		service.DisableChannel(channelError, err.ErrorWithStatusCode())
+	})
+}
+
+func buildRetryAttemptAdminInfo(c *gin.Context, relayInfo *relaycommon.RelayInfo, attempt *AttemptSnapshot, decision RetryDecision) map[string]interface{} {
+	retryInfo := map[string]interface{}{
+		"retry_eligible":       decision.Eligible,
+		"will_retry":           decision.WillRetry,
+		"retry_stop_reason":    string(decision.StopReason),
+		"upstream_status_code": decision.UpstreamStatusCode,
+		"client_aborted":       decision.StopReason == RetryStopClientAborted,
+	}
+	if attempt != nil {
+		retryInfo["attempt_index"] = attempt.AttemptIndex
+		retryInfo["retry_round"] = attempt.RetryRound
+		retryInfo["channel_attempt_count"] = attempt.ChannelAttemptCount
+		retryInfo["attempt_duration_ms"] = attempt.Duration.Milliseconds()
+		retryInfo["client_status_code"] = attempt.ClientStatusCode
+		retryInfo["payload_started"] = attempt.PayloadStarted
+		if attempt.Elapsed > 0 {
+			retryInfo["elapsed_ms"] = attempt.Elapsed.Milliseconds()
+		}
+	}
+	if relayInfo != nil {
+		if attempt == nil {
+			retryInfo["payload_started"] = relayInfo.HasPayloadStarted()
+		}
+		if attempt == nil && !relayInfo.StartTime.IsZero() {
+			retryInfo["elapsed_ms"] = time.Since(relayInfo.StartTime).Milliseconds()
+		}
+		if !decision.WillRetry {
+			route := []string(nil)
+			if attempt != nil && len(attempt.UsedChannels) > 0 {
+				route = attempt.UsedChannels
+			} else if c != nil {
+				route = c.GetStringSlice("use_channel")
+			}
+			attemptCount := len(route)
+			if attemptCount == 0 && attempt != nil {
+				attemptCount = attempt.AttemptIndex + 1
+			}
+			retryCount := attemptCount - 1
+			if retryCount < 0 {
+				retryCount = 0
+			}
+			retryInfo["attempt_count"] = attemptCount
+			retryInfo["retry_count"] = retryCount
+			isStream := relayInfo.IsStream
+			payloadStarted := relayInfo.HasPayloadStarted()
+			if attempt != nil {
+				isStream = attempt.IsStream
+				payloadStarted = attempt.PayloadStarted
+			}
+			if isStream && payloadStarted {
+				retryInfo["outcome"] = "stream_interrupted"
+			} else if retryCount > 0 {
+				retryInfo["outcome"] = "terminal_error_after_retry"
+			} else {
+				retryInfo["outcome"] = "terminal_error_no_retry"
+			}
+		}
+	}
+	return retryInfo
 }
 
 func RelayMidjourney(c *gin.Context) {
@@ -533,6 +764,7 @@ func RelayTask(c *gin.Context) {
 		})
 		return
 	}
+	relaycommon.SetRelayInfo(c, relayInfo)
 
 	if taskErr := relay.ResolveOriginTask(c, relayInfo); taskErr != nil {
 		respondTaskError(c, taskErr)
@@ -561,9 +793,22 @@ func RelayTask(c *gin.Context) {
 		RequestPath: c.Request.URL.Path,
 		Retry:       common.GetPointer(0),
 	}
+	var pendingChannel *model.Channel
+	var pendingFailure *pendingChannelFailure
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
-		var channel *model.Channel
+		relayInfo.ResetAttemptState()
+		if retrySafetyEnabled() && requestContextDone(c) {
+			if pendingFailure != nil {
+				pendingFailure.stop(RetryStopClientAborted)
+				pendingFailure.record(c, relayInfo)
+				pendingFailure = nil
+			}
+			taskErr = clientAbortedTaskError(c)
+			break
+		}
+		channel := pendingChannel
+		pendingChannel = nil
 
 		if lockedCh, ok := relayInfo.LockedChannel.(*model.Channel); ok && lockedCh != nil {
 			channel = lockedCh
@@ -573,7 +818,7 @@ func RelayTask(c *gin.Context) {
 					break
 				}
 			}
-		} else {
+		} else if channel == nil {
 			var channelErr *types.NewAPIError
 			channel, channelErr = getChannel(c, relayInfo, retryParam)
 			if channelErr != nil {
@@ -583,9 +828,13 @@ func RelayTask(c *gin.Context) {
 			}
 		}
 
-		addUsedChannel(c, channel.Id)
 		bodyStorage, bodyErr := common.GetBodyStorage(c)
 		if bodyErr != nil {
+			if pendingFailure != nil {
+				pendingFailure.stop(RetryStopLocalError)
+				pendingFailure.record(c, relayInfo)
+				pendingFailure = nil
+			}
 			if common.IsRequestBodyTooLargeError(bodyErr) || errors.Is(bodyErr, common.ErrRequestBodyTooLarge) {
 				taskErr = service.TaskErrorWrapperLocal(bodyErr, "read_request_body_failed", http.StatusRequestEntityTooLarge)
 			} else {
@@ -594,6 +843,28 @@ func RelayTask(c *gin.Context) {
 			break
 		}
 		c.Request.Body = io.NopCloser(bodyStorage)
+		if !waitBeforeChannelAttempt(c, retryParam, channel.Id) {
+			if pendingFailure != nil {
+				pendingFailure.stop(RetryStopClientAborted)
+				pendingFailure.record(c, relayInfo)
+				pendingFailure = nil
+			}
+			taskErr = clientAbortedTaskError(c)
+			break
+		}
+		if retryParam.GetRetry() > 0 && retrySafetyBudgetExceeded(relayInfo, 0) {
+			if pendingFailure != nil {
+				pendingFailure.stop(RetryStopSafetyBudgetExceeded)
+				pendingFailure.record(c, relayInfo)
+				pendingFailure = nil
+			}
+			break
+		}
+		addUsedChannel(c, channel.Id)
+		retryParam.RecordAttempt(channel.Id)
+		attempt := captureAttemptSnapshot(c, channel, retryParam)
+		channelFailure := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey,
+			common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan())
 
 		if isOfficialVideoTask {
 			suppressTaskProviderResponse(c, func() {
@@ -602,35 +873,76 @@ func RelayTask(c *gin.Context) {
 		} else {
 			result, taskErr = relay.RelayTaskSubmit(c, relayInfo)
 		}
+		if pendingFailure != nil {
+			pendingFailure.record(c, relayInfo)
+			pendingFailure = nil
+		}
+		taskErr = normalizeTaskSubmitOutcome(c, result, taskErr)
 		if taskErr == nil {
 			break
 		}
-		if retry, repairErr := retryVideoAssetMapping(c, relayInfo, taskErr); repairErr != nil {
-			taskErr = repairErr
-			break
-		} else if retry {
-			retryParam.ResetRetryNextTry()
-			continue
-		}
-		if retryTurboVideoAssetWithSourceURL(c, relayInfo, taskErr) {
-			retryParam.ResetRetryNextTry()
-			continue
-		}
-
 		if !taskErr.LocalError {
-			processChannelError(c,
-				*types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey,
-					common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan()),
-				types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode),
-				!isOfficialVideoTask || taskErr.Code != "fail_to_fetch_task")
+			if retry, repairErr := retryVideoAssetMapping(c, relayInfo, taskErr); repairErr != nil {
+				taskErr = repairErr
+				break
+			} else if retry {
+				retryParam.ResetRetryNextTry()
+				continue
+			}
+			if retryTurboVideoAssetWithSourceURL(c, relayInfo, taskErr) {
+				retryParam.ResetRetryNextTry()
+				continue
+			}
 		}
-		if relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.VideoAssetRepairRetried {
-			break
+		decision := decideTaskRetry(c, relayInfo, taskErr, common.RetryTimes-retryParam.GetRetry())
+		if relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.VideoAssetRepairRetried && decision.WillRetry {
+			decision.WillRetry = false
+			decision.StopReason = RetryStopVideoAssetRepaired
+		}
+		channelAPIError := types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)
+		recordFailure := !taskErr.LocalError && shouldRecordChannelFailure(decision)
+		if recordFailure && markChannelPendingAutoDisable(retryParam, channelFailure, channelAPIError) {
+			scheduleChannelAutoDisable(channelFailure, channelAPIError)
+		}
+		if decision.WillRetry && relayInfo.LockedChannel == nil {
+			nextChannel, channelErr := getChannel(c, relayInfo, retryParam)
+			if channelErr != nil || nextChannel == nil {
+				if channelErr != nil {
+					logger.LogError(c, channelErr.Error())
+				}
+				decision.WillRetry = false
+				decision.StopReason = RetryStopNoEligibleChannel
+			} else if retryWouldExceedSafetyBudget(relayInfo, retryParam, nextChannel.Id) {
+				decision.WillRetry = false
+				decision.StopReason = RetryStopSafetyBudgetExceeded
+			} else {
+				pendingChannel = nextChannel
+			}
+		}
+		attempt.Finish(decision, relayInfo)
+		attempt.ClientStatusCode = taskErr.StatusCode
+
+		if recordFailure {
+			if decision.WillRetry {
+				pendingFailure = &pendingChannelFailure{
+					channelError: channelFailure,
+					err:          channelAPIError,
+					attempt:      attempt,
+					decision:     decision,
+					writeLog:     !isOfficialVideoTask || taskErr.Code != "fail_to_fetch_task",
+				}
+			} else {
+				processChannelError(c, channelFailure, channelAPIError, relayInfo, attempt, decision, !isOfficialVideoTask || taskErr.Code != "fail_to_fetch_task")
+			}
 		}
 
-		if !shouldRetryTaskRelay(c, channel.Id, taskErr, common.RetryTimes-retryParam.GetRetry()) {
+		if !decision.WillRetry {
 			break
 		}
+	}
+	if pendingFailure != nil {
+		pendingFailure.stop(RetryStopRetryExhausted)
+		pendingFailure.record(c, relayInfo)
 	}
 
 	useChannel := c.GetStringSlice("use_channel")
@@ -685,7 +997,7 @@ func RelayTask(c *gin.Context) {
 		}
 	}
 
-	if taskErr != nil {
+	if taskErr != nil && !(retrySafetyEnabled() && requestContextDone(c)) {
 		respondTaskError(c, taskErr)
 	}
 }
@@ -872,7 +1184,17 @@ func retryTurboVideoAssetWithSourceURL(c *gin.Context, info *relaycommon.RelayIn
 	return true
 }
 
-// respondTaskError 统一输出 Task 错误响应。
+func normalizeTaskSubmitOutcome(c *gin.Context, result *relay.TaskSubmitResult, taskErr *dto.TaskError) *dto.TaskError {
+	if result != nil && taskErr == nil {
+		return nil
+	}
+	if retrySafetyEnabled() && requestContextDone(c) {
+		return clientAbortedTaskError(c)
+	}
+	return taskErr
+}
+
+// respondTaskError writes the public Task error response.
 func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 	path := c.Request.URL.Path
 	requestID := c.GetString(common.RequestIdKey)
@@ -982,44 +1304,28 @@ func normalizeUpstreamTaskError(taskErr *dto.TaskError, requestID string) *dto.T
 	return response
 }
 
-func shouldRetryTaskRelay(c *gin.Context, channelId int, taskErr *dto.TaskError, retryTimes int) bool {
-	if taskErr == nil {
-		return false
+func decideTaskRetry(c *gin.Context, info *relaycommon.RelayInfo, taskErr *dto.TaskError, retryTimes int) RetryDecision {
+	safetyEnabled, payloadStarted, elapsed, maxElapsed := retryPolicySafetyInput(c, info)
+	statusCode := 0
+	if info != nil {
+		statusCode = info.GetUpstreamStatusCode()
 	}
-	if service.ShouldSkipRetryAfterChannelAffinityFailure(c) {
-		return false
+	if statusCode == 0 && taskErr != nil && !taskErr.LocalError {
+		statusCode = taskErr.StatusCode
 	}
-	if retryTimes <= 0 {
-		return false
-	}
-	if _, ok := c.Get("specific_channel_id"); ok {
-		return false
-	}
-	if taskErr.StatusCode == http.StatusTooManyRequests {
-		return true
-	}
-	if taskErr.StatusCode == 307 {
-		return true
-	}
-	if taskErr.StatusCode/100 == 5 {
-		// 超时不重试
-		if operation_setting.IsAlwaysSkipRetryStatusCode(taskErr.StatusCode) {
-			return false
-		}
-		return true
-	}
-	if taskErr.StatusCode == http.StatusBadRequest {
-		return false
-	}
-	if taskErr.StatusCode == 408 {
-		// azure处理超时不重试
-		return false
-	}
-	if taskErr.LocalError {
-		return false
-	}
-	if taskErr.StatusCode/100 == 2 {
-		return false
-	}
-	return true
+	return decideRetryPolicy(retryPolicyInput{
+		HasError:           taskErr != nil,
+		IsTask:             true,
+		SafetyEnabled:      safetyEnabled,
+		ClientAborted:      requestContextDone(c),
+		PayloadStarted:     payloadStarted,
+		Elapsed:            elapsed,
+		MaxElapsed:         maxElapsed,
+		AffinityLocked:     c != nil && service.ShouldSkipRetryAfterChannelAffinityFailure(c),
+		SpecificChannel:    hasSpecificChannel(c) || (info != nil && info.LockedChannel != nil),
+		LocalError:         taskErr != nil && taskErr.LocalError,
+		HasHTTPResponse:    statusCode >= 100 && statusCode <= 599,
+		UpstreamStatusCode: statusCode,
+		RemainingRetries:   retryTimes,
+	})
 }

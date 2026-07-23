@@ -32,6 +32,7 @@ func newImageTestContext(t *testing.T, body, contentType string, isStream bool) 
 		ChannelMeta: &relaycommon.ChannelMeta{},
 		IsStream:    isStream,
 	}
+	relaycommon.SetRelayInfo(c, info)
 	return c, recorder, resp, info
 }
 
@@ -106,6 +107,7 @@ func TestOpenaiImageStreamHandlerForwardsSSEAndUsage(t *testing.T) {
 	require.Contains(t, recorder.Body.String(), `data: [DONE]`)
 	require.Equal(t, "text/event-stream", recorder.Header().Get("Content-Type"))
 	require.Equal(t, 3.0, info.PriceData.OtherRatios()["n"], "streams without completed events keep the requested count")
+	require.True(t, info.HasPayloadStarted())
 }
 
 func TestOpenaiImageStreamHandlerUsesCompletedEventCount(t *testing.T) {
@@ -312,6 +314,7 @@ func TestOpenaiImageStreamHandlerWrapsJSONResponse(t *testing.T) {
 	require.Contains(t, recorder.Body.String(), `data: [DONE]`)
 	require.Equal(t, 2, strings.Count(recorder.Body.String(), `event: image_generation.completed`))
 	require.Equal(t, 2.0, info.PriceData.OtherRatios()["n"])
+	require.True(t, info.HasPayloadStarted())
 }
 
 func TestOpenaiImageHandlerUsesPositiveActualCountForFixedPrice(t *testing.T) {
@@ -394,6 +397,7 @@ func TestOpenaiImageHandlersReturnJSONError(t *testing.T) {
 		require.Equal(t, http.StatusOK, err.StatusCode)
 		require.Equal(t, "content moderation failed", err.ToOpenAIError().Message)
 		require.Empty(t, recorder.Body.String())
+		require.False(t, info.HasPayloadStarted())
 	})
 
 	t.Run("stream handler non-2xx stays JSON error", func(t *testing.T) {

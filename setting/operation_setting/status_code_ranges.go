@@ -5,8 +5,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-
-	"github.com/QuantumNous/new-api/types"
 )
 
 type StatusCodeRange struct {
@@ -28,13 +26,17 @@ var AutomaticRetryStatusCodeRanges = []StatusCodeRange{
 	{Start: 525, End: 599},
 }
 
-var alwaysSkipRetryStatusCodes = map[int]struct{}{
-	504: {},
-	524: {},
-}
-
-var alwaysSkipRetryCodes = map[types.ErrorCode]struct{}{
-	types.ErrorCodeBadResponseBody: {},
+// Task submit uses a separate policy because retrying an ambiguous task
+// creation response can create duplicate upstream jobs. The migration default
+// intentionally matches the legacy task retry behavior.
+var AutomaticTaskRetryStatusCodeRanges = []StatusCodeRange{
+	{Start: 100, End: 199},
+	{Start: 300, End: 399},
+	{Start: 401, End: 407},
+	{Start: 409, End: 499},
+	{Start: 500, End: 503},
+	{Start: 505, End: 523},
+	{Start: 525, End: 599},
 }
 
 func AutomaticDisableStatusCodesToString() string {
@@ -67,21 +69,25 @@ func AutomaticRetryStatusCodesFromString(s string) error {
 	return nil
 }
 
-func IsAlwaysSkipRetryStatusCode(code int) bool {
-	_, exists := alwaysSkipRetryStatusCodes[code]
-	return exists
+func AutomaticTaskRetryStatusCodesToString() string {
+	return statusCodeRangesToString(AutomaticTaskRetryStatusCodeRanges)
 }
 
-func IsAlwaysSkipRetryCode(errorCode types.ErrorCode) bool {
-	_, exists := alwaysSkipRetryCodes[errorCode]
-	return exists
+func AutomaticTaskRetryStatusCodesFromString(s string) error {
+	ranges, err := ParseHTTPStatusCodeRanges(s)
+	if err != nil {
+		return err
+	}
+	AutomaticTaskRetryStatusCodeRanges = ranges
+	return nil
 }
 
 func ShouldRetryByStatusCode(code int) bool {
-	if IsAlwaysSkipRetryStatusCode(code) {
-		return false
-	}
 	return shouldMatchStatusCodeRanges(AutomaticRetryStatusCodeRanges, code)
+}
+
+func ShouldRetryTaskByStatusCode(code int) bool {
+	return shouldMatchStatusCodeRanges(AutomaticTaskRetryStatusCodeRanges, code)
 }
 
 func statusCodeRangesToString(ranges []StatusCodeRange) string {

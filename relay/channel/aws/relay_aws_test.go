@@ -2,6 +2,7 @@ package aws
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,18 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+type awsHTTPStatusError struct {
+	statusCode int
+}
+
+func (e awsHTTPStatusError) Error() string {
+	return "aws request failed"
+}
+
+func (e awsHTTPStatusError) HTTPStatusCode() int {
+	return e.statusCode
+}
 
 func TestDoAwsClientRequest_AppliesRuntimeHeaderOverrideToAnthropicBeta(t *testing.T) {
 	t.Parallel()
@@ -52,4 +65,12 @@ func TestDoAwsClientRequest_AppliesRuntimeHeaderOverrideToAnthropicBeta(t *testi
 	values, ok := anthropicBeta.([]any)
 	require.True(t, ok)
 	require.Equal(t, []any{"computer-use-2025-01-24"}, values)
+}
+
+func TestNewAwsInvocationErrorRecordsUpstreamStatus(t *testing.T) {
+	info := &relaycommon.RelayInfo{}
+
+	relayErr := newAwsInvocationError(info, fmt.Errorf("wrapped: %w", awsHTTPStatusError{statusCode: 429}), "InvokeModel")
+	require.Equal(t, 429, relayErr.StatusCode)
+	require.Equal(t, 429, info.GetUpstreamStatusCode())
 }

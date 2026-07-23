@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -150,6 +151,9 @@ type RelayInfo struct {
 	IsChannelTest                         bool // channel test request
 	RetryIndex                            int
 	LastError                             *types.NewAPIError
+	upstreamStatusCode                    atomic.Int32
+	payloadStarted                        atomic.Bool
+	payloadStartedAtUnixNano              atomic.Int64
 	RuntimeHeadersOverride                map[string]interface{}
 	UseRuntimeHeadersOverride             bool
 	ParamOverrideAudit                    []string
@@ -191,6 +195,72 @@ type RelayInfo struct {
 	*ResponsesUsageInfo
 	*ChannelMeta
 	*TaskRelayInfo
+}
+
+const relayInfoContextKey = "relay_info"
+
+func SetRelayInfo(c *gin.Context, info *RelayInfo) {
+	if c == nil {
+		return
+	}
+	c.Set(relayInfoContextKey, info)
+}
+
+func GetRelayInfo(c *gin.Context) *RelayInfo {
+	if c == nil {
+		return nil
+	}
+	value, ok := c.Get(relayInfoContextKey)
+	if !ok {
+		return nil
+	}
+	info, _ := value.(*RelayInfo)
+	return info
+}
+
+func (info *RelayInfo) ResetAttemptState() {
+	if info == nil {
+		return
+	}
+	info.upstreamStatusCode.Store(0)
+}
+
+func (info *RelayInfo) SetUpstreamStatusCode(code int) {
+	if info == nil {
+		return
+	}
+	info.upstreamStatusCode.Store(int32(code))
+}
+
+func (info *RelayInfo) GetUpstreamStatusCode() int {
+	if info == nil {
+		return 0
+	}
+	return int(info.upstreamStatusCode.Load())
+}
+
+func (info *RelayInfo) MarkPayloadStarted() {
+	if info == nil {
+		return
+	}
+	if info.payloadStarted.CompareAndSwap(false, true) {
+		info.payloadStartedAtUnixNano.Store(time.Now().UnixNano())
+	}
+}
+
+func (info *RelayInfo) HasPayloadStarted() bool {
+	return info != nil && info.payloadStarted.Load()
+}
+
+func (info *RelayInfo) PayloadStartedAt() time.Time {
+	if info == nil {
+		return time.Time{}
+	}
+	nanos := info.payloadStartedAtUnixNano.Load()
+	if nanos == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, nanos)
 }
 
 func (info *RelayInfo) InitChannelMeta(c *gin.Context) {

@@ -59,6 +59,11 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 		logContent = fmt.Sprintf("%s，上游 request_id: %s", logContent, upstreamRequestID)
 		other["upstream_request_id"] = upstreamRequestID
 	}
+	adminInfo := map[string]interface{}{
+		"use_channel": c.GetStringSlice("use_channel"),
+	}
+	AppendRetrySuccessAdminInfo(c, info, adminInfo)
+	other["admin_info"] = adminInfo
 	attachQuotaSaturation(c, info, other)
 	model.RecordConsumeLog(c, info.UserId, model.RecordConsumeLogParams{
 		ChannelId: info.ChannelId,

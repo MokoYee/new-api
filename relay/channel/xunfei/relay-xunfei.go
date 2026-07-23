@@ -148,9 +148,11 @@ func xunfeiStreamHandler(c *gin.Context, textRequest dto.GeneralOpenAIRequest, a
 				common.SysLog("error marshalling stream response: " + err.Error())
 				return true
 			}
+			helper.MarkPayloadStarted(c)
 			c.Render(-1, common.CustomEvent{Data: "data: " + string(jsonResponse)})
 			return true
 		case <-stopChan:
+			helper.MarkPayloadStarted(c)
 			c.Render(-1, common.CustomEvent{Data: "data: [DONE]"})
 			return false
 		}
