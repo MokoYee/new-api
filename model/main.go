@@ -224,7 +224,10 @@ func InitLogDB() (err error) {
 		LOG_DB = DB
 		common.SetLogDatabaseType(common.MainDatabaseType())
 		initCol()
-		return
+		if !common.IsMasterNode {
+			return nil
+		}
+		return migrateGatewayTelemetryDB()
 	}
 	db, dbType, err := chooseDB("LOG_SQL_DSN", true)
 	if err == nil {
@@ -405,9 +408,22 @@ func migrateDBFast() error {
 
 func migrateLOGDB() error {
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
-		return migrateClickHouseLogDB()
+		if err := migrateClickHouseLogDB(); err != nil {
+			return err
+		}
+		return migrateGatewayTelemetryDB()
 	}
-	return LOG_DB.AutoMigrate(&Log{})
+	if err := LOG_DB.AutoMigrate(&Log{}); err != nil {
+		return err
+	}
+	return migrateGatewayTelemetryDB()
+}
+
+func migrateGatewayTelemetryDB() error {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return migrateClickHouseGatewayTelemetryDB()
+	}
+	return LOG_DB.AutoMigrate(&RelayRequestOutcome{}, &RelayRequestTrace{}, &RelayTelemetryWriterHealth{})
 }
 
 func migrateClickHouseLogDB() error {
@@ -416,6 +432,103 @@ func migrateClickHouseLogDB() error {
 		return err
 	}
 	return syncClickHouseLogTTL(ttlDays)
+}
+
+func migrateClickHouseGatewayTelemetryDB() error {
+	for _, statement := range []string{
+		clickHouseRelayRequestOutcomeCreateTableSQL(),
+		clickHouseRelayRequestTraceCreateTableSQL(),
+		clickHouseRelayTelemetryWriterHealthCreateTableSQL(),
+	} {
+		if err := LOG_DB.Exec(statement).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func clickHouseRelayTelemetryWriterHealthCreateTableSQL() string {
+	return `
+CREATE TABLE IF NOT EXISTS relay_telemetry_writer_healths (
+	source_instance String,
+	queue_capacity Int32 DEFAULT 0,
+	queue_depth Int32 DEFAULT 0,
+	enqueued Int64 DEFAULT 0,
+	written Int64 DEFAULT 0,
+	dropped Int64 DEFAULT 0,
+	failed Int64 DEFAULT 0,
+	last_enqueue_at Int64 DEFAULT 0,
+	last_write_at Int64 DEFAULT 0,
+	last_error_at Int64 DEFAULT 0,
+	last_error String DEFAULT '',
+	updated_at Int64
+)
+ENGINE = ReplacingMergeTree(updated_at)
+ORDER BY source_instance`
+}
+
+func clickHouseRelayRequestOutcomeCreateTableSQL() string {
+	return `
+CREATE TABLE IF NOT EXISTS relay_request_outcomes (
+	id Int64 DEFAULT 0,
+	event_id String,
+	request_id String,
+	recorded_at Int64,
+	source_instance String DEFAULT '',
+	started_at Int64 DEFAULT 0,
+	finished_at Int64 DEFAULT 0,
+	request_path String DEFAULT '',
+	relay_mode Int32 DEFAULT 0,
+	relay_format String DEFAULT '',
+	is_stream UInt8 DEFAULT 0,
+	traffic_source String DEFAULT 'production',
+	user_id Int32 DEFAULT 0,
+	token_id Int32 DEFAULT 0,
+	group_name String DEFAULT '',
+	requested_model String DEFAULT '',
+	upstream_model String DEFAULT '',
+	initial_channel_id Int32 DEFAULT 0,
+	final_channel_id Int32 DEFAULT 0,
+	route_json String DEFAULT '[]',
+	attempt_count Int32 DEFAULT 0,
+	retry_count Int32 DEFAULT 0,
+	first_failure_status_code Int32 DEFAULT 0,
+	final_status_code Int32 DEFAULT 0,
+	first_failure_error_code String DEFAULT '',
+	final_error_code String DEFAULT '',
+	final_outcome String,
+	retry_stop_reason String DEFAULT '',
+	client_aborted UInt8 DEFAULT 0,
+	payload_started UInt8 DEFAULT 0,
+	total_duration_ms Int64 DEFAULT 0,
+	first_response_time_ms Int64 DEFAULT 0,
+	retry_overhead_ms Int64 DEFAULT 0,
+	prompt_tokens Int64 DEFAULT 0,
+	completion_tokens Int64 DEFAULT 0,
+	cache_tokens Int64 DEFAULT 0,
+	quota_units Int64 DEFAULT 0
+)
+ENGINE = MergeTree()
+PARTITION BY toYYYYMM(toDateTime(recorded_at / 1000))
+ORDER BY (recorded_at, event_id)`
+}
+
+func clickHouseRelayRequestTraceCreateTableSQL() string {
+	return `
+CREATE TABLE IF NOT EXISTS relay_request_traces (
+	id Int64 DEFAULT 0,
+	event_id String,
+	request_id String,
+	recorded_at Int64,
+	source_instance String DEFAULT '',
+	final_outcome String,
+	error_fingerprint String DEFAULT '',
+	error_summary String DEFAULT '',
+	attempts_json String DEFAULT '[]'
+)
+ENGINE = MergeTree()
+PARTITION BY toYYYYMM(toDateTime(recorded_at / 1000))
+ORDER BY (recorded_at, event_id)`
 }
 
 func clickHouseLogTTLDays() int {

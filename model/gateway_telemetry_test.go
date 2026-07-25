@@ -1,0 +1,224 @@
+package model
+
+import (
+	"context"
+	"fmt"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+func setupGatewayTelemetryTestDB(t *testing.T) {
+	t.Helper()
+	originalLogDB := LOG_DB
+	db, err := gorm.Open(sqlite.Open("file:gateway-telemetry?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&RelayRequestOutcome{}, &RelayRequestTrace{}))
+	require.NoError(t, db.Exec("DELETE FROM relay_request_traces").Error)
+	require.NoError(t, db.Exec("DELETE FROM relay_request_outcomes").Error)
+	LOG_DB = db
+	t.Cleanup(func() { LOG_DB = originalLogDB })
+}
+
+func TestInsertRelayRequestTelemetryIsIdempotent(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+
+	first := &RelayRequestOutcome{RequestId: "req-1", RecordedAt: 100, FinalOutcome: "first_attempt_success", RouteJson: "[]"}
+	require.NoError(t, InsertRelayRequestTelemetry(first, nil))
+	require.NoError(t, InsertRelayRequestTelemetry(&RelayRequestOutcome{
+		RequestId: "req-1", RecordedAt: 101, FinalOutcome: "terminal_error_no_retry", RouteJson: "[]",
+	}, nil))
+
+	var rows []RelayRequestOutcome
+	require.NoError(t, LOG_DB.Find(&rows).Error)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "req-1", rows[0].EventId)
+	assert.Equal(t, "first_attempt_success", rows[0].FinalOutcome)
+}
+
+func TestGetRelayRequestOutcomesAfterUsesInsertionOrderedCursor(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+
+	require.NoError(t, InsertRelayRequestTelemetry(&RelayRequestOutcome{
+		RequestId: "req-newer-event-time", RecordedAt: 200, FinalOutcome: "first_attempt_success", RouteJson: "[]",
+	}, nil))
+	var first RelayRequestOutcome
+	require.NoError(t, LOG_DB.Where("request_id = ?", "req-newer-event-time").First(&first).Error)
+
+	// This event completed earlier but reached the asynchronous writer later.
+	require.NoError(t, InsertRelayRequestTelemetry(&RelayRequestOutcome{
+		RequestId: "req-late-arrival", RecordedAt: 100, FinalOutcome: "first_attempt_success", RouteJson: "[]",
+	}, nil))
+
+	rows, err := GetRelayRequestOutcomesAfter(GatewayTelemetryCursor{Id: first.Id}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "req-late-arrival", rows[0].EventId)
+	assert.Greater(t, rows[0].Id, first.Id)
+}
+
+func TestGatewayTelemetryExportExplicitlyRejectsClickHouseCursor(t *testing.T) {
+	originalLogDatabaseType := common.LogDatabaseType()
+	common.SetLogDatabaseType(common.DatabaseTypeClickHouse)
+	t.Cleanup(func() { common.SetLogDatabaseType(originalLogDatabaseType) })
+
+	_, err := GetRelayRequestOutcomesAfter(GatewayTelemetryCursor{}, 10)
+	assert.ErrorIs(t, err, ErrGatewayTelemetryExportUnsupported)
+}
+
+func TestMigrateGatewayTelemetryDBCreatesTablesAndHealthChecksThem(t *testing.T) {
+	originalLogDB := LOG_DB
+	db, err := gorm.Open(sqlite.Open("file:gateway-telemetry-migrate?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	LOG_DB = db
+	t.Cleanup(func() { LOG_DB = originalLogDB })
+
+	require.NoError(t, migrateGatewayTelemetryDB())
+	assert.True(t, db.Migrator().HasTable(&RelayRequestOutcome{}))
+	assert.True(t, db.Migrator().HasTable(&RelayRequestTrace{}))
+	assert.True(t, db.Migrator().HasTable(&RelayTelemetryWriterHealth{}))
+	require.NoError(t, CheckGatewayTelemetryStorage(context.Background()))
+
+	require.NoError(t, db.Migrator().DropTable(&RelayRequestTrace{}))
+	assert.Error(t, CheckGatewayTelemetryStorage(context.Background()))
+}
+
+func TestUpsertRelayTelemetryWriterHealthKeepsLatestInstanceCounters(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+	require.NoError(t, LOG_DB.AutoMigrate(&RelayTelemetryWriterHealth{}))
+	require.NoError(t, LOG_DB.Exec("DELETE FROM relay_telemetry_writer_healths").Error)
+
+	require.NoError(t, UpsertRelayTelemetryWriterHealth(&RelayTelemetryWriterHealth{
+		SourceInstance: "node-a", Enqueued: 10, Written: 8, Dropped: 1, UpdatedAt: 100,
+	}))
+	require.NoError(t, UpsertRelayTelemetryWriterHealth(&RelayTelemetryWriterHealth{
+		SourceInstance: "node-a", Enqueued: 20, Written: 18, Dropped: 2, UpdatedAt: 200,
+	}))
+
+	rows, err := ListRelayTelemetryWriterHealth(context.Background(), 0)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, int64(20), rows[0].Enqueued)
+	assert.Equal(t, int64(2), rows[0].Dropped)
+	assert.Equal(t, int64(200), rows[0].UpdatedAt)
+}
+
+func TestInsertRelayRequestTelemetryStoresTraceWithOutcome(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+
+	outcome := &RelayRequestOutcome{
+		RequestId: "req-trace", RecordedAt: 100, FinalOutcome: "recovered_success", RouteJson: "[1,2]",
+	}
+	trace := &RelayRequestTrace{
+		RequestId: "req-trace", RecordedAt: 100, FinalOutcome: "recovered_success", AttemptsJson: "[]",
+	}
+	require.NoError(t, InsertRelayRequestTelemetry(outcome, trace))
+
+	stored, err := GetRelayRequestTraceByRequestId("req-trace")
+	require.NoError(t, err)
+	assert.Equal(t, "req-trace", stored.EventId)
+	assert.Equal(t, "recovered_success", stored.FinalOutcome)
+}
+
+func TestInsertRelayRequestTelemetryStoresTraceWithoutOutcome(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+
+	trace := &RelayRequestTrace{
+		RequestId: "req-trace-only", RecordedAt: 100, FinalOutcome: "terminal_error_no_retry", AttemptsJson: "[]",
+	}
+	require.NoError(t, InsertRelayRequestTelemetry(nil, trace))
+
+	stored, err := GetRelayRequestTraceByRequestId("req-trace-only")
+	require.NoError(t, err)
+	assert.Equal(t, "req-trace-only", stored.EventId)
+}
+
+func TestInsertRelayRequestTelemetryBackfillsMissingTraceOnReplay(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+
+	outcome := &RelayRequestOutcome{
+		RequestId: "req-replay", RecordedAt: 100, FinalOutcome: "recovered_success", RouteJson: "[1,2]",
+	}
+	require.NoError(t, InsertRelayRequestTelemetry(outcome, nil))
+	require.NoError(t, InsertRelayRequestTelemetry(outcome, &RelayRequestTrace{
+		RequestId: "req-replay", RecordedAt: 100, FinalOutcome: "recovered_success", AttemptsJson: "[]",
+	}))
+
+	stored, err := GetRelayRequestTraceByRequestId("req-replay")
+	require.NoError(t, err)
+	assert.Equal(t, "req-replay", stored.EventId)
+}
+
+func TestInsertRelayRequestTelemetryBatchIsIdempotent(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+	records := []RelayRequestTelemetryRecord{{
+		Outcome: &RelayRequestOutcome{RequestId: "req-batch", RecordedAt: 100, FinalOutcome: "terminal_error_no_retry", RouteJson: "[7]"},
+		Trace:   &RelayRequestTrace{RequestId: "req-batch", RecordedAt: 100, FinalOutcome: "terminal_error_no_retry", AttemptsJson: "[]"},
+	}}
+
+	require.NoError(t, InsertRelayRequestTelemetryBatch(records, 100))
+	require.NoError(t, InsertRelayRequestTelemetryBatch(records, 100))
+
+	var outcomeCount int64
+	var traceCount int64
+	require.NoError(t, LOG_DB.Model(&RelayRequestOutcome{}).Count(&outcomeCount).Error)
+	require.NoError(t, LOG_DB.Model(&RelayRequestTrace{}).Count(&traceCount).Error)
+	assert.Equal(t, int64(1), outcomeCount)
+	assert.Equal(t, int64(1), traceCount)
+}
+
+func TestInsertRelayRequestTelemetryBatchStoresTraceOnlyRecords(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+	records := []RelayRequestTelemetryRecord{{
+		Trace: &RelayRequestTrace{
+			RequestId: "req-batch-trace-only", RecordedAt: 100,
+			FinalOutcome: "terminal_error_no_retry", AttemptsJson: "[]",
+		},
+	}}
+
+	require.NoError(t, InsertRelayRequestTelemetryBatch(records, 100))
+
+	var outcomeCount int64
+	var traceCount int64
+	require.NoError(t, LOG_DB.Model(&RelayRequestOutcome{}).Count(&outcomeCount).Error)
+	require.NoError(t, LOG_DB.Model(&RelayRequestTrace{}).Count(&traceCount).Error)
+	assert.Zero(t, outcomeCount)
+	assert.Equal(t, int64(1), traceCount)
+}
+
+func TestDeleteOldGatewayTelemetryBatchesRespectCutoffAndLimit(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+	for _, recordedAt := range []int64{100, 200, 300, 400} {
+		requestID := fmt.Sprintf("req-retention-%d", recordedAt)
+		record := RelayRequestTelemetryRecord{
+			Outcome: &RelayRequestOutcome{
+				RequestId: requestID, RecordedAt: recordedAt, FinalOutcome: "first_attempt_success", RouteJson: "[]",
+			},
+			Trace: &RelayRequestTrace{
+				RequestId: requestID, RecordedAt: recordedAt, FinalOutcome: "terminal_error_no_retry", AttemptsJson: "[]",
+			},
+		}
+		require.NoError(t, InsertRelayRequestTelemetryBatch([]RelayRequestTelemetryRecord{record}, 1))
+	}
+
+	deletedOutcomes, err := DeleteOldRelayRequestOutcomesBatch(context.Background(), 350, 2)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), deletedOutcomes)
+	deletedTraces, err := DeleteOldRelayRequestTracesBatch(context.Background(), 350, 10)
+	require.NoError(t, err)
+	assert.Equal(t, int64(3), deletedTraces)
+
+	var outcomes []RelayRequestOutcome
+	var traces []RelayRequestTrace
+	require.NoError(t, LOG_DB.Order("recorded_at").Find(&outcomes).Error)
+	require.NoError(t, LOG_DB.Order("recorded_at").Find(&traces).Error)
+	require.Len(t, outcomes, 2)
+	assert.Equal(t, int64(300), outcomes[0].RecordedAt)
+	assert.Equal(t, int64(400), outcomes[1].RecordedAt)
+	require.Len(t, traces, 1)
+	assert.Equal(t, int64(400), traces[0].RecordedAt)
+}

@@ -78,6 +78,18 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		ws          *websocket.Conn
 		relayInfo   *relaycommon.RelayInfo
 	)
+	service.InitializeGatewayTelemetry(c, relayFormat)
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			service.FinalizeGatewayTelemetryPanic(c, relayInfo)
+			panic(recovered)
+		}
+		if newAPIError != nil {
+			service.FinalizeGatewayTelemetryFailure(c, relayInfo, newAPIError)
+			return
+		}
+		service.FinalizeGatewayTelemetrySuccess(c, relayInfo, service.GatewayTelemetryUsage{})
+	}()
 
 	if relayFormat == types.RelayFormatOpenAIRealtime {
 		var err error
@@ -262,6 +274,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		addUsedChannel(c, channel.Id)
 		retryParam.RecordAttempt(channel.Id)
 		attempt := captureAttemptSnapshot(c, channel, retryParam)
+		captureGatewayTelemetryAttempt(c, attempt, nil, RetryDecision{})
 		channelFailure := *types.NewChannelError(channel.Id, channel.Type, channel.Name, channel.ChannelInfo.IsMultiKey, common.GetContextKeyString(c, constant.ContextKeyChannelKey), channel.GetAutoBan())
 
 		switch relayFormat {
@@ -309,6 +322,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		attempt.Finish(decision, relayInfo)
 		attempt.ClientStatusCode = newAPIError.StatusCode
+		captureGatewayTelemetryAttempt(c, attempt, newAPIError, decision)
 
 		if recordFailure {
 			if decision.WillRetry {
@@ -508,6 +522,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 }
 
 func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo, attempt *AttemptSnapshot, decision RetryDecision, writeConsoleLog bool) {
+	captureGatewayTelemetryAttempt(c, attempt, err, decision)
 	if writeConsoleLog {
 		logger.LogError(c, fmt.Sprintf("channel error (channel #%d, upstream status: %d, client status: %d): %s", channelError.ChannelId, decision.UpstreamStatusCode, err.StatusCode, common.LocalLogPreview(err.Error())))
 	}
@@ -573,6 +588,35 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		model.RecordErrorLog(c, userId, channelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 	}
 
+}
+
+func captureGatewayTelemetryAttempt(c *gin.Context, attempt *AttemptSnapshot, relayErr *types.NewAPIError, decision RetryDecision) {
+	if attempt == nil {
+		return
+	}
+	errorCode := ""
+	if relayErr != nil {
+		errorCode = string(relayErr.GetErrorCode())
+	}
+	clientAborted := decision.StopReason == RetryStopClientAborted
+	service.CaptureGatewayTelemetryAttempt(c, service.GatewayTelemetryAttempt{
+		AttemptIndex:        attempt.AttemptIndex,
+		RetryRound:          attempt.RetryRound,
+		ChannelID:           attempt.ChannelID,
+		StartedAt:           attempt.StartedAt.UnixMilli(),
+		DurationMs:          attempt.Duration.Milliseconds(),
+		ElapsedMs:           attempt.Elapsed.Milliseconds(),
+		UpstreamStatusCode:  attempt.UpstreamStatusCode,
+		ClientStatusCode:    attempt.ClientStatusCode,
+		ErrorCode:           errorCode,
+		ErrorCategory:       service.GatewayTelemetryErrorCategory(attempt.UpstreamStatusCode, errorCode, clientAborted),
+		RetryEligible:       decision.Eligible,
+		WillRetry:           decision.WillRetry,
+		RetryStopReason:     string(decision.StopReason),
+		PayloadStarted:      attempt.PayloadStarted,
+		ClientAborted:       clientAborted,
+		ChannelAttemptCount: attempt.ChannelAttemptCount,
+	})
 }
 
 func markChannelPendingAutoDisable(retryParam *service.RetryParam, channelError types.ChannelError, err *types.NewAPIError) bool {

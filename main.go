@@ -246,6 +246,12 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(fmt.Sprintf("server forced to shutdown: %v", err))
 	}
+	telemetryDrainTimeout := time.Duration(common.GetEnvOrDefault("GATEWAY_TELEMETRY_SHUTDOWN_TIMEOUT_SECONDS", 5)) * time.Second
+	telemetryCtx, telemetryCancel := context.WithTimeout(context.Background(), telemetryDrainTimeout)
+	if err := service.ShutdownGatewayTelemetry(telemetryCtx); err != nil {
+		common.SysError(fmt.Sprintf("gateway telemetry queue drain failed: %v", err))
+	}
+	telemetryCancel()
 	// 内存中的看板数据保存入库，避免重启丢失未落库数据 (issue #5679)
 	if common.DataExportEnabled {
 		model.SaveQuotaDataCache()

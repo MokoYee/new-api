@@ -16,12 +16,13 @@ const (
 	SystemTaskStatusSucceeded SystemTaskStatus = "succeeded"
 	SystemTaskStatusFailed    SystemTaskStatus = "failed"
 
-	SystemTaskTypeLogCleanup       = "log_cleanup"
-	SystemTaskTypeChannelTest      = "channel_test"
-	SystemTaskTypeModelUpdate      = "model_update"
-	SystemTaskTypeMidjourneyPoll   = "midjourney_poll"
-	SystemTaskTypeAsyncTaskPoll    = "async_task_poll"
-	SystemTaskTypeVVDanceAssetPoll = "vvdance_asset_poll"
+	SystemTaskTypeLogCleanup                = "log_cleanup"
+	SystemTaskTypeChannelTest               = "channel_test"
+	SystemTaskTypeModelUpdate               = "model_update"
+	SystemTaskTypeMidjourneyPoll            = "midjourney_poll"
+	SystemTaskTypeAsyncTaskPoll             = "async_task_poll"
+	SystemTaskTypeVVDanceAssetPoll          = "vvdance_asset_poll"
+	SystemTaskTypeGatewayTelemetryRetention = "gateway_telemetry_retention"
 )
 
 var ErrSystemTaskLockLost = errors.New("system task lock lost")

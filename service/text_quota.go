@@ -502,6 +502,12 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		Group:            relayInfo.UsingGroup,
 		Other:            other,
 	})
+	CaptureGatewayTelemetryUsage(ctx, GatewayTelemetryUsage{
+		PromptTokens:     int64(summary.PromptTokens),
+		CompletionTokens: int64(summary.CompletionTokens),
+		CacheTokens:      int64(summary.CacheTokens),
+		QuotaUnits:       int64(summary.Quota),
+	})
 	gopool.Go(func() {
 		perfmetrics.RecordRelaySample(relayInfo, true, int64(summary.CompletionTokens))
 	})
