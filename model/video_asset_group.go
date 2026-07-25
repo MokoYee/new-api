@@ -177,6 +177,7 @@ func GetUnifiedTurboVideoAssetGroupUpstreamIDs(channelID int, upstreamGroupIDs [
 
 type VideoAssetGroupListQuery struct {
 	TokenID        int
+	Provider       string
 	PublicGroupIDs []string
 	ProjectName    string
 	ProjectNames   []string
@@ -201,6 +202,9 @@ func ListVideoAssetGroups(query VideoAssetGroupListQuery) ([]*VideoAssetGroup, i
 	}
 	db := DB.Model(&VideoAssetGroup{}).
 		Where("token_id = ? and deleted_at = ?", query.TokenID, 0)
+	if provider := strings.TrimSpace(query.Provider); provider != "" {
+		db = db.Where("provider = ?", provider)
+	}
 	if len(query.PublicGroupIDs) > 0 {
 		db = db.Where("public_group_id IN ?", query.PublicGroupIDs)
 	}

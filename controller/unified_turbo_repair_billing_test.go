@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRelayTaskRepairsTurboAssetAndChargesOnceAcrossHTTPReplay(t *testing.T) {
+func TestRelayTaskRepairsTurboPrivateAssetAndChargesOnceAcrossHTTPReplay(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	originalLogDSN, hadLogDSN := os.LookupEnv("LOG_SQL_DSN")
 	require.NoError(t, os.Unsetenv("LOG_SQL_DSN"))
@@ -143,22 +143,10 @@ func TestRelayTaskRepairsTurboAssetAndChargesOnceAcrossHTTPReplay(t *testing.T) 
 		Status:      common.TokenStatusEnabled,
 		RemainQuota: initialQuota,
 	}).Error)
-	group := &model.VideoAssetGroup{
-		PublicGroupID:   "group-public",
-		UserID:          userID,
-		TokenID:         tokenID,
-		ChannelID:       channelID,
-		Provider:        model.VideoAssetProviderTurboVideo,
-		UpstreamGroupID: "group-upstream",
-		Name:            "references",
-		Status:          model.VideoAssetGroupStatusActive,
-	}
-	require.NoError(t, model.InsertVideoAssetGroup(group))
-	require.NoError(t, model.InsertVideoAssetForActiveGroup(group, &model.VideoAsset{
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
 		PublicAssetID:    "asset-public",
 		UserID:           userID,
 		TokenID:          tokenID,
-		GroupID:          group.ID,
 		ChannelID:        channelID,
 		Provider:         model.VideoAssetProviderTurboVideo,
 		AssetType:        "Image",
@@ -169,7 +157,7 @@ func TestRelayTaskRepairsTurboAssetAndChargesOnceAcrossHTTPReplay(t *testing.T) 
 		UpstreamAssetURL: "asset://asset-old",
 	}))
 
-	requestBody := `{"model":"seedance-repair-billing-test","content":[{"type":"image_url","image_url":{"url":"asset://asset-old"}}]}`
+	requestBody := `{"model":"seedance-repair-billing-test","content":[{"type":"image_url","image_url":{"url":"asset://asset-public"}}]}`
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, relayconstant.OfficialVideoTaskPath, strings.NewReader(requestBody))

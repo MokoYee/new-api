@@ -756,11 +756,6 @@ type TaskRelayInfo struct {
 	BillingDuration      int
 	BillingInputHasVideo *bool
 
-	// TurboAssetFallback* 仅在当前请求内保存素材 URL 降级信息，不写入任务或日志数据库。
-	TurboAssetFallbackBody  []byte
-	TurboAssetPublicIDs     []string
-	TurboAssetFallbackTried bool
-	TurboAssetFailureLogged bool
 	// VideoAssetRepair* 服务于统一视频任务和兼容任务入口中的逻辑素材修复。
 	// 渠道适配器明确点名本次请求使用的已登记素材 ID 不存在时，统一层最多修复并重放一次。
 	VideoAssetRepairOriginalBody   []byte

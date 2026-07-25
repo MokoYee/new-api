@@ -144,7 +144,7 @@ func TestOfficialVideoTaskRejectsUnknownTurboAsset(t *testing.T) {
 	require.Equal(t, "resolve_video_assets_failed", taskErr.Code)
 }
 
-func TestOfficialVideoTaskAcceptsOwnedTurboUpstreamAssetID(t *testing.T) {
+func TestOfficialVideoTaskRejectsOwnedTurboUpstreamAssetID(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	const modelName = "seedance-video"
 	insertVideoAssetResolveChannel(t, 10, "default", modelName)
@@ -164,15 +164,10 @@ func TestOfficialVideoTaskAcceptsOwnedTurboUpstreamAssetID(t *testing.T) {
 		"content":[{"type":"image_url","image_url":{"url":"asset://owned-upstream-id"}}]
 	}`)
 	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
-	info := &relaycommon.RelayInfo{OriginModelName: modelName}
+	taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
 
-	taskErr := resolveVideoAssetsForTask(ctx, info)
-
-	require.Nil(t, taskErr)
-	locked, ok := info.LockedChannel.(*model.Channel)
-	require.True(t, ok)
-	require.Equal(t, 10, locked.Id)
-	require.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://owned-upstream-id")
+	require.NotNil(t, taskErr)
+	require.Equal(t, "resolve_video_assets_failed", taskErr.Code)
 }
 
 func TestOfficialVideoTaskUsesUniqueCurrentChannelForStaleBinding(t *testing.T) {
@@ -361,7 +356,7 @@ func TestResolveVideoAssetsForTaskRewritesBodyAndLocksChannel(t *testing.T) {
 	require.Equal(t, "key-10", common.GetContextKeyString(ctx, constant.ContextKeyChannelKey))
 }
 
-func TestResolveVideoAssetsForTaskBuildsTurboSourceFallback(t *testing.T) {
+func TestResolveVideoAssetsForTaskBuildsRepairContext(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 
 	const modelName = "seedance-video"
@@ -423,14 +418,6 @@ func TestResolveVideoAssetsForTaskBuildsTurboSourceFallback(t *testing.T) {
 		"asset-public":         "upstream-secret",
 		"asset-without-source": "upstream-kept",
 	}, info.TaskRelayInfo.VideoAssetRepairBindings)
-	require.JSONEq(t, `{
-		"model":"seedance-video",
-		"content":[
-			{"type":"image_url","image_url":{"url":"https://example.com/reference.png"}},
-			{"type":"image_url","image_url":{"url":"asset://upstream-kept"}}
-		]
-	}`, string(info.TaskRelayInfo.TurboAssetFallbackBody))
-	require.Equal(t, []string{"asset-public"}, info.TaskRelayInfo.TurboAssetPublicIDs)
 }
 
 func TestGetVideoAssetForTokenDoesNotFallbackTurboAssetAcrossTokens(t *testing.T) {
@@ -495,38 +482,6 @@ func TestGetVideoAssetForTokenKeepsLegacyNonTurboUserFallback(t *testing.T) {
 	require.Equal(t, "asset-legacy-user", asset.PublicAssetID)
 }
 
-func TestRetryTurboVideoAssetWithSourceURLOnlyRetriesMatchingErrorOnce(t *testing.T) {
-	ctx := newVideoAssetResolveContext(t, `{"model":"seedance-video"}`)
-	info := &relaycommon.RelayInfo{
-		ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 10},
-		TaskRelayInfo: &relaycommon.TaskRelayInfo{
-			TurboAssetFallbackBody: []byte(`{"model":"seedance-video","content":[{"type":"image_url","image_url":{"url":"https://example.com/reference.png"}}]}`),
-			TurboAssetPublicIDs:    []string{"asset-public"},
-		},
-	}
-	taskErr := &dto.TaskError{
-		Code:       "fail_to_fetch_task",
-		Message:    `The specified asset upstream-secret is not found`,
-		StatusCode: http.StatusBadRequest,
-	}
-
-	require.False(t, retryTurboVideoAssetWithSourceURL(ctx, info, &dto.TaskError{
-		Code:       "fail_to_fetch_task",
-		Message:    taskErr.Message,
-		StatusCode: http.StatusInternalServerError,
-	}))
-	require.False(t, retryTurboVideoAssetWithSourceURL(ctx, info, &dto.TaskError{
-		Code:       "invalid_request",
-		Message:    "duration is invalid",
-		StatusCode: http.StatusBadRequest,
-	}))
-	require.False(t, info.TaskRelayInfo.TurboAssetFallbackTried)
-	require.True(t, retryTurboVideoAssetWithSourceURL(ctx, info, taskErr))
-	require.JSONEq(t, string(info.TaskRelayInfo.TurboAssetFallbackBody), readVideoAssetResolveBody(t, ctx))
-	require.True(t, info.TaskRelayInfo.TurboAssetFallbackTried)
-	require.False(t, retryTurboVideoAssetWithSourceURL(ctx, info, taskErr))
-}
-
 func TestBuildVideoAssetRepairContextCanonicalizesOwnedUpstreamID(t *testing.T) {
 	originalBody := []byte(`{
 		"model":"seedance-video",
@@ -587,21 +542,6 @@ func TestRetryVideoAssetMappingRequiresTargetChannel(t *testing.T) {
 	require.False(t, info.TaskRelayInfo.VideoAssetRepairTried)
 }
 
-func TestBuildTurboVideoAssetFallbackBodyKeepsUpstreamFlowWithoutSourceURL(t *testing.T) {
-	body, publicIDs, err := buildTurboVideoAssetFallbackBody(
-		[]byte(`{"content":[{"image_url":{"url":"asset://asset-public"}}]}`),
-		[]videoAssetRewrite{{Asset: &model.VideoAsset{
-			PublicAssetID: "asset-public",
-			Provider:      model.VideoAssetProviderTurboVideo,
-			SourceURL:     "",
-		}}},
-	)
-
-	require.NoError(t, err)
-	require.Nil(t, body)
-	require.Nil(t, publicIDs)
-}
-
 func TestResolveVideoAssetsForTaskUsesRepairedTurboUpstreamIDWithoutSourceURL(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 
@@ -633,7 +573,6 @@ func TestResolveVideoAssetsForTaskUsesRepairedTurboUpstreamIDWithoutSourceURL(t 
 		"content":[{"type":"image_url","image_url":{"url":"asset://upstream-repaired"}}]
 	}`, readVideoAssetResolveBody(t, ctx))
 	require.NotNil(t, info.TaskRelayInfo)
-	require.Nil(t, info.TaskRelayInfo.TurboAssetFallbackBody)
 }
 
 func TestResolveVideoAssetsForTaskRejectsDifferentChannels(t *testing.T) {

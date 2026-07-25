@@ -138,21 +138,21 @@ type unifiedVideoMaterialChannelCandidate struct {
 }
 
 func SelectUnifiedVideoMaterialChannel(c *gin.Context) (*model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {
-	channel, adapter, _, materialErr := selectUnifiedVideoMaterialChannel(c, "")
+	channel, adapter, _, materialErr := selectUnifiedVideoMaterialChannel(c, "", "")
 	return channel, adapter, materialErr
 }
 
 // SelectUnifiedVideoTaskChannel 在现有分组配置中为跨渠道素材恢复选择唯一目标。
 // 只有目标渠道同时支持请求模型时才参与候选，多个可用候选必须拒绝，不能随机迁移素材。
 func SelectUnifiedVideoTaskChannel(c *gin.Context, modelName string) (*model.Channel, string, string, *UnifiedVideoMaterialError) {
-	channel, adapter, group, materialErr := selectUnifiedVideoMaterialChannel(c, strings.TrimSpace(modelName))
+	channel, adapter, group, materialErr := selectUnifiedVideoMaterialChannel(c, strings.TrimSpace(modelName), "")
 	if materialErr != nil || channel == nil || adapter == nil {
 		return nil, "", "", materialErr
 	}
 	return channel, adapter.Provider(), group, nil
 }
 
-func selectUnifiedVideoMaterialChannel(c *gin.Context, modelName string) (*model.Channel, videoMaterialAdapter, string, *UnifiedVideoMaterialError) {
+func selectUnifiedVideoMaterialChannel(c *gin.Context, modelName, requiredProvider string) (*model.Channel, videoMaterialAdapter, string, *UnifiedVideoMaterialError) {
 	groups := vvdanceAssetCandidateGroups(c)
 	specificChannelID, err := unifiedVideoMaterialSpecificChannelID(c)
 	if err != nil {
@@ -161,6 +161,12 @@ func selectUnifiedVideoMaterialChannel(c *gin.Context, modelName string) (*model
 	allCandidates := make(map[int]*unifiedVideoMaterialChannelCandidate)
 	for _, group := range groups {
 		for _, channelType := range []int{constant.ChannelTypeTurboVideo, constant.ChannelTypeVVDance} {
+			if requiredProvider == model.VideoAssetProviderTurboVideo && channelType != constant.ChannelTypeTurboVideo {
+				continue
+			}
+			if requiredProvider == model.VideoAssetProviderVVDance && channelType != constant.ChannelTypeVVDance {
+				continue
+			}
 			channels, err := model.GetChannelsByTypeAndGroup(channelType, group)
 			if err != nil {
 				return nil, nil, "", newUnifiedVideoMaterialError("asset_channel_unavailable", "当前分组的素材渠道暂不可用，请联系平台运营检查配置。", http.StatusServiceUnavailable, err)
@@ -241,6 +247,16 @@ func unifiedVideoMaterialSpecificChannelID(c *gin.Context) (int, error) {
 }
 
 func CreateUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGroupRequest) (*model.VideoAssetGroup, *UnifiedVideoMaterialError) {
+	return createUnifiedVideoAssetGroup(c, req, "")
+}
+
+// CreateTurboVideoCompatibleAssetGroup 为 Turbo 兼容门面复用统一素材组生命周期，
+// 仅将新建资源的候选渠道限制为 TurboVideo，统一 Action 路由不受影响。
+func CreateTurboVideoCompatibleAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGroupRequest) (*model.VideoAssetGroup, *UnifiedVideoMaterialError) {
+	return createUnifiedVideoAssetGroup(c, req, model.VideoAssetProviderTurboVideo)
+}
+
+func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGroupRequest, requiredProvider string) (*model.VideoAssetGroup, *UnifiedVideoMaterialError) {
 	name := strings.TrimSpace(req.Name)
 	description := strings.TrimSpace(req.Description)
 	groupType, err := normalizeUnifiedVideoMaterialGroupType(req.GroupType, "GroupType")
@@ -267,7 +283,7 @@ func CreateUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 		return existing, replayErr
 	}
 
-	channel, adapter, selectionErr := SelectUnifiedVideoMaterialChannel(c)
+	channel, adapter, _, selectionErr := selectUnifiedVideoMaterialChannel(c, "", requiredProvider)
 	if selectionErr != nil {
 		return nil, selectionErr
 	}
@@ -521,6 +537,16 @@ func DeleteUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, projectName str
 }
 
 func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
+	return createUnifiedVideoAsset(c, req, "")
+}
+
+// CreateTurboVideoCompatibleAsset 为 Turbo 兼容门面复用统一素材生命周期，
+// 未指定素材组时只允许选择 TurboVideo 渠道。
+func CreateTurboVideoCompatibleAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
+	return createUnifiedVideoAsset(c, req, model.VideoAssetProviderTurboVideo)
+}
+
+func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, requiredProvider string) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
 	var group *model.VideoAssetGroup
 	projectName, projectErr := normalizeUnifiedVideoMaterialProjectName(req.ProjectName)
 	if projectErr != nil {
@@ -569,8 +595,11 @@ func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) 
 	var adapter videoMaterialAdapter
 	var channelErr *UnifiedVideoMaterialError
 	if group == nil {
-		channel, adapter, channelErr = SelectUnifiedVideoMaterialChannel(c)
+		channel, adapter, _, channelErr = selectUnifiedVideoMaterialChannel(c, "", requiredProvider)
 	} else {
+		if requiredProvider != "" && group.Provider != requiredProvider {
+			return nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
+		}
 		channel, adapter, channelErr = loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true)
 	}
 	if channelErr != nil {

@@ -933,10 +933,6 @@ func RelayTask(c *gin.Context) {
 				retryParam.ResetRetryNextTry()
 				continue
 			}
-			if retryTurboVideoAssetWithSourceURL(c, relayInfo, taskErr) {
-				retryParam.ResetRetryNextTry()
-				continue
-			}
 		}
 		decision := decideTaskRetry(c, relayInfo, taskErr, common.RetryTimes-retryParam.GetRetry())
 		if relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.VideoAssetRepairRetried && decision.WillRetry {
@@ -1172,60 +1168,6 @@ func (w *suppressedTaskResponseWriter) Written() bool {
 
 func (w *suppressedTaskResponseWriter) Flush() {
 	w.WriteHeaderNow()
-}
-
-func retryTurboVideoAssetWithSourceURL(c *gin.Context, info *relaycommon.RelayInfo, taskErr *dto.TaskError) bool {
-	if taskErr == nil || info == nil || info.TaskRelayInfo == nil {
-		return false
-	}
-	taskInfo := info.TaskRelayInfo
-	if taskInfo.TurboAssetFallbackTried {
-		if !taskInfo.TurboAssetFailureLogged {
-			taskInfo.TurboAssetFailureLogged = true
-			payload, err := common.Marshal(map[string]any{
-				"event":            "turbo_asset_source_fallback",
-				"request_id":       c.GetString(common.RequestIdKey),
-				"token_id":         c.GetInt("token_id"),
-				"channel_id":       info.ChannelId,
-				"public_asset_ids": taskInfo.TurboAssetPublicIDs,
-				"result":           "fallback_failed",
-				"status_code":      taskErr.StatusCode,
-				"error_code":       taskErr.Code,
-			})
-			if err != nil {
-				logger.LogWarn(c, "turbo_asset_source_fallback fallback_failed")
-			} else {
-				logger.LogWarn(c, string(payload))
-			}
-		}
-		return false
-	}
-	if len(taskInfo.TurboAssetFallbackBody) == 0 {
-		return false
-	}
-	message := strings.ToLower(strings.TrimSpace(taskErr.Message))
-	if taskErr.StatusCode != http.StatusBadRequest || !strings.Contains(message, "asset") || !strings.Contains(message, "not found") {
-		return false
-	}
-	taskInfo.TurboAssetFallbackTried = true
-	if err := replaceVideoAssetRequestBody(c, taskInfo.TurboAssetFallbackBody); err != nil {
-		logger.LogWarn(c, "turbo_asset_source_fallback failed to replace request body: "+err.Error())
-		return false
-	}
-	payload, err := common.Marshal(map[string]any{
-		"event":            "turbo_asset_source_fallback",
-		"request_id":       c.GetString(common.RequestIdKey),
-		"token_id":         c.GetInt("token_id"),
-		"channel_id":       info.ChannelId,
-		"public_asset_ids": taskInfo.TurboAssetPublicIDs,
-		"result":           "retrying_with_source_url",
-	})
-	if err != nil {
-		logger.LogWarn(c, "turbo_asset_source_fallback")
-		return true
-	}
-	logger.LogWarn(c, string(payload))
-	return true
 }
 
 func normalizeTaskSubmitOutcome(c *gin.Context, result *relay.TaskSubmitResult, taskErr *dto.TaskError) *dto.TaskError {
