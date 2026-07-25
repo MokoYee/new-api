@@ -477,6 +477,10 @@ func buildGatewayTelemetryRecord(c *gin.Context, state *gatewayTelemetryState, i
 		requestedModel = common.GetContextKeyString(c, constant.ContextKeyOriginalModel)
 		isStream = common.GetContextKeyBool(c, constant.ContextKeyIsStream)
 	}
+	supported := state.supported
+	if info != nil {
+		supported = gatewayTelemetrySupportedRelayMode(relayMode, relayFormat)
+	}
 
 	clientAborted := false
 	if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
@@ -492,7 +496,7 @@ func buildGatewayTelemetryRecord(c *gin.Context, state *gatewayTelemetryState, i
 		payloadStarted = payloadStarted || attempts[i].PayloadStarted
 	}
 
-	finalOutcome := gatewayTelemetryFinalOutcome(state.supported, relayErr, len(attempts), isStream, payloadStarted, clientAborted)
+	finalOutcome := gatewayTelemetryFinalOutcome(supported, relayErr, len(attempts), isStream, payloadStarted, clientAborted)
 	route := make([]int, 0, len(attempts))
 	initialChannelID := 0
 	finalChannelID := 0
@@ -599,7 +603,7 @@ func buildGatewayTelemetryRecord(c *gin.Context, state *gatewayTelemetryState, i
 	}
 
 	var trace *model.RelayRequestTrace
-	if state.tracesEnabled && state.supported && (retryCount > 0 || relayErr != nil || clientAborted) {
+	if state.tracesEnabled && supported && (retryCount > 0 || relayErr != nil || clientAborted) {
 		attemptsJSON, _ := common.Marshal(attempts)
 		summaryStatus := finalStatus
 		summaryCode := finalErrorCode
@@ -674,6 +678,9 @@ func GatewayTelemetryErrorCategory(status int, code string, clientAborted bool) 
 func gatewayTelemetrySupportedRelayMode(mode int, relayFormat types.RelayFormat) bool {
 	if relayFormat == types.RelayFormatOpenAIRealtime || mode == relayconstant.RelayModeRealtime {
 		return false
+	}
+	if relayFormat == types.RelayFormatClaude {
+		return true
 	}
 	switch mode {
 	case relayconstant.RelayModeChatCompletions,

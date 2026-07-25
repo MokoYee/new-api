@@ -48,6 +48,36 @@ func TestGatewayTelemetryFinalOutcome(t *testing.T) {
 	}
 }
 
+func TestGatewayTelemetrySupportsClaudeMessages(t *testing.T) {
+	assert.True(t, gatewayTelemetrySupportedRelayMode(relayconstant.RelayModeUnknown, types.RelayFormatClaude))
+}
+
+func TestBuildGatewayTelemetryRecordRecomputesSupportFromFinalRelayInfo(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	startedAt := time.UnixMilli(1_000)
+	state := &gatewayTelemetryState{
+		requestID: "req-final-support", requestPath: "/unknown", relayFormat: types.RelayFormatOpenAI,
+		relayMode: relayconstant.RelayModeUnknown, startedAt: startedAt, trafficSource: "production",
+		sourceInstance: "test-node", supported: false,
+	}
+	info := &relaycommon.RelayInfo{
+		RequestId: "req-final-support", RelayMode: relayconstant.RelayModeChatCompletions,
+		RelayFormat: types.RelayFormatOpenAI, StartTime: startedAt,
+	}
+	relayErr := types.NewErrorWithStatusCode(errors.New("upstream failed"), types.ErrorCode("upstream_error"), 500)
+	attempts := []GatewayTelemetryAttempt{{
+		AttemptIndex: 0, ChannelID: 1, StartedAt: 1_000, DurationMs: 100,
+		UpstreamStatusCode: 500, ClientStatusCode: 500, ErrorCode: "upstream_error",
+	}}
+
+	record := buildGatewayTelemetryRecord(c, state, info, relayErr, GatewayTelemetryUsage{}, attempts, time.UnixMilli(1_100), false)
+
+	require.NotNil(t, record.Outcome)
+	assert.Equal(t, GatewayTelemetryOutcomeTerminalNoRetry, record.Outcome.FinalOutcome)
+}
+
 func TestGatewayTelemetryRetentionRequiresBothFeatureSwitches(t *testing.T) {
 	handler := gatewayTelemetryRetentionHandler{}
 	t.Setenv("GATEWAY_TELEMETRY_ENABLED", "false")
