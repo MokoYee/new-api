@@ -304,6 +304,16 @@ func UpdateOption(c *gin.Context) {
 			})
 			return
 		}
+	case "response_cache_setting.rules":
+		if err = operation_setting.ValidateResponseCacheRulesJSON(option.Value.(string)); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
+	case "upstream_cache_control_setting.rules":
+		if err = operation_setting.ValidateUpstreamCacheControlRulesJSON(option.Value.(string)); err != nil {
+			common.ApiErrorMsg(c, err.Error())
+			return
+		}
 	case "ErrorLogDetailMaxBytes":
 		maxBytes, parseErr := strconv.Atoi(strings.TrimSpace(option.Value.(string)))
 		if parseErr != nil || maxBytes < 1024 || maxBytes > 1048576 {

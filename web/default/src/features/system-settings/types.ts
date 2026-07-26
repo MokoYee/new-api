@@ -375,6 +375,10 @@ export type OperationsSettings = {
   'perf_metrics_setting.flush_interval': number
   'perf_metrics_setting.bucket_time': 'hour' | 'minute' | '5min'
   'perf_metrics_setting.retention_days': number
+  'response_cache_setting.enabled': boolean
+  'response_cache_setting.rules': string
+  'upstream_cache_control_setting.enabled': boolean
+  'upstream_cache_control_setting.rules': string
 }
 
 export type SecuritySettings = {

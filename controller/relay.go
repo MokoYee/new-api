@@ -185,6 +185,36 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 	}()
 
+	var responseCacheCapture *service.ResponseCacheCapture
+	if service.ResponseCacheAvailable() {
+		bodyStorage, bodyErr := common.GetBodyStorage(c)
+		if bodyErr == nil {
+			body, bytesErr := bodyStorage.Bytes()
+			if bytesErr == nil {
+				capture, hit, cacheErr := service.BeginResponseCache(c, relayInfo, relayFormat, body)
+				if hit {
+					if cacheErr != nil {
+						logger.LogWarn(c, "response cache replay failed: "+cacheErr.Error())
+					}
+					return
+				} else if cacheErr != nil {
+					logger.LogWarn(c, "response cache lookup failed, continuing relay: "+cacheErr.Error())
+				} else if capture != nil {
+					responseCacheCapture = capture
+					defer func() {
+						if newAPIError != nil {
+							service.AbortResponseCache(c, responseCacheCapture)
+							return
+						}
+						if cacheErr := service.FinalizeResponseCache(c, relayInfo, responseCacheCapture); cacheErr != nil {
+							logger.LogWarn(c, "response cache write failed: "+cacheErr.Error())
+						}
+					}()
+				}
+			}
+		}
+	}
+
 	retryParam := &service.RetryParam{
 		Ctx:         c,
 		TokenGroup:  relayInfo.TokenGroup,
@@ -200,6 +230,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
 		relayInfo.RetryIndex = retryParam.GetRetry()
 		relayInfo.ResetAttemptState()
+		service.ResetUpstreamCacheControlAttempt(c)
 		if retrySafetyEnabled() && requestContextDone(c) {
 			if pendingFailure != nil {
 				pendingFailure.stop(RetryStopClientAborted)

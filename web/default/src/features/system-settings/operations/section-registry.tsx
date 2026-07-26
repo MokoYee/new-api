@@ -25,6 +25,10 @@ import { PerformanceSection } from '../maintenance/performance-section'
 import { UpdateCheckerSection } from '../maintenance/update-checker-section'
 import type { OperationsSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
+import {
+  ResponseCacheSection,
+  UpstreamCacheControlSection,
+} from './cache-control-section'
 
 const OPERATIONS_SECTIONS = [
   {
@@ -102,6 +106,30 @@ const OPERATIONS_SECTIONS = [
           ErrorLogEnabled: Boolean(settings.ErrorLogEnabled),
           ErrorLogDetailEnabled: Boolean(settings.ErrorLogDetailEnabled),
           ErrorLogDetailMaxBytes: settings.ErrorLogDetailMaxBytes ?? 32768,
+        }}
+      />
+    ),
+  },
+  {
+    id: 'response-cache',
+    titleKey: 'Response Cache',
+    build: (settings: OperationsSettings) => (
+      <ResponseCacheSection
+        defaultValues={{
+          enabled: settings['response_cache_setting.enabled'] ?? false,
+          rules: settings['response_cache_setting.rules'] ?? '[]',
+        }}
+      />
+    ),
+  },
+  {
+    id: 'upstream-cache-control',
+    titleKey: 'Upstream Cache Control',
+    build: (settings: OperationsSettings) => (
+      <UpstreamCacheControlSection
+        defaultValues={{
+          enabled: settings['upstream_cache_control_setting.enabled'] ?? false,
+          rules: settings['upstream_cache_control_setting.rules'] ?? '[]',
         }}
       />
     ),

@@ -45,6 +45,7 @@ func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 	if c.Writer == nil {
 		return
 	}
+	data = AdjustUpstreamCacheControlResponseJSON(c, data)
 
 	body := io.NopCloser(bytes.NewBuffer(data))
 
@@ -71,7 +72,9 @@ func IOCopyBytesGracefully(c *gin.Context, src *http.Response, data []byte) {
 		c.Writer.WriteHeader(http.StatusOK)
 	}
 
+	c.Set(upstreamCacheControlBypassKey, true)
 	_, err := io.Copy(c.Writer, body)
+	c.Set(upstreamCacheControlBypassKey, false)
 	if err != nil {
 		logger.LogError(c, fmt.Sprintf("failed to copy response body: %s", err.Error()))
 	}

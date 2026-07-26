@@ -59,6 +59,10 @@ const defaultOperationsSettings: OperationsSettings = {
   'perf_metrics_setting.flush_interval': 5,
   'perf_metrics_setting.bucket_time': 'hour',
   'perf_metrics_setting.retention_days': 0,
+  'response_cache_setting.enabled': false,
+  'response_cache_setting.rules': '[]',
+  'upstream_cache_control_setting.enabled': false,
+  'upstream_cache_control_setting.rules': '[]',
 }
 
 export function OperationsSettings() {
