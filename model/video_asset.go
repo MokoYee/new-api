@@ -286,6 +286,7 @@ type VideoAssetListQuery struct {
 // VideoAssetGroupAssetListQuery 描述统一素材协议下按 Token 和素材组查询的条件。
 type VideoAssetGroupAssetListQuery struct {
 	TokenID        int
+	Provider       string
 	GroupID        int
 	GroupIDs       []int
 	PublicAssetIDs []string
@@ -321,6 +322,9 @@ func ListVideoAssetsByTokenAndGroup(query VideoAssetGroupAssetListQuery) ([]*Vid
 	db := DB.Model(&VideoAsset{}).
 		Joins("LEFT JOIN "+groupTable+" AS asset_group_filter ON asset_group_filter.id = "+assetTable+".group_id AND asset_group_filter.token_id = "+assetTable+".token_id AND asset_group_filter.status = ? AND asset_group_filter.deleted_at = ?", VideoAssetGroupStatusActive, 0).
 		Where(assetTable+".token_id = ? and "+assetTable+".deleted_at = ? and ("+assetTable+".group_id = ? OR asset_group_filter.id IS NOT NULL)", query.TokenID, 0, 0)
+	if provider := strings.TrimSpace(query.Provider); provider != "" {
+		db = db.Where(assetTable+".provider = ?", provider)
+	}
 	if len(query.GroupIDs) > 0 {
 		db = db.Where(assetTable+".group_id IN ?", query.GroupIDs)
 	} else if query.GroupID > 0 {

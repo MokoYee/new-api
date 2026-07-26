@@ -38,6 +38,15 @@ func SetApiRouter(router *gin.Engine) {
 			perfMetricsRoute.GET("/summary", controller.GetPerfMetricsSummary)
 			perfMetricsRoute.GET("", controller.GetPerfMetrics)
 		}
+		gatewayTelemetryRoute := apiRouter.Group("/admin/telemetry/v1")
+		gatewayTelemetryRoute.Use(middleware.AdminAuth(), middleware.DisableCache())
+		{
+			gatewayTelemetryRoute.GET("/schema", controller.GetGatewayTelemetrySchema)
+			gatewayTelemetryRoute.GET("/request-outcomes", controller.GetGatewayTelemetryRequestOutcomes)
+			gatewayTelemetryRoute.GET("/request-traces", controller.GetGatewayTelemetryRequestTraces)
+			gatewayTelemetryRoute.GET("/request-traces/:request_id", controller.GetGatewayTelemetryRequestTrace)
+			gatewayTelemetryRoute.GET("/health", controller.GetGatewayTelemetryHealth)
+		}
 		apiRouter.GET("/rankings", middleware.HeaderNavModuleAuth("rankings"), controller.GetRankings)
 		apiRouter.POST("/key/lookup", middleware.HeaderNavModuleAuth("keyLookup"), middleware.CriticalRateLimit(), controller.QueryKeyUsage)
 		apiRouter.GET("/verification", middleware.EmailVerificationRateLimit(), middleware.TurnstileCheck(), controller.SendEmailVerification)

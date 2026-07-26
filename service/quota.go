@@ -379,6 +379,12 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 		Group:            relayInfo.UsingGroup,
 		Other:            other,
 	})
+	CaptureGatewayTelemetryUsage(ctx, GatewayTelemetryUsage{
+		PromptTokens:     int64(usage.PromptTokens),
+		CompletionTokens: int64(usage.CompletionTokens),
+		CacheTokens:      int64(usage.PromptTokensDetails.CachedTokens),
+		QuotaUnits:       int64(quota),
+	})
 	gopool.Go(func() {
 		perfmetrics.RecordRelaySample(relayInfo, true, int64(usage.CompletionTokens))
 	})

@@ -90,6 +90,17 @@ func TestClickHouseLogCreateTableSQL(t *testing.T) {
 	assert.Contains(t, withTTL, "TTL toDateTime(created_at) + INTERVAL 30 DAY DELETE")
 }
 
+func TestClickHouseGatewayTelemetryTablesUseAppendOptimizedOrder(t *testing.T) {
+	outcomeSQL := clickHouseRelayRequestOutcomeCreateTableSQL()
+	assert.Contains(t, outcomeSQL, "CREATE TABLE IF NOT EXISTS relay_request_outcomes")
+	assert.Contains(t, outcomeSQL, "PARTITION BY toYYYYMM(toDateTime(recorded_at / 1000))")
+	assert.Contains(t, outcomeSQL, "ORDER BY (recorded_at, event_id)")
+
+	traceSQL := clickHouseRelayRequestTraceCreateTableSQL()
+	assert.Contains(t, traceSQL, "CREATE TABLE IF NOT EXISTS relay_request_traces")
+	assert.Contains(t, traceSQL, "ORDER BY (recorded_at, event_id)")
+}
+
 func TestClickHouseCreateTableHasTTL(t *testing.T) {
 	assert.True(t, clickHouseCreateTableHasTTL("CREATE TABLE logs (...)\nTTL toDateTime(created_at) + INTERVAL 30 DAY DELETE"))
 	assert.True(t, clickHouseCreateTableHasTTL("CREATE TABLE logs (...) TTL toDateTime(created_at)"))

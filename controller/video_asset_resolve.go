@@ -204,18 +204,6 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		info.TaskRelayInfo.VideoAssetRepairTargetChannel = 0
 		info.TaskRelayInfo.VideoAssetRepairTargetProvider = ""
 	}
-	if officialVideoTask {
-		info.TaskRelayInfo.TurboAssetFallbackBody = nil
-		info.TaskRelayInfo.TurboAssetPublicIDs = nil
-	} else {
-		fallbackBody, fallbackIDs, err := buildTurboVideoAssetFallbackBody(body, rewrites)
-		if err != nil {
-			return service.TaskErrorWrapperLocal(err, "build_asset_fallback_failed", http.StatusInternalServerError)
-		}
-		info.TaskRelayInfo.TurboAssetFallbackBody = fallbackBody
-		info.TaskRelayInfo.TurboAssetPublicIDs = fallbackIDs
-	}
-
 	return lockUnifiedVideoTaskChannel(c, info, channel, allowedGroup)
 }
 
@@ -262,7 +250,7 @@ func buildVideoAssetRepairContext(body []byte, rewrites []videoAssetRewrite) ([]
 	if err := common.Unmarshal(body, &payload); err != nil {
 		return nil, nil
 	}
-	rewriteTurboVideoAssetFallbackValues(&payload, replacements)
+	rewriteVideoAssetBindingValues(&payload, replacements)
 	canonicalBody, err := common.Marshal(payload)
 	if err != nil {
 		return nil, nil
@@ -270,44 +258,7 @@ func buildVideoAssetRepairContext(body []byte, rewrites []videoAssetRewrite) ([]
 	return canonicalBody, bindings
 }
 
-func buildTurboVideoAssetFallbackBody(body []byte, rewrites []videoAssetRewrite) ([]byte, []string, error) {
-	replacements := make(map[string]string)
-	publicIDs := make([]string, 0)
-	hasSourceFallback := false
-	for _, rewrite := range rewrites {
-		asset := rewrite.Asset
-		if asset == nil {
-			continue
-		}
-		replacement := videoAssetUpstreamURL(asset)
-		if replacement == "" {
-			continue
-		}
-		if asset.Provider == model.VideoAssetProviderTurboVideo {
-			if sourceURL := firstVideoAssetSourceURL(asset.SourceURL); sourceURL != "" {
-				replacement = sourceURL
-				hasSourceFallback = true
-				publicIDs = append(publicIDs, asset.PublicAssetID)
-			}
-		}
-		replacements[asset.PublicAssetURL()] = replacement
-	}
-	if !hasSourceFallback {
-		return nil, nil, nil
-	}
-	var payload any
-	if err := common.Unmarshal(body, &payload); err != nil {
-		return nil, nil, err
-	}
-	rewriteTurboVideoAssetFallbackValues(&payload, replacements)
-	updated, err := common.Marshal(payload)
-	if err != nil {
-		return nil, nil, err
-	}
-	return updated, publicIDs, nil
-}
-
-func rewriteTurboVideoAssetFallbackValues(value *any, replacements map[string]string) {
+func rewriteVideoAssetBindingValues(value *any, replacements map[string]string) {
 	switch typed := (*value).(type) {
 	case map[string]any:
 		for key, child := range typed {
@@ -318,7 +269,7 @@ func rewriteTurboVideoAssetFallbackValues(value *any, replacements map[string]st
 				}
 			}
 			childValue := child
-			rewriteTurboVideoAssetFallbackValues(&childValue, replacements)
+			rewriteVideoAssetBindingValues(&childValue, replacements)
 			typed[key] = childValue
 		}
 	case []any:
@@ -330,19 +281,10 @@ func rewriteTurboVideoAssetFallbackValues(value *any, replacements map[string]st
 				}
 			}
 			childValue := child
-			rewriteTurboVideoAssetFallbackValues(&childValue, replacements)
+			rewriteVideoAssetBindingValues(&childValue, replacements)
 			typed[index] = childValue
 		}
 	}
-}
-
-func firstVideoAssetSourceURL(sourceURLs string) string {
-	for _, sourceURL := range strings.Split(sourceURLs, "\n") {
-		if sourceURL = strings.TrimSpace(sourceURL); sourceURL != "" {
-			return sourceURL
-		}
-	}
-	return ""
 }
 
 func rewriteVideoAssetValue(userID, tokenID int, strict bool, value *any, rewrites *[]videoAssetRewrite) error {
@@ -413,7 +355,7 @@ func getVideoAssetForToken(userID, tokenID int, assetID string, strict bool) (*m
 		return asset, found, err
 	}
 	if strict {
-		return model.GetUniqueTurboVideoAssetByTokenAndUpstreamID(tokenID, assetID)
+		return nil, false, nil
 	}
 	asset, found, err = model.GetVideoAssetByPublicID(userID, assetID)
 	if err != nil || !found {
