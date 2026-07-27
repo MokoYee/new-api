@@ -406,9 +406,9 @@ function MaterialLogsCard<TData>({
   cells: Map<string, Cell<TData, unknown>>
 }) {
   const { t } = useTranslation()
-  const assetIdCell = cells.get('public_asset_id')
+  const actionCell = cells.get('action')
   const requestIdCell = cells.get('request_id')
-  const primaryCell = assetIdCell?.getValue() ? assetIdCell : requestIdCell
+  const primaryCell = actionCell?.getValue() ? actionCell : requestIdCell
 
   return (
     <div className='space-y-2.5'>

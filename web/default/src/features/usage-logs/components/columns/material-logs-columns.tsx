@@ -23,11 +23,15 @@ import { useTranslation } from 'react-i18next'
 
 import { DataTableColumnHeader } from '@/components/data-table'
 import { StatusBadge } from '@/components/status-badge'
+import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
+import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatTimestampToDate } from '@/lib/format'
+import { cn } from '@/lib/utils'
 
 import type { MaterialLog } from '../../types'
 import { MaterialLogDetailsDialog } from '../dialogs/material-log-details-dialog'
+import { useUsageLogsContext } from '../usage-logs-provider'
 
 function formatDuration(durationMs: number): string {
   const normalized = Math.max(0, durationMs || 0)
@@ -58,18 +62,43 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('User')} />
       ),
-      cell: ({ row }) => (
-        <div className='flex max-w-40 min-w-0 flex-col gap-0.5'>
-          <span className='truncate text-xs font-medium'>
-            {row.original.username || `#${row.original.user_id}`}
-          </span>
-          {row.original.token_name && (
-            <span className='text-muted-foreground truncate text-[11px]'>
-              {row.original.token_name}
+      cell: function UserCell({ row }) {
+        const { sensitiveVisible, setSelectedUserId, setUserInfoDialogOpen } =
+          useUsageLogsContext()
+        const log = row.original
+        const displayName = log.username || String(log.user_id || '?')
+
+        return (
+          <button
+            type='button'
+            className='flex min-w-0 items-center gap-1.5 text-left'
+            onClick={(event) => {
+              event.stopPropagation()
+              setSelectedUserId(log.user_id)
+              setUserInfoDialogOpen(true)
+            }}
+          >
+            <Avatar className='ring-border/60 size-6 shrink-0 ring-1'>
+              <AvatarFallback
+                className={cn(
+                  'text-[11px] font-semibold',
+                  !sensitiveVisible && 'bg-muted text-muted-foreground'
+                )}
+                style={
+                  sensitiveVisible ? getUserAvatarStyle(displayName) : undefined
+                }
+              >
+                {sensitiveVisible
+                  ? getUserAvatarFallback(displayName)
+                  : '•'}
+              </AvatarFallback>
+            </Avatar>
+            <span className='text-muted-foreground max-w-32 truncate text-sm hover:underline'>
+              {sensitiveVisible ? displayName : '••••'}
             </span>
-          )}
-        </div>
-      ),
+          </button>
+        )
+      },
       meta: { label: t('User') },
     },
     {
@@ -114,6 +143,7 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
               label={isUnified ? t('Unified API') : t('Turbo-compatible API')}
               variant={isUnified ? 'blue' : 'violet'}
               size='sm'
+              type='text'
               copyable={false}
               className='w-fit'
             />
@@ -145,23 +175,23 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
       meta: { label: t('Request ID'), mobileTitle: true },
     },
     {
-      accessorKey: 'public_asset_id',
+      accessorKey: 'action',
       header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('Asset ID')} />
+        <DataTableColumnHeader column={column} title={t('Action')} />
       ),
       cell: ({ row }) =>
-        row.original.public_asset_id ? (
+        row.original.action ? (
           <StatusBadge
-            label={row.original.public_asset_id}
-            copyText={row.original.public_asset_id}
+            label={row.original.action}
+            copyText={row.original.action}
             variant='neutral'
             size='sm'
-            className='border-border/60 bg-muted/30 !text-foreground max-w-44 truncate rounded-md border px-1.5 py-0.5 font-mono'
+            className='border-border/60 bg-muted/30 !text-foreground max-w-36 truncate rounded-md border px-1.5 py-0.5 font-mono'
           />
         ) : (
           <span className='text-muted-foreground/60 text-xs'>-</span>
         ),
-      meta: { label: t('Asset ID') },
+      meta: { label: t('Action') },
     },
     {
       accessorKey: 'outcome',
@@ -171,20 +201,13 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
       cell: ({ row }) => {
         const succeeded = row.original.outcome === 'success'
         return (
-          <div className='flex flex-col gap-0.5'>
-            <StatusBadge
-              label={succeeded ? t('Success') : t('Failed')}
-              variant={succeeded ? 'green' : 'red'}
-              size='sm'
-              copyable={false}
-              className='w-fit'
-            />
-            <span className='text-muted-foreground font-mono text-[11px]'>
-              {row.original.status_code > 0
-                ? `HTTP ${row.original.status_code}`
-                : '-'}
-            </span>
-          </div>
+          <StatusBadge
+            label={succeeded ? t('Success') : t('Failed')}
+            variant={succeeded ? 'green' : 'red'}
+            size='sm'
+            copyable={false}
+            className='w-fit'
+          />
         )
       },
       meta: { label: t('Outcome') },

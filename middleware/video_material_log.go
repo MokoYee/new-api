@@ -124,7 +124,7 @@ func videoMaterialCreateLog(mode string) gin.HandlerFunc {
 			Mode:              mode,
 			Action:            videoMaterialCreateAction,
 			Method:            c.Request.Method,
-			Path:              c.Request.URL.Path,
+			Path:              c.Request.URL.RequestURI(),
 			PublicAssetID:     publicAssetID,
 			StatusCode:        statusCode,
 			Outcome:           outcome,

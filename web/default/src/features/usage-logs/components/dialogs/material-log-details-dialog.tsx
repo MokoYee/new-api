@@ -125,7 +125,6 @@ function MaterialLogDetails({ detail }: { detail: MaterialLogDetail }) {
           value={`${detail.method || '-'} ${detail.path || '-'}`}
           mono
         />
-        <DetailRow label={t('Action')} value={detail.action} mono />
         <DetailRow
           label={t('Asset ID')}
           value={detail.public_asset_id || '-'}

@@ -80,6 +80,15 @@ type vvdanceMatchedAsset struct {
 	raw   []byte
 }
 
+type vvdanceAssetLogTargetContextKey struct{}
+
+type vvdanceAssetPollLogSummary struct {
+	TargetRecordID string `json:"target_record_id"`
+	Found          bool   `json:"found"`
+	Status         string `json:"status"`
+	AssetID        string `json:"asset_id"`
+}
+
 func newVVDanceAssetClient(channel *model.Channel) (*vvdanceAssetClient, error) {
 	if channel == nil || channel.Type != constant.ChannelTypeVVDance {
 		return nil, fmt.Errorf("invalid asset channel")
@@ -231,11 +240,17 @@ func (c *vvdanceAssetClient) do(ctx context.Context, method, path string, query 
 	}
 	defer resp.Body.Close()
 	responseBody, err := io.ReadAll(resp.Body)
-	upstreamCall.finish(ctx, resp.StatusCode, responseBody, err)
+	logResponseBody := responseBody
+	if err == nil {
+		logResponseBody = vvdanceAssetResponseBodyForLog(ctx, method, path, resp.StatusCode, responseBody)
+	}
+	upstreamCall.finish(ctx, resp.StatusCode, logResponseBody, err)
 	return resp.StatusCode, responseBody, err
 }
 
 func (c *vvdanceAssetClient) findByRecordID(ctx context.Context, recordID, displayName string) (*vvdanceUpstreamAsset, []byte, error) {
+	// 业务仍接收完整响应；上下文只让上游日志聚焦本次轮询的目标素材，避免重复打印整页列表。
+	ctx = context.WithValue(ctx, vvdanceAssetLogTargetContextKey{}, strings.TrimSpace(recordID))
 	// 名称查询只用于缩小结果集，未命中时仍按稳定记录 ID 回退扫描全部分页。
 	if strings.TrimSpace(displayName) != "" {
 		asset, raw, err := c.scanAssetPages(ctx, recordID, strings.TrimSpace(displayName))
@@ -244,6 +259,36 @@ func (c *vvdanceAssetClient) findByRecordID(ctx context.Context, recordID, displ
 		}
 	}
 	return c.scanAssetPages(ctx, recordID, "")
+}
+
+func vvdanceAssetResponseBodyForLog(ctx context.Context, method, path string, statusCode int, body []byte) []byte {
+	if ctx == nil || method != http.MethodGet || path != vvdanceAssetPath || statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
+		return body
+	}
+	targetRecordID, _ := ctx.Value(vvdanceAssetLogTargetContextKey{}).(string)
+	targetRecordID = strings.TrimSpace(targetRecordID)
+	if targetRecordID == "" || !vvdanceResponseSucceeded(body) {
+		return body
+	}
+	items, _, err := parseVVDanceListResponse(body)
+	if err != nil {
+		return body
+	}
+	summary := vvdanceAssetPollLogSummary{TargetRecordID: targetRecordID}
+	for i := range items {
+		if items[i].ID != targetRecordID && (items[i].ID != "" || items[i].AssetID != targetRecordID) {
+			continue
+		}
+		summary.Found = true
+		summary.Status = strings.TrimSpace(items[i].Status)
+		summary.AssetID = strings.TrimSpace(items[i].AssetID)
+		break
+	}
+	logBody, err := common.Marshal(summary)
+	if err != nil {
+		return body
+	}
+	return logBody
 }
 
 func (c *vvdanceAssetClient) scanAssetPages(ctx context.Context, recordID, queryText string) (*vvdanceUpstreamAsset, []byte, error) {

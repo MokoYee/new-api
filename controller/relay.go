@@ -379,8 +379,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	}
 
 	useChannel := c.GetStringSlice("use_channel")
-	if len(useChannel) > 1 {
-		retryLogStr := fmt.Sprintf("重试：%s", strings.Trim(strings.Join(strings.Fields(fmt.Sprint(useChannel)), "->"), "[]"))
+	if retryLogStr := relayRetryLogMessage(useChannel, false); retryLogStr != "" {
 		logger.LogInfo(c, retryLogStr)
 	}
 	if newAPIError != nil {
@@ -401,6 +400,16 @@ func addUsedChannel(c *gin.Context, channelId int) {
 	useChannel := c.GetStringSlice("use_channel")
 	useChannel = append(useChannel, fmt.Sprintf("%d", channelId))
 	c.Set("use_channel", useChannel)
+}
+
+func relayRetryLogMessage(useChannel []string, videoAssetRepairRetried bool) string {
+	if len(useChannel) <= 1 {
+		return ""
+	}
+	if videoAssetRepairRetried {
+		return fmt.Sprintf("素材修复后重放：channel=%s attempts=%d", strings.TrimSpace(useChannel[len(useChannel)-1]), len(useChannel))
+	}
+	return fmt.Sprintf("重试：%s", strings.Trim(strings.Join(strings.Fields(fmt.Sprint(useChannel)), "->"), "[]"))
 }
 
 type AttemptSnapshot struct {
@@ -1017,8 +1026,8 @@ func RelayTask(c *gin.Context) {
 	}
 
 	useChannel := c.GetStringSlice("use_channel")
-	if len(useChannel) > 1 {
-		retryLogStr := fmt.Sprintf("重试：%s", strings.Trim(strings.Join(strings.Fields(fmt.Sprint(useChannel)), "->"), "[]"))
+	videoAssetRepairRetried := relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.VideoAssetRepairRetried
+	if retryLogStr := relayRetryLogMessage(useChannel, videoAssetRepairRetried); retryLogStr != "" {
 		logger.LogInfo(c, retryLogStr)
 	}
 

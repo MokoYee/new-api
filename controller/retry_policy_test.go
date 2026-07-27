@@ -117,6 +117,12 @@ func TestSameChannelBackoffBaseIsBounded(t *testing.T) {
 	require.Equal(t, 2*time.Second, sameChannelBackoffBase(20))
 }
 
+func TestRelayRetryLogMessageDistinguishesAssetRepairReplay(t *testing.T) {
+	require.Equal(t, "", relayRetryLogMessage([]string{"58"}, false))
+	require.Equal(t, "重试：74->58", relayRetryLogMessage([]string{"74", "58"}, false))
+	require.Equal(t, "素材修复后重放：channel=58 attempts=2", relayRetryLogMessage([]string{"58", "58"}, true))
+}
+
 func TestRetryBudgetIncludesSameChannelBackoff(t *testing.T) {
 	setting := operation_setting.GetRetryPolicySetting()
 	oldEnabled := setting.SafetyEnabled

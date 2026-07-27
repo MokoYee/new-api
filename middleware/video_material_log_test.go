@@ -84,6 +84,7 @@ func TestVideoMaterialCreateLogCapturesUnifiedClientContractWithoutConsumingBody
 	entry, err := model.GetVideoMaterialLogByRequestID(nil, "req-material-unified")
 	require.NoError(t, err)
 	assert.Equal(t, model.VideoMaterialLogModeUnified, entry.Mode)
+	assert.Equal(t, "/api/v3/?Action=CreateAsset&Version=2024-01-01", entry.Path)
 	assert.Equal(t, "asset-public-1", entry.PublicAssetID)
 	assert.Equal(t, model.VideoMaterialLogOutcomeSuccess, entry.Outcome)
 	assert.Equal(t, videoMaterialLogBodyLimit, len(entry.RequestBody))

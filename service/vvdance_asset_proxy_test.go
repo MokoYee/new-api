@@ -128,6 +128,58 @@ func TestVVDanceAssetClientLogsUnifiedUpstreamCallWithoutCredentials(t *testing.
 	assert.NotContains(t, logOutput, "query-secret")
 }
 
+func TestVVDanceAssetClientLogsOnlyPolledTargetSummary(t *testing.T) {
+	logBuffer := captureVideoMaterialTestLogs(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":{"items":[{"id":"other-record","assetId":"other-asset","name":"unrelated","status":"ready"},{"id":"target-record","assetId":"target-asset","name":"wanted","status":"processing"}]}}`))
+	}))
+	defer server.Close()
+
+	client := &vvdanceAssetClient{
+		baseURL:     server.URL,
+		credentials: vvdancepkg.Credentials{APIKey: "api-key", APISecret: "api-secret"},
+		httpClient:  server.Client(),
+		now:         func() time.Time { return time.UnixMilli(1784170000000) },
+		channel:     &model.Channel{Id: 91, Name: "seedance-overseas"},
+	}
+	ctx := context.WithValue(context.Background(), common.RequestIdKey, "req-asset-poll")
+	ctx = WithUnifiedVideoMaterialUpstreamLogging(ctx, "RepairAsset")
+
+	asset, raw, err := client.findByRecordID(ctx, "target-record", "")
+
+	require.NoError(t, err)
+	require.NotNil(t, asset)
+	assert.Equal(t, "target-asset", asset.AssetID)
+	assert.JSONEq(t, `{"id":"target-record","assetId":"target-asset","assetUrl":"","name":"wanted","kind":"","imageCategory":"","mimeType":"","status":"processing","error":null}`, string(raw))
+	responseLine := lastVideoMaterialLogLine(t, logBuffer.String(), "video_material_upstream_response")
+	assert.Contains(t, responseLine, `body={"target_record_id":"target-record","found":true,"status":"processing","asset_id":"target-asset"}`)
+	assert.NotContains(t, responseLine, "other-record")
+	assert.NotContains(t, responseLine, "unrelated")
+}
+
+func TestVVDanceAssetClientKeepsRawPollResponseWhenParsingFails(t *testing.T) {
+	logBuffer := captureVideoMaterialTestLogs(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"success":true,"data":`))
+	}))
+	defer server.Close()
+
+	client := &vvdanceAssetClient{
+		baseURL:     server.URL,
+		credentials: vvdancepkg.Credentials{APIKey: "api-key", APISecret: "api-secret"},
+		httpClient:  server.Client(),
+		now:         func() time.Time { return time.UnixMilli(1784170000000) },
+		channel:     &model.Channel{Id: 91, Name: "seedance-overseas"},
+	}
+	ctx := WithUnifiedVideoMaterialUpstreamLogging(context.Background(), "RepairAsset")
+
+	_, _, err := client.findByRecordID(ctx, "target-record", "")
+
+	require.Error(t, err)
+	responseLine := lastVideoMaterialLogLine(t, logBuffer.String(), "video_material_upstream_response")
+	assert.Contains(t, responseLine, `body={"success":true,"data":`)
+}
+
 func TestCheckVVDanceAssetChannelUsesSignedCapacityRequest(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, http.MethodGet, r.Method)
