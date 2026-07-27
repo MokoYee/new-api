@@ -127,7 +127,7 @@ func proxyTurboVideoCompatibleGroup(c *gin.Context, route videoMaterialRoute, bo
 			if materialErr != nil {
 				return turboVideoCompatibleMaterialError(materialErr)
 			}
-			return turboVideoCompatibleJSON(http.StatusCreated, turboVideoCompatibleGroupFromModel(group)), nil
+			return turboVideoCompatibleJSON(http.StatusOK, turboVideoCompatibleGroupFromModel(group)), nil
 		case http.MethodGet:
 			page, size, pageErr := turboVideoCompatiblePage(c)
 			if pageErr != nil {
@@ -243,7 +243,8 @@ func proxyTurboVideoCompatibleAsset(c *gin.Context, route videoMaterialRoute, bo
 			if materialErr != nil {
 				return turboVideoCompatibleMaterialError(materialErr)
 			}
-			return turboVideoCompatibleJSON(http.StatusCreated, turboVideoCompatibleAssetFromRecord(record)), nil
+			// 专有素材接口的存量客户端只接受 200；上游 201 已在适配层完成语义转换。
+			return turboVideoCompatibleJSON(http.StatusOK, turboVideoCompatibleAssetFromRecord(record)), nil
 		case http.MethodGet:
 			page, size, pageErr := turboVideoCompatiblePage(c)
 			if pageErr != nil {
