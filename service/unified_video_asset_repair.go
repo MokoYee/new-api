@@ -111,7 +111,9 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 			continue
 		}
 		repairAssetIDs = append(repairAssetIDs, asset.PublicAssetID)
-		if asset.GroupID > 0 && asset.ChannelID == targetChannelID && asset.Provider == targetProvider {
+		// 素材本身可能仍绑定旧渠道，而它的平台素材组已经完成惰性换绑。
+		// 因此组查询不能按素材旧绑定过滤，否则跨渠道重传会错误退化为未归组上传。
+		if asset.GroupID > 0 {
 			if _, exists := seenGroupIDs[asset.GroupID]; exists {
 				continue
 			}

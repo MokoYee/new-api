@@ -251,9 +251,9 @@ func CreateUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 }
 
 // CreateTurboVideoCompatibleAssetGroup 为 Turbo 兼容门面复用统一素材组生命周期，
-// 仅将新建资源的候选渠道限制为 TurboVideo，统一 Action 路由不受影响。
+// 对外协议保持不变，内部使用当前分组唯一可用的统一素材渠道。
 func CreateTurboVideoCompatibleAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGroupRequest) (*model.VideoAssetGroup, *UnifiedVideoMaterialError) {
-	return createUnifiedVideoAssetGroup(c, req, model.VideoAssetProviderTurboVideo)
+	return createUnifiedVideoAssetGroup(c, req, "")
 }
 
 func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGroupRequest, requiredProvider string) (*model.VideoAssetGroup, *UnifiedVideoMaterialError) {
@@ -537,16 +537,16 @@ func DeleteUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, projectName str
 }
 
 func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
-	return createUnifiedVideoAsset(c, req, "")
+	return createUnifiedVideoAsset(c, req, "", false)
 }
 
 // CreateTurboVideoCompatibleAsset 为 Turbo 兼容门面复用统一素材生命周期，
-// 未指定素材组时只允许选择 TurboVideo 渠道。
+// 对外协议保持不变；旧素材组退出当前路由后，允许惰性换绑到唯一可用渠道。
 func CreateTurboVideoCompatibleAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
-	return createUnifiedVideoAsset(c, req, model.VideoAssetProviderTurboVideo)
+	return createUnifiedVideoAsset(c, req, "", true)
 }
 
-func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, requiredProvider string) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
+func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, requiredProvider string, allowCompatibleGroupRebind bool) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
 	var group *model.VideoAssetGroup
 	projectName, projectErr := normalizeUnifiedVideoMaterialProjectName(req.ProjectName)
 	if projectErr != nil {
@@ -560,6 +560,9 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		}
 		if group.Status != model.VideoAssetGroupStatusActive {
 			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, nil)
+		}
+		if allowCompatibleGroupRebind && !isTurboVideoCompatibleMaterialProvider(group.Provider) {
+			return nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
 		}
 		projectName = group.ProjectName
 	}
@@ -601,15 +604,16 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 			return nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
 		}
 		channel, adapter, channelErr = loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true)
+		if channelErr != nil && allowCompatibleGroupRebind {
+			group, channel, adapter, channelErr = loadOrRebindTurboVideoCompatibleGroupChannel(c, group)
+		}
 	}
 	if channelErr != nil {
 		return nil, channelErr
 	}
 	groupID := 0
-	upstreamGroupID := ""
 	if group != nil {
 		groupID = group.ID
-		upstreamGroupID = group.UpstreamGroupID
 	}
 	asset := &model.VideoAsset{
 		PublicAssetID:      model.NewVideoAssetID(),
@@ -631,6 +635,22 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		insertErr = model.InsertVideoAsset(asset)
 	} else {
 		insertErr = model.InsertVideoAssetForActiveGroup(group, asset)
+		if errors.Is(insertErr, model.ErrVideoAssetGroupBindingChanged) && allowCompatibleGroupRebind {
+			latestGroup, found, lookupErr := model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
+			if lookupErr != nil {
+				return nil, unifiedVideoMaterialStorageError("asset_group_get_failed", "素材组查询失败，请稍后重试。", lookupErr)
+			}
+			if !found || latestGroup.Status != model.VideoAssetGroupStatusActive || !isTurboVideoCompatibleMaterialProvider(latestGroup.Provider) {
+				return nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, insertErr)
+			}
+			group, channel, adapter, channelErr = loadOrRebindTurboVideoCompatibleGroupChannel(c, latestGroup)
+			if channelErr != nil {
+				return nil, channelErr
+			}
+			asset.ChannelID = channel.Id
+			asset.Provider = adapter.Provider()
+			insertErr = model.InsertVideoAssetForActiveGroup(group, asset)
+		}
 	}
 	if insertErr != nil {
 		if existing, replayed, replayErr := replayUnifiedVideoAsset(asset.TokenID, idempotencyKey, requestFingerprint, group); replayed {
@@ -639,7 +659,14 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		if errors.Is(insertErr, model.ErrVideoAssetGroupNotActive) {
 			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, insertErr)
 		}
+		if errors.Is(insertErr, model.ErrVideoAssetGroupBindingChanged) {
+			return nil, newUnifiedVideoMaterialError("asset_group_binding_changed", "素材组绑定已发生变化，请重试。", http.StatusConflict, insertErr)
+		}
 		return nil, unifiedVideoMaterialStorageError("asset_create_failed", "素材创建失败，请稍后重试。", insertErr)
+	}
+	upstreamGroupID := ""
+	if group != nil {
+		upstreamGroupID = group.UpstreamGroupID
 	}
 	binding, adapterErr := adapter.CreateAsset(c.Request.Context(), channel, videoMaterialAssetInput{
 		UpstreamGroupID: upstreamGroupID,
@@ -946,6 +973,101 @@ func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) 
 		return unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", deleteErr)
 	}
 	return nil
+}
+
+func isTurboVideoCompatibleMaterialProvider(provider string) bool {
+	switch strings.TrimSpace(provider) {
+	case model.VideoAssetProviderTurboVideo, model.VideoAssetProviderVVDance:
+		return true
+	default:
+		return false
+	}
+}
+
+// loadOrRebindTurboVideoCompatibleGroupChannel 保持私有 Turbo group_id 不变，
+// 仅在原绑定已退出当前 Token 路由时切换到唯一可用的统一素材渠道。
+func loadOrRebindTurboVideoCompatibleGroupChannel(c *gin.Context, group *model.VideoAssetGroup) (*model.VideoAssetGroup, *model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {
+	if group == nil || group.TokenID != c.GetInt("token_id") || !isTurboVideoCompatibleMaterialProvider(group.Provider) {
+		return nil, nil, nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
+	}
+	if group.Status != model.VideoAssetGroupStatusActive {
+		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, nil)
+	}
+	if channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true); channelErr == nil {
+		return group, channel, adapter, nil
+	}
+
+	targetChannel, targetAdapter, _, selectionErr := selectUnifiedVideoMaterialChannel(c, "", "")
+	if selectionErr != nil {
+		return nil, nil, nil, selectionErr
+	}
+	if targetChannel.Id == group.ChannelID && targetAdapter.Provider() == group.Provider {
+		return group, targetChannel, targetAdapter, nil
+	}
+
+	upstreamGroupID, adapterErr := targetAdapter.CreateGroup(c.Request.Context(), targetChannel, videoMaterialGroupInput{
+		Name: group.Name, Description: group.Description,
+	})
+	if adapterErr != nil {
+		return nil, nil, nil, unifiedVideoMaterialUpstreamError("asset_group_rebind_failed", "素材组渠道切换失败，请稍后重试。", adapterErr)
+	}
+	replacement := model.VideoAssetGroupBinding{
+		ChannelID: targetChannel.Id, Provider: targetAdapter.Provider(), UpstreamGroupID: upstreamGroupID,
+	}
+	current, rebound, err := model.RebindActiveVideoAssetGroup(group.TokenID, group.PublicGroupID, model.VideoAssetGroupBinding{
+		ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: group.UpstreamGroupID,
+	}, replacement)
+	if err != nil {
+		// 事务提交返回错误时，数据库端可能已经完成提交。只有重读明确确认
+		// 本次新绑定未被采用，才允许回收新渠道刚创建的临时素材组。
+		persisted, found, lookupErr := model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
+		if lookupErr == nil && (!found || persisted.ChannelID != replacement.ChannelID ||
+			persisted.Provider != replacement.Provider ||
+			strings.TrimSpace(persisted.UpstreamGroupID) != strings.TrimSpace(replacement.UpstreamGroupID)) {
+			discardUnboundVideoMaterialGroup(c, targetChannel, targetAdapter, upstreamGroupID)
+		}
+		if lookupErr != nil {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf(
+				"confirm video material group binding after rebind failure failed trace_id=%s token_id=%d group_id=%s err=%v",
+				c.GetString(common.RequestIdKey), group.TokenID, group.PublicGroupID, lookupErr,
+			))
+		}
+		return nil, nil, nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", err)
+	}
+	if current == nil {
+		discardUnboundVideoMaterialGroup(c, targetChannel, targetAdapter, upstreamGroupID)
+		return nil, nil, nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
+	}
+	if current.Status != model.VideoAssetGroupStatusActive {
+		discardUnboundVideoMaterialGroup(c, targetChannel, targetAdapter, upstreamGroupID)
+		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, nil)
+	}
+	if current.ChannelID != replacement.ChannelID || current.Provider != replacement.Provider {
+		discardUnboundVideoMaterialGroup(c, targetChannel, targetAdapter, upstreamGroupID)
+		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_binding_changed", "素材组绑定已发生变化，请重试。", http.StatusConflict, nil)
+	}
+	if !rebound && strings.TrimSpace(upstreamGroupID) != "" && strings.TrimSpace(current.UpstreamGroupID) != strings.TrimSpace(upstreamGroupID) {
+		discardUnboundVideoMaterialGroup(c, targetChannel, targetAdapter, upstreamGroupID)
+	}
+	logger.LogInfo(c.Request.Context(), fmt.Sprintf(
+		"video material group rebound trace_id=%s token_id=%d group_id=%s source_channel_id=%d target_channel_id=%d target_provider=%s",
+		c.GetString(common.RequestIdKey), group.TokenID, group.PublicGroupID, group.ChannelID, targetChannel.Id, targetAdapter.Provider(),
+	))
+	return current, targetChannel, targetAdapter, nil
+}
+
+func discardUnboundVideoMaterialGroup(c *gin.Context, channel *model.Channel, adapter videoMaterialAdapter, upstreamGroupID string) {
+	// 这里只回收本次在目标渠道创建、但未被本地绑定采用的新素材组；
+	// 运营切换后留下的旧渠道素材组不在此清理。
+	if strings.TrimSpace(upstreamGroupID) == "" || channel == nil || adapter == nil {
+		return
+	}
+	if adapterErr := adapter.DeleteGroup(c.Request.Context(), channel, upstreamGroupID); adapterErr != nil {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf(
+			"discard unbound video material group failed trace_id=%s token_id=%d channel_id=%d provider=%s err=%v",
+			c.GetString(common.RequestIdKey), c.GetInt("token_id"), channel.Id, adapter.Provider(), adapterErr,
+		))
+	}
 }
 
 func loadUnifiedVideoMaterialChannel(c *gin.Context, channelID int, provider string, requireCurrentGroup bool) (*model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {

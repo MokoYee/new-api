@@ -23,6 +23,7 @@ const (
 
 var ErrVideoAssetGroupNotEmpty = errors.New("video asset group is not empty")
 var ErrVideoAssetGroupNotActive = errors.New("video asset group is not active")
+var ErrVideoAssetGroupBindingChanged = errors.New("video asset group binding changed")
 
 // VideoAssetGroup 在一行内保存平台素材组及其创建时固定的上游渠道绑定。
 // TokenID 是客户权限边界；UserID 仅用于审计，不能用于资源访问授权。
@@ -178,6 +179,7 @@ func GetUnifiedTurboVideoAssetGroupUpstreamIDs(channelID int, upstreamGroupIDs [
 type VideoAssetGroupListQuery struct {
 	TokenID        int
 	Provider       string
+	Providers      []string
 	PublicGroupIDs []string
 	ProjectName    string
 	ProjectNames   []string
@@ -197,13 +199,16 @@ func ListVideoAssetGroups(query VideoAssetGroupListQuery) ([]*VideoAssetGroup, i
 	if query.TokenID <= 0 {
 		return nil, 0, nil
 	}
-	if len(query.PublicGroupIDs) > maxVideoAssetFilterItems || len(query.ProjectNames) > maxVideoAssetFilterItems || len(query.Names) > maxVideoAssetFilterItems {
+	if len(query.Providers) > maxVideoAssetFilterItems || len(query.PublicGroupIDs) > maxVideoAssetFilterItems ||
+		len(query.ProjectNames) > maxVideoAssetFilterItems || len(query.Names) > maxVideoAssetFilterItems {
 		return nil, 0, gorm.ErrInvalidData
 	}
 	db := DB.Model(&VideoAssetGroup{}).
 		Where("token_id = ? and deleted_at = ?", query.TokenID, 0)
 	if provider := strings.TrimSpace(query.Provider); provider != "" {
 		db = db.Where("provider = ?", provider)
+	} else if len(query.Providers) > 0 {
+		db = db.Where("provider IN ?", query.Providers)
 	}
 	if len(query.PublicGroupIDs) > 0 {
 		db = db.Where("public_group_id IN ?", query.PublicGroupIDs)
@@ -282,6 +287,9 @@ func InsertVideoAssetForActiveGroup(group *VideoAssetGroup, asset *VideoAsset) e
 		if result.RowsAffected == 0 || lockedGroup.Status != VideoAssetGroupStatusActive {
 			return ErrVideoAssetGroupNotActive
 		}
+		if asset.ChannelID != lockedGroup.ChannelID || asset.Provider != lockedGroup.Provider {
+			return ErrVideoAssetGroupBindingChanged
+		}
 		asset.ProjectName = lockedGroup.ProjectName
 		now := common.GetTimestamp()
 		if asset.CreatedAt == 0 {
@@ -290,6 +298,87 @@ func InsertVideoAssetForActiveGroup(group *VideoAssetGroup, asset *VideoAsset) e
 		asset.UpdatedAt = now
 		return tx.Create(asset).Error
 	})
+}
+
+// VideoAssetGroupBinding 描述素材组固定的有状态上游绑定。
+// UpstreamGroupID 可以为空，例如不提供实体素材组能力的上游。
+type VideoAssetGroupBinding struct {
+	ChannelID       int
+	Provider        string
+	UpstreamGroupID string
+}
+
+// RebindActiveVideoAssetGroup 在短事务内锁定素材组，并按期望旧绑定执行 CAS 换绑。
+// 上游素材组创建必须在调用本方法前完成，禁止在数据库事务内执行 RPC。
+func RebindActiveVideoAssetGroup(tokenID int, publicGroupID string, expected, replacement VideoAssetGroupBinding) (*VideoAssetGroup, bool, error) {
+	publicGroupID = NormalizeVideoAssetGroupID(publicGroupID)
+	expected.Provider = strings.TrimSpace(expected.Provider)
+	expected.UpstreamGroupID = strings.TrimSpace(expected.UpstreamGroupID)
+	replacement.Provider = strings.TrimSpace(replacement.Provider)
+	replacement.UpstreamGroupID = strings.TrimSpace(replacement.UpstreamGroupID)
+	if tokenID <= 0 || publicGroupID == "" || expected.ChannelID <= 0 || expected.Provider == "" ||
+		replacement.ChannelID <= 0 || replacement.Provider == "" {
+		return nil, false, gorm.ErrInvalidData
+	}
+
+	var current *VideoAssetGroup
+	rebound := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var group VideoAssetGroup
+		result := lockForUpdate(tx).
+			Where("token_id = ? and public_group_id = ? and deleted_at = ?", tokenID, publicGroupID, 0).
+			Limit(1).Find(&group)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return nil
+		}
+		current = &group
+		if group.Status != VideoAssetGroupStatusActive {
+			return nil
+		}
+		if group.ChannelID == replacement.ChannelID && group.Provider == replacement.Provider &&
+			strings.TrimSpace(group.UpstreamGroupID) == replacement.UpstreamGroupID {
+			return nil
+		}
+		if group.ChannelID != expected.ChannelID || group.Provider != expected.Provider ||
+			strings.TrimSpace(group.UpstreamGroupID) != expected.UpstreamGroupID {
+			return nil
+		}
+
+		now := common.GetTimestamp()
+		updateQuery := tx.Model(&VideoAssetGroup{}).
+			Where("id = ? and token_id = ? and channel_id = ? and provider = ? and status = ? and deleted_at = ?",
+				group.ID, tokenID, expected.ChannelID, expected.Provider, VideoAssetGroupStatusActive, 0)
+		if expected.UpstreamGroupID == "" {
+			updateQuery = updateQuery.Where("(upstream_group_id = ? OR upstream_group_id IS NULL)", "")
+		} else {
+			updateQuery = updateQuery.Where("upstream_group_id = ?", expected.UpstreamGroupID)
+		}
+		update := updateQuery.Updates(map[string]any{
+			"channel_id":        replacement.ChannelID,
+			"provider":          replacement.Provider,
+			"upstream_group_id": replacement.UpstreamGroupID,
+			"error":             "",
+			"updated_at":        now,
+		})
+		if update.Error != nil {
+			return update.Error
+		}
+		if update.RowsAffected != 1 {
+			return nil
+		}
+		group.ChannelID = replacement.ChannelID
+		group.Provider = replacement.Provider
+		group.UpstreamGroupID = replacement.UpstreamGroupID
+		group.Error = ""
+		group.UpdatedAt = now
+		current = &group
+		rebound = true
+		return nil
+	})
+	return current, rebound, err
 }
 
 // VideoAssetGroupUpdate 通过指针区分“未更新”和“显式写入空字符串”。
