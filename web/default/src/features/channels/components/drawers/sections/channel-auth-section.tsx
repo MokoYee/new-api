@@ -22,13 +22,17 @@ import { useTranslation } from 'react-i18next'
 
 type ChannelAuthSectionProps = {
   children: ReactNode
+  disabled?: boolean
 }
 
 export function ChannelAuthSection(props: ChannelAuthSectionProps) {
   const { t } = useTranslation()
 
   return (
-    <div className='border-border/60 flex flex-col gap-3 border-t pt-4'>
+    <fieldset
+      className='border-border/60 flex min-w-0 flex-col gap-3 border-t pt-4'
+      disabled={props.disabled}
+    >
       <div className='flex items-center gap-2'>
         <KeyRound
           className='text-muted-foreground h-3.5 w-3.5'
@@ -39,6 +43,6 @@ export function ChannelAuthSection(props: ChannelAuthSectionProps) {
         </h4>
       </div>
       {props.children}
-    </div>
+    </fieldset>
   )
 }

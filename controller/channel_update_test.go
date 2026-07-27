@@ -76,6 +76,28 @@ func insertVVDanceChannelForUpdate(t *testing.T) model.Channel {
 	return channel
 }
 
+func insertTurboChannelForUpdate(t *testing.T) model.Channel {
+	t.Helper()
+
+	baseURL := "https://video.example.com"
+	setting := `{"force_format":true,"proxy":"https://proxy.example.com","asset_base_url":"https://assets-old.example.com","video_cdn_base_url":"https://cdn-old.example.com"}`
+	channel := model.Channel{
+		Id:            69,
+		Type:          constant.ChannelTypeTurboVideo,
+		Key:           "test-key",
+		Status:        common.ChannelStatusEnabled,
+		Name:          "turbo",
+		BaseURL:       &baseURL,
+		Models:        "doubao-seedance-2-0-mini",
+		Group:         "default",
+		Setting:       common.GetPointer(setting),
+		OtherSettings: "{}",
+	}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	require.NoError(t, channel.AddAbilities(nil))
+	return channel
+}
+
 func performChannelUpdate(t *testing.T, body string) (bool, string) {
 	t.Helper()
 
@@ -83,6 +105,8 @@ func performChannelUpdate(t *testing.T, body string) (bool, string) {
 	ctx, _ := gin.CreateTestContext(recorder)
 	ctx.Request = httptest.NewRequest(http.MethodPut, "/api/channel/", bytes.NewBufferString(body))
 	ctx.Request.Header.Set("Content-Type", "application/json")
+	ctx.Set("id", 9876)
+	ctx.Set("role", common.RoleAdminUser)
 
 	UpdateChannel(ctx)
 
@@ -93,6 +117,39 @@ func performChannelUpdate(t *testing.T, body string) (bool, string) {
 	}
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	return response.Success, response.Message
+}
+
+func TestUpdateChannelTurboOperationalURLs(t *testing.T) {
+	setupChannelUpdateTestDB(t)
+	origin := insertTurboChannelForUpdate(t)
+
+	setting := `{"force_format":true,"proxy":"https://proxy.example.com","asset_base_url":"https://assets-new.example.com","video_cdn_base_url":"https://cdn-new.example.com"}`
+	success, message := performChannelUpdate(t, fmt.Sprintf(`{"id":%d,"setting":%q}`, origin.Id, setting))
+	require.True(t, success, message)
+
+	updated, err := model.GetChannelById(origin.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, "https://assets-new.example.com", updated.GetSetting().AssetBaseURL)
+	assert.Equal(t, "https://cdn-new.example.com", updated.GetSetting().VideoCDNBaseURL)
+	assert.Equal(t, "https://proxy.example.com", updated.GetSetting().Proxy)
+
+	t.Run("invalid cdn url is rejected", func(t *testing.T) {
+		invalidSetting := `{"force_format":true,"proxy":"https://proxy.example.com","asset_base_url":"https://assets-new.example.com","video_cdn_base_url":"http://cdn.example.com"}`
+		success, message := performChannelUpdate(t, fmt.Sprintf(`{"id":%d,"setting":%q}`, origin.Id, invalidSetting))
+
+		assert.False(t, success)
+		assert.Contains(t, message, "HTTPS")
+	})
+
+	t.Run("other setting fields remain sensitive", func(t *testing.T) {
+		sensitiveSetting := `{"force_format":true,"proxy":"https://changed.example.com","asset_base_url":"https://assets-new.example.com","video_cdn_base_url":"https://cdn-new.example.com"}`
+		success, _ := performChannelUpdate(t, fmt.Sprintf(`{"id":%d,"setting":%q}`, origin.Id, sensitiveSetting))
+
+		assert.False(t, success)
+		unchanged, err := model.GetChannelById(origin.Id, true)
+		require.NoError(t, err)
+		assert.Equal(t, "https://proxy.example.com", unchanged.GetSetting().Proxy)
+	})
 }
 
 func TestUpdateChannelVVDancePartialRoutingFields(t *testing.T) {

@@ -1,6 +1,13 @@
 package controller
 
-import "github.com/QuantumNous/new-api/model"
+import (
+	"reflect"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+)
 
 func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, requestData map[string]any) bool {
 	if _, ok := requestData["type"]; ok && channel.Type != origin.Type {
@@ -21,7 +28,7 @@ func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, re
 	if _, ok := requestData["param_override"]; ok && !equalStringPtr(channel.ParamOverride, origin.ParamOverride) {
 		return true
 	}
-	if _, ok := requestData["setting"]; ok && !equalStringPtr(channel.Setting, origin.Setting) {
+	if _, ok := requestData["setting"]; ok && turboSettingHasSensitiveChanges(channel, origin) {
 		return true
 	}
 	if _, ok := requestData["other"]; ok && channel.Other != origin.Other {
@@ -54,6 +61,32 @@ func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, re
 		return true
 	}
 	return false
+}
+
+// turboSettingHasSensitiveChanges 仅将 Turbo 素材库与 CDN 地址视为普通渠道配置，
+// 其余 setting 子字段仍需敏感配置权限，避免统一 JSON 字段造成越权修改。
+func turboSettingHasSensitiveChanges(channel *PatchChannel, origin *model.Channel) bool {
+	if equalStringPtr(channel.Setting, origin.Setting) {
+		return false
+	}
+	if channel.Type != constant.ChannelTypeTurboVideo || origin.Type != constant.ChannelTypeTurboVideo {
+		return true
+	}
+
+	settings := make([]map[string]any, 0, 2)
+	for _, rawSetting := range []*string{channel.Setting, origin.Setting} {
+		setting := make(map[string]any)
+		if rawSetting != nil && strings.TrimSpace(*rawSetting) != "" {
+			if err := common.Unmarshal([]byte(*rawSetting), &setting); err != nil {
+				return true
+			}
+		}
+		delete(setting, "asset_base_url")
+		delete(setting, "video_cdn_base_url")
+		settings = append(settings, setting)
+	}
+
+	return !reflect.DeepEqual(settings[0], settings[1])
 }
 
 // channelSensitiveFields lists the channel fields whose modification requires

@@ -50,7 +50,6 @@ const SENSITIVE_UPDATE_FIELDS = [
   'openai_organization',
   'param_override',
   'header_override',
-  'setting',
   'settings',
   'other',
 ] satisfies (keyof Channel)[]
