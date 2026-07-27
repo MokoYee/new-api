@@ -17,27 +17,27 @@ const (
 	VideoMaterialLogOutcomeFailure      = "failure"
 )
 
-// VideoMaterialLog 记录一组客户可见的 CreateAsset 请求和响应，
+// VideoMaterialLog 记录一组客户可见的素材写请求和响应，
 // 不保存上游凭证及内部转换报文。
 type VideoMaterialLog struct {
-	RequestID         string `json:"request_id" gorm:"column:request_id;type:varchar(128);primaryKey"`
-	CreatedAt         int64  `json:"created_at" gorm:"column:created_at;bigint;index:idx_video_material_logs_created_request,priority:1;index:idx_video_material_logs_channel_created,priority:2"`
+	RequestID         string `json:"request_id" gorm:"column:request_id;type:varchar(128);primaryKey;index:idx_vml_created_request,priority:2;index:idx_vml_channel_created_request,priority:3;index:idx_vml_username_created_request,priority:3;index:idx_vml_outcome_created_request,priority:3"`
+	CreatedAt         int64  `json:"created_at" gorm:"column:created_at;bigint;index:idx_vml_created_request,priority:1;index:idx_vml_channel_created_request,priority:2;index:idx_vml_username_created_request,priority:2;index:idx_vml_outcome_created_request,priority:2"`
 	DurationMs        int64  `json:"duration_ms" gorm:"column:duration_ms;bigint;not null;default:0"`
-	UserID            int    `json:"user_id" gorm:"column:user_id;index:idx_video_material_logs_user_created,priority:1"`
-	Username          string `json:"username" gorm:"column:username;type:varchar(128);index;default:''"`
-	TokenID           int    `json:"token_id" gorm:"column:token_id;index;default:0"`
+	UserID            int    `json:"user_id" gorm:"column:user_id"`
+	Username          string `json:"username" gorm:"column:username;type:varchar(128);index:idx_vml_username_created_request,priority:1;default:''"`
+	TokenID           int    `json:"token_id" gorm:"column:token_id;default:0"`
 	TokenName         string `json:"token_name" gorm:"column:token_name;type:varchar(128);default:''"`
 	GroupName         string `json:"group_name" gorm:"column:group_name;type:varchar(128);default:''"`
-	ChannelID         int    `json:"channel_id" gorm:"column:channel_id;index:idx_video_material_logs_channel_created,priority:1;default:0"`
+	ChannelID         int    `json:"channel_id" gorm:"column:channel_id;index:idx_vml_channel_created_request,priority:1;default:0"`
 	ChannelName       string `json:"channel_name" gorm:"column:channel_name;type:varchar(255);default:''"`
 	Provider          string `json:"provider" gorm:"column:provider;type:varchar(64);default:''"`
-	Mode              string `json:"mode" gorm:"column:mode;type:varchar(32);index;not null"`
+	Mode              string `json:"mode" gorm:"column:mode;type:varchar(32);not null"`
 	Action            string `json:"action" gorm:"column:action;type:varchar(64);not null"`
 	Method            string `json:"method" gorm:"column:method;type:varchar(16);not null"`
 	Path              string `json:"path" gorm:"column:path;type:varchar(255);not null"`
 	PublicAssetID     string `json:"public_asset_id" gorm:"column:public_asset_id;type:varchar(128);index;default:''"`
 	StatusCode        int    `json:"status_code" gorm:"column:status_code;not null;default:0"`
-	Outcome           string `json:"outcome" gorm:"column:outcome;type:varchar(16);not null"`
+	Outcome           string `json:"outcome" gorm:"column:outcome;type:varchar(16);index:idx_vml_outcome_created_request,priority:1;not null"`
 	ErrorCode         string `json:"error_code" gorm:"column:error_code;type:varchar(128);default:''"`
 	ErrorMessage      string `json:"error_message,omitempty" gorm:"column:error_message;type:varchar(1024);default:''"`
 	RequestBody       string `json:"request_body,omitempty" gorm:"column:request_body;type:text"`

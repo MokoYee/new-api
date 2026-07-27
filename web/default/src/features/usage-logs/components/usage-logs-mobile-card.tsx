@@ -424,12 +424,12 @@ function MaterialLogsCard<TData>({
       <div className='grid grid-cols-2 gap-1.5'>
         <SummaryField label={t('Created At')} cell={cells.get('created_at')} />
         <SummaryField label={t('Mode')} cell={cells.get('mode')} primaryOnly />
-        <SummaryField label={t('User')} cell={cells.get('user')} primaryOnly />
         <SummaryField
           label={t('Channel')}
           cell={cells.get('channel_id')}
           primaryOnly
         />
+        <SummaryField label={t('User')} cell={cells.get('user')} primaryOnly />
         <SummaryField
           label={t('Request ID')}
           cell={requestIdCell}
