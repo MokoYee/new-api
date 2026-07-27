@@ -388,6 +388,15 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 	}
 
 	isOpenAIVideoAPI := strings.HasPrefix(c.Request.RequestURI, "/v1/videos/")
+	isLegacyVideoGenerationAPI := strings.HasPrefix(c.Request.URL.Path, "/v1/video/generations/")
+
+	if isLegacyVideoGenerationAPI {
+		respBody, err = common.Marshal(TaskModel2LegacyVideoGenerationTask(originTask))
+		if err != nil {
+			taskResp = service.TaskErrorWrapper(err, "marshal_response_failed", http.StatusInternalServerError)
+		}
+		return
+	}
 
 	if relayconstant.IsOfficialVideoTaskDetailPath(c.Request.URL.Path) {
 		// 统一 Seedance 门面以 Token 为租户边界；同一用户的其他 Token 不能读取该任务。
@@ -585,6 +594,71 @@ func TaskModel2Dto(task *model.Task) *dto.TaskDto {
 		Username:   task.Username,
 		Data:       task.Data,
 	}
+}
+
+// TaskModel2LegacyVideoGenerationTask 为 /v1/video/generations/:task_id
+// 构造公开兼容响应。顶层遵循已发布文档，data 仅保留存量客户端常用字段。
+func TaskModel2LegacyVideoGenerationTask(task *model.Task) *dto.LegacyVideoGenerationTaskResponse {
+	response := &dto.LegacyVideoGenerationTaskResponse{
+		Object:  "video",
+		Status:  dto.VideoStatusUnknown,
+		Code:    dto.TaskSuccessCode,
+		Message: "",
+	}
+	if task == nil {
+		return response
+	}
+
+	createdAt := task.CreatedAt
+	if createdAt == 0 {
+		createdAt = task.SubmitTime
+	}
+	modelName := strings.TrimSpace(task.Properties.OriginModelName)
+	if modelName == "" && task.PrivateData.BillingContext != nil {
+		modelName = strings.TrimSpace(task.PrivateData.BillingContext.OriginModelName)
+	}
+
+	progressVideo := dto.NewOpenAIVideo()
+	progressVideo.SetProgressStr(task.Progress)
+	response.ID = task.TaskID
+	response.TaskID = task.TaskID
+	response.Model = modelName
+	response.Status = task.Status.ToVideoStatus()
+	response.Progress = progressVideo.Progress
+	response.CreatedAt = createdAt
+	response.Data = dto.LegacyVideoGenerationTaskData{
+		TaskID:     task.TaskID,
+		CreatedAt:  createdAt,
+		UpdatedAt:  task.UpdatedAt,
+		Status:     string(task.Status),
+		Progress:   task.Progress,
+		FailReason: strings.TrimSpace(task.FailReason),
+		SubmitTime: task.SubmitTime,
+		StartTime:  task.StartTime,
+		FinishTime: task.FinishTime,
+	}
+	if task.Status == model.TaskStatusSuccess {
+		resultURL := strings.TrimSpace(task.GetResultURL())
+		if resultURL != "" {
+			response.Metadata = &dto.LegacyVideoGenerationMetadata{URL: resultURL}
+			response.Data.ResultURL = resultURL
+		}
+	}
+	if task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure {
+		response.CompletedAt = task.FinishTime
+		if response.CompletedAt == 0 {
+			response.CompletedAt = task.UpdatedAt
+		}
+	}
+	if task.Status == model.TaskStatusFailure {
+		failureMessage := strings.TrimSpace(task.FailReason)
+		if failureMessage == "" {
+			failureMessage = "The video generation task failed."
+		}
+		response.Error = &dto.OpenAIVideoError{Code: "task_failed", Message: failureMessage}
+		response.Data.FailReason = failureMessage
+	}
+	return response
 }
 
 // TaskModel2VideoGenerationTask 将内部任务转换为统一视频任务公开契约。

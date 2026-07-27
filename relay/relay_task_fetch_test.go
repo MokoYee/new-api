@@ -208,7 +208,7 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 	assert.Equal(t, "task_not_exist", taskErr.Code)
 }
 
-func TestLegacyVideoTaskFetchKeepsPlatformTaskResponse(t *testing.T) {
+func TestLegacyVideoTaskFetchReturnsCompatibleSanitizedResponse(t *testing.T) {
 	originalDB := model.DB
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
@@ -224,11 +224,34 @@ func TestLegacyVideoTaskFetchKeepsPlatformTaskResponse(t *testing.T) {
 	})
 
 	task := model.Task{
-		TaskID:   "task_legacy_fetch",
-		UserId:   404,
-		Platform: constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTurboVideo)),
-		Status:   model.TaskStatusInProgress,
-		Progress: "35%",
+		TaskID:     "task_legacy_fetch",
+		UserId:     404,
+		Group:      "internal-group",
+		ChannelId:  987,
+		Quota:      123456,
+		Platform:   constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTurboVideo)),
+		Status:     model.TaskStatusInProgress,
+		Progress:   "35%",
+		CreatedAt:  1779381684,
+		UpdatedAt:  1779381700,
+		SubmitTime: 1779381684,
+		StartTime:  1779381690,
+		Properties: model.Properties{
+			OriginModelName:   "dreamina-seedance-2-0-mini",
+			UpstreamModelName: "dreamina-seedance-2-0-mini-internal",
+		},
+		Data: []byte(`{
+			"code":"success",
+			"data":{
+				"id":13146,
+				"task_id":"upstream-task-secret",
+				"group":"internal-group",
+				"channelId":987,
+				"properties":{"upstream_model_name":"internal-model-secret"},
+				"data":{"task":{"id":"upstream-provider-task","model":"internal-model-secret","upstreamModelName":"internal-camel-model","status":"processing","outputs":[]}}
+			},
+			"message":""
+		}`),
 	}
 	require.NoError(t, db.Create(&task).Error)
 
@@ -236,12 +259,32 @@ func TestLegacyVideoTaskFetchKeepsPlatformTaskResponse(t *testing.T) {
 	responseBody, taskErr := videoFetchByIDRespBodyBuilder(c)
 	require.Nil(t, taskErr)
 
-	var response dto.TaskResponse[dto.TaskDto]
+	var response dto.LegacyVideoGenerationTaskResponse
 	require.NoError(t, common.Unmarshal(responseBody, &response))
+	assert.Equal(t, task.TaskID, response.ID)
+	assert.Equal(t, task.TaskID, response.TaskID)
+	assert.Equal(t, task.Properties.OriginModelName, response.Model)
+	assert.Equal(t, dto.VideoStatusInProgress, response.Status)
+	assert.Equal(t, 35, response.Progress)
+	assert.Nil(t, response.Metadata)
+	assert.Nil(t, response.Error)
 	assert.Equal(t, dto.TaskSuccessCode, response.Code)
 	assert.Equal(t, task.TaskID, response.Data.TaskID)
 	assert.Equal(t, string(model.TaskStatusInProgress), response.Data.Status)
 	assert.Equal(t, "35%", response.Data.Progress)
+	assert.Empty(t, response.Data.ResultURL)
+	assert.NotContains(t, string(responseBody), "internal-group")
+	assert.NotContains(t, string(responseBody), "internal-model-secret")
+	assert.NotContains(t, string(responseBody), "upstream-task-secret")
+	assert.NotContains(t, string(responseBody), "upstream-provider-task")
+	assert.NotContains(t, string(responseBody), "internal-camel-model")
+	for _, internalField := range []string{"platform", "user_id", "group", "channel_id", "quota", "action", "upstream_model_name"} {
+		assert.False(t, gjson.GetBytes(responseBody, internalField).Exists(), internalField)
+		assert.False(t, gjson.GetBytes(responseBody, "data."+internalField).Exists(), internalField)
+	}
+	assert.False(t, gjson.GetBytes(responseBody, "data.data").Exists())
+	assert.False(t, gjson.GetBytes(responseBody, "data.properties").Exists())
+	assert.False(t, gjson.GetBytes(responseBody, "data.id").Exists())
 
 	completedTask := model.Task{
 		TaskID:    "task_legacy_completed",
@@ -271,6 +314,51 @@ func TestLegacyVideoTaskFetchKeepsPlatformTaskResponse(t *testing.T) {
 	assert.Equal(t, dto.VideoStatusCompleted, videoResponse.Status)
 	assert.Equal(t, 100, videoResponse.Progress)
 	assert.Equal(t, completedTask.PrivateData.ResultURL, videoResponse.Metadata["url"])
+
+	legacyCompletedContext := newVideoTaskFetchContext(completedTask.TaskID, completedTask.UserId, 0, "/v1/video/generations/"+completedTask.TaskID)
+	responseBody, taskErr = videoFetchByIDRespBodyBuilder(legacyCompletedContext)
+	require.Nil(t, taskErr)
+	response = dto.LegacyVideoGenerationTaskResponse{}
+	require.NoError(t, common.Unmarshal(responseBody, &response))
+	require.NotNil(t, response.Metadata)
+	assert.Equal(t, completedTask.PrivateData.ResultURL, response.Metadata.URL)
+	assert.Equal(t, completedTask.PrivateData.ResultURL, response.Data.ResultURL)
+	assert.Equal(t, dto.VideoStatusCompleted, response.Status)
+	assert.Equal(t, 100, response.Progress)
+
+	failedTask := model.Task{
+		TaskID:     "task_legacy_failed",
+		UserId:     404,
+		Status:     model.TaskStatusFailure,
+		Progress:   "100%",
+		CreatedAt:  1779381800,
+		UpdatedAt:  1779381900,
+		FinishTime: 1779381900,
+		FailReason: "upstream task upstream-task-secret failed at https://provider.example.com",
+		Properties: model.Properties{
+			OriginModelName:   "dreamina-seedance-2-0-mini",
+			UpstreamModelName: "dreamina-seedance-2-0-mini-internal",
+		},
+		PrivateData: model.TaskPrivateData{ResultURL: "https://internal.example.com/should-not-be-returned.mp4"},
+		Data:        []byte(`{"error":{"code":"CONTENT_POLICY","message":"asset asset-upstream-secret was not found"}}`),
+	}
+	require.NoError(t, db.Create(&failedTask).Error)
+	legacyFailedContext := newVideoTaskFetchContext(failedTask.TaskID, failedTask.UserId, 0, "/v1/video/generations/"+failedTask.TaskID)
+	responseBody, taskErr = videoFetchByIDRespBodyBuilder(legacyFailedContext)
+	require.Nil(t, taskErr)
+	response = dto.LegacyVideoGenerationTaskResponse{}
+	require.NoError(t, common.Unmarshal(responseBody, &response))
+	require.NotNil(t, response.Error)
+	assert.Equal(t, "task_failed", response.Error.Code)
+	assert.Equal(t, failedTask.FailReason, response.Error.Message)
+	assert.Equal(t, response.Error.Message, response.Data.FailReason)
+	assert.Nil(t, response.Metadata)
+	assert.Empty(t, response.Data.ResultURL)
+	assert.False(t, gjson.GetBytes(responseBody, "data.data").Exists())
+	assert.NotContains(t, string(responseBody), "asset-upstream-secret")
+	for _, secret := range []string{"internal.example.com", "dreamina-seedance-2-0-mini-internal"} {
+		assert.NotContains(t, string(responseBody), secret)
+	}
 }
 
 func TestOfficialVideoTaskFetchDoesNotCallRealtimeUpstream(t *testing.T) {
