@@ -149,6 +149,9 @@ function MaterialLogDetails({ detail }: { detail: MaterialLogDetail }) {
         {detail.error_code && (
           <DetailRow label={t('Error Code')} value={detail.error_code} mono />
         )}
+        {detail.error_message && (
+          <DetailRow label={t('Error Message')} value={detail.error_message} />
+        )}
       </div>
 
       <PayloadBlock

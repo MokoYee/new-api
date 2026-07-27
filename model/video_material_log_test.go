@@ -31,7 +31,7 @@ func TestVideoMaterialLogListOmitsBodiesAndDetailReturnsBodies(t *testing.T) {
 		{
 			RequestID: "req-material-2", CreatedAt: 200, Username: "bob", ChannelID: 91,
 			Mode: VideoMaterialLogModeTurboCompatible, Action: "CreateAsset", Method: "POST", Path: "/api/v1/assets",
-			StatusCode: 400, Outcome: VideoMaterialLogOutcomeFailure, ErrorCode: "InvalidParameter",
+			StatusCode: 400, Outcome: VideoMaterialLogOutcomeFailure, ErrorCode: "InvalidParameter", ErrorMessage: "invalid source URL",
 			RequestBody: `{"url":"https://example.com/2.png"}`, ResponseBody: `{"error":{"code":"InvalidParameter"}}`,
 		},
 	}
@@ -53,6 +53,7 @@ func TestVideoMaterialLogListOmitsBodiesAndDetailReturnsBodies(t *testing.T) {
 	assert.Equal(t, int64(1), total)
 	require.Len(t, rows, 1)
 	assert.Equal(t, "req-material-2", rows[0].RequestID)
+	assert.Equal(t, "invalid source URL", rows[0].ErrorMessage)
 	assert.Empty(t, rows[0].RequestBody)
 	assert.Empty(t, rows[0].ResponseBody)
 
@@ -60,6 +61,7 @@ func TestVideoMaterialLogListOmitsBodiesAndDetailReturnsBodies(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, entries[1].RequestBody, detail.RequestBody)
 	assert.JSONEq(t, entries[1].ResponseBody, detail.ResponseBody)
+	assert.Equal(t, "invalid source URL", detail.ErrorMessage)
 }
 
 func TestVideoMaterialLogParticipatesInLogRetention(t *testing.T) {
@@ -115,7 +117,8 @@ func TestInsertVideoMaterialLogNormalizesUTF8AndColumnLengths(t *testing.T) {
 		Username: strings.Repeat("用", 60), ChannelName: strings.Repeat("渠", 100),
 		Mode: VideoMaterialLogModeUnified, Action: "CreateAsset", Method: "POST", Path: "/api/v3/",
 		PublicAssetID: strings.Repeat("a", 140), ErrorCode: strings.Repeat("e", 140),
-		StatusCode: 200, Outcome: VideoMaterialLogOutcomeSuccess,
+		ErrorMessage: invalidUTF8 + strings.Repeat("错", 400),
+		StatusCode:   200, Outcome: VideoMaterialLogOutcomeSuccess,
 		RequestBody:  invalidUTF8 + strings.Repeat("界", VideoMaterialLogBodyLimit),
 		ResponseBody: invalidUTF8,
 	}
@@ -126,7 +129,9 @@ func TestInsertVideoMaterialLogNormalizesUTF8AndColumnLengths(t *testing.T) {
 	assert.LessOrEqual(t, len(entry.ChannelName), 255)
 	assert.LessOrEqual(t, len(entry.PublicAssetID), 128)
 	assert.LessOrEqual(t, len(entry.ErrorCode), 128)
+	assert.LessOrEqual(t, len(entry.ErrorMessage), 1024)
 	assert.LessOrEqual(t, len(entry.RequestBody), VideoMaterialLogBodyLimit)
+	assert.True(t, utf8.ValidString(entry.ErrorMessage))
 	assert.True(t, utf8.ValidString(entry.RequestBody))
 	assert.True(t, utf8.ValidString(entry.ResponseBody))
 	assert.True(t, entry.RequestTruncated)

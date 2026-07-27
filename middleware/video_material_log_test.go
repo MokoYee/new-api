@@ -126,6 +126,7 @@ func TestVideoMaterialCreateLogCapturesTurboCompatibleFailure(t *testing.T) {
 	assert.Equal(t, model.VideoMaterialLogModeTurboCompatible, entry.Mode)
 	assert.Equal(t, model.VideoMaterialLogOutcomeFailure, entry.Outcome)
 	assert.Equal(t, "InvalidParameter", entry.ErrorCode)
+	assert.Equal(t, "invalid URL", entry.ErrorMessage)
 	assert.Equal(t, http.StatusBadRequest, entry.StatusCode)
 }
 
@@ -191,22 +192,26 @@ func TestVideoMaterialCreateLogOnlyMatchesDocumentedCreateRoutes(t *testing.T) {
 
 func TestParseVideoMaterialLogResponseUsesPublicContractFields(t *testing.T) {
 	testCases := []struct {
-		name      string
-		body      string
-		wantAsset string
-		wantError string
+		name        string
+		body        string
+		wantAsset   string
+		wantError   string
+		wantMessage string
 	}{
 		{name: "unified success", body: `{"Result":{"Id":"asset-unified"}}`, wantAsset: "asset-unified"},
-		{name: "unified error", body: `{"ResponseMetadata":{"Error":{"Code":"InvalidParameter"}}}`, wantError: "InvalidParameter"},
+		{name: "unified error", body: `{"ResponseMetadata":{"Error":{"Code":"InvalidParameter","Message":"invalid source URL"}}}`, wantError: "InvalidParameter", wantMessage: "invalid source URL"},
 		{name: "turbo compatible success", body: `{"id":"asset-private","asset_id":"asset-private"}`, wantAsset: "asset-private"},
-		{name: "turbo compatible error", body: `{"error":{"code":"asset_create_failed","message":"failed"}}`, wantError: "asset_create_failed"},
+		{name: "turbo compatible error", body: `{"error":{"code":"asset_create_failed","message":"download failed"}}`, wantError: "asset_create_failed", wantMessage: "download failed"},
+		{name: "string error", body: `{"error":"upstream unavailable"}`, wantMessage: "upstream unavailable"},
+		{name: "top-level error", body: `{"code":"invalid_request","message":"URL is required"}`, wantError: "invalid_request", wantMessage: "URL is required"},
 		{name: "malformed response", body: `{`, wantAsset: "", wantError: ""},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			assetID, errorCode := parseVideoMaterialLogResponse(testCase.body)
+			assetID, errorCode, errorMessage := parseVideoMaterialLogResponse(testCase.body)
 			assert.Equal(t, testCase.wantAsset, assetID)
 			assert.Equal(t, testCase.wantError, errorCode)
+			assert.Equal(t, testCase.wantMessage, errorMessage)
 		})
 	}
 }

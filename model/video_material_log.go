@@ -39,6 +39,7 @@ type VideoMaterialLog struct {
 	StatusCode        int    `json:"status_code" gorm:"column:status_code;not null;default:0"`
 	Outcome           string `json:"outcome" gorm:"column:outcome;type:varchar(16);not null"`
 	ErrorCode         string `json:"error_code" gorm:"column:error_code;type:varchar(128);default:''"`
+	ErrorMessage      string `json:"error_message,omitempty" gorm:"column:error_message;type:varchar(1024);default:''"`
 	RequestBody       string `json:"request_body,omitempty" gorm:"column:request_body;type:text"`
 	ResponseBody      string `json:"response_body,omitempty" gorm:"column:response_body;type:text"`
 	RequestTruncated  bool   `json:"request_truncated,omitempty" gorm:"column:request_truncated;not null"`
@@ -58,7 +59,7 @@ type VideoMaterialLogQuery struct {
 	Limit          int
 }
 
-const videoMaterialLogListColumns = "request_id, created_at, duration_ms, user_id, username, token_id, token_name, group_name, channel_id, channel_name, provider, mode, action, method, path, public_asset_id, status_code, outcome, error_code"
+const videoMaterialLogListColumns = "request_id, created_at, duration_ms, user_id, username, token_id, token_name, group_name, channel_id, channel_name, provider, mode, action, method, path, public_asset_id, status_code, outcome, error_code, error_message"
 
 const videoMaterialLogDetailColumns = videoMaterialLogListColumns + ", request_body, response_body, request_truncated, response_truncated"
 
@@ -91,6 +92,7 @@ func normalizeVideoMaterialLog(entry *VideoMaterialLog) {
 	entry.Path, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.Path), 255)
 	entry.PublicAssetID, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.PublicAssetID), 128)
 	entry.ErrorCode, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.ErrorCode), 128)
+	entry.ErrorMessage, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.ErrorMessage), 1024)
 	var changed bool
 	entry.RequestBody, changed = truncateVideoMaterialLogUTF8(entry.RequestBody, VideoMaterialLogBodyLimit)
 	entry.RequestTruncated = entry.RequestTruncated || changed

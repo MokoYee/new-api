@@ -337,6 +337,7 @@ export interface MaterialLog {
   status_code: number
   outcome: MaterialLogOutcome
   error_code?: string
+  error_message?: string
   duration_ms: number
   provider?: string
 }

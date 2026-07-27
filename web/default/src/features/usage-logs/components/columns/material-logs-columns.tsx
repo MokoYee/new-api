@@ -229,20 +229,37 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
       header: t('Details'),
       cell: function DetailsCell({ row }) {
         const [open, setOpen] = useState(false)
-        const requestId = row.original.request_id
+        const log = row.original
+        const requestId = log.request_id
+        const failed = log.outcome === 'failure'
+        const errorMessage = log.error_message || log.error_code || t('Failed')
         return (
           <>
-            <Button
-              type='button'
-              variant='ghost'
-              size='sm'
-              className='h-7 gap-1.5 px-2 text-xs'
-              onClick={() => setOpen(true)}
-              disabled={!requestId}
-            >
-              <Eye className='size-3.5' />
-              {t('View')}
-            </Button>
+            {failed ? (
+              <button
+                type='button'
+                className='group flex max-w-[200px] items-center gap-1 text-left text-xs'
+                onClick={() => setOpen(true)}
+                disabled={!requestId}
+                title={t('Click to view full error message')}
+              >
+                <span className='truncate leading-snug text-red-600 group-hover:underline dark:text-red-400'>
+                  {errorMessage}
+                </span>
+              </button>
+            ) : (
+              <Button
+                type='button'
+                variant='ghost'
+                size='sm'
+                className='h-7 gap-1.5 px-2 text-xs'
+                onClick={() => setOpen(true)}
+                disabled={!requestId}
+              >
+                <Eye className='size-3.5' />
+                {t('View')}
+              </Button>
+            )}
             {requestId && (
               <MaterialLogDetailsDialog
                 requestId={requestId}
@@ -253,6 +270,8 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
           </>
         )
       },
+      size: 200,
+      maxSize: 220,
       enableHiding: false,
       meta: { label: t('Details') },
     },

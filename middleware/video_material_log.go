@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -80,7 +81,7 @@ func videoMaterialCreateLog(mode string) gin.HandlerFunc {
 		c.Writer = originalWriter
 
 		responseBody := responseWriter.body.String()
-		publicAssetID, errorCode := parseVideoMaterialLogResponse(responseBody)
+		publicAssetID, errorCode, errorMessage := parseVideoMaterialLogResponse(responseBody)
 		channelID := c.GetInt("channel_id")
 		channelName := c.GetString("channel_name")
 		provider := ""
@@ -129,6 +130,7 @@ func videoMaterialCreateLog(mode string) gin.HandlerFunc {
 			StatusCode:        statusCode,
 			Outcome:           outcome,
 			ErrorCode:         errorCode,
+			ErrorMessage:      errorMessage,
 			RequestBody:       requestBody,
 			ResponseBody:      responseBody,
 			RequestTruncated:  requestTruncated,
@@ -208,26 +210,31 @@ func readVideoMaterialLogRequestBody(c *gin.Context) (string, bool) {
 }
 
 type videoMaterialLogResponse struct {
-	Code    string `json:"code"`
-	ID      string `json:"id"`
-	AssetID string `json:"asset_id"`
+	Code    string          `json:"code"`
+	Message string          `json:"message"`
+	ID      string          `json:"id"`
+	AssetID string          `json:"asset_id"`
+	Error   json.RawMessage `json:"error"`
 	Result  struct {
 		ID string `json:"Id"`
 	} `json:"Result"`
 	ResponseMetadata struct {
 		Error *struct {
-			Code string `json:"Code"`
+			Code    string `json:"Code"`
+			Message string `json:"Message"`
 		} `json:"Error"`
 	} `json:"ResponseMetadata"`
-	Error *struct {
-		Code string `json:"code"`
-	} `json:"error"`
 }
 
-func parseVideoMaterialLogResponse(body string) (string, string) {
+type videoMaterialLogError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+func parseVideoMaterialLogResponse(body string) (string, string, string) {
 	var response videoMaterialLogResponse
 	if strings.TrimSpace(body) == "" || common.Unmarshal([]byte(body), &response) != nil {
-		return "", ""
+		return "", "", ""
 	}
 	publicAssetID := strings.TrimSpace(response.Result.ID)
 	if publicAssetID == "" {
@@ -237,14 +244,32 @@ func parseVideoMaterialLogResponse(body string) (string, string) {
 		publicAssetID = strings.TrimSpace(response.ID)
 	}
 	errorCode := ""
+	errorMessage := ""
 	if response.ResponseMetadata.Error != nil {
 		errorCode = strings.TrimSpace(response.ResponseMetadata.Error.Code)
+		errorMessage = strings.TrimSpace(response.ResponseMetadata.Error.Message)
 	}
-	if errorCode == "" && response.Error != nil {
-		errorCode = strings.TrimSpace(response.Error.Code)
+	if len(response.Error) > 0 && string(response.Error) != "null" {
+		var structuredError videoMaterialLogError
+		if common.Unmarshal(response.Error, &structuredError) == nil {
+			if errorCode == "" {
+				errorCode = strings.TrimSpace(structuredError.Code)
+			}
+			if errorMessage == "" {
+				errorMessage = strings.TrimSpace(structuredError.Message)
+			}
+		} else {
+			var stringError string
+			if common.Unmarshal(response.Error, &stringError) == nil && errorMessage == "" {
+				errorMessage = strings.TrimSpace(stringError)
+			}
+		}
 	}
 	if errorCode == "" {
 		errorCode = strings.TrimSpace(response.Code)
 	}
-	return publicAssetID, errorCode
+	if errorMessage == "" {
+		errorMessage = strings.TrimSpace(response.Message)
+	}
+	return publicAssetID, errorCode, errorMessage
 }

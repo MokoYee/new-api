@@ -100,13 +100,32 @@ export function MaterialLogsFilterBar<TData>(
 
   const handleApply = useCallback(() => {
     const filterParams = buildSearchParams(filters, 'material')
+    const searchChanged =
+      (searchParams.page ?? 1) !== 1 ||
+      searchParams.startTime !== filterParams.startTime ||
+      searchParams.endTime !== filterParams.endTime ||
+      (searchParams.channel || undefined) !== filterParams.channel ||
+      (searchParams.requestId || undefined) !== filterParams.requestId ||
+      (searchParams.publicAssetId || undefined) !==
+        filterParams.publicAssetId ||
+      (searchParams.username || undefined) !== filterParams.username ||
+      searchParams.mode !== filterParams.mode ||
+      searchParams.outcome !== filterParams.outcome
+
+    if (!searchChanged) {
+      void queryClient.refetchQueries({
+        queryKey: ['logs', 'material'],
+        type: 'active',
+      })
+      return
+    }
+
     navigate({
       to: '/usage-logs/$section',
       params: { section: 'material' },
       search: { ...filterParams, page: 1 },
     })
-    queryClient.invalidateQueries({ queryKey: ['logs', 'material'] })
-  }, [filters, navigate, queryClient])
+  }, [filters, navigate, queryClient, searchParams])
 
   const handleReset = useCallback(() => {
     const { start, end } = getDefaultTimeRange()
@@ -120,8 +139,7 @@ export function MaterialLogsFilterBar<TData>(
         endTime: end.getTime(),
       },
     })
-    queryClient.invalidateQueries({ queryKey: ['logs', 'material'] })
-  }, [navigate, queryClient])
+  }, [navigate])
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent) => {

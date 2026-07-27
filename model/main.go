@@ -434,6 +434,9 @@ func migrateClickHouseLogDB() error {
 	if err := LOG_DB.Exec(clickHouseVideoMaterialLogCreateTableSQL(ttlDays)).Error; err != nil {
 		return err
 	}
+	if err := LOG_DB.Exec(clickHouseVideoMaterialLogAddErrorMessageColumnSQL()).Error; err != nil {
+		return err
+	}
 	if err := syncClickHouseLogTTL(ttlDays); err != nil {
 		return err
 	}
@@ -611,6 +614,7 @@ CREATE TABLE IF NOT EXISTS video_material_logs (
 	status_code Int32 DEFAULT 0,
 	outcome String,
 	error_code String DEFAULT '',
+	error_message String DEFAULT '',
 	request_body String DEFAULT '',
 	response_body String DEFAULT '',
 	request_truncated UInt8 DEFAULT 0,
@@ -619,6 +623,10 @@ CREATE TABLE IF NOT EXISTS video_material_logs (
 ENGINE = MergeTree()
 PARTITION BY toYYYYMM(toDateTime(created_at))
 ORDER BY (created_at, request_id)%s`, clickHouseLogTTLClause(ttlDays))
+}
+
+func clickHouseVideoMaterialLogAddErrorMessageColumnSQL() string {
+	return "ALTER TABLE video_material_logs ADD COLUMN IF NOT EXISTS error_message String DEFAULT '' AFTER error_code"
 }
 
 func syncClickHouseLogTTL(ttlDays int) error {

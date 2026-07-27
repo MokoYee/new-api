@@ -40,6 +40,7 @@ func TestGetVideoMaterialLogsFiltersAndKeepsBodiesInDetailOnly(t *testing.T) {
 			RequestID: "req-controller-2", CreatedAt: 200, Username: "bob", ChannelID: 91,
 			Mode: model.VideoMaterialLogModeTurboCompatible, Action: "CreateAsset", Method: "POST", Path: "/api/v1/assets",
 			StatusCode: 400, Outcome: model.VideoMaterialLogOutcomeFailure,
+			ErrorCode: "InvalidParameter", ErrorMessage: "invalid source URL",
 		},
 	} {
 		require.NoError(t, model.InsertVideoMaterialLog(context.Background(), entry))
@@ -56,6 +57,15 @@ func TestGetVideoMaterialLogsFiltersAndKeepsBodiesInDetailOnly(t *testing.T) {
 	assert.Equal(t, int64(1), gjson.Get(body, "data.total").Int())
 	assert.Equal(t, "req-controller-1", gjson.Get(body, "data.items.0.request_id").String())
 	assert.False(t, gjson.Get(body, "data.items.0.request_body").Exists())
+
+	recorder = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/video-material-log/?p=1&page_size=10&outcome=failure", nil)
+	GetVideoMaterialLogs(c)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	body = recorder.Body.String()
+	assert.Equal(t, "invalid source URL", gjson.Get(body, "data.items.0.error_message").String())
+	assert.False(t, gjson.Get(body, "data.items.0.response_body").Exists())
 
 	recorder = httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(recorder)
