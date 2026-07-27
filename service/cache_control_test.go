@@ -5,9 +5,11 @@ import (
 	"net/http/httptest"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -130,58 +132,212 @@ func TestBuildResponseCacheKeyCanonicalizesJSONAndSeparatesUsers(t *testing.T) {
 	assert.NotEqual(t, a, d)
 }
 
-func TestInjectUpstreamCacheSaltJSON(t *testing.T) {
+func TestApplyPromptFingerprintJSONKeepsMessageStructure(t *testing.T) {
+	fingerprint := "\u200b\u200c"
 	tests := []struct {
-		name   string
-		format types.RelayFormat
-		input  string
+		name     string
+		format   types.RelayFormat
+		input    string
+		expected string
 	}{
 		{
-			name:   "openai chat",
-			format: types.RelayFormatOpenAI,
-			input:  `{"model":"gpt-5","messages":[{"role":"user","content":"hello"}]}`,
+			name:     "openai chat existing system",
+			format:   types.RelayFormatOpenAI,
+			input:    `{"model":"gpt-5","messages":[{"role":"system","content":"be concise"},{"role":"user","content":"hello"}]}`,
+			expected: `{"model":"gpt-5","messages":[{"role":"system","content":"\u200b\u200cbe concise"},{"role":"user","content":"hello"}]}`,
 		},
 		{
-			name:   "openai responses",
-			format: types.RelayFormatOpenAIResponses,
-			input:  `{"model":"gpt-5","instructions":"be concise","input":"hello"}`,
+			name:     "openai chat user fallback",
+			format:   types.RelayFormatOpenAI,
+			input:    `{"model":"gpt-5","messages":[{"role":"user","content":[{"type":"text","text":"hello"},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}`,
+			expected: `{"model":"gpt-5","messages":[{"role":"user","content":[{"type":"text","text":"\u200b\u200chello"},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}`,
 		},
 		{
-			name:   "claude",
-			format: types.RelayFormatClaude,
-			input:  `{"model":"claude-sonnet","system":"be concise","messages":[{"role":"user","content":"hello"}]}`,
+			name:     "openai responses instructions",
+			format:   types.RelayFormatOpenAIResponses,
+			input:    `{"model":"gpt-5","instructions":"be concise","input":"hello"}`,
+			expected: `{"model":"gpt-5","instructions":"\u200b\u200cbe concise","input":"hello"}`,
 		},
 		{
-			name:   "gemini",
-			format: types.RelayFormatGemini,
-			input:  `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`,
+			name:     "openai responses input fallback",
+			format:   types.RelayFormatOpenAIResponses,
+			input:    `{"model":"gpt-5","input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}]}`,
+			expected: `{"model":"gpt-5","input":[{"role":"user","content":[{"type":"input_text","text":"\u200b\u200chello"}]}]}`,
+		},
+		{
+			name:     "claude string system",
+			format:   types.RelayFormatClaude,
+			input:    `{"model":"claude-sonnet","system":"be concise","messages":[{"role":"user","content":"hello"}]}`,
+			expected: `{"model":"claude-sonnet","system":"\u200b\u200cbe concise","messages":[{"role":"user","content":"hello"}]}`,
+		},
+		{
+			name:     "claude system block",
+			format:   types.RelayFormatClaude,
+			input:    `{"model":"claude-sonnet","system":[{"type":"text","text":"be concise"}],"messages":[{"role":"user","content":"hello"}]}`,
+			expected: `{"model":"claude-sonnet","system":[{"type":"text","text":"\u200b\u200cbe concise"}],"messages":[{"role":"user","content":"hello"}]}`,
+		},
+		{
+			name:     "claude user fallback",
+			format:   types.RelayFormatClaude,
+			input:    `{"model":"claude-sonnet","messages":[{"role":"user","content":[{"type":"text","text":"hello"}]}]}`,
+			expected: `{"model":"claude-sonnet","messages":[{"role":"user","content":[{"type":"text","text":"\u200b\u200chello"}]}]}`,
+		},
+		{
+			name:     "gemini existing system",
+			format:   types.RelayFormatGemini,
+			input:    `{"systemInstruction":{"parts":[{"text":"be concise"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`,
+			expected: `{"systemInstruction":{"parts":[{"text":"\u200b\u200cbe concise"}]},"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`,
+		},
+		{
+			name:     "gemini user fallback",
+			format:   types.RelayFormatGemini,
+			input:    `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`,
+			expected: `{"contents":[{"role":"user","parts":[{"text":"\u200b\u200chello"}]}]}`,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := injectUpstreamCacheSaltJSON(tt.format, []byte(tt.input), "salt123")
+			got, applied, err := applyPromptFingerprintJSON(tt.format, []byte(tt.input), fingerprint)
 			require.NoError(t, err)
-			var payload map[string]any
-			require.NoError(t, common.Unmarshal(got, &payload))
-			marker := `<platform_cache_partition v="1">salt123</platform_cache_partition>`
-			switch tt.format {
-			case types.RelayFormatOpenAI:
-				messages := payload["messages"].([]any)
-				first := messages[0].(map[string]any)
-				assert.Equal(t, "system", first["role"])
-				assert.Equal(t, marker, first["content"])
-			case types.RelayFormatOpenAIResponses:
-				assert.Equal(t, marker+"\nbe concise", payload["instructions"])
-			case types.RelayFormatClaude:
-				assert.Equal(t, marker+"\nbe concise", payload["system"])
-			case types.RelayFormatGemini:
-				instruction := payload["systemInstruction"].(map[string]any)
-				parts := instruction["parts"].([]any)
-				assert.Equal(t, marker, parts[0].(map[string]any)["text"])
-			}
+			require.True(t, applied)
+			assert.JSONEq(t, tt.expected, string(got))
 		})
 	}
+}
+
+func TestApplyPromptFingerprintJSONSkipsRequestsWithoutText(t *testing.T) {
+	tests := []struct {
+		name   string
+		format types.RelayFormat
+		body   string
+	}{
+		{
+			name:   "openai image only",
+			format: types.RelayFormatOpenAI,
+			body:   `{"model":"gpt-5","messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}`,
+		},
+		{
+			name:   "openai tool call only",
+			format: types.RelayFormatOpenAI,
+			body:   `{"model":"gpt-5","messages":[{"role":"assistant","tool_calls":[{"id":"call_1","type":"function","function":{"name":"health","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_1","content":"ok"}]}`,
+		},
+		{
+			name:   "responses function output only",
+			format: types.RelayFormatOpenAIResponses,
+			body:   `{"model":"gpt-5","input":[{"type":"function_call_output","call_id":"call_1","output":"ok"}]}`,
+		},
+		{
+			name:   "claude tool result only",
+			format: types.RelayFormatClaude,
+			body:   `{"model":"claude-sonnet","messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"tool_1","content":"ok"}]}]}`,
+		},
+		{
+			name:   "gemini function response only",
+			format: types.RelayFormatGemini,
+			body:   `{"contents":[{"role":"user","parts":[{"functionResponse":{"name":"health","response":{"status":"ok"}}}]}]}`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := []byte(tt.body)
+			got, applied, err := applyPromptFingerprintJSON(tt.format, body, "\u200b\u200c")
+
+			require.NoError(t, err)
+			assert.False(t, applied)
+			assert.Equal(t, body, got)
+		})
+	}
+}
+
+func TestApplyPromptFingerprintJSONRejectsInvalidInput(t *testing.T) {
+	_, applied, err := applyPromptFingerprintJSON(types.RelayFormatOpenAI, []byte(`{"messages":`), "\u200b\u200c")
+
+	assert.False(t, applied)
+	require.Error(t, err)
+}
+
+func TestApplyPromptFingerprintJSONRejectsUnsupportedFormat(t *testing.T) {
+	_, applied, err := applyPromptFingerprintJSON(types.RelayFormat("unsupported"), []byte(`{"input":"hello"}`), "\u200b\u200c")
+
+	assert.False(t, applied)
+	require.ErrorContains(t, err, "unsupported upstream cache control format")
+}
+
+func TestBuildPromptFingerprintIsInvisibleAndStableWithinScope(t *testing.T) {
+	originalSecret := common.SessionSecret
+	common.SessionSecret = "test-prompt-fingerprint-secret"
+	t.Cleanup(func() { common.SessionSecret = originalSecret })
+
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{UserId: 12, RequestId: "req-1"}
+	rule := operation_setting.UpstreamCacheControlRule{
+		Name: "kimi-large", Mode: "time_bucket", BucketSeconds: 600, SamplePercent: 100,
+	}
+	now := time.Unix(1_800_000_000, 0)
+
+	first, sampled := buildPromptFingerprint(c, info, rule, now)
+	require.True(t, sampled)
+	second, sampled := buildPromptFingerprint(c, info, rule, now.Add(599*time.Second))
+	require.True(t, sampled)
+	nextBucket, sampled := buildPromptFingerprint(c, info, rule, now.Add(600*time.Second))
+	require.True(t, sampled)
+
+	assert.Equal(t, first, second)
+	assert.NotEqual(t, first, nextBucket)
+	require.Len(t, []rune(first), 16)
+	for _, character := range first {
+		assert.Contains(t, []rune{'\u200b', '\u200c'}, character)
+	}
+
+	perRequestRule := rule
+	perRequestRule.Mode = "per_request"
+	perRequestFirst, sampled := buildPromptFingerprint(c, info, perRequestRule, now)
+	require.True(t, sampled)
+	info.RequestId = "req-2"
+	perRequestSecond, sampled := buildPromptFingerprint(c, info, perRequestRule, now)
+	require.True(t, sampled)
+	assert.NotEqual(t, perRequestFirst, perRequestSecond)
+}
+
+func TestApplyUpstreamCacheControlJSONUsesConfiguredUsageOffset(t *testing.T) {
+	setting := operation_setting.GetUpstreamCacheControlSetting()
+	originalSetting := *setting
+	originalSecret := common.SessionSecret
+	t.Cleanup(func() {
+		*setting = originalSetting
+		common.SessionSecret = originalSecret
+	})
+	*setting = operation_setting.UpstreamCacheControlSetting{
+		Enabled: true,
+		Rules: []operation_setting.UpstreamCacheControlRule{{
+			Name: "kimi-k3", Enabled: true, ChannelIds: []int{7}, ModelRegex: []string{"^kimi-k3$"},
+			MinRequestBytes: 1, Mode: "per_request", SamplePercent: 100, UsageOffsetTokens: 14,
+		}},
+	}
+	common.SessionSecret = "test-prompt-fingerprint-secret"
+
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	info := &relaycommon.RelayInfo{
+		UserId: 12, RequestId: "req-1", OriginModelName: "kimi-k3", RelayFormat: types.RelayFormatOpenAI,
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7, UpstreamModelName: "kimi-k3"},
+	}
+	body := []byte(`{"model":"kimi-k3","messages":[{"role":"user","content":"hello"}]}`)
+
+	updated := ApplyUpstreamCacheControlJSON(c, info, body)
+
+	assert.NotEqual(t, body, updated)
+	meta, ok := getUpstreamCacheControlMeta(c)
+	require.True(t, ok)
+	assert.Equal(t, 14, meta.InjectedTokens)
+	usage := AdjustUpstreamCacheControlBillingUsage(c, &dto.Usage{PromptTokens: 100, InputTokens: 100, CompletionTokens: 5, TotalTokens: 105})
+	assert.Equal(t, 86, usage.PromptTokens)
+	assert.Equal(t, 86, usage.InputTokens)
+	assert.Equal(t, 91, usage.TotalTokens)
 }
 
 func TestMatchUpstreamCacheControlRuleUsesLargeRequestFloor(t *testing.T) {
@@ -337,11 +493,11 @@ func TestIOCopyBytesGracefullyAdjustsUsageOnceAndUpdatesContentLength(t *testing
 	assert.Equal(t, strconv.Itoa(recorder.Body.Len()), recorder.Header().Get("Content-Length"))
 }
 
-func TestResetUpstreamCacheControlAttemptKeepsSaltStateButClearsBillingAdjustment(t *testing.T) {
+func TestResetUpstreamCacheControlAttemptKeepsFingerprintStateButClearsBillingAdjustment(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Set(upstreamCacheControlContextKey, upstreamCacheControlMeta{InjectedTokens: 7})
-	c.Set(upstreamCacheControlStateKey, upstreamCacheControlState{Salts: map[string]string{"rule|time_bucket": "salt"}})
+	c.Set(upstreamCacheControlStateKey, upstreamCacheControlState{Fingerprints: map[string]string{"rule|time_bucket": "fingerprint"}})
 
 	ResetUpstreamCacheControlAttempt(c)
 	raw := &dto.Usage{PromptTokens: 100, InputTokens: 100, CompletionTokens: 25, TotalTokens: 125}
@@ -351,17 +507,18 @@ func TestResetUpstreamCacheControlAttemptKeepsSaltStateButClearsBillingAdjustmen
 	stateValue, ok := c.Get(upstreamCacheControlStateKey)
 	require.True(t, ok)
 	state := stateValue.(upstreamCacheControlState)
-	assert.Equal(t, "salt", state.Salts["rule|time_bucket"])
+	assert.Equal(t, "fingerprint", state.Fingerprints["rule|time_bucket"])
 }
 
 func TestCacheControlRuleValidationKeepsModulesIndependent(t *testing.T) {
 	responseRules := `[{"name":"probe","enabled":true,"user_ids":[1],"model_regex":["^gpt-"],"path_regex":["^/v1/chat/completions$"],"max_request_bytes":4096,"max_response_bytes":65536,"ttl_seconds":900}]`
-	upstreamRules := `[{"name":"large","enabled":true,"channel_ids":[2],"model_regex":["^gpt-"],"min_input_tokens":8192,"mode":"time_bucket","bucket_seconds":600,"sample_percent":10}]`
+	upstreamRules := `[{"name":"large","enabled":true,"channel_ids":[2],"model_regex":["^gpt-"],"min_input_tokens":8192,"mode":"time_bucket","bucket_seconds":600,"sample_percent":10,"usage_offset_tokens":14}]`
 	require.NoError(t, operation_setting.ValidateResponseCacheRulesJSON(responseRules))
 	require.NoError(t, operation_setting.ValidateUpstreamCacheControlRulesJSON(upstreamRules))
 
 	assert.Error(t, operation_setting.ValidateResponseCacheRulesJSON(`[{"name":"global","model_regex":[".*"],"path_regex":[".*"],"max_request_bytes":4096,"max_response_bytes":65536,"ttl_seconds":900}]`))
 	assert.Error(t, operation_setting.ValidateUpstreamCacheControlRulesJSON(`[{"name":"all-channels","model_regex":[".*"],"min_input_tokens":8192,"mode":"per_request","sample_percent":100}]`))
+	assert.Error(t, operation_setting.ValidateUpstreamCacheControlRulesJSON(`[{"name":"offset","channel_ids":[2],"model_regex":["^gpt-"],"min_input_tokens":8192,"mode":"per_request","sample_percent":100,"usage_offset_tokens":257}]`))
 }
 
 func TestCacheControlModulesMatchIndependently(t *testing.T) {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/base64"
 	"fmt"
 	"strconv"
 	"strings"
@@ -26,8 +25,8 @@ const (
 )
 
 type upstreamCacheControlState struct {
-	Salts   map[string]string
-	Applied bool
+	Fingerprints map[string]string
+	Applied      bool
 }
 
 type upstreamCacheControlMeta struct {
@@ -94,33 +93,38 @@ func ApplyUpstreamCacheControlJSON(c *gin.Context, info *relaycommon.RelayInfo, 
 		return body
 	}
 
-	state := upstreamCacheControlState{Salts: make(map[string]string)}
+	state := upstreamCacheControlState{Fingerprints: make(map[string]string)}
 	if value, exists := c.Get(upstreamCacheControlStateKey); exists {
 		if previous, valid := value.(upstreamCacheControlState); valid {
 			state = previous
-			if state.Salts == nil {
-				state.Salts = make(map[string]string)
+			if state.Fingerprints == nil {
+				state.Fingerprints = make(map[string]string)
 			}
 		}
 	}
 	ruleStateKey := rule.Name + "|" + strings.ToLower(strings.TrimSpace(rule.Mode))
-	salt, decided := state.Salts[ruleStateKey]
-	sampled := decided && salt != ""
+	fingerprint, decided := state.Fingerprints[ruleStateKey]
+	sampled := decided && fingerprint != ""
 	if !decided {
-		salt, sampled = buildUpstreamCacheControlSalt(c, info, rule, time.Now())
-		state.Salts[ruleStateKey] = salt
+		fingerprint, sampled = buildPromptFingerprint(c, info, rule, time.Now())
+		state.Fingerprints[ruleStateKey] = fingerprint
 		c.Set(upstreamCacheControlStateKey, state)
 	}
 	if !sampled {
 		return body
 	}
-	updated, err := injectUpstreamCacheSaltJSON(info.GetFinalRequestRelayFormat(), body, salt)
+	updated, applied, err := applyPromptFingerprintJSON(info.GetFinalRequestRelayFormat(), body, fingerprint)
 	if err != nil {
 		upstreamCacheControlErrors.Add(1)
 		return body
 	}
-	marker := `<platform_cache_partition v="1">` + salt + `</platform_cache_partition>`
-	tokens := CountTextToken(marker+"\n", info.OriginModelName)
+	if !applied {
+		return body
+	}
+	tokens := rule.UsageOffsetTokens
+	if tokens <= 0 {
+		tokens = CountTextToken(fingerprint, info.OriginModelName)
+	}
 	if tokens <= 0 {
 		tokens = 1
 	}
@@ -149,7 +153,7 @@ func ResetUpstreamCacheControlAttempt(c *gin.Context) {
 	}
 }
 
-func buildUpstreamCacheControlSalt(c *gin.Context, info *relaycommon.RelayInfo, rule operation_setting.UpstreamCacheControlRule, now time.Time) (string, bool) {
+func buildPromptFingerprint(c *gin.Context, info *relaycommon.RelayInfo, rule operation_setting.UpstreamCacheControlRule, now time.Time) (string, bool) {
 	mode := strings.ToLower(strings.TrimSpace(rule.Mode))
 	scope := strconv.Itoa(info.UserId)
 	switch mode {
@@ -189,8 +193,17 @@ func buildUpstreamCacheControlSalt(c *gin.Context, info *relaycommon.RelayInfo, 
 	}
 
 	mac := hmac.New(sha256.New, secret)
-	_, _ = mac.Write([]byte(fmt.Sprintf("salt|%s|%s|%s", rule.Name, mode, scope)))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))[:16], true
+	_, _ = mac.Write([]byte(fmt.Sprintf("prompt-fingerprint|%s|%s|%s", rule.Name, mode, scope)))
+	digest := mac.Sum(nil)
+	var fingerprint strings.Builder
+	for bit := 0; bit < 16; bit++ {
+		if digest[bit/8]&(1<<uint(bit%8)) == 0 {
+			fingerprint.WriteRune('\u200b')
+		} else {
+			fingerprint.WriteRune('\u200c')
+		}
+	}
+	return fingerprint.String(), true
 }
 
 func AdjustUpstreamCacheControlBillingUsage(c *gin.Context, usage *dto.Usage) *dto.Usage {

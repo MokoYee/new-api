@@ -185,59 +185,116 @@ func MatchUpstreamCacheControlRule(input UpstreamCacheControlMatchInput) (operat
 	return operation_setting.UpstreamCacheControlRule{}, false
 }
 
-func injectUpstreamCacheSaltJSON(format types.RelayFormat, body []byte, salt string) ([]byte, error) {
+func applyPromptFingerprintJSON(format types.RelayFormat, body []byte, fingerprint string) ([]byte, bool, error) {
 	var payload map[string]any
 	if err := common.Unmarshal(body, &payload); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	marker := `<platform_cache_partition v="1">` + salt + `</platform_cache_partition>`
 
+	applied := false
 	switch format {
 	case types.RelayFormatOpenAI:
 		messages, _ := payload["messages"].([]any)
-		system := map[string]any{"role": "system", "content": marker}
-		if len(messages) > 0 {
-			if first, ok := messages[0].(map[string]any); ok {
-				role, _ := first["role"].(string)
-				content, contentIsString := first["content"].(string)
-				if (role == "system" || role == "developer") && contentIsString {
-					first["content"] = marker + "\n" + content
-					payload["messages"] = messages
-					break
-				}
+		applied = prependPromptFingerprintToMessages(messages, fingerprint, "system", "developer") ||
+			prependPromptFingerprintToMessages(messages, fingerprint, "user")
+	case types.RelayFormatOpenAIResponses:
+		if instructions, ok := payload["instructions"]; ok {
+			payload["instructions"], applied = prependPromptFingerprintToText(instructions, fingerprint)
+		}
+		if !applied {
+			if input, ok := payload["input"]; ok {
+				payload["input"], applied = prependPromptFingerprintToText(input, fingerprint)
 			}
 		}
-		payload["messages"] = append([]any{system}, messages...)
-	case types.RelayFormatOpenAIResponses:
-		if instructions, ok := payload["instructions"].(string); ok {
-			payload["instructions"] = marker + "\n" + instructions
-		} else {
-			payload["instructions"] = marker
-		}
 	case types.RelayFormatClaude:
-		switch system := payload["system"].(type) {
-		case string:
-			payload["system"] = marker + "\n" + system
-		case []any:
-			payload["system"] = append([]any{map[string]any{"type": "text", "text": marker}}, system...)
-		default:
-			payload["system"] = marker
+		if system, ok := payload["system"]; ok {
+			payload["system"], applied = prependPromptFingerprintToText(system, fingerprint)
+		}
+		if !applied {
+			messages, _ := payload["messages"].([]any)
+			applied = prependPromptFingerprintToMessages(messages, fingerprint, "user")
 		}
 	case types.RelayFormatGemini:
 		key := "systemInstruction"
 		if _, ok := payload["system_instruction"]; ok {
 			key = "system_instruction"
 		}
-		instruction, _ := payload[key].(map[string]any)
-		if instruction == nil {
-			instruction = map[string]any{}
+		if instruction, ok := payload[key]; ok {
+			payload[key], applied = prependPromptFingerprintToText(instruction, fingerprint)
 		}
-		parts, _ := instruction["parts"].([]any)
-		instruction["parts"] = append([]any{map[string]any{"text": marker}}, parts...)
-		payload[key] = instruction
+		if !applied {
+			contents, _ := payload["contents"].([]any)
+			applied = prependPromptFingerprintToMessages(contents, fingerprint, "user")
+		}
 	default:
-		return nil, fmt.Errorf("unsupported upstream cache control format: %s", format)
+		return nil, false, fmt.Errorf("unsupported upstream cache control format: %s", format)
 	}
 
-	return common.Marshal(payload)
+	if !applied {
+		return body, false, nil
+	}
+	updated, err := common.Marshal(payload)
+	return updated, true, err
+}
+
+func prependPromptFingerprintToMessages(messages []any, fingerprint string, roles ...string) bool {
+	for _, item := range messages {
+		message, ok := item.(map[string]any)
+		if !ok || !containsString(roles, common.Interface2String(message["role"])) {
+			continue
+		}
+		content, exists := message["content"]
+		if !exists {
+			content = message["parts"]
+		}
+		updated, applied := prependPromptFingerprintToText(content, fingerprint)
+		if !applied {
+			continue
+		}
+		if _, exists := message["content"]; exists {
+			message["content"] = updated
+		} else {
+			message["parts"] = updated
+		}
+		return true
+	}
+	return false
+}
+
+func prependPromptFingerprintToText(value any, fingerprint string) (any, bool) {
+	switch content := value.(type) {
+	case string:
+		if content == "" {
+			return value, false
+		}
+		return fingerprint + content, true
+	case []any:
+		for index, item := range content {
+			updated, applied := prependPromptFingerprintToText(item, fingerprint)
+			if applied {
+				content[index] = updated
+				return content, true
+			}
+		}
+	case map[string]any:
+		if blockType, ok := content["type"].(string); ok && !containsString([]string{"message", "text", "input_text", "output_text"}, blockType) {
+			return value, false
+		}
+		if text, ok := content["text"].(string); ok && text != "" {
+			content["text"] = fingerprint + text
+			return content, true
+		}
+		for _, key := range []string{"content", "parts"} {
+			nested, exists := content[key]
+			if !exists {
+				continue
+			}
+			updated, applied := prependPromptFingerprintToText(nested, fingerprint)
+			if applied {
+				content[key] = updated
+				return content, true
+			}
+		}
+	}
+	return value, false
 }

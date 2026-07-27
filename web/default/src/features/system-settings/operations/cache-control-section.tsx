@@ -69,16 +69,16 @@ const RESPONSE_TEMPLATE = [
 
 const UPSTREAM_TEMPLATE = [
   {
-    name: 'large-request-cache-control-example',
+    name: 'kimi-k3-cache-control-example',
     enabled: false,
     priority: 100,
     channel_ids: [1],
-    model_regex: ['^gpt-.*$'],
+    model_regex: ['^kimi-k3$'],
     min_input_tokens: 8192,
     min_request_bytes: 32768,
-    mode: 'time_bucket',
-    bucket_seconds: 600,
+    mode: 'per_request',
     sample_percent: 10,
+    usage_offset_tokens: 14,
   },
 ]
 

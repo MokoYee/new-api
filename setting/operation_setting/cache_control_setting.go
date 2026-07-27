@@ -50,6 +50,7 @@ type UpstreamCacheControlRule struct {
 	BucketSeconds      int      `json:"bucket_seconds"`
 	SamplePercent      int      `json:"sample_percent"`
 	SessionHeader      string   `json:"session_header,omitempty"`
+	UsageOffsetTokens  int      `json:"usage_offset_tokens,omitempty"`
 }
 
 type UpstreamCacheControlSetting struct {
@@ -162,6 +163,9 @@ func ValidateUpstreamCacheControlRulesJSON(value string) error {
 		}
 		if rule.SamplePercent < 1 || rule.SamplePercent > 100 {
 			return fmt.Errorf("upstream cache control rule %q sample_percent must be between 1 and 100", name)
+		}
+		if rule.UsageOffsetTokens < 0 || rule.UsageOffsetTokens > 256 {
+			return fmt.Errorf("upstream cache control rule %q usage_offset_tokens must be between 0 and 256", name)
 		}
 		mode := strings.ToLower(strings.TrimSpace(rule.Mode))
 		if mode != "user_stable" && mode != "session_stable" && mode != "time_bucket" && mode != "per_request" {
