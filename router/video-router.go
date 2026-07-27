@@ -46,6 +46,7 @@ func SetVideoRouter(router *gin.Engine) {
 	turboVideoMaterialRouter.Use(middleware.RouteTag("relay"))
 	turboVideoMaterialRouter.Use(middleware.SystemPerformanceCheck())
 	turboVideoMaterialRouter.Use(middleware.VideoMaterialAuthDispatch())
+	turboVideoMaterialRouter.Use(middleware.UnifiedVideoMaterialCreateLog())
 	{
 		turboVideoMaterialRouter.POST("", controller.ProxyVideoMaterialVolcArk)
 		turboVideoMaterialRouter.POST("/", controller.ProxyVideoMaterialVolcArk)
@@ -70,7 +71,7 @@ func SetVideoRouter(router *gin.Engine) {
 		videoMaterialRouter.GET("/groups/:id", controller.ProxyVideoMaterialGroup)
 		videoMaterialRouter.PUT("/groups/:id", controller.ProxyVideoMaterialGroup)
 		videoMaterialRouter.DELETE("/groups/:id", controller.ProxyVideoMaterialGroup)
-		videoMaterialRouter.POST("/assets", controller.ProxyVideoMaterialAssets)
+		videoMaterialRouter.POST("/assets", middleware.TurboCompatibleVideoMaterialCreateLog(), controller.ProxyVideoMaterialAssets)
 		videoMaterialRouter.GET("/assets", controller.ProxyVideoMaterialAssets)
 		videoMaterialRouter.POST("/assets/:id/recreate", controller.ProxyVideoMaterialAssetRecreate)
 		videoMaterialRouter.GET("/assets/:id", controller.ProxyVideoMaterialAsset)

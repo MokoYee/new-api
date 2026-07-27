@@ -484,6 +484,7 @@ export const STATIC_I18N_KEYS = [
   'Drawing Logs',
   'Drawing task records',
   'Task Logs',
+  'Material Logs',
   'System task records',
   'Personal Center Area',
   'User personal functions',

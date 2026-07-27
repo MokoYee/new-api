@@ -695,11 +695,15 @@ func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelNa
 }
 
 func CountOldLog(ctx context.Context, targetTimestamp int64) (int64, error) {
-	var total int64
-	if err := LOG_DB.WithContext(ctx).Model(&Log{}).Where("created_at < ?", targetTimestamp).Count(&total).Error; err != nil {
+	var logTotal int64
+	if err := LOG_DB.WithContext(ctx).Model(&Log{}).Where("created_at < ?", targetTimestamp).Count(&logTotal).Error; err != nil {
 		return 0, err
 	}
-	return total, nil
+	materialTotal, err := CountOldVideoMaterialLogs(ctx, targetTimestamp)
+	if err != nil {
+		return 0, err
+	}
+	return logTotal + materialTotal, nil
 }
 
 func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (int64, error) {
@@ -715,27 +719,43 @@ func DeleteOldLogBatch(ctx context.Context, targetTimestamp int64, limit int) (i
 		// per-batch mutations would be pathologically slow. Remove all matching
 		// rows in a single synchronous mutation regardless of limit; the reported
 		// count lets the caller's progress loop complete in one pass.
-		total, err := CountOldLog(ctx, targetTimestamp)
+		var logTotal int64
+		if err := LOG_DB.WithContext(ctx).Model(&Log{}).Where("created_at < ?", targetTimestamp).Count(&logTotal).Error; err != nil {
+			return 0, err
+		}
+		materialTotal, err := CountOldVideoMaterialLogs(ctx, targetTimestamp)
 		if err != nil {
 			return 0, err
 		}
-		if total == 0 {
-			return 0, nil
+		if logTotal > 0 {
+			if err := LOG_DB.WithContext(ctx).Exec(
+				"ALTER TABLE logs DELETE WHERE created_at < ? SETTINGS mutations_sync = 1",
+				targetTimestamp,
+			).Error; err != nil {
+				return 0, err
+			}
 		}
-		if err := LOG_DB.WithContext(ctx).Exec(
-			"ALTER TABLE logs DELETE WHERE created_at < ? SETTINGS mutations_sync = 1",
-			targetTimestamp,
-		).Error; err != nil {
-			return 0, err
+		if materialTotal > 0 {
+			if _, err := DeleteOldVideoMaterialLogsBatch(ctx, targetTimestamp, limit); err != nil {
+				return 0, err
+			}
 		}
-		return total, nil
+		return logTotal + materialTotal, nil
 	}
 
 	result := LOG_DB.WithContext(ctx).Where("created_at < ?", targetTimestamp).Limit(limit).Delete(&Log{})
 	if nil != result.Error {
 		return 0, result.Error
 	}
-	return result.RowsAffected, nil
+	deleted := result.RowsAffected
+	if deleted >= int64(limit) {
+		return deleted, nil
+	}
+	materialDeleted, err := DeleteOldVideoMaterialLogsBatch(ctx, targetTimestamp, limit-int(deleted))
+	if err != nil {
+		return deleted, err
+	}
+	return deleted + materialDeleted, nil
 }
 
 func DeleteOldLog(ctx context.Context, targetTimestamp int64, limit int) (int64, error) {

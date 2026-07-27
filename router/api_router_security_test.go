@@ -55,6 +55,18 @@ func TestIntradayUsageRoutesRejectAnonymousRequests(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
+func TestVideoMaterialLogRoutesRejectAnonymousRequests(t *testing.T) {
+	engine := newSecurityTestAPIRouter()
+	for _, target := range []string{
+		"/api/video-material-log/",
+		"/api/video-material-log/request-id",
+	} {
+		recorder := httptest.NewRecorder()
+		engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, target, nil))
+		require.Equal(t, http.StatusUnauthorized, recorder.Code, target)
+	}
+}
+
 func TestIntradayUsageRouteMatchesAnalyticsScopePermission(t *testing.T) {
 	originalDB := model.DB
 	originalLogDB := model.LOG_DB

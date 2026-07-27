@@ -28,7 +28,7 @@ import type { UsageLog } from './data/schema'
 /**
  * Log category for different log types
  */
-export type LogCategory = 'common' | 'drawing' | 'task'
+export type LogCategory = 'common' | 'drawing' | 'task' | 'material'
 
 // ============================================================================
 // Filter Types
@@ -70,9 +70,24 @@ export interface TaskLogFilters extends CommonFilters {
 }
 
 /**
+ * Material library log filters (admin only)
+ */
+export interface MaterialLogFilters extends CommonFilters {
+  requestId?: string
+  publicAssetId?: string
+  username?: string
+  mode?: 'unified' | 'turbo_compatible'
+  outcome?: 'success' | 'failure'
+}
+
+/**
  * Union type for all log filters
  */
-export type LogFilters = CommonLogFilters | DrawingLogFilters | TaskLogFilters
+export type LogFilters =
+  | CommonLogFilters
+  | DrawingLogFilters
+  | TaskLogFilters
+  | MaterialLogFilters
 
 // ============================================================================
 // Common Logs Additional Types
@@ -298,6 +313,42 @@ export interface TaskLog {
 }
 
 // ============================================================================
+// Material Library Log Types
+// ============================================================================
+
+export type MaterialLogMode = 'unified' | 'turbo_compatible'
+export type MaterialLogOutcome = 'success' | 'failure'
+
+export interface MaterialLog {
+  request_id: string
+  created_at: number
+  user_id: number
+  username?: string
+  token_id: number
+  token_name?: string
+  group_name?: string
+  channel_id: number
+  channel_name?: string
+  mode: MaterialLogMode
+  action: string
+  method: string
+  path: string
+  public_asset_id?: string
+  status_code: number
+  outcome: MaterialLogOutcome
+  error_code?: string
+  duration_ms: number
+  provider?: string
+}
+
+export interface MaterialLogDetail extends MaterialLog {
+  request_body?: string
+  response_body?: string
+  request_truncated?: boolean
+  response_truncated?: boolean
+}
+
+// ============================================================================
 // Common Log Types
 // ============================================================================
 
@@ -320,7 +371,7 @@ export interface GetLogsResponse {
   success: boolean
   message?: string
   data?: {
-    items: UsageLog[] | MidjourneyLog[] | TaskLog[]
+    items: UsageLog[] | MidjourneyLog[] | TaskLog[] | MaterialLog[]
     total: number
     page: number
     page_size: number
@@ -370,6 +421,25 @@ export interface GetTaskLogsParams {
   task_id?: string
   start_timestamp?: number
   end_timestamp?: number
+}
+
+export interface GetMaterialLogsParams {
+  p?: number
+  page_size?: number
+  start_timestamp?: number
+  end_timestamp?: number
+  request_id?: string
+  public_asset_id?: string
+  channel_id?: string
+  username?: string
+  mode?: MaterialLogMode
+  outcome?: MaterialLogOutcome
+}
+
+export interface GetMaterialLogDetailResponse {
+  success: boolean
+  message?: string
+  data?: MaterialLogDetail
 }
 
 export type UsageStatsReportType = 'summary' | 'user' | 'channel' | 'profit'

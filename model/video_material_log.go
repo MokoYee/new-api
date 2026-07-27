@@ -1,0 +1,244 @@
+package model
+
+import (
+	"context"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
+)
+
+const (
+	VideoMaterialLogBodyLimit           = 16 * 1024
+	VideoMaterialLogModeUnified         = "unified"
+	VideoMaterialLogModeTurboCompatible = "turbo_compatible"
+	VideoMaterialLogOutcomeSuccess      = "success"
+	VideoMaterialLogOutcomeFailure      = "failure"
+)
+
+// VideoMaterialLog 记录一组客户可见的 CreateAsset 请求和响应，
+// 不保存上游凭证及内部转换报文。
+type VideoMaterialLog struct {
+	RequestID         string `json:"request_id" gorm:"column:request_id;type:varchar(128);primaryKey"`
+	CreatedAt         int64  `json:"created_at" gorm:"column:created_at;bigint;index:idx_video_material_logs_created_request,priority:1;index:idx_video_material_logs_channel_created,priority:2"`
+	DurationMs        int64  `json:"duration_ms" gorm:"column:duration_ms;bigint;not null;default:0"`
+	UserID            int    `json:"user_id" gorm:"column:user_id;index:idx_video_material_logs_user_created,priority:1"`
+	Username          string `json:"username" gorm:"column:username;type:varchar(128);index;default:''"`
+	TokenID           int    `json:"token_id" gorm:"column:token_id;index;default:0"`
+	TokenName         string `json:"token_name" gorm:"column:token_name;type:varchar(128);default:''"`
+	GroupName         string `json:"group_name" gorm:"column:group_name;type:varchar(128);default:''"`
+	ChannelID         int    `json:"channel_id" gorm:"column:channel_id;index:idx_video_material_logs_channel_created,priority:1;default:0"`
+	ChannelName       string `json:"channel_name" gorm:"column:channel_name;type:varchar(255);default:''"`
+	Provider          string `json:"provider" gorm:"column:provider;type:varchar(64);default:''"`
+	Mode              string `json:"mode" gorm:"column:mode;type:varchar(32);index;not null"`
+	Action            string `json:"action" gorm:"column:action;type:varchar(64);not null"`
+	Method            string `json:"method" gorm:"column:method;type:varchar(16);not null"`
+	Path              string `json:"path" gorm:"column:path;type:varchar(255);not null"`
+	PublicAssetID     string `json:"public_asset_id" gorm:"column:public_asset_id;type:varchar(128);index;default:''"`
+	StatusCode        int    `json:"status_code" gorm:"column:status_code;not null;default:0"`
+	Outcome           string `json:"outcome" gorm:"column:outcome;type:varchar(16);not null"`
+	ErrorCode         string `json:"error_code" gorm:"column:error_code;type:varchar(128);default:''"`
+	RequestBody       string `json:"request_body,omitempty" gorm:"column:request_body;type:text"`
+	ResponseBody      string `json:"response_body,omitempty" gorm:"column:response_body;type:text"`
+	RequestTruncated  bool   `json:"request_truncated,omitempty" gorm:"column:request_truncated;not null"`
+	ResponseTruncated bool   `json:"response_truncated,omitempty" gorm:"column:response_truncated;not null"`
+}
+
+type VideoMaterialLogQuery struct {
+	StartTimestamp int64
+	EndTimestamp   int64
+	RequestID      string
+	PublicAssetID  string
+	ChannelID      int
+	Username       string
+	Mode           string
+	Outcome        string
+	Offset         int
+	Limit          int
+}
+
+const videoMaterialLogListColumns = "request_id, created_at, duration_ms, user_id, username, token_id, token_name, group_name, channel_id, channel_name, provider, mode, action, method, path, public_asset_id, status_code, outcome, error_code"
+
+const videoMaterialLogDetailColumns = videoMaterialLogListColumns + ", request_body, response_body, request_truncated, response_truncated"
+
+func InsertVideoMaterialLog(ctx context.Context, entry *VideoMaterialLog) error {
+	if entry == nil {
+		return gorm.ErrInvalidData
+	}
+	normalizeVideoMaterialLog(entry)
+	if entry.RequestID == "" || entry.CreatedAt <= 0 ||
+		(entry.Mode != VideoMaterialLogModeUnified && entry.Mode != VideoMaterialLogModeTurboCompatible) ||
+		(entry.Outcome != VideoMaterialLogOutcomeSuccess && entry.Outcome != VideoMaterialLogOutcomeFailure) {
+		return gorm.ErrInvalidData
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return LOG_DB.WithContext(ctx).Create(entry).Error
+}
+
+func normalizeVideoMaterialLog(entry *VideoMaterialLog) {
+	entry.RequestID, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.RequestID), 128)
+	entry.Username, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.Username), 128)
+	entry.TokenName, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.TokenName), 128)
+	entry.GroupName, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.GroupName), 128)
+	entry.ChannelName, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.ChannelName), 255)
+	entry.Provider, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.Provider), 64)
+	entry.Mode, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.Mode), 32)
+	entry.Action, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.Action), 64)
+	entry.Method, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.Method), 16)
+	entry.Path, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.Path), 255)
+	entry.PublicAssetID, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.PublicAssetID), 128)
+	entry.ErrorCode, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.ErrorCode), 128)
+	var changed bool
+	entry.RequestBody, changed = truncateVideoMaterialLogUTF8(entry.RequestBody, VideoMaterialLogBodyLimit)
+	entry.RequestTruncated = entry.RequestTruncated || changed
+	entry.ResponseBody, changed = truncateVideoMaterialLogUTF8(entry.ResponseBody, VideoMaterialLogBodyLimit)
+	entry.ResponseTruncated = entry.ResponseTruncated || changed
+}
+
+// truncateVideoMaterialLogUTF8 按字节限制日志字段，同时保证不会把 UTF-8 字符切成非法序列。
+func truncateVideoMaterialLogUTF8(value string, maxBytes int) (string, bool) {
+	normalized := strings.ToValidUTF8(value, "\uFFFD")
+	changed := normalized != value
+	if maxBytes <= 0 || len(normalized) <= maxBytes {
+		return normalized, changed
+	}
+	end := maxBytes
+	for end > 0 && !utf8.ValidString(normalized[:end]) {
+		end--
+	}
+	return normalized[:end], true
+}
+
+func ListVideoMaterialLogs(ctx context.Context, query VideoMaterialLogQuery) ([]*VideoMaterialLog, int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	db := applyVideoMaterialLogQuery(LOG_DB.WithContext(ctx).Model(&VideoMaterialLog{}), query)
+	if db.Error != nil {
+		return nil, 0, db.Error
+	}
+	var total int64
+	if err := db.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	if query.Offset < 0 {
+		query.Offset = 0
+	}
+	if query.Limit <= 0 {
+		query.Limit = common.ItemsPerPage
+	} else if query.Limit > 100 {
+		query.Limit = 100
+	}
+	var rows []*VideoMaterialLog
+	err := db.Select(videoMaterialLogListColumns).
+		Order("created_at DESC, request_id DESC").
+		Offset(query.Offset).
+		Limit(query.Limit).
+		Find(&rows).Error
+	return rows, total, err
+}
+
+func GetVideoMaterialLogByRequestID(ctx context.Context, requestID string) (*VideoMaterialLog, error) {
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var entry VideoMaterialLog
+	err := LOG_DB.WithContext(ctx).
+		Select(videoMaterialLogDetailColumns).
+		Where("request_id = ?", requestID).
+		Limit(1).
+		First(&entry).Error
+	if err != nil {
+		return nil, err
+	}
+	return &entry, nil
+}
+
+func applyVideoMaterialLogQuery(db *gorm.DB, query VideoMaterialLogQuery) *gorm.DB {
+	if query.StartTimestamp > 0 {
+		db = db.Where("created_at >= ?", query.StartTimestamp)
+	}
+	if query.EndTimestamp > 0 {
+		db = db.Where("created_at <= ?", query.EndTimestamp)
+	}
+	if requestID := strings.TrimSpace(query.RequestID); requestID != "" {
+		db = db.Where("request_id = ?", requestID)
+	}
+	if publicAssetID := strings.TrimSpace(query.PublicAssetID); publicAssetID != "" {
+		db = db.Where("public_asset_id = ?", publicAssetID)
+	}
+	if query.ChannelID > 0 {
+		db = db.Where("channel_id = ?", query.ChannelID)
+	}
+	if username := strings.TrimSpace(query.Username); username != "" {
+		var err error
+		db, err = applyExplicitLogTextFilter(db, "username", username)
+		if err != nil {
+			db.AddError(err)
+			return db
+		}
+	}
+	if mode := strings.TrimSpace(query.Mode); mode != "" {
+		db = db.Where("mode = ?", mode)
+	}
+	if outcome := strings.TrimSpace(query.Outcome); outcome != "" {
+		db = db.Where("outcome = ?", outcome)
+	}
+	return db
+}
+
+func CountOldVideoMaterialLogs(ctx context.Context, targetTimestamp int64) (int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var total int64
+	err := LOG_DB.WithContext(ctx).Model(&VideoMaterialLog{}).
+		Where("created_at < ?", targetTimestamp).
+		Count(&total).Error
+	return total, err
+}
+
+func DeleteOldVideoMaterialLogsBatch(ctx context.Context, targetTimestamp int64, limit int) (int64, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if limit <= 0 {
+		limit = 100
+	}
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		total, err := CountOldVideoMaterialLogs(ctx, targetTimestamp)
+		if err != nil || total == 0 {
+			return total, err
+		}
+		err = LOG_DB.WithContext(ctx).Exec(
+			"ALTER TABLE video_material_logs DELETE WHERE created_at < ? SETTINGS mutations_sync = 1",
+			targetTimestamp,
+		).Error
+		return total, err
+	}
+	var requestIDs []string
+	if err := LOG_DB.WithContext(ctx).Model(&VideoMaterialLog{}).
+		Where("created_at < ?", targetTimestamp).
+		Order("created_at ASC, request_id ASC").
+		Limit(limit).
+		Pluck("request_id", &requestIDs).Error; err != nil {
+		return 0, err
+	}
+	if len(requestIDs) == 0 {
+		return 0, nil
+	}
+	result := LOG_DB.WithContext(ctx).
+		Where("request_id IN ?", requestIDs).
+		Delete(&VideoMaterialLog{})
+	return result.RowsAffected, result.Error
+}

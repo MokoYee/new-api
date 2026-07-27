@@ -413,7 +413,7 @@ func migrateLOGDB() error {
 		}
 		return migrateGatewayTelemetryDB()
 	}
-	if err := LOG_DB.AutoMigrate(&Log{}); err != nil {
+	if err := LOG_DB.AutoMigrate(&Log{}, &VideoMaterialLog{}); err != nil {
 		return err
 	}
 	return migrateGatewayTelemetryDB()
@@ -431,7 +431,13 @@ func migrateClickHouseLogDB() error {
 	if err := LOG_DB.Exec(clickHouseLogCreateTableSQL(ttlDays)).Error; err != nil {
 		return err
 	}
-	return syncClickHouseLogTTL(ttlDays)
+	if err := LOG_DB.Exec(clickHouseVideoMaterialLogCreateTableSQL(ttlDays)).Error; err != nil {
+		return err
+	}
+	if err := syncClickHouseLogTTL(ttlDays); err != nil {
+		return err
+	}
+	return syncClickHouseVideoMaterialLogTTL(ttlDays)
 }
 
 func migrateClickHouseGatewayTelemetryDB() error {
@@ -583,25 +589,69 @@ PARTITION BY toYYYYMM(toDateTime(created_at))
 ORDER BY (created_at, request_id)%s`, clickHouseLogTTLClause(ttlDays))
 }
 
+func clickHouseVideoMaterialLogCreateTableSQL(ttlDays int) string {
+	return fmt.Sprintf(`
+CREATE TABLE IF NOT EXISTS video_material_logs (
+	request_id String,
+	created_at Int64,
+	duration_ms Int64 DEFAULT 0,
+	user_id Int32 DEFAULT 0,
+	username String DEFAULT '',
+	token_id Int32 DEFAULT 0,
+	token_name String DEFAULT '',
+	group_name String DEFAULT '',
+	channel_id Int32 DEFAULT 0,
+	channel_name String DEFAULT '',
+	provider String DEFAULT '',
+	mode String,
+	action String,
+	method String,
+	path String,
+	public_asset_id String DEFAULT '',
+	status_code Int32 DEFAULT 0,
+	outcome String,
+	error_code String DEFAULT '',
+	request_body String DEFAULT '',
+	response_body String DEFAULT '',
+	request_truncated UInt8 DEFAULT 0,
+	response_truncated UInt8 DEFAULT 0
+)
+ENGINE = MergeTree()
+PARTITION BY toYYYYMM(toDateTime(created_at))
+ORDER BY (created_at, request_id)%s`, clickHouseLogTTLClause(ttlDays))
+}
+
 func syncClickHouseLogTTL(ttlDays int) error {
+	return syncClickHouseTableTTL("logs", ttlDays)
+}
+
+func syncClickHouseVideoMaterialLogTTL(ttlDays int) error {
+	return syncClickHouseTableTTL("video_material_logs", ttlDays)
+}
+
+func syncClickHouseTableTTL(tableName string, ttlDays int) error {
 	expression := clickHouseLogTTLExpression(ttlDays)
 	if expression != "" {
-		return LOG_DB.Exec("ALTER TABLE logs MODIFY TTL " + expression).Error
+		return LOG_DB.Exec("ALTER TABLE " + tableName + " MODIFY TTL " + expression).Error
 	}
 
-	hasTTL, err := clickHouseLogTableHasTTL()
+	hasTTL, err := clickHouseTableHasTTL(tableName)
 	if err != nil {
 		return err
 	}
 	if !hasTTL {
 		return nil
 	}
-	return LOG_DB.Exec("ALTER TABLE logs REMOVE TTL").Error
+	return LOG_DB.Exec("ALTER TABLE " + tableName + " REMOVE TTL").Error
 }
 
 func clickHouseLogTableHasTTL() (bool, error) {
+	return clickHouseTableHasTTL("logs")
+}
+
+func clickHouseTableHasTTL(tableName string) (bool, error) {
 	var createTableSQL string
-	if err := LOG_DB.Raw("SHOW CREATE TABLE logs").Scan(&createTableSQL).Error; err != nil {
+	if err := LOG_DB.Raw("SHOW CREATE TABLE " + tableName).Scan(&createTableSQL).Error; err != nil {
 		return false, err
 	}
 	return clickHouseCreateTableHasTTL(createTableSQL), nil

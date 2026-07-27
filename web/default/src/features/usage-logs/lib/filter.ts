@@ -26,6 +26,7 @@ import type {
   CommonLogFilters,
   DrawingLogFilters,
   TaskLogFilters,
+  MaterialLogFilters,
 } from '../types'
 
 // ============================================================================
@@ -72,6 +73,25 @@ export function buildSearchParams(
       return {
         ...baseParams,
         ...(taskFilters.taskId && { filter: taskFilters.taskId }),
+      }
+    }
+    case 'material': {
+      const materialFilters = filters as MaterialLogFilters
+      return {
+        ...baseParams,
+        ...(materialFilters.requestId && {
+          requestId: materialFilters.requestId,
+        }),
+        ...(materialFilters.publicAssetId && {
+          publicAssetId: materialFilters.publicAssetId,
+        }),
+        ...(materialFilters.username && {
+          username: materialFilters.username,
+        }),
+        ...(materialFilters.mode && { mode: materialFilters.mode }),
+        ...(materialFilters.outcome && {
+          outcome: materialFilters.outcome,
+        }),
       }
     }
     default:

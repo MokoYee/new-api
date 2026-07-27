@@ -26,6 +26,7 @@ import {
   getUserMidjourneyLogs,
   getAllTaskLogs,
   getUserTaskLogs,
+  getMaterialLogs,
 } from '../api'
 import {
   LOG_TYPES,
@@ -38,6 +39,7 @@ import type {
   FetchLogsConfig,
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
+  GetMaterialLogsParams,
 } from '../types'
 
 // ============================================================================
@@ -271,6 +273,37 @@ export async function fetchLogsByCategory(
       isAdmin,
     })
     return isAdmin ? await getAllLogs(params) : await getUserLogs(params)
+  }
+
+  if (logCategory === 'material') {
+    const params: GetMaterialLogsParams = {
+      p: page,
+      page_size: pageSize,
+      ...buildTimeRangeParams(searchParams, false),
+      ...(searchParams.requestId
+        ? { request_id: String(searchParams.requestId) }
+        : {}),
+      ...(searchParams.publicAssetId
+        ? { public_asset_id: String(searchParams.publicAssetId) }
+        : {}),
+      ...(searchParams.channel
+        ? { channel_id: String(searchParams.channel) }
+        : {}),
+      ...(searchParams.username
+        ? { username: String(searchParams.username) }
+        : {}),
+      ...(searchParams.mode
+        ? { mode: String(searchParams.mode) as GetMaterialLogsParams['mode'] }
+        : {}),
+      ...(searchParams.outcome
+        ? {
+            outcome: String(
+              searchParams.outcome
+            ) as GetMaterialLogsParams['outcome'],
+          }
+        : {}),
+    }
+    return await getMaterialLogs(params)
   }
 
   // For drawing and task logs
