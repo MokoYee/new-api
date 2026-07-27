@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -94,6 +95,73 @@ func TestChannelHasSensitiveChanges(t *testing.T) {
 			"response_time": updated.ResponseTime,
 		}))
 	})
+}
+
+func TestTurboSettingHasSensitiveChanges(t *testing.T) {
+	originSetting := `{"force_format":true,"proxy":"https://proxy.example.com","asset_adapter":"turbo","asset_base_url":"https://assets-old.example.com","video_cdn_base_url":"https://cdn-old.example.com"}`
+	origin := &model.Channel{
+		Type:    constant.ChannelTypeTurboVideo,
+		Setting: common.GetPointer(originSetting),
+	}
+
+	tests := []struct {
+		name      string
+		channel   PatchChannel
+		sensitive bool
+	}{
+		{
+			name: "material and cdn urls are ordinary settings",
+			channel: PatchChannel{Channel: model.Channel{
+				Type: constant.ChannelTypeTurboVideo,
+				Setting: common.GetPointer(
+					`{"force_format":true,"proxy":"https://proxy.example.com","asset_adapter":"turbo","asset_base_url":"https://assets-new.example.com","video_cdn_base_url":"https://cdn-new.example.com"}`,
+				),
+			}},
+			sensitive: false,
+		},
+		{
+			name: "proxy remains sensitive",
+			channel: PatchChannel{Channel: model.Channel{
+				Type: constant.ChannelTypeTurboVideo,
+				Setting: common.GetPointer(
+					`{"force_format":true,"proxy":"https://changed.example.com","asset_adapter":"turbo","asset_base_url":"https://assets-new.example.com","video_cdn_base_url":"https://cdn-new.example.com"}`,
+				),
+			}},
+			sensitive: true,
+		},
+		{
+			name: "asset adapter remains sensitive",
+			channel: PatchChannel{Channel: model.Channel{
+				Type: constant.ChannelTypeTurboVideo,
+				Setting: common.GetPointer(
+					`{"force_format":true,"proxy":"https://proxy.example.com","asset_adapter":"other","asset_base_url":"https://assets-new.example.com","video_cdn_base_url":"https://cdn-new.example.com"}`,
+				),
+			}},
+			sensitive: true,
+		},
+		{
+			name: "other channel types cannot use the exception",
+			channel: PatchChannel{Channel: model.Channel{
+				Type:    constant.ChannelTypeOpenAI,
+				Setting: common.GetPointer(`{"asset_base_url":"https://assets-new.example.com"}`),
+			}},
+			sensitive: true,
+		},
+		{
+			name: "invalid json fails closed",
+			channel: PatchChannel{Channel: model.Channel{
+				Type:    constant.ChannelTypeTurboVideo,
+				Setting: common.GetPointer(`{"asset_base_url":`),
+			}},
+			sensitive: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.sensitive, turboSettingHasSensitiveChanges(&tt.channel, origin))
+		})
+	}
 }
 
 func TestClearChannelReadOnlyFields(t *testing.T) {

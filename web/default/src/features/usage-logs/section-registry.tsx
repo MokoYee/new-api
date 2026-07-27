@@ -38,6 +38,11 @@ const USAGE_LOGS_SECTIONS = [
     build: () => null, // Content is rendered directly in the page component
   },
   {
+    id: 'material',
+    titleKey: 'Material Logs',
+    build: () => null, // Content is rendered directly in the page component
+  },
+  {
     id: 'statistics',
     titleKey: 'Usage Statistics',
     build: () => null, // Content is rendered directly in the page component

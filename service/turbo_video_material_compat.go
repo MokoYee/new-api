@@ -1,10 +1,12 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
@@ -125,14 +127,14 @@ func proxyTurboVideoCompatibleGroup(c *gin.Context, route videoMaterialRoute, bo
 			if materialErr != nil {
 				return turboVideoCompatibleMaterialError(materialErr)
 			}
-			return turboVideoCompatibleJSON(http.StatusCreated, turboVideoCompatibleGroupFromModel(group)), nil
+			return turboVideoCompatibleJSON(http.StatusOK, turboVideoCompatibleGroupFromModel(group)), nil
 		case http.MethodGet:
 			page, size, pageErr := turboVideoCompatiblePage(c)
 			if pageErr != nil {
 				return nil, pageErr
 			}
 			groups, total, err := model.ListVideoAssetGroups(model.VideoAssetGroupListQuery{
-				TokenID: c.GetInt("token_id"), Provider: model.VideoAssetProviderTurboVideo,
+				TokenID: c.GetInt("token_id"), Providers: []string{model.VideoAssetProviderTurboVideo, model.VideoAssetProviderVVDance},
 				Status: model.VideoAssetGroupStatusActive, Offset: (page - 1) * size, Limit: size,
 			})
 			if err != nil {
@@ -159,10 +161,10 @@ func proxyTurboVideoCompatibleGroup(c *gin.Context, route videoMaterialRoute, bo
 		if err != nil {
 			return nil, newVideoMaterialProxyError(http.StatusInternalServerError, "get material group failed: "+err.Error())
 		}
-		if !found || group.Provider != model.VideoAssetProviderTurboVideo {
+		if !found || !isTurboVideoCompatibleMaterialProvider(group.Provider) {
 			return turboVideoCompatibleJSON(http.StatusOK, struct{}{}), nil
 		}
-		if deleteErr := DeleteUnifiedVideoAssetGroup(c, group.PublicGroupID, ""); deleteErr != nil {
+		if deleteErr := deleteTurboVideoCompatibleGroup(c, group); deleteErr != nil {
 			return turboVideoCompatibleMaterialError(deleteErr)
 		}
 		return turboVideoCompatibleJSON(http.StatusOK, struct{}{}), nil
@@ -170,27 +172,40 @@ func proxyTurboVideoCompatibleGroup(c *gin.Context, route videoMaterialRoute, bo
 		if _, err := validateVideoMaterialRequestObject(body, c.Request.Method, route); err != nil {
 			return nil, newVideoMaterialProxyError(http.StatusBadRequest, err.Error())
 		}
-		group, found, err := model.GetVideoAssetGroupByTokenAndPublicID(c.GetInt("token_id"), publicGroupID)
-		if err != nil {
-			return nil, newVideoMaterialProxyError(http.StatusInternalServerError, "get material group failed: "+err.Error())
-		}
-		if !found || group.Provider != model.VideoAssetProviderTurboVideo {
-			return turboVideoCompatibleMaterialError(unifiedVideoMaterialNotFound("素材组不存在或无权访问。"))
-		}
 		var request videoMaterialGroupRequest
 		if err := common.Unmarshal(body, &request); err != nil {
 			return nil, newVideoMaterialProxyError(http.StatusBadRequest, "invalid request body")
 		}
-		update := dto.VolcArkUpdateAssetGroupRequest{ID: group.PublicGroupID}
+		if request.Name == nil && request.Description == nil {
+			return turboVideoCompatibleMaterialError(invalidUnifiedVideoMaterialRequest(fmt.Errorf("Name or Description is required")))
+		}
+		update := dto.VolcArkUpdateAssetGroupRequest{ID: publicGroupID}
 		if request.Name != nil {
-			name := ""
-			name = strings.TrimSpace(*request.Name)
+			name := strings.TrimSpace(*request.Name)
+			if err := validateUnifiedVideoMaterialGroupName(name); err != nil {
+				return turboVideoCompatibleMaterialError(invalidUnifiedVideoMaterialRequest(err))
+			}
 			update.Name = &name
 		}
 		if request.Description != nil {
 			description := strings.TrimSpace(*request.Description)
+			if utf8.RuneCountInString(description) > 300 {
+				return turboVideoCompatibleMaterialError(invalidUnifiedVideoMaterialRequest(fmt.Errorf("Description cannot exceed 300 characters")))
+			}
 			update.Description = &description
 		}
+		group, found, err := model.GetVideoAssetGroupByTokenAndPublicID(c.GetInt("token_id"), publicGroupID)
+		if err != nil {
+			return nil, newVideoMaterialProxyError(http.StatusInternalServerError, "get material group failed: "+err.Error())
+		}
+		if !found || !isTurboVideoCompatibleMaterialProvider(group.Provider) {
+			return turboVideoCompatibleMaterialError(unifiedVideoMaterialNotFound("素材组不存在或无权访问。"))
+		}
+		group, _, _, rebindErr := loadOrRebindTurboVideoCompatibleGroupChannel(c, group)
+		if rebindErr != nil {
+			return turboVideoCompatibleMaterialError(rebindErr)
+		}
+		update.ID = group.PublicGroupID
 		updated, updateErr := UpdateUnifiedVideoAssetGroup(c, update)
 		if updateErr != nil {
 			return turboVideoCompatibleMaterialError(updateErr)
@@ -228,14 +243,15 @@ func proxyTurboVideoCompatibleAsset(c *gin.Context, route videoMaterialRoute, bo
 			if materialErr != nil {
 				return turboVideoCompatibleMaterialError(materialErr)
 			}
-			return turboVideoCompatibleJSON(http.StatusCreated, turboVideoCompatibleAssetFromRecord(record)), nil
+			// 专有素材接口的存量客户端只接受 200；上游 201 已在适配层完成语义转换。
+			return turboVideoCompatibleJSON(http.StatusOK, turboVideoCompatibleAssetFromRecord(record)), nil
 		case http.MethodGet:
 			page, size, pageErr := turboVideoCompatiblePage(c)
 			if pageErr != nil {
 				return nil, pageErr
 			}
 			assets, total, err := model.ListVideoAssetsByTokenAndGroup(model.VideoAssetGroupAssetListQuery{
-				TokenID: c.GetInt("token_id"), Provider: model.VideoAssetProviderTurboVideo,
+				TokenID: c.GetInt("token_id"), Providers: []string{model.VideoAssetProviderTurboVideo, model.VideoAssetProviderVVDance},
 				Offset: (page - 1) * size, Limit: size,
 			})
 			if err != nil {
@@ -283,10 +299,10 @@ func proxyTurboVideoCompatibleAsset(c *gin.Context, route videoMaterialRoute, bo
 		if err != nil {
 			return nil, newVideoMaterialProxyError(http.StatusInternalServerError, "get material failed: "+err.Error())
 		}
-		if !found || asset.Provider != model.VideoAssetProviderTurboVideo {
+		if !found || !isTurboVideoCompatibleMaterialProvider(asset.Provider) {
 			return turboVideoCompatibleJSON(http.StatusOK, struct{}{}), nil
 		}
-		if deleteErr := DeleteUnifiedVideoAsset(c, asset.PublicAssetID, ""); deleteErr != nil {
+		if deleteErr := deleteTurboVideoCompatibleAsset(c, asset); deleteErr != nil {
 			return turboVideoCompatibleMaterialError(deleteErr)
 		}
 		return turboVideoCompatibleJSON(http.StatusOK, struct{}{}), nil
@@ -302,11 +318,11 @@ func proxyTurboVideoCompatibleAsset(c *gin.Context, route videoMaterialRoute, bo
 		if err != nil {
 			return nil, newVideoMaterialProxyError(http.StatusInternalServerError, "get material failed: "+err.Error())
 		}
-		if !found || asset.Provider != model.VideoAssetProviderTurboVideo {
+		if !found || !isTurboVideoCompatibleMaterialProvider(asset.Provider) {
 			return turboVideoCompatibleMaterialError(unifiedVideoMaterialNotFound("素材不存在或无权访问。"))
 		}
 		name := strings.TrimSpace(*request.Name)
-		updated, updateErr := UpdateUnifiedVideoAsset(c, dto.VolcArkUpdateAssetRequest{ID: asset.PublicAssetID, Name: &name})
+		updated, updateErr := updateTurboVideoCompatibleAsset(c, asset, name)
 		if updateErr != nil {
 			return turboVideoCompatibleMaterialError(updateErr)
 		}
@@ -324,9 +340,19 @@ func recreateTurboVideoCompatibleAsset(c *gin.Context, publicAssetID string) (*V
 	if upstreamAssetID == "" {
 		return turboVideoCompatibleMaterialError(newUnifiedVideoMaterialError("asset_not_ready", "素材尚未完成处理。", http.StatusConflict, nil))
 	}
+	var channel *model.Channel
+	var adapter videoMaterialAdapter
+	if record.Group != nil {
+		record.Group, channel, adapter, materialErr = loadOrRebindTurboVideoCompatibleGroupChannel(c, record.Group)
+	} else {
+		channel, adapter, _, materialErr = selectUnifiedVideoMaterialChannel(c, "", "")
+	}
+	if materialErr != nil {
+		return turboVideoCompatibleMaterialError(materialErr)
+	}
 	bindings := map[string]string{record.Asset.PublicAssetID: upstreamAssetID}
 	repaired, repairErr := RepairUnifiedVideoAssets(
-		c.Request.Context(), record.Asset.TokenID, record.Asset.ChannelID, record.Asset.Provider,
+		c.Request.Context(), record.Asset.TokenID, channel.Id, adapter.Provider(),
 		bindings, bindings, c.GetString(common.RequestIdKey),
 	)
 	if repairErr != nil {
@@ -342,12 +368,123 @@ func recreateTurboVideoCompatibleAsset(c *gin.Context, publicAssetID string) (*V
 	return turboVideoCompatibleJSON(http.StatusOK, turboVideoCompatibleAssetFromRecord(refreshed)), nil
 }
 
+func updateTurboVideoCompatibleAsset(c *gin.Context, asset *model.VideoAsset, name string) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
+	if asset == nil || !isTurboVideoCompatibleMaterialProvider(asset.Provider) {
+		return nil, unifiedVideoMaterialNotFound("素材不存在或无权访问。")
+	}
+	if err := validateUnifiedVideoMaterialName(name); err != nil {
+		return nil, invalidUnifiedVideoMaterialRequest(err)
+	}
+	if asset.Status == model.VideoAssetStatusRepairing {
+		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在恢复，暂时无法更新。", http.StatusConflict, nil)
+	}
+
+	updateUpstream := strings.TrimSpace(asset.UpstreamAssetID) != ""
+	if updateUpstream {
+		channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider, true)
+		if channelErr == nil {
+			if adapterErr := adapter.UpdateAsset(c.Request.Context(), channel, asset.UpstreamAssetID, name); adapterErr != nil {
+				return nil, unifiedVideoMaterialUpstreamError("asset_update_failed", "素材更新失败，请稍后重试。", adapterErr)
+			}
+		}
+	}
+	updated, err := model.UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, model.VideoAssetUpdate{
+		DisplayName: common.GetPointer(name), RequireStatus: common.GetPointer(asset.Status),
+	})
+	if err != nil || !updated {
+		if err == nil {
+			err = fmt.Errorf("asset update was not applied")
+		}
+		return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", err)
+	}
+	asset.DisplayName = name
+	var group *model.VideoAssetGroup
+	if asset.GroupID > 0 {
+		group, _, err = model.GetVideoAssetGroupByTokenAndID(asset.TokenID, asset.GroupID)
+		if err != nil {
+			return nil, unifiedVideoMaterialStorageError("asset_get_failed", "素材查询失败，请稍后重试。", err)
+		}
+	}
+	return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
+}
+
+func deleteTurboVideoCompatibleAsset(c *gin.Context, asset *model.VideoAsset) *UnifiedVideoMaterialError {
+	if asset == nil || !isTurboVideoCompatibleMaterialProvider(asset.Provider) {
+		return nil
+	}
+	if strings.TrimSpace(asset.UpstreamAssetID) == "" {
+		return DeleteUnifiedVideoAsset(c, asset.PublicAssetID, "")
+	}
+	if _, _, channelErr := loadUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider, true); channelErr == nil {
+		return DeleteUnifiedVideoAsset(c, asset.PublicAssetID, "")
+	}
+	return deleteTurboVideoCompatibleAssetLocally(asset)
+}
+
+func deleteTurboVideoCompatibleAssetLocally(asset *model.VideoAsset) *UnifiedVideoMaterialError {
+	claimedAsset, claimed, err := model.ClaimVideoAssetDeletion(asset.TokenID, asset.PublicAssetID)
+	if errors.Is(err, model.ErrVideoAssetNotReady) {
+		return newUnifiedVideoMaterialError("asset_not_ready", "素材仍在处理中，暂时无法删除。", http.StatusConflict, err)
+	}
+	if err != nil {
+		return unifiedVideoMaterialStorageError("asset_delete_failed", "素材删除失败，请稍后重试。", err)
+	}
+	if !claimed {
+		if claimedAsset != nil && claimedAsset.Status == model.VideoAssetStatusDeleting {
+			return newUnifiedVideoMaterialError("asset_delete_in_progress", "素材删除结果正在确认，请联系平台运营并提供请求 ID。", http.StatusConflict, nil)
+		}
+		return nil
+	}
+	deleted, err := model.CompleteVideoAssetDeletion(asset.TokenID, asset.PublicAssetID)
+	if err != nil || !deleted {
+		if err == nil {
+			err = fmt.Errorf("local asset delete state transition was not applied")
+		}
+		return unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", err)
+	}
+	return nil
+}
+
+func deleteTurboVideoCompatibleGroup(c *gin.Context, group *model.VideoAssetGroup) *UnifiedVideoMaterialError {
+	if group == nil || !isTurboVideoCompatibleMaterialProvider(group.Provider) {
+		return nil
+	}
+	if group.Provider != model.VideoAssetProviderTurboVideo || strings.TrimSpace(group.UpstreamGroupID) == "" {
+		return DeleteUnifiedVideoAssetGroup(c, group.PublicGroupID, "")
+	}
+	if _, _, channelErr := loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true); channelErr == nil {
+		return DeleteUnifiedVideoAssetGroup(c, group.PublicGroupID, "")
+	}
+
+	claimedGroup, claimed, err := model.ClaimVideoAssetGroupDeletion(group.TokenID, group.PublicGroupID)
+	if errors.Is(err, model.ErrVideoAssetGroupNotEmpty) {
+		return newUnifiedVideoMaterialError("asset_group_not_empty", "素材组仍包含素材，请先删除组内素材。", http.StatusConflict, err)
+	}
+	if err != nil {
+		return unifiedVideoMaterialStorageError("asset_group_delete_failed", "素材组删除失败，请稍后重试。", err)
+	}
+	if !claimed {
+		if claimedGroup != nil && claimedGroup.Status == model.VideoAssetGroupStatusDeleting {
+			return newUnifiedVideoMaterialError("asset_group_delete_in_progress", "素材组删除结果正在确认，请联系平台运营并提供请求 ID。", http.StatusConflict, nil)
+		}
+		return newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许删除。", http.StatusConflict, nil)
+	}
+	deleted, err := model.CompleteVideoAssetGroupDeletion(group.TokenID, group.PublicGroupID)
+	if err != nil || !deleted {
+		if err == nil {
+			err = fmt.Errorf("local asset group delete state transition was not applied")
+		}
+		return unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", err)
+	}
+	return nil
+}
+
 func getTurboVideoCompatibleGroup(c *gin.Context, publicGroupID string) (*model.VideoAssetGroup, *UnifiedVideoMaterialError) {
 	group, found, err := model.GetVideoAssetGroupByTokenAndPublicID(c.GetInt("token_id"), publicGroupID)
 	if err != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_group_get_failed", "素材组查询失败，请稍后重试。", err)
 	}
-	if !found || group.Provider != model.VideoAssetProviderTurboVideo {
+	if !found || !isTurboVideoCompatibleMaterialProvider(group.Provider) {
 		return nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
 	}
 	return group, nil
@@ -358,8 +495,20 @@ func getTurboVideoCompatibleAsset(c *gin.Context, publicAssetID string) (*Unifie
 	if err != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_get_failed", "素材查询失败，请稍后重试。", err)
 	}
-	if !found || asset.Provider != model.VideoAssetProviderTurboVideo {
+	if !found || !isTurboVideoCompatibleMaterialProvider(asset.Provider) {
 		return nil, unifiedVideoMaterialNotFound("素材不存在或无权访问。")
+	}
+	if _, _, channelErr := loadUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider, true); channelErr != nil {
+		// 运营切换路由表示旧上游已不再可靠。详情直接返回本地快照，
+		// 真正提交任务时再由统一修复链路按 SourceURL 重传到当前渠道。
+		var group *model.VideoAssetGroup
+		if asset.GroupID > 0 {
+			group, _, err = model.GetVideoAssetGroupByTokenAndID(asset.TokenID, asset.GroupID)
+			if err != nil {
+				return nil, unifiedVideoMaterialStorageError("asset_get_failed", "素材查询失败，请稍后重试。", err)
+			}
+		}
+		return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
 	}
 	return GetUnifiedVideoAsset(c, asset.PublicAssetID, asset.ProjectName)
 }

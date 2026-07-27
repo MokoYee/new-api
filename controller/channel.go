@@ -1027,6 +1027,25 @@ func UpdateChannel(c *gin.Context) {
 		// 继承原类型，避免把未提交的 int 零值误判为渠道类型切换。
 		channel.Type = originChannel.Type
 	}
+	if _, settingProvided := requestData["setting"]; settingProvided &&
+		channel.Type == constant.ChannelTypeTurboVideo && !typeProvided {
+		// 普通管理员只提交 setting 时，首次通用校验尚未继承渠道类型，
+		// 这里补做 Turbo 专属校验，防止绕过 CDN 地址格式和素材库必填约束。
+		if err := channel.ValidateSettings(); err != nil {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": fmt.Sprintf("渠道额外设置[channel setting] 格式错误：%s", err.Error()),
+			})
+			return
+		}
+		if strings.TrimRight(strings.TrimSpace(channel.GetSetting().AssetBaseURL), "/") == "" {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": "TurboVideo 素材库地址不能为空",
+			})
+			return
+		}
+	}
 
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo

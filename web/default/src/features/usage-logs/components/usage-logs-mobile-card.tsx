@@ -400,6 +400,51 @@ function TaskLogsCard<TData>({
   )
 }
 
+function MaterialLogsCard<TData>({
+  cells,
+}: {
+  cells: Map<string, Cell<TData, unknown>>
+}) {
+  const { t } = useTranslation()
+  const actionCell = cells.get('action')
+  const requestIdCell = cells.get('request_id')
+  const primaryCell = actionCell?.getValue() ? actionCell : requestIdCell
+
+  return (
+    <div className='space-y-2.5'>
+      <div className='flex min-w-0 items-start justify-between gap-3'>
+        <CompactCell cell={primaryCell} className='flex-1' />
+        <CompactCell
+          cell={cells.get('outcome')}
+          className='shrink-0 text-right'
+          primaryOnly
+        />
+      </div>
+
+      <div className='grid grid-cols-2 gap-1.5'>
+        <SummaryField label={t('Created At')} cell={cells.get('created_at')} />
+        <SummaryField label={t('Mode')} cell={cells.get('mode')} primaryOnly />
+        <SummaryField label={t('User')} cell={cells.get('user')} primaryOnly />
+        <SummaryField
+          label={t('Channel')}
+          cell={cells.get('channel_id')}
+          primaryOnly
+        />
+        <SummaryField
+          label={t('Request ID')}
+          cell={requestIdCell}
+          className='col-span-2'
+        />
+        <SummaryField
+          label={t('Details')}
+          cell={cells.get('details')}
+          className='col-span-2 bg-transparent px-0 py-0'
+        />
+      </div>
+    </div>
+  )
+}
+
 function DrawingLogsCard<TData>({
   cells,
 }: {
@@ -493,7 +538,15 @@ export function UsageLogsMobileList<TData>({
         const logType = (row.original as Record<string, unknown>).type as
           | number
           | undefined
-        const tintClass = logType != null ? (logTypeRowTint[logType] ?? '') : ''
+        const isMaterialFailure =
+          logCategory === 'material' &&
+          (row.original as Record<string, unknown>).outcome === 'failure'
+        let tintClass = ''
+        if (isMaterialFailure) {
+          tintClass = logTypeRowTint[LOG_TYPE_ENUM.ERROR]
+        } else if (logType != null) {
+          tintClass = logTypeRowTint[logType] ?? ''
+        }
 
         return (
           <div
@@ -506,6 +559,7 @@ export function UsageLogsMobileList<TData>({
             {logCategory === 'common' && <CommonLogsCard cells={cells} />}
             {logCategory === 'task' && <TaskLogsCard cells={cells} />}
             {logCategory === 'drawing' && <DrawingLogsCard cells={cells} />}
+            {logCategory === 'material' && <MaterialLogsCard cells={cells} />}
           </div>
         )
       })}

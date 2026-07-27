@@ -24,6 +24,8 @@ import type {
   GetLogsResponse,
   GetLogStatsParams,
   GetLogStatsResponse,
+  GetMaterialLogDetailResponse,
+  GetMaterialLogsParams,
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
   GetUsageStatsResponse,
@@ -130,6 +132,23 @@ export const getUserTaskLogs = (params: GetTaskLogsParams) =>
   fetchLogs('/api/task', params, false)
 
 // ============================================================================
+// Material Library Logs API (admin only)
+// ============================================================================
+
+export const getMaterialLogs = (params: GetMaterialLogsParams) =>
+  fetchLogs('/api/video-material-log/', params, true)
+
+export async function getMaterialLogDetail(
+  requestId: string
+): Promise<GetMaterialLogDetailResponse> {
+  const res = await api.get(
+    `/api/video-material-log/${encodeURIComponent(requestId)}`,
+    { skipBusinessError: true, skipErrorHandler: true }
+  )
+  return res.data
+}
+
+// ============================================================================
 // Usage Statistics API
 // ============================================================================
 
@@ -233,8 +252,4 @@ function getDownloadFilename(contentDisposition?: string): string {
   return match?.[1] || ''
 }
 
-export type {
-  UsageChannelStatsRow,
-  UsageSummaryStatsRow,
-  UsageUserStatsRow,
-}
+export type { UsageChannelStatsRow, UsageSummaryStatsRow, UsageUserStatsRow }

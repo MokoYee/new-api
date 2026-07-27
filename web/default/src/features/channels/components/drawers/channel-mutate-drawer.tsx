@@ -271,8 +271,6 @@ const UPSTREAM_DETECTED_MODEL_PREVIEW_LIMIT = 8
 const SENSITIVE_FORM_FIELDS = [
   'type',
   'base_url',
-  'asset_base_url',
-  'video_cdn_base_url',
   'key',
   'api_secret',
   'openai_organization',
@@ -2178,7 +2176,7 @@ export function ChannelMutateDrawer({
 
                         <div className='border-border/60 bg-muted/10 rounded-lg border p-4'>
                           <fieldset
-                            disabled={sensitiveLocked}
+                            disabled={sensitiveLocked && currentType !== 10020}
                             className='space-y-4 disabled:opacity-60'
                           >
                             {/* Azure (type 3) */}
@@ -2833,6 +2831,7 @@ export function ChannelMutateDrawer({
                                           placeholder={t(
                                             'e.g., https://your-video-api.example.com'
                                           )}
+                                          disabled={sensitiveLocked}
                                           {...field}
                                         />
                                       </FormControl>
@@ -2999,7 +2998,7 @@ export function ChannelMutateDrawer({
                               />
                             )}
 
-                            <ChannelAuthSection>
+                            <ChannelAuthSection disabled={sensitiveLocked}>
                               {!isEditing && currentType !== 10021 && (
                                 <FormField
                                   control={form.control}

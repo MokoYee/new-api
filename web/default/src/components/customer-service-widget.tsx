@@ -410,14 +410,15 @@ export function CustomerServiceWidget() {
         onPointerMove={handleWidgetPointerMove}
         onPointerUp={handleWidgetPointerUp}
         onPointerCancel={handleWidgetPointerUp}
-        className={cn(
-          'flex w-[4.25rem] cursor-grab touch-none flex-col items-center gap-2 rounded-3xl px-3 py-5 text-white shadow-lg outline-none transition hover:-translate-x-0.5 active:cursor-grabbing focus-visible:ring-3 focus-visible:ring-primary/30',
-          'bg-gradient-to-b from-blue-700 via-blue-600 to-blue-400'
-        )}
+        className='flex w-[4.25rem] cursor-grab touch-none flex-col items-center gap-2 rounded-3xl border border-border/70 bg-card/95 px-3 py-5 text-card-foreground shadow-xl outline-none backdrop-blur transition-[transform,background-color,border-color,box-shadow] hover:-translate-x-0.5 hover:border-primary/40 hover:bg-accent active:cursor-grabbing focus-visible:ring-3 focus-visible:ring-primary/30 supports-backdrop-filter:bg-card/85'
         aria-label={t('Contact Service')}
         aria-expanded={open}
       >
-        <Headphones className='size-7' strokeWidth={2} aria-hidden='true' />
+        <Headphones
+          className='size-7 text-primary'
+          strokeWidth={2}
+          aria-hidden='true'
+        />
         {isChineseLocale ? (
           <span className='flex flex-col items-center text-xl font-semibold leading-none'>
             {'联系客服'.split('').map((char) => (

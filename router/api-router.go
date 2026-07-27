@@ -288,6 +288,13 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/channel_affinity_usage_cache", middleware.AdminAuth(), controller.GetChannelAffinityUsageCacheStats)
 		logRoute.GET("/search", middleware.AdminAuth(), controller.SearchAllLogs)
 		logRoute.GET("/self", middleware.UserAuth(), controller.GetUserLogs)
+
+		videoMaterialLogRoute := apiRouter.Group("/video-material-log")
+		videoMaterialLogRoute.Use(middleware.AdminAuth(), middleware.DisableCache())
+		{
+			videoMaterialLogRoute.GET("/", controller.GetVideoMaterialLogs)
+			videoMaterialLogRoute.GET("/:request_id", controller.GetVideoMaterialLog)
+		}
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
 
 		systemTaskRoute := apiRouter.Group("/system-task")

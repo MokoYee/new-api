@@ -45,6 +45,7 @@ import type { LogCategory } from './types'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
 const TASK_LOG_SECTIONS = ['drawing', 'task'] as const
+const ADMIN_TASK_LOG_SECTIONS = ['drawing', 'task', 'material'] as const
 
 const SECTION_META: Record<UsageLogsSectionId, { titleKey: string }> = {
   common: {
@@ -55,6 +56,9 @@ const SECTION_META: Record<UsageLogsSectionId, { titleKey: string }> = {
   },
   task: {
     titleKey: 'Task Logs',
+  },
+  material: {
+    titleKey: 'Material Logs',
   },
   statistics: {
     titleKey: 'Usage Statistics',
@@ -78,18 +82,20 @@ function UsageLogsContent() {
     setAffinityDialogOpen,
   } = useUsageLogsContext()
   const { canManageScope, viewScope, setViewScope } = useLogsViewScope()
-  const tabNavGroups = useMemo<NavGroup[]>(
-    () => [
+  const tabNavGroups = useMemo<NavGroup[]>(() => {
+    const sections = canManageScope
+      ? ADMIN_TASK_LOG_SECTIONS
+      : TASK_LOG_SECTIONS
+    return [
       {
         title: 'Task Logs',
-        items: TASK_LOG_SECTIONS.map((section) => ({
+        items: sections.map((section) => ({
           title: SECTION_META[section].titleKey,
           url: `/usage-logs/${section}`,
         })),
       },
-    ],
-    []
-  )
+    ]
+  }, [canManageScope])
   const filteredTabGroups = useSidebarConfig(tabNavGroups)
   const visibleSections = useMemo(
     () =>
@@ -138,16 +144,18 @@ function UsageLogsContent() {
         <SectionPageLayout.Title>
           {t(pageMeta.titleKey)}
         </SectionPageLayout.Title>
-        {canManageScope && activeCategory !== 'statistics' && (
-          <SectionPageLayout.Actions>
-            <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
-              <TabsList>
-                <TabsTrigger value='all'>{t('All')}</TabsTrigger>
-                <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          </SectionPageLayout.Actions>
-        )}
+        {canManageScope &&
+          activeCategory !== 'statistics' &&
+          activeCategory !== 'material' && (
+            <SectionPageLayout.Actions>
+              <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
+                <TabsList>
+                  <TabsTrigger value='all'>{t('All')}</TabsTrigger>
+                  <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
+                </TabsList>
+              </Tabs>
+            </SectionPageLayout.Actions>
+          )}
         <SectionPageLayout.Content>
           <div className='flex h-full min-h-0 flex-col gap-4'>
             {showTaskSwitcher && (

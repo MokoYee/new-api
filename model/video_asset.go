@@ -287,6 +287,7 @@ type VideoAssetListQuery struct {
 type VideoAssetGroupAssetListQuery struct {
 	TokenID        int
 	Provider       string
+	Providers      []string
 	GroupID        int
 	GroupIDs       []int
 	PublicAssetIDs []string
@@ -312,7 +313,7 @@ func ListVideoAssetsByTokenAndGroup(query VideoAssetGroupAssetListQuery) ([]*Vid
 	if query.TokenID <= 0 {
 		return nil, 0, nil
 	}
-	if len(query.GroupIDs) > maxVideoAssetFilterItems || len(query.PublicAssetIDs) > maxVideoAssetFilterItems ||
+	if len(query.Providers) > maxVideoAssetFilterItems || len(query.GroupIDs) > maxVideoAssetFilterItems || len(query.PublicAssetIDs) > maxVideoAssetFilterItems ||
 		len(query.ProjectNames) > maxVideoAssetFilterItems || len(query.Names) > maxVideoAssetFilterItems ||
 		len(query.AssetTypes) > maxVideoAssetFilterItems || len(query.Statuses) > maxVideoAssetFilterItems {
 		return nil, 0, gorm.ErrInvalidData
@@ -324,6 +325,8 @@ func ListVideoAssetsByTokenAndGroup(query VideoAssetGroupAssetListQuery) ([]*Vid
 		Where(assetTable+".token_id = ? and "+assetTable+".deleted_at = ? and ("+assetTable+".group_id = ? OR asset_group_filter.id IS NOT NULL)", query.TokenID, 0, 0)
 	if provider := strings.TrimSpace(query.Provider); provider != "" {
 		db = db.Where(assetTable+".provider = ?", provider)
+	} else if len(query.Providers) > 0 {
+		db = db.Where(assetTable+".provider IN ?", query.Providers)
 	}
 	if len(query.GroupIDs) > 0 {
 		db = db.Where(assetTable+".group_id IN ?", query.GroupIDs)

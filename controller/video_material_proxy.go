@@ -60,7 +60,7 @@ func ProxyVideoMaterialVolcArk(c *gin.Context) {
 		videoMaterialProxyError(c, proxyErr.StatusCode, proxyErr.Message)
 		return
 	}
-	c.Data(resp.StatusCode, resp.ContentType, resp.Body)
+	c.Data(videoMaterialPublicStatus(resp.StatusCode), resp.ContentType, resp.Body)
 }
 
 func proxyVideoMaterial(c *gin.Context, upstreamPath string) {
@@ -69,7 +69,16 @@ func proxyVideoMaterial(c *gin.Context, upstreamPath string) {
 		videoMaterialProxyError(c, proxyErr.StatusCode, proxyErr.Message)
 		return
 	}
-	c.Data(resp.StatusCode, resp.ContentType, resp.Body)
+	c.Data(videoMaterialPublicStatus(resp.StatusCode), resp.ContentType, resp.Body)
+}
+
+// videoMaterialPublicStatus 保持素材链路的历史客户端契约：所有成功响应统一为 200，
+// 上游原始状态仍由服务层日志记录；错误状态码不做转换。
+func videoMaterialPublicStatus(status int) int {
+	if status >= http.StatusOK && status < http.StatusMultipleChoices {
+		return http.StatusOK
+	}
+	return status
 }
 
 func videoMaterialProxyError(c *gin.Context, status int, message string) {

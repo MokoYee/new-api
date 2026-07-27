@@ -574,6 +574,51 @@ func TestVideoAssetDeleteStateMachineAllowsUngroupedFailedAsset(t *testing.T) {
 	assert.False(t, found)
 }
 
+func TestRebindActiveVideoAssetGroupUsesExpectedBindingAndRejectsStaleAssetInsert(t *testing.T) {
+	resetVideoAssetGroupTestTables(t)
+	group := &VideoAssetGroup{
+		PublicGroupID: "group-rebind", UserID: 7, TokenID: 709, ChannelID: 7001,
+		Provider: VideoAssetProviderTurboVideo, UpstreamGroupID: "upstream-old",
+		Name: "campaign", Status: VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, InsertVideoAssetGroup(group))
+
+	reboundGroup, rebound, err := RebindActiveVideoAssetGroup(group.TokenID, group.PublicGroupID, VideoAssetGroupBinding{
+		ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: group.UpstreamGroupID,
+	}, VideoAssetGroupBinding{ChannelID: 7002, Provider: VideoAssetProviderVVDance})
+	require.NoError(t, err)
+	require.True(t, rebound)
+	require.NotNil(t, reboundGroup)
+	assert.Equal(t, 7002, reboundGroup.ChannelID)
+	assert.Equal(t, VideoAssetProviderVVDance, reboundGroup.Provider)
+	assert.Empty(t, reboundGroup.UpstreamGroupID)
+
+	current, rebound, err := RebindActiveVideoAssetGroup(group.TokenID, group.PublicGroupID, VideoAssetGroupBinding{
+		ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: group.UpstreamGroupID,
+	}, VideoAssetGroupBinding{ChannelID: 7003, Provider: VideoAssetProviderTurboVideo, UpstreamGroupID: "upstream-new"})
+	require.NoError(t, err)
+	assert.False(t, rebound, "过期调用不能覆盖已经成功的换绑")
+	require.NotNil(t, current)
+	assert.Equal(t, 7002, current.ChannelID)
+	assert.Equal(t, VideoAssetProviderVVDance, current.Provider)
+
+	staleAsset := &VideoAsset{
+		PublicAssetID: "asset-stale-binding", UserID: 7, TokenID: group.TokenID, GroupID: group.ID,
+		ChannelID: group.ChannelID, Provider: group.Provider, Status: VideoAssetStatusCompleted,
+	}
+	err = InsertVideoAssetForActiveGroup(group, staleAsset)
+	require.ErrorIs(t, err, ErrVideoAssetGroupBindingChanged)
+	_, found, err := GetVideoAssetByTokenAndPublicID(group.TokenID, staleAsset.PublicAssetID)
+	require.NoError(t, err)
+	assert.False(t, found)
+
+	currentAsset := &VideoAsset{
+		PublicAssetID: "asset-current-binding", UserID: 7, TokenID: group.TokenID, GroupID: group.ID,
+		ChannelID: current.ChannelID, Provider: current.Provider, Status: VideoAssetStatusCompleted,
+	}
+	require.NoError(t, InsertVideoAssetForActiveGroup(current, currentAsset))
+}
+
 func TestNewVideoAssetGroupIDUsesPublicContract(t *testing.T) {
 	first := NewVideoAssetGroupID()
 	second := NewVideoAssetGroupID()

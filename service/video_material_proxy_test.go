@@ -44,7 +44,7 @@ func TestProxyVideoMaterialCreatesPlatformGroupAndAssetMappings(t *testing.T) {
 	groupCtx := newVideoMaterialProxyTestContext(http.MethodPost, "/api/v1/groups", `{"name":"campaign","description":"demo"}`, 42)
 	groupResp, proxyErr := ProxyVideoMaterial(groupCtx, "/api/v1/groups")
 	require.Nil(t, proxyErr)
-	require.Equal(t, http.StatusCreated, groupResp.StatusCode)
+	require.Equal(t, http.StatusOK, groupResp.StatusCode)
 	publicGroupID := gjson.GetBytes(groupResp.Body, "id").String()
 	require.Regexp(t, `^group-[0-9]{23}-[a-z0-9]{5}$`, publicGroupID)
 	assert.Equal(t, publicGroupID, gjson.GetBytes(groupResp.Body, "group_id").String())
@@ -67,7 +67,7 @@ func TestProxyVideoMaterialCreatesPlatformGroupAndAssetMappings(t *testing.T) {
 	)
 	assetResp, proxyErr := ProxyVideoMaterial(assetCtx, "/api/v1/assets")
 	require.Nil(t, proxyErr)
-	require.Equal(t, http.StatusCreated, assetResp.StatusCode)
+	require.Equal(t, http.StatusOK, assetResp.StatusCode)
 	publicAssetID := gjson.GetBytes(assetResp.Body, "id").String()
 	require.Regexp(t, `^asset-[0-9]{23}-[a-z0-9]{5}$`, publicAssetID)
 	assert.Equal(t, publicAssetID, gjson.GetBytes(assetResp.Body, "asset_id").String())
@@ -85,7 +85,324 @@ func TestProxyVideoMaterialCreatesPlatformGroupAndAssetMappings(t *testing.T) {
 	assert.Equal(t, model.VideoAssetStatusCompleted, storedAsset.Status)
 }
 
-func TestProxyVideoMaterialListsOnlyTokenOwnedTurboRecords(t *testing.T) {
+func TestProxyVideoMaterialRebindsLegacyGroupAndCreatesAssetThroughVVDance(t *testing.T) {
+	setupVideoAssetServiceTestDB(t)
+	var upstreamBody string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, vvdanceAssetPath, r.URL.Path)
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		upstreamBody = string(body)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-vv-1","assetId":"upstream-vv-1","status":"ready"}}}`))
+	}))
+	t.Cleanup(server.Close)
+	insertVVDanceAssetTestChannel(t, 1902, server.URL, "default", common.ChannelStatusEnabled)
+
+	legacyGroup := &model.VideoAssetGroup{
+		PublicGroupID: "group-legacy-turbo", UserID: 7, TokenID: 42, ChannelID: 1901,
+		Provider: model.VideoAssetProviderTurboVideo, UpstreamGroupID: "upstream-old-group",
+		Name: "campaign", Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(legacyGroup))
+
+	ctx := newVideoMaterialProxyTestContext(http.MethodPost, "/api/v1/assets",
+		`{"group_id":"group-legacy-turbo","url":"https://example.com/reference.png","asset_type":"Image","name":"first-frame"}`, 42)
+	response, proxyErr := ProxyVideoMaterial(ctx, "/api/v1/assets")
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	publicAssetID := gjson.GetBytes(response.Body, "asset_id").String()
+	require.NotEmpty(t, publicAssetID)
+	assert.Equal(t, publicAssetID, gjson.GetBytes(response.Body, "id").String())
+	assert.Equal(t, "asset://"+publicAssetID, gjson.GetBytes(response.Body, "asset_url").String())
+	assert.Equal(t, legacyGroup.PublicGroupID, gjson.GetBytes(response.Body, "group_id").String())
+	assert.Equal(t, "Active", gjson.GetBytes(response.Body, "status").String())
+	require.JSONEq(t, `{"kind":"image","name":"first-frame","url":"https://example.com/reference.png"}`, upstreamBody)
+
+	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(42, legacyGroup.PublicGroupID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, 1902, storedGroup.ChannelID)
+	assert.Equal(t, model.VideoAssetProviderVVDance, storedGroup.Provider)
+	assert.Empty(t, storedGroup.UpstreamGroupID)
+	storedAsset, found, err := model.GetVideoAssetByTokenAndPublicID(42, publicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, 1902, storedAsset.ChannelID)
+	assert.Equal(t, model.VideoAssetProviderVVDance, storedAsset.Provider)
+	assert.Equal(t, "upstream-vv-1", storedAsset.UpstreamAssetID)
+}
+
+func TestProxyVideoMaterialRebindsVVDanceGroupAndCreatesAssetThroughTurbo(t *testing.T) {
+	setupVideoAssetServiceTestDB(t)
+	var groupBody string
+	var assetBody string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
+			groupBody = string(body)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"upstream-turbo-group","status":"Active"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			assetBody = string(body)
+			w.WriteHeader(http.StatusCreated)
+			_, _ = w.Write([]byte(`{"id":"upstream-turbo-asset","status":"Active"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	insertUnifiedTurboChannel(t, 1902, server.URL, "default", false)
+
+	legacyGroup := &model.VideoAssetGroup{
+		PublicGroupID: "group-legacy-vvdance", UserID: 7, TokenID: 42, ChannelID: 1901,
+		Provider: model.VideoAssetProviderVVDance, Name: "campaign",
+		Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(legacyGroup))
+
+	ctx := newVideoMaterialProxyTestContext(http.MethodPost, "/api/v1/assets",
+		`{"group_id":"group-legacy-vvdance","url":"https://example.com/reference.png","asset_type":"Image","name":"first-frame"}`, 42)
+	response, proxyErr := ProxyVideoMaterial(ctx, "/api/v1/assets")
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	publicAssetID := gjson.GetBytes(response.Body, "asset_id").String()
+	require.NotEmpty(t, publicAssetID)
+	assert.Equal(t, "asset://"+publicAssetID, gjson.GetBytes(response.Body, "asset_url").String())
+	require.JSONEq(t, `{"name":"campaign","description":""}`, groupBody)
+	require.JSONEq(t, `{
+		"group_id":"upstream-turbo-group",
+		"asset_type":"Image",
+		"url":"https://example.com/reference.png",
+		"name":"first-frame"
+	}`, assetBody)
+
+	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(42, legacyGroup.PublicGroupID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, 1902, storedGroup.ChannelID)
+	assert.Equal(t, model.VideoAssetProviderTurboVideo, storedGroup.Provider)
+	assert.Equal(t, "upstream-turbo-group", storedGroup.UpstreamGroupID)
+	storedAsset, found, err := model.GetVideoAssetByTokenAndPublicID(42, publicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, 1902, storedAsset.ChannelID)
+	assert.Equal(t, model.VideoAssetProviderTurboVideo, storedAsset.Provider)
+	assert.Equal(t, "upstream-turbo-asset", storedAsset.UpstreamAssetID)
+}
+
+func TestProxyVideoMaterialRejectsInvalidGroupUpdateBeforeRebinding(t *testing.T) {
+	setupVideoAssetServiceTestDB(t)
+	upstreamCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls++
+		http.Error(w, "unexpected upstream call", http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	insertVVDanceAssetTestChannel(t, 1902, server.URL, "default", common.ChannelStatusEnabled)
+	legacyGroup := &model.VideoAssetGroup{
+		PublicGroupID: "group-invalid-update", UserID: 7, TokenID: 42, ChannelID: 1901,
+		Provider: model.VideoAssetProviderTurboVideo, UpstreamGroupID: "upstream-old-group",
+		Name: "campaign", Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(legacyGroup))
+
+	ctx := newVideoMaterialProxyTestContext(http.MethodPut, "/api/v1/groups/"+legacyGroup.PublicGroupID,
+		fmt.Sprintf(`{"name":%q}`, strings.Repeat("x", 65)), 42)
+	response, proxyErr := ProxyVideoMaterial(ctx, "/api/v1/groups/"+legacyGroup.PublicGroupID)
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusBadRequest, response.StatusCode)
+	assert.Equal(t, "invalid_request", gjson.GetBytes(response.Body, "error.code").String())
+	assert.Zero(t, upstreamCalls)
+
+	stored, found, err := model.GetVideoAssetGroupByTokenAndPublicID(42, legacyGroup.PublicGroupID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, legacyGroup.ChannelID, stored.ChannelID)
+	assert.Equal(t, legacyGroup.Provider, stored.Provider)
+	assert.Equal(t, legacyGroup.UpstreamGroupID, stored.UpstreamGroupID)
+}
+
+func TestProxyVideoMaterialUpdatesAndDeletesBindingsAfterLegacyChannelExit(t *testing.T) {
+	setupVideoAssetServiceTestDB(t)
+	upstreamCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls++
+		http.Error(w, "unexpected upstream call", http.StatusInternalServerError)
+	}))
+	t.Cleanup(server.Close)
+	insertVVDanceAssetTestChannel(t, 1902, server.URL, "default", common.ChannelStatusEnabled)
+
+	legacyGroup := &model.VideoAssetGroup{
+		PublicGroupID: "group-legacy-update", UserID: 7, TokenID: 42, ChannelID: 1901,
+		Provider: model.VideoAssetProviderTurboVideo, UpstreamGroupID: "upstream-old-group",
+		Name: "campaign", Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(legacyGroup))
+	legacyAsset := &model.VideoAsset{
+		PublicAssetID: "asset-legacy-update", UserID: 7, TokenID: 42, GroupID: legacyGroup.ID,
+		ChannelID: 1901, Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image",
+		Status: model.VideoAssetStatusCompleted, DisplayName: "old-name",
+		SourceURL: "https://example.com/reference.png", UpstreamAssetID: "upstream-old-asset",
+		UpstreamAssetURL: "asset://upstream-old-asset",
+	}
+	require.NoError(t, model.InsertVideoAssetForActiveGroup(legacyGroup, legacyAsset))
+	deletableLegacyGroup := &model.VideoAssetGroup{
+		PublicGroupID: "group-legacy-delete", UserID: 7, TokenID: 42, ChannelID: 1901,
+		Provider: model.VideoAssetProviderTurboVideo, UpstreamGroupID: "upstream-delete-group",
+		Name: "delete-me", Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(deletableLegacyGroup))
+
+	groupCtx := newVideoMaterialProxyTestContext(http.MethodPut, "/api/v1/groups/"+legacyGroup.PublicGroupID, `{"name":"renamed-group"}`, 42)
+	groupResponse, proxyErr := ProxyVideoMaterial(groupCtx, "/api/v1/groups/"+legacyGroup.PublicGroupID)
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, groupResponse.StatusCode)
+	assert.Equal(t, "renamed-group", gjson.GetBytes(groupResponse.Body, "name").String())
+
+	assetCtx := newVideoMaterialProxyTestContext(http.MethodPut, "/api/v1/assets/"+legacyAsset.PublicAssetID, `{"name":"renamed-asset"}`, 42)
+	assetResponse, proxyErr := ProxyVideoMaterial(assetCtx, "/api/v1/assets/"+legacyAsset.PublicAssetID)
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, assetResponse.StatusCode)
+	assert.Equal(t, "renamed-asset", gjson.GetBytes(assetResponse.Body, "name").String())
+
+	deleteAssetCtx := newVideoMaterialProxyTestContext(http.MethodDelete, "/api/v1/assets/"+legacyAsset.PublicAssetID, "", 42)
+	deleteAssetResponse, proxyErr := ProxyVideoMaterial(deleteAssetCtx, "/api/v1/assets/"+legacyAsset.PublicAssetID)
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, deleteAssetResponse.StatusCode)
+
+	deleteGroupCtx := newVideoMaterialProxyTestContext(http.MethodDelete, "/api/v1/groups/"+deletableLegacyGroup.PublicGroupID, "", 42)
+	deleteGroupResponse, proxyErr := ProxyVideoMaterial(deleteGroupCtx, "/api/v1/groups/"+deletableLegacyGroup.PublicGroupID)
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, deleteGroupResponse.StatusCode)
+	assert.Zero(t, upstreamCalls)
+
+	_, found, err := model.GetVideoAssetByTokenAndPublicID(42, legacyAsset.PublicAssetID)
+	require.NoError(t, err)
+	assert.False(t, found)
+	_, found, err = model.GetVideoAssetGroupByTokenAndPublicID(42, deletableLegacyGroup.PublicGroupID)
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestProxyVideoMaterialLocallyUpdatesAndDeletesWithoutReplacementChannel(t *testing.T) {
+	setupVideoAssetServiceTestDB(t)
+	asset := &model.VideoAsset{
+		PublicAssetID: "asset-no-replacement", UserID: 7, TokenID: 42, ChannelID: 1901,
+		Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image",
+		Status: model.VideoAssetStatusCompleted, DisplayName: "old-name",
+		SourceURL: "https://example.com/reference.png", UpstreamAssetID: "upstream-old-asset",
+		UpstreamAssetURL: "asset://upstream-old-asset",
+	}
+	require.NoError(t, model.InsertVideoAsset(asset))
+	group := &model.VideoAssetGroup{
+		PublicGroupID: "group-no-replacement", UserID: 7, TokenID: 42, ChannelID: 1901,
+		Provider: model.VideoAssetProviderTurboVideo, UpstreamGroupID: "upstream-old-group",
+		Name: "old-group", Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+
+	updateCtx := newVideoMaterialProxyTestContext(http.MethodPut, "/api/v1/assets/"+asset.PublicAssetID, `{"name":"renamed"}`, 42)
+	updateResponse, proxyErr := ProxyVideoMaterial(updateCtx, "/api/v1/assets/"+asset.PublicAssetID)
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, updateResponse.StatusCode)
+	assert.Equal(t, "renamed", gjson.GetBytes(updateResponse.Body, "name").String())
+
+	deleteAssetCtx := newVideoMaterialProxyTestContext(http.MethodDelete, "/api/v1/assets/"+asset.PublicAssetID, "", 42)
+	deleteAssetResponse, proxyErr := ProxyVideoMaterial(deleteAssetCtx, "/api/v1/assets/"+asset.PublicAssetID)
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, deleteAssetResponse.StatusCode)
+
+	deleteGroupCtx := newVideoMaterialProxyTestContext(http.MethodDelete, "/api/v1/groups/"+group.PublicGroupID, "", 42)
+	deleteGroupResponse, proxyErr := ProxyVideoMaterial(deleteGroupCtx, "/api/v1/groups/"+group.PublicGroupID)
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, deleteGroupResponse.StatusCode)
+
+	_, found, err := model.GetVideoAssetByTokenAndPublicID(42, asset.PublicAssetID)
+	require.NoError(t, err)
+	assert.False(t, found)
+	_, found, err = model.GetVideoAssetGroupByTokenAndPublicID(42, group.PublicGroupID)
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
+func TestProxyVideoMaterialReadsLocalAssetAfterLegacyChannelLeavesRoute(t *testing.T) {
+	setupVideoAssetServiceTestDB(t)
+	legacyCalls := 0
+	legacyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		legacyCalls++
+		http.Error(w, "legacy channel must not be queried", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(legacyServer.Close)
+	insertUnifiedTurboChannel(t, 1901, legacyServer.URL, "legacy", false)
+
+	currentCalls := 0
+	currentServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		currentCalls++
+		http.Error(w, "asset detail must not migrate eagerly", http.StatusInternalServerError)
+	}))
+	t.Cleanup(currentServer.Close)
+	insertVVDanceAssetTestChannel(t, 1902, currentServer.URL, "default", common.ChannelStatusEnabled)
+
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID: "asset-local-after-switch", UserID: 7, TokenID: 42, ChannelID: 1901,
+		Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image",
+		Status: model.VideoAssetStatusCompleted, DisplayName: "reference",
+		SourceURL: "https://example.com/reference.png", UpstreamAssetID: "upstream-old",
+		UpstreamAssetURL: "asset://upstream-old",
+	}))
+
+	ctx := newVideoMaterialProxyTestContext(http.MethodGet, "/api/v1/assets/asset-local-after-switch", "", 42)
+	response, proxyErr := ProxyVideoMaterial(ctx, "/api/v1/assets/asset-local-after-switch")
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "asset-local-after-switch", gjson.GetBytes(response.Body, "asset_id").String())
+	assert.Equal(t, "asset://asset-local-after-switch", gjson.GetBytes(response.Body, "asset_url").String())
+	assert.Zero(t, legacyCalls)
+	assert.Zero(t, currentCalls)
+}
+
+func TestProxyVideoMaterialRecreateUsesCurrentVVDanceChannel(t *testing.T) {
+	setupVideoAssetServiceTestDB(t)
+	assetCreateCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, vvdanceAssetPath, r.URL.Path)
+		assetCreateCalls++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-vv-new","assetId":"upstream-vv-new","status":"ready"}}}`))
+	}))
+	t.Cleanup(server.Close)
+	insertVVDanceAssetTestChannel(t, 1902, server.URL, "default", common.ChannelStatusEnabled)
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID: "asset-public-recreate", UserID: 7, TokenID: 42, ChannelID: 1901,
+		Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image",
+		Status: model.VideoAssetStatusCompleted, DisplayName: "reference",
+		SourceURL: "https://example.com/reference.png", UpstreamAssetID: "upstream-old",
+		UpstreamAssetURL: "asset://upstream-old",
+	}))
+
+	ctx := newVideoMaterialProxyTestContext(http.MethodPost, "/api/v1/assets/asset-public-recreate/recreate", `{}`, 42)
+	response, proxyErr := ProxyVideoMaterial(ctx, "/api/v1/assets/asset-public-recreate/recreate")
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, response.StatusCode)
+	assert.Equal(t, "asset-public-recreate", gjson.GetBytes(response.Body, "asset_id").String())
+	assert.Equal(t, "asset://asset-public-recreate", gjson.GetBytes(response.Body, "asset_url").String())
+	assert.Equal(t, 1, assetCreateCalls)
+
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(42, "asset-public-recreate")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, 1902, stored.ChannelID)
+	assert.Equal(t, model.VideoAssetProviderVVDance, stored.Provider)
+	assert.Equal(t, "upstream-vv-new", stored.UpstreamAssetID)
+}
+
+func TestProxyVideoMaterialListsOnlyTokenOwnedCompatibleRecords(t *testing.T) {
 	upstreamCalls := 0
 	setupVideoMaterialProxyTest(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		upstreamCalls++
@@ -107,6 +424,10 @@ func TestProxyVideoMaterialListsOnlyTokenOwnedTurboRecords(t *testing.T) {
 		PublicGroupID: "group-other-provider", UserID: 7, TokenID: 42, ChannelID: 1901,
 		Provider: model.VideoAssetProviderVVDance, Name: "other-provider", Status: model.VideoAssetGroupStatusActive,
 	}))
+	require.NoError(t, model.InsertVideoAssetGroup(&model.VideoAssetGroup{
+		PublicGroupID: "group-unsupported", UserID: 7, TokenID: 42, ChannelID: 1901,
+		Provider: "xingyun_tc", Name: "hidden-provider", Status: model.VideoAssetGroupStatusActive,
+	}))
 	require.NoError(t, model.InsertVideoAssetForActiveGroup(ownGroup, &model.VideoAsset{
 		PublicAssetID: "asset-own", UserID: 7, TokenID: 42, GroupID: ownGroup.ID,
 		ChannelID: 1901, Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image",
@@ -119,22 +440,38 @@ func TestProxyVideoMaterialListsOnlyTokenOwnedTurboRecords(t *testing.T) {
 		Provider: model.VideoAssetProviderVVDance, AssetType: "Image",
 		Status: model.VideoAssetStatusCompleted, DisplayName: "hidden",
 	}))
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID: "asset-unsupported", UserID: 7, TokenID: 42, ChannelID: 1901,
+		Provider: "xingyun_tc", AssetType: "Image",
+		Status: model.VideoAssetStatusCompleted, DisplayName: "hidden-provider",
+	}))
 
 	groupCtx := newVideoMaterialProxyTestContext(http.MethodGet, "/api/v1/groups", "", 42)
 	groupResp, proxyErr := ProxyVideoMaterial(groupCtx, "/api/v1/groups")
 	require.Nil(t, proxyErr)
-	require.JSONEq(t, `{"items":[{"id":"group-own","group_id":"group-own","name":"campaign","status":"Active"}],"total":1,"page":1,"size":20}`, string(groupResp.Body))
+	require.JSONEq(t, `{
+		"items":[
+			{"id":"group-other-provider","group_id":"group-other-provider","name":"other-provider","status":"Active"},
+			{"id":"group-own","group_id":"group-own","name":"campaign","status":"Active"}
+		],
+		"total":2,"page":1,"size":20
+	}`, string(groupResp.Body))
 
 	assetCtx := newVideoMaterialProxyTestContext(http.MethodGet, "/api/v1/assets?page=1&size=20", "", 42)
 	assetResp, proxyErr := ProxyVideoMaterial(assetCtx, "/api/v1/assets")
 	require.Nil(t, proxyErr)
 	require.JSONEq(t, `{
-		"items":[{"asset_id":"asset-own","data":{
-			"id":"asset-own","asset_id":"asset-own","asset_url":"asset://asset-own",
-			"name":"first-frame","group_id":"group-own","asset_type":"Image","status":"Active","error":null
-		}}],
-		"total":1,"page":1,"size":20
-	}`, string(assetResp.Body))
+			"items":[
+			{"asset_id":"asset-other-provider","data":{
+				"id":"asset-other-provider","asset_id":"asset-other-provider","asset_url":"asset://asset-other-provider",
+				"name":"hidden","group_id":"","asset_type":"Image","status":"Active","error":null
+			}},
+			{"asset_id":"asset-own","data":{
+				"id":"asset-own","asset_id":"asset-own","asset_url":"asset://asset-own",
+				"name":"first-frame","group_id":"group-own","asset_type":"Image","status":"Active","error":null
+			}}],
+			"total":2,"page":1,"size":20
+		}`, string(assetResp.Body))
 	assert.Zero(t, upstreamCalls)
 }
 
@@ -252,7 +589,9 @@ func TestProxyVideoMaterialRecreateKeepsPublicIDAndReuploadsSourceURL(t *testing
 }
 
 func TestProxyVideoMaterialFailedCreateRemovesPlaceholder(t *testing.T) {
+	upstreamCalls := 0
 	setupVideoMaterialProxyTest(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls++
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":{"code":"InvalidParameter.DownloadFailed","message":"download failed"}}`))
@@ -263,12 +602,43 @@ func TestProxyVideoMaterialFailedCreateRemovesPlaceholder(t *testing.T) {
 	require.Nil(t, proxyErr)
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	assert.Equal(t, "asset_create_failed", gjson.GetBytes(resp.Body, "error.code").String())
+	assert.Equal(t, 1, upstreamCalls, "非瞬时下载错误不能重试")
 
 	var activeMappings int64
 	require.NoError(t, model.DB.Model(&model.VideoAsset{}).
 		Where("token_id = ? and provider = ? and deleted_at = ?", 42, model.VideoAssetProviderTurboVideo, 0).
 		Count(&activeMappings).Error)
 	assert.Zero(t, activeMappings)
+}
+
+func TestProxyVideoMaterialRetriesTransientDownloadTimeoutOnce(t *testing.T) {
+	upstreamCalls := 0
+	setupVideoMaterialProxyTest(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls++
+		w.Header().Set("Content-Type", "application/json")
+		if upstreamCalls == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"InvalidParameter.DownloadFailed: net/http: TLS handshake timeout"}`))
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"upstream-private-retried","status":"Active"}`))
+	}))
+	logBuffer := captureVideoMaterialTestLogs(t)
+
+	ctx := newVideoMaterialProxyTestContext(http.MethodPost, "/api/v1/assets", `{"url":"https://example.com/transient.png"}`, 42)
+	ctx.Set(common.RequestIdKey, "req-private-create-retry")
+	ctx.Request = ctx.Request.WithContext(context.WithValue(ctx.Request.Context(), common.RequestIdKey, "req-private-create-retry"))
+	resp, proxyErr := ProxyVideoMaterial(ctx, "/api/v1/assets")
+
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, 2, upstreamCalls)
+	assert.NotEmpty(t, gjson.GetBytes(resp.Body, "asset_id").String())
+	logOutput := logBuffer.String()
+	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=1`)
+	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=2`)
+	assert.Equal(t, 2, strings.Count(logOutput, "video_material_upstream_request "))
 }
 
 func TestProxyVideoMaterialLogsClientAndConvertedUpstreamRequests(t *testing.T) {

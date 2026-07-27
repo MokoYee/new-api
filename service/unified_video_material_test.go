@@ -1,6 +1,7 @@
 package service
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -367,6 +368,62 @@ func TestUnifiedVideoMaterialPropagatesTurboUpstreamError(t *testing.T) {
 	assert.Equal(t, http.StatusUnprocessableEntity, materialErr.StatusCode)
 	assert.Equal(t, "InvalidParameter.DownloadFailed: source URL download failed", materialErr.Message)
 	assert.NotContains(t, materialErr.Message, "must-not-leak")
+}
+
+func TestUnifiedVideoMaterialRetriesTransientTurboDownloadTimeoutOnce(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var upstreamCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/api/v1/assets", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		if upstreamCalls.Add(1) == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"InvalidParameter.DownloadFailed: net/http: TLS handshake timeout"}`))
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"upstream-retried-asset","status":"Active"}`))
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 27, server.URL, "default", false)
+
+	ctx := newUnifiedVideoMaterialTestContext(t, 812, "default")
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		URL: "https://cdn.example.com/transient.png",
+	})
+
+	require.Nil(t, materialErr)
+	require.NotNil(t, record)
+	assert.Equal(t, int32(2), upstreamCalls.Load())
+	assert.Equal(t, "upstream-retried-asset", record.Asset.UpstreamAssetID)
+	assert.Equal(t, model.VideoAssetStatusCompleted, record.Asset.Status)
+}
+
+func TestUnifiedVideoMaterialPreservesFinalTurboStatusAfterDownloadRetry(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var upstreamCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		call := upstreamCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(fmt.Sprintf(
+			`{"error":{"code":"InvalidParameter.DownloadFailed","message":"TLS handshake timeout on attempt %d"}}`, call,
+		)))
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 28, server.URL, "default", false)
+
+	ctx := newUnifiedVideoMaterialTestContext(t, 813, "default")
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		URL: "https://cdn.example.com/still-timeout.png",
+	})
+
+	require.Nil(t, record)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, int32(2), upstreamCalls.Load())
+	assert.Equal(t, http.StatusBadRequest, materialErr.StatusCode)
+	assert.Equal(t, "InvalidParameter.DownloadFailed: TLS handshake timeout on attempt 2", materialErr.Message)
 }
 
 func TestUnifiedVideoMaterialPropagatesVVDanceUpstreamError(t *testing.T) {
