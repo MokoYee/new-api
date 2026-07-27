@@ -668,7 +668,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 	if group != nil {
 		upstreamGroupID = group.UpstreamGroupID
 	}
-	binding, adapterErr := adapter.CreateAsset(c.Request.Context(), channel, videoMaterialAssetInput{
+	binding, adapterErr := createVideoMaterialAssetWithRetry(c.Request.Context(), adapter, channel, videoMaterialAssetInput{
 		UpstreamGroupID: upstreamGroupID,
 		Name:            name,
 		URL:             sourceURL,

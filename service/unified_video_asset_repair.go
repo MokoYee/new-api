@@ -370,7 +370,7 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 		}
 		// CreateAsset 不是天然幂等操作，调用上限必须短于修复租约，避免请求仍在执行时被其他实例接管。
 		createCtx, cancelCreate := context.WithTimeout(ctx, unifiedVideoAssetRepairCreateTimeout)
-		binding, adapterErr = adapter.CreateAsset(createCtx, channel, videoMaterialAssetInput{
+		binding, adapterErr = createVideoMaterialAssetWithRetry(createCtx, adapter, channel, videoMaterialAssetInput{
 			UpstreamGroupID: upstreamGroupID,
 			Name:            asset.DisplayName,
 			URL:             sourceURL,

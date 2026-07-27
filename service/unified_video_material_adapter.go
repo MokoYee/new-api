@@ -48,6 +48,9 @@ type videoMaterialAdapterError struct {
 	UpstreamMessage string
 	OutcomeUnknown  bool
 	NotFound        bool
+	// RetryableCreate 仅在上游明确拒绝创建且错误属于瞬时下载失败时设置。
+	// CreateAsset 不是天然幂等操作，结果未知的网络错误严禁设置该标记。
+	RetryableCreate bool
 	// CapacityExhausted 预留给经过真实上游样本验证的容量错误分类。
 	// 未确认结构化错误码前必须保持 false，禁止按模糊文案触发素材淘汰。
 	CapacityExhausted bool
@@ -93,6 +96,24 @@ type videoMaterialAdapter interface {
 	RefreshAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) (*videoMaterialAssetBinding, *videoMaterialAdapterError)
 	UpdateAsset(ctx context.Context, channel *model.Channel, upstreamAssetID, name string) *videoMaterialAdapterError
 	DeleteAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError
+}
+
+// createVideoMaterialAssetWithRetry 对适配器明确标记的瞬时创建失败重放一次。
+// 首次请求已被上游确定拒绝，因此不会在结果未知时制造重复素材。
+func createVideoMaterialAssetWithRetry(ctx context.Context, adapter videoMaterialAdapter, channel *model.Channel, input videoMaterialAssetInput) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
+	binding, adapterErr := adapter.CreateAsset(ctx, channel, input)
+	if adapterErr == nil || adapterErr.OutcomeUnknown || !adapterErr.RetryableCreate {
+		return binding, adapterErr
+	}
+	channelID := 0
+	if channel != nil {
+		channelID = channel.Id
+	}
+	logger.LogWarn(ctx, fmt.Sprintf(
+		"retrying video material asset create after transient upstream download failure channel_id=%d provider=%q status_code=%d",
+		channelID, adapter.Provider(), adapterErr.StatusCode,
+	))
+	return adapter.CreateAsset(ctx, channel, input)
 }
 
 func videoMaterialAdapterForChannel(channel *model.Channel) videoMaterialAdapter {
@@ -212,6 +233,7 @@ func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *mod
 		response, requestErr = a.do(ctx, channel, http.MethodPost, "/api/v1/assets", body)
 	}
 	if requestErr != nil {
+		requestErr.RetryableCreate = isTurboVideoRetryableAssetCreateError(requestErr)
 		return nil, requestErr
 	}
 	assetID := videoMaterialResponseAssetID(response.Body)
@@ -226,6 +248,17 @@ func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *mod
 		RawResponse:      string(response.Body),
 		Error:            videoMaterialResponseError(response.Body),
 	}, nil
+}
+
+func isTurboVideoRetryableAssetCreateError(err *videoMaterialAdapterError) bool {
+	if err == nil || err.OutcomeUnknown || err.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	message := strings.ToLower(strings.TrimSpace(err.UpstreamMessage))
+	if !strings.Contains(message, "invalidparameter.downloadfailed") {
+		return false
+	}
+	return strings.Contains(message, "timeout") || strings.Contains(message, "timed out")
 }
 
 func isTurboVideoMissingGroupError(err *videoMaterialAdapterError, upstreamGroupID, sourceURL string) bool {

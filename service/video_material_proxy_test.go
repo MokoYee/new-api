@@ -589,7 +589,9 @@ func TestProxyVideoMaterialRecreateKeepsPublicIDAndReuploadsSourceURL(t *testing
 }
 
 func TestProxyVideoMaterialFailedCreateRemovesPlaceholder(t *testing.T) {
+	upstreamCalls := 0
 	setupVideoMaterialProxyTest(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls++
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
 		_, _ = w.Write([]byte(`{"error":{"code":"InvalidParameter.DownloadFailed","message":"download failed"}}`))
@@ -600,12 +602,43 @@ func TestProxyVideoMaterialFailedCreateRemovesPlaceholder(t *testing.T) {
 	require.Nil(t, proxyErr)
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 	assert.Equal(t, "asset_create_failed", gjson.GetBytes(resp.Body, "error.code").String())
+	assert.Equal(t, 1, upstreamCalls, "非瞬时下载错误不能重试")
 
 	var activeMappings int64
 	require.NoError(t, model.DB.Model(&model.VideoAsset{}).
 		Where("token_id = ? and provider = ? and deleted_at = ?", 42, model.VideoAssetProviderTurboVideo, 0).
 		Count(&activeMappings).Error)
 	assert.Zero(t, activeMappings)
+}
+
+func TestProxyVideoMaterialRetriesTransientDownloadTimeoutOnce(t *testing.T) {
+	upstreamCalls := 0
+	setupVideoMaterialProxyTest(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls++
+		w.Header().Set("Content-Type", "application/json")
+		if upstreamCalls == 1 {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"InvalidParameter.DownloadFailed: net/http: TLS handshake timeout"}`))
+			return
+		}
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte(`{"id":"upstream-private-retried","status":"Active"}`))
+	}))
+	logBuffer := captureVideoMaterialTestLogs(t)
+
+	ctx := newVideoMaterialProxyTestContext(http.MethodPost, "/api/v1/assets", `{"url":"https://example.com/transient.png"}`, 42)
+	ctx.Set(common.RequestIdKey, "req-private-create-retry")
+	ctx.Request = ctx.Request.WithContext(context.WithValue(ctx.Request.Context(), common.RequestIdKey, "req-private-create-retry"))
+	resp, proxyErr := ProxyVideoMaterial(ctx, "/api/v1/assets")
+
+	require.Nil(t, proxyErr)
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	assert.Equal(t, 2, upstreamCalls)
+	assert.NotEmpty(t, gjson.GetBytes(resp.Body, "asset_id").String())
+	logOutput := logBuffer.String()
+	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=1`)
+	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=2`)
+	assert.Equal(t, 2, strings.Count(logOutput, "video_material_upstream_request "))
 }
 
 func TestProxyVideoMaterialLogsClientAndConvertedUpstreamRequests(t *testing.T) {
