@@ -201,7 +201,16 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types
 		info.PriceData = priceData
 		return priceData, nil
 	}
-	if info.BillingRequestInput != nil && billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeTieredExpr {
+	billingMode := billing_setting.GetBillingMode(info.OriginModelName)
+	if requiresTieredVideoTaskBilling(c, info) {
+		if billingMode != billing_setting.BillingModeTieredExpr {
+			return types.PriceData{}, modelPriceNotConfiguredError(info.OriginModelName, info.UserId)
+		}
+		if info.BillingRequestInput == nil {
+			return types.PriceData{}, fmt.Errorf("model %s tiered billing request context is missing", info.OriginModelName)
+		}
+	}
+	if info.BillingRequestInput != nil && billingMode == billing_setting.BillingModeTieredExpr {
 		priceData, err := modelPriceHelperTiered(c, info, 0, &types.TokenCountMeta{
 			MaxTokens: defaultTaskTieredPreConsumeTokens,
 		}, groupRatioInfo)

@@ -190,7 +190,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	}
 	info.PriceData = priceData
 
-	// 5. 表达式是新任务的唯一价格来源；旧计费模式继续保留原有倍率语义。
+	// 5. 表达式是新任务的唯一价格来源；其它任务继续保留适配器已有的倍率语义。
 	if info.TieredBillingSnapshot == nil {
 		for key, ratio := range preconfiguredRatios {
 			info.PriceData.AddOtherRatio(key, ratio)
@@ -199,9 +199,6 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			for key, ratio := range estimatedRatios {
 				info.PriceData.AddOtherRatio(key, ratio)
 			}
-		}
-		for key, ratio := range helper.LegacySeedanceBillingRatios(info) {
-			info.PriceData.AddOtherRatio(key, ratio)
 		}
 	}
 

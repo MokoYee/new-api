@@ -15,7 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
-	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -61,15 +61,10 @@ func TestRelayTaskRepairsTurboPrivateAssetAndChargesOnceAcrossHTTPReplay(t *test
 		channelID    = 703
 		initialQuota = 1_000_000
 	)
-	originalModelPrices := ratio_setting.ModelPrice2JSONString()
-	modelPrices := ratio_setting.GetModelPriceCopy()
-	modelPrices[modelName] = 0.01
-	modelPriceJSON, err := common.Marshal(modelPrices)
-	require.NoError(t, err)
-	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(string(modelPriceJSON)))
-	t.Cleanup(func() {
-		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(originalModelPrices))
-	})
+	withTieredBillingConfig(t,
+		map[string]string{modelName: billing_setting.BillingModeTieredExpr},
+		map[string]string{modelName: `tier("base", c * 0.04)`},
+	)
 
 	var taskBodiesMu sync.Mutex
 	taskBodies := make([]string, 0, 2)

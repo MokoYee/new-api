@@ -244,6 +244,58 @@ func TestModelPriceHelperPerCallUsesFrozenVideoExpression(t *testing.T) {
 	require.Equal(t, "1080p_video", info.TieredBillingSnapshot.EstimatedTier)
 }
 
+func TestModelPriceHelperPerCallRequiresTieredExpressionForUnifiedVideoProtocol(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error {
+		saved[key] = value
+		return nil
+	}))
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
+	})
+
+	const modelName = "future-video-pro"
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode":    `{}`,
+		"billing_setting.billing_expr":    `{}`,
+		"group_ratio_setting.group_ratio": `{"default":1}`,
+	}))
+	savedModelPrices := ratio_setting.ModelPrice2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(savedModelPrices))
+	})
+	modelPrices, err := common.Marshal(map[string]float64{modelName: 4.3})
+	require.NoError(t, err)
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(string(modelPrices)))
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", nil)
+	ctx.Set("group", "default")
+	info := &relaycommon.RelayInfo{
+		OriginModelName: modelName,
+		UserGroup:       "default",
+		UsingGroup:      "default",
+		BillingRequestInput: &billingexpr.RequestInput{
+			Body: []byte(`{"resolution":"480p","input_has_video":false}`),
+		},
+	}
+
+	_, err = ModelPriceHelperPerCall(ctx, info)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "价格尚未")
+
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode":    `{"future-video-pro":"tiered_expr"}`,
+		"billing_setting.billing_expr":    `{"future-video-pro":"tier(\"base\", c * 2.1)"}`,
+		"group_ratio_setting.group_ratio": `{"default":1}`,
+	}))
+	info.BillingRequestInput = nil
+	_, err = ModelPriceHelperPerCall(ctx, info)
+	require.ErrorContains(t, err, "tiered billing request context is missing")
+}
+
 func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	savedModelPrices := ratio_setting.ModelPrice2JSONString()

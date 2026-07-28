@@ -97,57 +97,28 @@ func TestPrepareVideoTaskBillingRequestSupportsFutureUnifiedAdapters(t *testing.
 	assert.NotNil(t, info.BillingRequestInput)
 }
 
-func TestLegacySeedanceBillingRatiosPreserveExistingChannels(t *testing.T) {
+func TestRequiresTieredVideoTaskBillingUsesProtocolBoundary(t *testing.T) {
 	testCases := []struct {
 		name        string
+		path        string
 		channelType int
-		model       string
-		resolution  string
-		hasVideo    bool
-		wantRatio   float64
+		want        bool
 	}{
-		{name: "turbo standard 720 image", channelType: constant.ChannelTypeTurboVideo, model: "dreamina-seedance-2-0-260128", resolution: "720p", wantRatio: 7.0 / 4.3},
-		{name: "turbo standard 1080 video", channelType: constant.ChannelTypeTurboVideo, model: "dreamina-seedance-2-0-260128", resolution: "1080p", hasVideo: true, wantRatio: 4.7 / 4.3},
-		{name: "turbo standard 4k image", channelType: constant.ChannelTypeTurboVideo, model: "dreamina-seedance-2-0", resolution: "4k", wantRatio: 4.0 / 4.3},
-		{name: "turbo fast image", channelType: constant.ChannelTypeTurboVideo, model: "dreamina-seedance-2-0-fast-260128", resolution: "720p", wantRatio: 5.6 / 3.3},
-		{name: "turbo mini video", channelType: constant.ChannelTypeTurboVideo, model: "dreamina-seedance-2-0-mini-260615", resolution: "480p", hasVideo: true, wantRatio: 1},
-		{name: "vvdance doubao standard image", channelType: constant.ChannelTypeVVDance, model: "doubao-seedance-2-0-260128", resolution: "720p", wantRatio: 0.046 / 0.051},
-		{name: "vvdance doubao fast video", channelType: constant.ChannelTypeVVDance, model: "doubao-seedance-2-0-fast-260128", resolution: "720p", hasVideo: true, wantRatio: 0.022 / 0.037},
-		{name: "vvdance doubao mini video", channelType: constant.ChannelTypeVVDance, model: "doubao-seedance-2-0-mini-260615", resolution: "480p", hasVideo: true, wantRatio: 0.014 / 0.023},
-		{name: "vvdance dreamina standard video", channelType: constant.ChannelTypeVVDance, model: "dreamina-seedance-2-0-260128", resolution: "1080p", hasVideo: true, wantRatio: 4.7 / 7.7},
-		{name: "vvdance dreamina mini image", channelType: constant.ChannelTypeVVDance, model: "dreamina-seedance-2-0-mini-260615", resolution: "720p", wantRatio: 1},
+		{name: "unified route supports future adapter", path: "/api/v3/contents/generations/tasks", channelType: constant.ChannelTypeGenericVideo, want: true},
+		{name: "turbo compatible private route", path: "/v1/video/generations", channelType: constant.ChannelTypeTurboVideo, want: true},
+		{name: "vvdance compatible private route", path: "/v1/video/generations", channelType: constant.ChannelTypeVVDance, want: true},
+		{name: "unrelated private video adapter", path: "/v1/video/generations", channelType: constant.ChannelTypeGenericVideo, want: false},
 	}
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Request = httptest.NewRequest(http.MethodPost, testCase.path, nil)
 			info := &relaycommon.RelayInfo{
-				ChannelMeta: &relaycommon.ChannelMeta{
-					ChannelType:       testCase.channelType,
-					UpstreamModelName: testCase.model,
-				},
-				TaskRelayInfo: &relaycommon.TaskRelayInfo{
-					BillingResolution:    testCase.resolution,
-					BillingInputHasVideo: common.GetPointer(testCase.hasVideo),
-				},
+				ChannelMeta: &relaycommon.ChannelMeta{ChannelType: testCase.channelType},
 			}
 
-			ratios := LegacySeedanceBillingRatios(info)
-			require.Contains(t, ratios, "param_ratio")
-			assert.InDelta(t, testCase.wantRatio, ratios["param_ratio"], 1e-9)
+			assert.Equal(t, testCase.want, requiresTieredVideoTaskBilling(ctx, info))
 		})
 	}
-}
-
-func TestLegacySeedanceBillingRatiosIgnoreUnknownModel(t *testing.T) {
-	info := &relaycommon.RelayInfo{
-		ChannelMeta: &relaycommon.ChannelMeta{
-			ChannelType:       constant.ChannelTypeTurboVideo,
-			UpstreamModelName: "future-seedance-model",
-		},
-		TaskRelayInfo: &relaycommon.TaskRelayInfo{
-			BillingInputHasVideo: common.GetPointer(false),
-		},
-	}
-
-	assert.Nil(t, LegacySeedanceBillingRatios(info))
 }
