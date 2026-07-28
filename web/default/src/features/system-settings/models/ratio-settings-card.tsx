@@ -160,6 +160,10 @@ export function RatioSettingsCard({
 }: RatioSettingsCardProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
+  const updateModelOption = useUpdateOption({
+    showSuccessToast: false,
+    invalidateQueries: false,
+  })
   const queryClient = useQueryClient()
   const [confirmOpen, setConfirmOpen] = useState(false)
 
@@ -343,13 +347,19 @@ export function RatioSettingsCard({
 
       for (const key of updates) {
         const apiKey = apiKeyMap[key as string] || (key as string)
-        await updateOption.mutateAsync({ key: apiKey, value: normalized[key] })
+        const result = await updateModelOption.mutateAsync({
+          key: apiKey,
+          value: normalized[key],
+        })
+        if (!result.success) return
       }
 
       modelNormalizedDefaults.current = normalized
       setSavedModelValues(normalized)
+      await queryClient.invalidateQueries({ queryKey: ['system-options'] })
+      toast.success(t('Model prices saved successfully'))
     },
-    [t, updateOption]
+    [queryClient, t, updateModelOption]
   )
 
   const saveGroupRatios = useCallback(
@@ -420,7 +430,7 @@ export function RatioSettingsCard({
           savedValues={savedModelValues}
           onSave={saveModelRatios}
           onReset={handleResetRatios}
-          isSaving={updateOption.isPending}
+          isSaving={updateOption.isPending || updateModelOption.isPending}
           isResetting={resetMutation.isPending}
           variant={tab === 'unset-models' ? 'unset' : 'default'}
         />

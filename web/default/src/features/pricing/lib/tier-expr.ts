@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { BILLING_CACHE_VAR_MAP } from './billing-expr'
+import { BILLING_CACHE_VAR_MAP } from './billing-expr.ts'
 
 export const CACHE_MODE_TIMED = 'timed'
 export const CACHE_MODE_GENERIC = 'generic'
@@ -46,6 +46,18 @@ export type VisualTier = {
 
 export type VisualConfig = {
   tiers: VisualTier[]
+}
+
+export type VideoPricingRow = {
+  resolution: string | null
+  withVideoTier: string
+  withoutVideoTier: string
+  withVideoUnitCost: number
+  withoutVideoUnitCost: number
+}
+
+export type VideoPricingConfig = {
+  rows: VideoPricingRow[]
 }
 
 export function getTierCacheMode(
@@ -234,13 +246,195 @@ export function tryParseVisualConfig(
 
     const cfg = normalizeVisualConfig({ tiers })
     const regenerated = generateExprFromVisualConfig(cfg)
-    if (regenerated.replace(/\s+/g, '') !== body.replace(/\s+/g, '')) {
+    if (regenerated.replaceAll(/\s+/g, '') !== body.replaceAll(/\s+/g, '')) {
       return null
     }
     return cfg
   } catch {
     return null
   }
+}
+
+function stripExpressionVersion(exprStr: string): string {
+  const versionMatch = exprStr.trim().match(/^v\d+:([\s\S]*)$/)
+  return (versionMatch?.[1] ?? exprStr).trim()
+}
+
+function stripOuterParentheses(exprStr: string): string {
+  let body = exprStr.trim()
+  while (body.startsWith('(') && body.endsWith(')')) {
+    let depth = 0
+    let quote = ''
+    let enclosesWholeExpression = true
+    for (let index = 0; index < body.length; index += 1) {
+      const char = body[index]
+      const previous = index > 0 ? body[index - 1] : ''
+      if (quote) {
+        if (char === quote && previous !== '\\') quote = ''
+        continue
+      }
+      if (char === '"' || char === "'") {
+        quote = char
+        continue
+      }
+      if (char === '(') depth += 1
+      if (char === ')') depth -= 1
+      if (depth === 0 && index < body.length - 1) {
+        enclosesWholeExpression = false
+        break
+      }
+    }
+    if (!enclosesWholeExpression) break
+    body = body.slice(1, -1).trim()
+  }
+  return body
+}
+
+type TernaryParts = {
+  condition: string
+  whenTrue: string
+  whenFalse: string
+}
+
+function splitTopLevelTernary(exprStr: string): TernaryParts | null {
+  const body = stripOuterParentheses(exprStr)
+  let depth = 0
+  let quote = ''
+  let questionIndex = -1
+  let nestedTernaries = 0
+
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index]
+    const previous = index > 0 ? body[index - 1] : ''
+    if (quote) {
+      if (char === quote && previous !== '\\') quote = ''
+      continue
+    }
+    if (char === '"' || char === "'") {
+      quote = char
+      continue
+    }
+    if (char === '(') {
+      depth += 1
+      continue
+    }
+    if (char === ')') {
+      depth -= 1
+      continue
+    }
+    if (depth !== 0) continue
+    if (char === '?') {
+      if (questionIndex < 0) {
+        questionIndex = index
+      } else {
+        nestedTernaries += 1
+      }
+      continue
+    }
+    if (char !== ':' || questionIndex < 0) continue
+    if (nestedTernaries > 0) {
+      nestedTernaries -= 1
+      continue
+    }
+    return {
+      condition: body.slice(0, questionIndex).trim(),
+      whenTrue: body.slice(questionIndex + 1, index).trim(),
+      whenFalse: body.slice(index + 1).trim(),
+    }
+  }
+  return null
+}
+
+type VideoTierCost = {
+  tier: string
+  unitCost: number
+}
+
+function parseVideoTierCost(exprStr: string): VideoTierCost | null {
+  const match = stripOuterParentheses(exprStr).match(
+    /^tier\(\s*"([^"]+)"\s*,\s*c\s*\*\s*([\d.eE+-]+)\s*\)$/
+  )
+  if (!match) return null
+  const unitCost = Number(match[2])
+  if (!Number.isFinite(unitCost) || unitCost < 0) return null
+  return { tier: match[1], unitCost }
+}
+
+function parseVideoInputBranches(
+  exprStr: string
+): Omit<VideoPricingRow, 'resolution'> | null {
+  const parts = splitTopLevelTernary(exprStr)
+  if (!parts) return null
+  if (!/^param\(\s*"input_has_video"\s*\)\s*==\s*true$/.test(parts.condition)) {
+    return null
+  }
+  const withVideo = parseVideoTierCost(parts.whenTrue)
+  const withoutVideo = parseVideoTierCost(parts.whenFalse)
+  if (!withVideo || !withoutVideo) return null
+  return {
+    withVideoTier: withVideo.tier,
+    withoutVideoTier: withoutVideo.tier,
+    withVideoUnitCost: withVideo.unitCost,
+    withoutVideoUnitCost: withoutVideo.unitCost,
+  }
+}
+
+function formatUnitCost(value: number): string {
+  return Number.isFinite(value) ? String(value) : '0'
+}
+
+function generateVideoInputBranches(row: VideoPricingRow): string {
+  return `param("input_has_video") == true ? tier("${row.withVideoTier}", c * ${formatUnitCost(row.withVideoUnitCost)}) : tier("${row.withoutVideoTier}", c * ${formatUnitCost(row.withoutVideoUnitCost)})`
+}
+
+export function generateExprFromVideoPricingConfig(
+  config: VideoPricingConfig | null | undefined
+): string {
+  if (!config || config.rows.length === 0) return ''
+  const explicitRows = config.rows.filter((row) => row.resolution !== null)
+  const fallbackRow = config.rows.find((row) => row.resolution === null)
+  if (!fallbackRow) return ''
+
+  let expression = generateVideoInputBranches(fallbackRow)
+  for (let index = explicitRows.length - 1; index >= 0; index -= 1) {
+    const row = explicitRows[index]
+    expression = `param("resolution") == "${row.resolution}" ? (${generateVideoInputBranches(row)}) : ${expression}`
+  }
+  return expression
+}
+
+export function tryParseVideoPricingConfig(
+  exprStr: string | null | undefined
+): VideoPricingConfig | null {
+  if (!exprStr) return null
+  const body = stripExpressionVersion(exprStr)
+  const rows: VideoPricingRow[] = []
+  let remaining = body
+
+  while (true) {
+    const parts = splitTopLevelTernary(remaining)
+    if (!parts) return null
+    const resolutionMatch = parts.condition.match(
+      /^param\(\s*"resolution"\s*\)\s*==\s*"([^"]+)"$/
+    )
+    if (!resolutionMatch) {
+      const fallback = parseVideoInputBranches(remaining)
+      if (!fallback) return null
+      rows.push({ resolution: null, ...fallback })
+      break
+    }
+
+    const branch = parseVideoInputBranches(parts.whenTrue)
+    if (!branch) return null
+    rows.push({ resolution: resolutionMatch[1], ...branch })
+    remaining = parts.whenFalse
+  }
+
+  const config = { rows }
+  const regenerated = generateExprFromVideoPricingConfig(config)
+  const normalize = (value: string) =>
+    stripOuterParentheses(value).replaceAll(/\s+/g, '')
+  return normalize(regenerated) === normalize(body) ? config : null
 }
 
 // ---------------------------------------------------------------------------
@@ -272,7 +466,8 @@ export function evalExprLocally(
   exprStr: string,
   promptTokens: number,
   completionTokens: number,
-  extraTokenValues: ExtraTokenValues
+  extraTokenValues: ExtraTokenValues,
+  requestParams: Record<string, unknown> = {}
 ): EvalResult {
   try {
     if (!exprStr || !exprStr.trim()) {
@@ -288,11 +483,26 @@ export function evalExprLocally(
     const cacheCreate1hTokens = extraTokenValues.cacheCreate1hTokens || 0
     const len =
       promptTokens + cacheReadTokens + cacheCreateTokens + cacheCreate1hTokens
+    const param = (path: string): unknown => {
+      const segments = path.trim().split('.').filter(Boolean)
+      let value: unknown = requestParams
+      for (const segment of segments) {
+        if (!value || typeof value !== 'object') return null
+        value = (value as Record<string, unknown>)[segment]
+      }
+      return value ?? null
+    }
     const env: Record<string, unknown> = {
       p: promptTokens,
       c: completionTokens,
       len,
       tier: tierFn,
+      param,
+      has: (source: unknown, substring: string) =>
+        source != null &&
+        substring !== '' &&
+        String(source).includes(substring),
+      nil: null,
       max: Math.max,
       min: Math.min,
       abs: Math.abs,

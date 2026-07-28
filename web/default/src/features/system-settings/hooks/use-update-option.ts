@@ -24,7 +24,7 @@ import { updateSystemOption } from '../api'
 import type { UpdateOptionRequest } from '../types'
 
 // Configuration keys that require status refresh
-const STATUS_RELATED_KEYS = [
+const STATUS_RELATED_KEYS = new Set([
   'theme.frontend',
   'HeaderNavModules',
   'SidebarModulesAdmin',
@@ -48,25 +48,27 @@ const STATUS_RELATED_KEYS = [
   'CustomerServiceWhatsAppQRCodeURL',
   'CustomerServiceWhatsAppPhone',
   'CustomerServiceWhatsAppContactURL',
-]
+])
 
 type UseUpdateOptionOptions = {
   showSuccessToast?: boolean
+  invalidateQueries?: boolean
 }
 
 export function useUpdateOption(options: UseUpdateOptionOptions = {}) {
   const queryClient = useQueryClient()
-  const { showSuccessToast = true } = options
+  const { showSuccessToast = true, invalidateQueries = true } = options
 
   return useMutation({
     mutationFn: (request: UpdateOptionRequest) => updateSystemOption(request),
     onSuccess: (data, variables) => {
       if (data.success) {
-        // Always refresh system-options
-        queryClient.invalidateQueries({ queryKey: ['system-options'] })
+        if (invalidateQueries) {
+          queryClient.invalidateQueries({ queryKey: ['system-options'] })
+        }
 
         // If updating frontend-display-related config, also refresh status
-        if (STATUS_RELATED_KEYS.includes(variables.key)) {
+        if (invalidateQueries && STATUS_RELATED_KEYS.has(variables.key)) {
           queryClient.invalidateQueries({ queryKey: ['status'] })
           try {
             window.localStorage.removeItem('status')

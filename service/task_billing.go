@@ -413,13 +413,13 @@ func videoTaskBillingDetails(billingContext *model.TaskBillingContext) string {
 	} else if billingContext.Duration > 0 {
 		duration = fmt.Sprintf("%ds", billingContext.Duration)
 	}
-	hasVideo := "未记录"
+	videoInput := "视频输入未记录"
 	if billingContext.InputHasVideo != nil {
 		if *billingContext.InputHasVideo {
-			hasVideo = "是"
+			videoInput = "输入包含视频"
 		} else {
-			hasVideo = "否"
+			videoInput = "输入不包含视频"
 		}
 	}
-	return fmt.Sprintf("分辨率 %s，输入包含视频 %s，时长 %s", resolution, hasVideo, duration)
+	return fmt.Sprintf("分辨率 %s，%s，时长 %s", resolution, videoInput, duration)
 }

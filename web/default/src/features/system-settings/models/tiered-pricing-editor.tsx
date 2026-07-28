@@ -16,13 +16,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+/* oxlint-disable react/no-array-index-key -- Ordered editor rows do not expose stable IDs; their positions define identity. */
 import { ChevronDown, Copy, Plus, Trash2 } from 'lucide-react'
 import {
   memo,
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ChangeEvent,
   type FocusEvent,
@@ -53,6 +53,7 @@ import {
 } from '@/components/ui/select'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
+import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import {
   BILLING_EXTRA_VARS,
   COMMON_TIMEZONES,
@@ -88,15 +89,19 @@ import {
   type CacheMode,
   type ExtraTokenValues,
   type TierConditionInput,
+  type VideoPricingConfig,
+  type VideoPricingRow,
   type VisualConfig,
   type VisualTier,
   createDefaultVisualConfig,
   evalExprLocally,
   exprUsesExtraVars,
+  generateExprFromVideoPricingConfig,
   generateExprFromVisualConfig,
   getTierCacheMode,
   normalizeVisualConfig,
   normalizeVisualTier,
+  tryParseVideoPricingConfig,
   tryParseVisualConfig,
 } from '@/features/pricing/lib/tier-expr'
 import { cn } from '@/lib/utils'
@@ -352,8 +357,9 @@ function formatTokenHint(n: number | string | null | undefined): string {
 
 function formatNumberDraft(value: number | string): string {
   if (value === '') return ''
-  if (typeof value === 'number')
+  if (typeof value === 'number') {
     return Number.isFinite(value) ? String(value) : '0'
+  }
   return value
 }
 
@@ -456,12 +462,10 @@ function ConditionRow({ condition, onChange, onRemove }: ConditionRowProps) {
   return (
     <div className='flex items-center gap-2'>
       <Select
-        items={[
-          ...CONDITION_INPUT_OPTIONS.map((option) => ({
-            value: option.value,
-            label: t(option.labelKey),
-          })),
-        ]}
+        items={CONDITION_INPUT_OPTIONS.map((option) => ({
+          value: option.value,
+          label: t(option.labelKey),
+        }))}
         value={condition.var}
         onValueChange={(value) =>
           onChange({ ...condition, var: value as TierConditionInput['var'] })
@@ -892,6 +896,107 @@ function VisualEditor({ visualConfig, onChange }: VisualEditorProps) {
 }
 
 // ---------------------------------------------------------------------------
+// Video parameter pricing editor
+// ---------------------------------------------------------------------------
+
+type VideoPricingEditorProps = {
+  config: VideoPricingConfig
+  onChange: (next: VideoPricingConfig) => void
+}
+
+function inferFallbackResolutionLabel(row: VideoPricingRow): string | null {
+  const match = row.withoutVideoTier.match(/^(\d+p)_(\d+p)$/i)
+  return match ? `${match[1]} / ${match[2]}` : null
+}
+
+function getVideoResolutionRank(resolution: string | null): number {
+  if (resolution === null) return 0
+  if (resolution.toLowerCase() === '1080p') return 1
+  if (resolution.toLowerCase() === '4k') return 2
+  return 1
+}
+
+function VideoPricingEditor({ config, onChange }: VideoPricingEditorProps) {
+  const { t } = useTranslation()
+  const rows = useMemo(
+    () =>
+      config.rows
+        .map((row, index) => ({ row, index }))
+        .sort(
+          (left, right) =>
+            getVideoResolutionRank(left.row.resolution) -
+            getVideoResolutionRank(right.row.resolution)
+        ),
+    [config.rows]
+  )
+
+  const handlePriceChange = (
+    index: number,
+    field: 'withVideoUnitCost' | 'withoutVideoUnitCost',
+    value: number
+  ) => {
+    const nextRows = [...config.rows]
+    nextRows[index] = { ...nextRows[index], [field]: value }
+    onChange({ rows: nextRows })
+  }
+
+  const getResolutionLabel = (row: VideoPricingRow): string => {
+    if (row.resolution) {
+      return row.resolution.toLowerCase() === '4k' ? '4K' : row.resolution
+    }
+    return inferFallbackResolutionLabel(row) || t('All resolutions')
+  }
+
+  return (
+    <div className='space-y-3'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h4 className='text-sm font-medium'>{t('Video pricing matrix')}</h4>
+        <span className='bg-muted text-muted-foreground rounded-md px-2 py-1 text-xs'>
+          {PRICE_SUFFIX}
+        </span>
+      </div>
+      <div className='overflow-x-auto rounded-md border'>
+        <div className='min-w-[520px]'>
+          <div className='bg-muted/60 grid grid-cols-[minmax(120px,0.8fr)_minmax(160px,1fr)_minmax(160px,1fr)] gap-3 border-b px-3 py-2 text-xs font-medium'>
+            <span>{t('Resolution')}</span>
+            <span>{t('Input without video')}</span>
+            <span>{t('Input with video')}</span>
+          </div>
+          {rows.map(({ row, index }) => (
+            <div
+              key={row.resolution ?? 'fallback'}
+              className='grid grid-cols-[minmax(120px,0.8fr)_minmax(160px,1fr)_minmax(160px,1fr)] items-center gap-3 border-b px-3 py-2 last:border-b-0'
+            >
+              <span className='text-sm font-medium'>
+                {getResolutionLabel(row)}
+              </span>
+              <DraftNumberInput
+                min={0}
+                step={0.000001}
+                value={row.withoutVideoUnitCost}
+                onValueChange={(value) =>
+                  handlePriceChange(index, 'withoutVideoUnitCost', value)
+                }
+                className='h-8 w-full'
+              />
+              <DraftNumberInput
+                min={0}
+                step={0.000001}
+                value={row.withVideoUnitCost}
+                onValueChange={(value) =>
+                  handlePriceChange(index, 'withVideoUnitCost', value)
+                }
+                className='h-8 w-full'
+              />
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+// ---------------------------------------------------------------------------
 // Raw expression editor
 // ---------------------------------------------------------------------------
 
@@ -987,12 +1092,12 @@ function RuleConditionRow({
         return timeFunc
     }
   }
-  const sourceLabel =
-    condition.source === SOURCE_PARAM
-      ? t('Body param')
-      : condition.source === SOURCE_HEADER
-        ? t('Header')
-        : t('Time')
+  let sourceLabel = t('Time')
+  if (condition.source === SOURCE_PARAM) {
+    sourceLabel = t('Body param')
+  } else if (condition.source === SOURCE_HEADER) {
+    sourceLabel = t('Header')
+  }
 
   const handleSourceChange = (source: string) => {
     if (source === SOURCE_TIME) {
@@ -1012,12 +1117,10 @@ function RuleConditionRow({
   const renderTimeCondition = (timeCond: TimeCondition) => (
     <>
       <Select
-        items={[
-          ...TIME_FUNCS.map((fn) => ({
-            value: fn,
-            label: getTimeFuncLabel(fn),
-          })),
-        ]}
+        items={TIME_FUNCS.map((fn) => ({
+          value: fn,
+          label: getTimeFuncLabel(fn),
+        }))}
         value={timeCond.timeFunc}
         onValueChange={(value) =>
           onChange({ ...timeCond, timeFunc: value as TimeFunc })
@@ -1037,12 +1140,10 @@ function RuleConditionRow({
         </SelectContent>
       </Select>
       <Select
-        items={[
-          ...COMMON_TIMEZONES.map((tz) => ({
-            value: tz.value,
-            label: tz.label,
-          })),
-        ]}
+        items={COMMON_TIMEZONES.map((tz) => ({
+          value: tz.value,
+          label: tz.label,
+        }))}
         value={timeCond.timezone}
         onValueChange={(value) =>
           value !== null && onChange({ ...timeCond, timezone: value })
@@ -1065,12 +1166,10 @@ function RuleConditionRow({
         </SelectContent>
       </Select>
       <Select
-        items={[
-          ...matchOptions.map((option) => ({
-            value: option.value,
-            label: getMatchLabel(option.value),
-          })),
-        ]}
+        items={matchOptions.map((option) => ({
+          value: option.value,
+          label: getMatchLabel(option.value),
+        }))}
         value={timeCond.mode}
         onValueChange={(v) => v !== null && handleModeChange(v)}
       >
@@ -1131,12 +1230,10 @@ function RuleConditionRow({
         className='w-44'
       />
       <Select
-        items={[
-          ...matchOptions.map((option) => ({
-            value: option.value,
-            label: getMatchLabel(option.value),
-          })),
-        ]}
+        items={matchOptions.map((option) => ({
+          value: option.value,
+          label: getMatchLabel(option.value),
+        }))}
         value={phCond.mode}
         onValueChange={(v) => v !== null && handleModeChange(v)}
       >
@@ -1382,6 +1479,8 @@ function CostEstimator({ effectiveExpr }: EstimatorProps) {
   const { t } = useTranslation()
   const [promptTokens, setPromptTokens] = useState(0)
   const [completionTokens, setCompletionTokens] = useState(0)
+  const [resolution, setResolution] = useState('720p')
+  const [inputHasVideo, setInputHasVideo] = useState(false)
   const [extras, setExtras] = useState<ExtraTokenValues>({
     cacheReadTokens: 0,
     cacheCreateTokens: 0,
@@ -1397,31 +1496,84 @@ function CostEstimator({ effectiveExpr }: EstimatorProps) {
     [effectiveExpr]
   )
 
+  const videoPricingConfig = useMemo(
+    () => tryParseVideoPricingConfig(effectiveExpr),
+    [effectiveExpr]
+  )
+  const resolutionOptions = useMemo(() => {
+    if (!videoPricingConfig || videoPricingConfig.rows.length <= 1) return []
+    return videoPricingConfig.rows
+      .map((row) => {
+        if (row.resolution) {
+          return {
+            value: row.resolution,
+            label:
+              row.resolution.toLowerCase() === '4k' ? '4K' : row.resolution,
+          }
+        }
+        const label = inferFallbackResolutionLabel(row)
+        return {
+          value: label?.split('/')[0].trim() || '720p',
+          label: label || t('All resolutions'),
+        }
+      })
+      .sort(
+        (left, right) =>
+          getVideoResolutionRank(left.value) -
+          getVideoResolutionRank(right.value)
+      )
+  }, [t, videoPricingConfig])
+  const effectiveResolution = resolutionOptions.some(
+    (option) => option.value === resolution
+  )
+    ? resolution
+    : resolutionOptions[0]?.value || resolution
+
   const result = useMemo(
     () =>
-      evalExprLocally(effectiveExpr, promptTokens, completionTokens, extras),
-    [effectiveExpr, promptTokens, completionTokens, extras]
+      evalExprLocally(effectiveExpr, promptTokens, completionTokens, extras, {
+        resolution: effectiveResolution,
+        input_has_video: inputHasVideo,
+      }),
+    [
+      effectiveExpr,
+      promptTokens,
+      completionTokens,
+      extras,
+      effectiveResolution,
+      inputHasVideo,
+    ]
   )
 
   return (
     <div className='bg-muted/30 space-y-3 rounded-md border p-3'>
       <div className='space-y-1'>
-        <h4 className='text-sm font-medium'>{t('Token estimator')}</h4>
+        <h4 className='text-sm font-medium'>
+          {videoPricingConfig
+            ? t('Video cost estimator')
+            : t('Token estimator')}
+        </h4>
         <p className='text-muted-foreground text-xs'>
-          {t(
-            'Enter token counts to preview the estimated cost (excluding group multipliers).'
-          )}
+          {videoPricingConfig
+            ? t(
+                'Enter output tokens and video parameters to preview the estimated cost (excluding group multipliers).'
+              )
+            : t(
+                'Enter token counts to preview the estimated cost (excluding group multipliers).'
+              )}
         </p>
       </div>
-      <div className='grid grid-cols-2 gap-3'>
-        <div className='space-y-1'>
-          <Label className='text-xs'>{t('Input tokens')}</Label>
-          <DraftNumberInput
-            min={0}
-            value={promptTokens}
-            onValueChange={setPromptTokens}
-          />
-        </div>
+      <div className='grid gap-3 sm:grid-cols-2'>
+        {!videoPricingConfig && (
+          <div className='space-y-1'>
+            <Label className='text-xs'>{t('Input tokens')}</Label>
+            <DraftNumberInput
+              min={0}
+              value={promptTokens}
+              onValueChange={setPromptTokens}
+            />
+          </div>
+        )}
         <div className='space-y-1'>
           <Label className='text-xs'>{t('Output tokens')}</Label>
           <DraftNumberInput
@@ -1430,7 +1582,59 @@ function CostEstimator({ effectiveExpr }: EstimatorProps) {
             onValueChange={setCompletionTokens}
           />
         </div>
+        {videoPricingConfig && resolutionOptions.length > 0 && (
+          <div className='space-y-1'>
+            <Label className='text-xs'>{t('Resolution')}</Label>
+            <Select
+              items={resolutionOptions}
+              value={effectiveResolution}
+              onValueChange={(value) => value !== null && setResolution(value)}
+            >
+              <SelectTrigger className='w-full'>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  {resolutionOptions.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {option.label}
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+        )}
       </div>
+      {videoPricingConfig && (
+        <div className='space-y-1'>
+          <Label className='text-xs'>{t('Video input')}</Label>
+          <ToggleGroup
+            value={[inputHasVideo ? 'with-video' : 'without-video']}
+            onValueChange={(values) => {
+              const nextValue = values.find(
+                (value) =>
+                  value !== (inputHasVideo ? 'with-video' : 'without-video')
+              )
+              if (nextValue) setInputHasVideo(nextValue === 'with-video')
+            }}
+            variant='outline'
+            spacing={0}
+            className='w-full sm:w-auto'
+            aria-label={t('Video input')}
+          >
+            <ToggleGroupItem
+              value='without-video'
+              className='flex-1 sm:flex-none'
+            >
+              {t('Input without video')}
+            </ToggleGroupItem>
+            <ToggleGroupItem value='with-video' className='flex-1 sm:flex-none'>
+              {t('Input with video')}
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+      )}
       {usesExtras && (
         <div className='grid grid-cols-2 gap-3'>
           {BILLING_EXTRA_VARS.map((variable) => {
@@ -1582,7 +1786,7 @@ function LlmPromptHelper({ modelName }: LlmPromptHelperProps) {
 
   const prompt = useMemo(() => {
     if (modelName) {
-      return LLM_PROMPT_TEMPLATE + `\n\nCurrent model: ${modelName}`
+      return `${LLM_PROMPT_TEMPLATE}\n\nCurrent model: ${modelName}`
     }
     return LLM_PROMPT_TEMPLATE
   }, [modelName])
@@ -1659,41 +1863,24 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
   onRequestRuleExprChange,
 }: TieredPricingEditorProps) {
   const { t } = useTranslation()
-  const [editorMode, setEditorMode] = useState<EditorMode>('visual')
-  const [visualConfig, setVisualConfig] = useState<VisualConfig | null>(() =>
-    tryParseVisualConfig(currentExpr)
+  const initialVideoConfig = tryParseVideoPricingConfig(currentExpr)
+  const initialVisualConfig = initialVideoConfig
+    ? null
+    : tryParseVisualConfig(currentExpr)
+  const [editorMode, setEditorMode] = useState<EditorMode>(() =>
+    initialVideoConfig || initialVisualConfig || !currentExpr ? 'visual' : 'raw'
   )
+  const [visualConfig, setVisualConfig] = useState<VisualConfig | null>(
+    initialVisualConfig
+  )
+  const [videoPricingConfig, setVideoPricingConfig] =
+    useState<VideoPricingConfig | null>(initialVideoConfig)
   const [rawExpr, setRawExpr] = useState(() =>
     combineBillingExpr(currentExpr || '', currentRequestRuleExpr || '')
   )
   const [requestRuleGroups, setRequestRuleGroups] = useState<
     RequestRuleGroup[]
   >(() => tryParseRequestRuleExpr(currentRequestRuleExpr) || [])
-  const initRef = useRef(false)
-
-  useEffect(() => {
-    if (initRef.current) return
-    initRef.current = true
-    const parsedConfig = tryParseVisualConfig(currentExpr)
-    if (parsedConfig) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setVisualConfig(parsedConfig)
-      setEditorMode('visual')
-    } else if (currentExpr) {
-      setVisualConfig(null)
-      setEditorMode('raw')
-    } else {
-      setVisualConfig(createDefaultVisualConfig())
-    }
-    setRawExpr(
-      combineBillingExpr(currentExpr || '', currentRequestRuleExpr || '')
-    )
-    setRequestRuleGroups(tryParseRequestRuleExpr(currentRequestRuleExpr) || [])
-  }, [currentExpr, currentRequestRuleExpr])
-
-  useEffect(() => {
-    initRef.current = false
-  }, [modelName])
 
   const canUseVisualRules = useMemo(() => {
     if (!currentRequestRuleExpr) return true
@@ -1702,11 +1889,14 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
 
   const effectiveExpr = useMemo(() => {
     if (editorMode === 'visual') {
+      if (videoPricingConfig) {
+        return generateExprFromVideoPricingConfig(videoPricingConfig)
+      }
       return generateExprFromVisualConfig(visualConfig)
     }
     const { billingExpr } = splitBillingExprAndRequestRules(rawExpr)
     return billingExpr
-  }, [editorMode, visualConfig, rawExpr])
+  }, [editorMode, videoPricingConfig, visualConfig, rawExpr])
 
   useEffect(() => {
     if (effectiveExpr !== currentExpr) {
@@ -1731,6 +1921,10 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
     setVisualConfig(next)
   }, [])
 
+  const handleVideoPricingChange = useCallback((next: VideoPricingConfig) => {
+    setVideoPricingConfig(next)
+  }, [])
+
   const handleRawChange = useCallback(
     (value: string) => {
       setRawExpr(value)
@@ -1746,23 +1940,37 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
       if (next === 'visual') {
         const { billingExpr, requestRuleExpr: ruleStr } =
           splitBillingExprAndRequestRules(rawExpr)
+        const parsedVideo = tryParseVideoPricingConfig(billingExpr)
         const parsed = tryParseVisualConfig(billingExpr)
-        if (parsed) {
+        if (parsedVideo) {
+          setVideoPricingConfig(parsedVideo)
+          setVisualConfig(null)
+        } else if (parsed) {
           setVisualConfig(parsed)
+          setVideoPricingConfig(null)
         } else {
           setVisualConfig(createDefaultVisualConfig())
+          setVideoPricingConfig(null)
         }
         const parsedGroups = tryParseRequestRuleExpr(ruleStr)
         setRequestRuleGroups(parsedGroups || [])
         onRequestRuleExprChange(ruleStr)
       } else {
-        const expr = generateExprFromVisualConfig(visualConfig)
+        const expr = videoPricingConfig
+          ? generateExprFromVideoPricingConfig(videoPricingConfig)
+          : generateExprFromVisualConfig(visualConfig)
         const ruleExpr = buildRequestRuleExpr(requestRuleGroups)
         setRawExpr(combineBillingExpr(expr, ruleExpr) || expr)
       }
       setEditorMode(next)
     },
-    [rawExpr, visualConfig, requestRuleGroups, onRequestRuleExprChange]
+    [
+      rawExpr,
+      videoPricingConfig,
+      visualConfig,
+      requestRuleGroups,
+      onRequestRuleExprChange,
+    ]
   )
 
   const applyPreset = useCallback(
@@ -1771,13 +1979,20 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
       const ruleExpr = buildRequestRuleExpr(presetGroups)
       const combined = combineBillingExpr(preset.expr, ruleExpr) || preset.expr
       setRawExpr(combined)
+      const parsedVideo = tryParseVideoPricingConfig(preset.expr)
       const parsed = tryParseVisualConfig(preset.expr)
-      if (parsed) {
+      if (parsedVideo) {
+        setVideoPricingConfig(parsedVideo)
+        setVisualConfig(null)
+        setEditorMode('visual')
+      } else if (parsed) {
         setVisualConfig(parsed)
+        setVideoPricingConfig(null)
         setEditorMode('visual')
       } else {
         setEditorMode('raw')
         setVisualConfig(null)
+        setVideoPricingConfig(null)
       }
       setRequestRuleGroups(presetGroups)
       onRequestRuleExprChange(ruleExpr)
@@ -1788,6 +2003,20 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
   const handleRuleGroupsChange = useCallback((next: RequestRuleGroup[]) => {
     setRequestRuleGroups(next)
   }, [])
+
+  let editorContent = (
+    <RawExprEditor exprString={rawExpr} onChange={handleRawChange} />
+  )
+  if (editorMode === 'visual') {
+    editorContent = videoPricingConfig ? (
+      <VideoPricingEditor
+        config={videoPricingConfig}
+        onChange={handleVideoPricingChange}
+      />
+    ) : (
+      <VisualEditor visualConfig={visualConfig} onChange={handleVisualChange} />
+    )
+  }
 
   return (
     <div className='space-y-5'>
@@ -1823,14 +2052,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
       <PresetSection applyPreset={applyPreset} />
 
       <div className='bg-muted/30 space-y-3 rounded-md border p-3'>
-        {editorMode === 'visual' ? (
-          <VisualEditor
-            visualConfig={visualConfig}
-            onChange={handleVisualChange}
-          />
-        ) : (
-          <RawExprEditor exprString={rawExpr} onChange={handleRawChange} />
-        )}
+        {editorContent}
 
         {editorMode === 'visual' && (
           <div className='space-y-3 border-t pt-3'>

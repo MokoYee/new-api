@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { splitBillingExprAndRequestRules } from '@/features/pricing/lib/billing-expr'
+import { tryParseVideoPricingConfig } from '@/features/pricing/lib/tier-expr'
 
 import { safeJsonParse } from '../utils/json-parser'
 import { formatPricingNumber } from './pricing-format'
@@ -94,10 +95,17 @@ export const getModeVariant = (
   return 'success'
 }
 
+export const getExpressionTypeLabel = (row: ModelPricingSnapshot) =>
+  tryParseVideoPricingConfig(row.billingExpr) ? 'Video' : 'Tiered'
+
 const getExpressionSummary = (
   row: ModelPricingSnapshot,
   t: (key: string) => string
 ) => {
+  const videoPricing = tryParseVideoPricingConfig(row.billingExpr)
+  if (videoPricing) {
+    return `${t('Video parameter pricing')} · ${videoPricing.rows.length} ${t('price groups')}`
+  }
   const tierCount = (row.billingExpr?.match(/tier\(/g) || []).length
   if (tierCount > 0) {
     return `${t('Tiered pricing')} · ${tierCount} ${t('tiers')}`
@@ -138,6 +146,9 @@ export const getPriceDetail = (
   t: (key: string) => string
 ) => {
   if (row.billingMode === 'tiered_expr') {
+    if (tryParseVideoPricingConfig(row.billingExpr)) {
+      return t('By resolution and video input')
+    }
     return row.requestRuleExpr
       ? t('Includes request rules')
       : t('Expression based')
@@ -229,7 +240,7 @@ export const buildModelSnapshots = ({
     ...Object.keys(billingExprMap),
   ])
 
-  return Array.from(modelNames).map((name) => {
+  return [...modelNames].map((name) => {
     const price = priceMap[name]?.toString() || ''
     const ratio = ratioMap[name]?.toString() || ''
     const cache = cacheMap[name]?.toString() || ''
