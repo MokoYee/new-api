@@ -270,7 +270,32 @@ func TestRecalculateVVDanceTaskUsesSnapshotAndAddsRequestDetails(t *testing.T) {
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
 	assert.Contains(t, log.Content, "tokens=1000, modelRatio=2.00, groupRatio=0.50, otherMultiplier=0.5000")
-	assert.Contains(t, log.Content, "\n分辨率 1080p，输入包含视频 是，时长 4s")
+	assert.Contains(t, log.Content, "\n分辨率 1080p，输入包含视频，时长 4s")
+}
+
+func TestVideoTaskBillingDetailsUsesExplicitVideoInputLabels(t *testing.T) {
+	withVideo := true
+	withoutVideo := false
+	testCases := []struct {
+		name          string
+		inputHasVideo *bool
+		expected      string
+	}{
+		{name: "with video", inputHasVideo: &withVideo, expected: "分辨率 720p，输入包含视频，时长 15s"},
+		{name: "without video", inputHasVideo: &withoutVideo, expected: "分辨率 720p，输入不包含视频，时长 15s"},
+		{name: "not recorded", expected: "分辨率 720p，视频输入未记录，时长 15s"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			actual := videoTaskBillingDetails(&model.TaskBillingContext{
+				Resolution:    "720p",
+				Duration:      15,
+				InputHasVideo: testCase.inputHasVideo,
+			})
+			assert.Equal(t, testCase.expected, actual)
+		})
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -1126,7 +1151,7 @@ func TestSettle_TieredVideoBillingUsesFrozenExpressionAndUpstreamTokens(t *testi
 			assert.Equal(t, model.LogTypeRefund, log.Type)
 			assert.Contains(t, log.Content, "tokens=100000")
 			assert.Contains(t, log.Content, "tier=actual_1080p_video")
-			assert.Contains(t, log.Content, "分辨率 1080p，输入包含视频 是，时长 4s")
+			assert.Contains(t, log.Content, "分辨率 1080p，输入包含视频，时长 4s")
 			var other map[string]any
 			require.NoError(t, common.Unmarshal([]byte(log.Other), &other))
 			assert.Equal(t, "actual_1080p_video", other["matched_tier"])

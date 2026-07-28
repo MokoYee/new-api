@@ -26,6 +26,7 @@ import { Checkbox } from '@/components/ui/checkbox'
 import {
   getModeLabel,
   getModeVariant,
+  getExpressionTypeLabel,
   getPriceDetail,
   getPriceSummary,
   type ModelRow,
@@ -86,7 +87,7 @@ export function buildModelRatioColumns({
           <span className='min-w-0 truncate'>{row.getValue('name')}</span>
           {row.original.billingMode === 'tiered_expr' && (
             <StatusBadge
-              label={t('Tiered')}
+              label={t(getExpressionTypeLabel(row.original))}
               variant='info'
               copyable={false}
               className='shrink-0'
