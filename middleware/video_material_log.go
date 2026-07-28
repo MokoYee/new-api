@@ -20,9 +20,15 @@ import (
 )
 
 const (
-	videoMaterialLogBodyLimit    = model.VideoMaterialLogBodyLimit
-	videoMaterialLogWriteTimeout = 2 * time.Second
-	videoMaterialCreateAction    = "CreateAsset"
+	videoMaterialLogBodyLimit        = model.VideoMaterialLogBodyLimit
+	videoMaterialLogWriteTimeout     = 2 * time.Second
+	videoMaterialActionCreateGroup   = "CreateAssetGroup"
+	videoMaterialActionUpdateGroup   = "UpdateAssetGroup"
+	videoMaterialActionDeleteGroup   = "DeleteAssetGroup"
+	videoMaterialActionCreateAsset   = "CreateAsset"
+	videoMaterialActionRecreateAsset = "RecreateAsset"
+	videoMaterialActionUpdateAsset   = "UpdateAsset"
+	videoMaterialActionDeleteAsset   = "DeleteAsset"
 )
 
 type videoMaterialLogResponseWriter struct {
@@ -48,19 +54,20 @@ func (w *videoMaterialLogResponseWriter) WriteString(data string) (int, error) {
 	return w.Write([]byte(data))
 }
 
-func UnifiedVideoMaterialCreateLog() gin.HandlerFunc {
-	return videoMaterialCreateLog(model.VideoMaterialLogModeUnified)
+func UnifiedVideoMaterialOperationLog() gin.HandlerFunc {
+	return videoMaterialOperationLog(model.VideoMaterialLogModeUnified)
 }
 
-func TurboCompatibleVideoMaterialCreateLog() gin.HandlerFunc {
-	return videoMaterialCreateLog(model.VideoMaterialLogModeTurboCompatible)
+func TurboCompatibleVideoMaterialOperationLog() gin.HandlerFunc {
+	return videoMaterialOperationLog(model.VideoMaterialLogModeTurboCompatible)
 }
 
-// videoMaterialCreateLog 记录客户可见的创建素材请求和最终响应。
+// videoMaterialOperationLog 记录客户可见的素材写请求和最终响应。
 // 该中间件必须放在令牌鉴权之后，避免把无效凭证请求写入运营日志。
-func videoMaterialCreateLog(mode string) gin.HandlerFunc {
+func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		if !shouldRecordVideoMaterialCreate(c, mode) {
+		action, shouldRecord := videoMaterialLogAction(c, mode)
+		if !shouldRecord {
 			c.Next()
 			return
 		}
@@ -82,6 +89,9 @@ func videoMaterialCreateLog(mode string) gin.HandlerFunc {
 
 		responseBody := responseWriter.body.String()
 		publicAssetID, errorCode, errorMessage := parseVideoMaterialLogResponse(responseBody)
+		if !isVideoMaterialAssetAction(action) {
+			publicAssetID = ""
+		}
 		channelID := c.GetInt("channel_id")
 		channelName := c.GetString("channel_name")
 		provider := ""
@@ -123,7 +133,7 @@ func videoMaterialCreateLog(mode string) gin.HandlerFunc {
 			ChannelName:       channelName,
 			Provider:          provider,
 			Mode:              mode,
-			Action:            videoMaterialCreateAction,
+			Action:            action,
 			Method:            c.Request.Method,
 			Path:              c.Request.URL.RequestURI(),
 			PublicAssetID:     publicAssetID,
@@ -148,16 +158,85 @@ func videoMaterialCreateLog(mode string) gin.HandlerFunc {
 	}
 }
 
-func shouldRecordVideoMaterialCreate(c *gin.Context, mode string) bool {
-	if c == nil || c.Request == nil || c.Request.Method != http.MethodPost {
-		return false
+func videoMaterialLogAction(c *gin.Context, mode string) (string, bool) {
+	if c == nil || c.Request == nil || c.Request.URL == nil {
+		return "", false
 	}
 	switch mode {
 	case model.VideoMaterialLogModeUnified:
-		return common.GetContextKeyBool(c, constant.ContextKeyUnifiedVideoMaterial) &&
-			strings.TrimSpace(c.Query("Action")) == videoMaterialCreateAction
+		if c.Request.Method != http.MethodPost ||
+			!common.GetContextKeyBool(c, constant.ContextKeyUnifiedVideoMaterial) {
+			return "", false
+		}
+		action := strings.TrimSpace(c.Query("Action"))
+		switch action {
+		case videoMaterialActionCreateGroup,
+			videoMaterialActionUpdateGroup,
+			videoMaterialActionDeleteGroup,
+			videoMaterialActionCreateAsset,
+			videoMaterialActionUpdateAsset,
+			videoMaterialActionDeleteAsset:
+			return action, true
+		default:
+			return "", false
+		}
 	case model.VideoMaterialLogModeTurboCompatible:
-		return c.Request.URL != nil && strings.TrimRight(c.Request.URL.Path, "/") == "/api/v1/assets"
+		return turboCompatibleVideoMaterialLogAction(c.Request)
+	default:
+		return "", false
+	}
+}
+
+func turboCompatibleVideoMaterialLogAction(request *http.Request) (string, bool) {
+	if request == nil || request.URL == nil {
+		return "", false
+	}
+	parts := strings.Split(strings.Trim(request.URL.Path, "/"), "/")
+	if len(parts) < 3 || parts[0] != "api" || parts[1] != "v1" {
+		return "", false
+	}
+
+	switch parts[2] {
+	case "groups":
+		if len(parts) == 3 && request.Method == http.MethodPost {
+			return videoMaterialActionCreateGroup, true
+		}
+		if len(parts) != 4 || parts[3] == "" {
+			return "", false
+		}
+		switch request.Method {
+		case http.MethodPut:
+			return videoMaterialActionUpdateGroup, true
+		case http.MethodDelete:
+			return videoMaterialActionDeleteGroup, true
+		}
+	case "assets":
+		if len(parts) == 3 && request.Method == http.MethodPost {
+			return videoMaterialActionCreateAsset, true
+		}
+		if len(parts) == 5 && parts[3] != "" && parts[4] == "recreate" && request.Method == http.MethodPost {
+			return videoMaterialActionRecreateAsset, true
+		}
+		if len(parts) != 4 || parts[3] == "" {
+			return "", false
+		}
+		switch request.Method {
+		case http.MethodPut:
+			return videoMaterialActionUpdateAsset, true
+		case http.MethodDelete:
+			return videoMaterialActionDeleteAsset, true
+		}
+	}
+	return "", false
+}
+
+func isVideoMaterialAssetAction(action string) bool {
+	switch action {
+	case videoMaterialActionCreateAsset,
+		videoMaterialActionRecreateAsset,
+		videoMaterialActionUpdateAsset,
+		videoMaterialActionDeleteAsset:
+		return true
 	default:
 		return false
 	}

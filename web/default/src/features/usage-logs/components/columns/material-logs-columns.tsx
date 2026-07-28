@@ -57,6 +57,35 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
       meta: { label: t('Created At') },
     },
     {
+      accessorKey: 'channel_id',
+      header: ({ column }) => (
+        <DataTableColumnHeader column={column} title={t('Channel')} />
+      ),
+      cell: ({ row }) => {
+        if (row.original.channel_id <= 0) {
+          return <span className='text-muted-foreground/60 text-xs'>-</span>
+        }
+        return (
+          <div className='flex max-w-40 min-w-0 flex-col gap-0.5'>
+            <StatusBadge
+              label={`#${row.original.channel_id}`}
+              autoColor={String(row.original.channel_id)}
+              copyText={String(row.original.channel_id)}
+              size='sm'
+              showDot={false}
+              className='w-fit font-mono'
+            />
+            {row.original.channel_name && (
+              <span className='text-muted-foreground truncate text-[11px]'>
+                {row.original.channel_name}
+              </span>
+            )}
+          </div>
+        )
+      },
+      meta: { label: t('Channel') },
+    },
+    {
       id: 'user',
       accessorFn: (row) => row.username || row.user_id,
       header: ({ column }) => (
@@ -102,35 +131,6 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
       meta: { label: t('User') },
     },
     {
-      accessorKey: 'channel_id',
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('Channel')} />
-      ),
-      cell: ({ row }) => {
-        if (row.original.channel_id <= 0) {
-          return <span className='text-muted-foreground/60 text-xs'>-</span>
-        }
-        return (
-          <div className='flex max-w-40 min-w-0 flex-col gap-0.5'>
-            <StatusBadge
-              label={`#${row.original.channel_id}`}
-              autoColor={String(row.original.channel_id)}
-              copyText={String(row.original.channel_id)}
-              size='sm'
-              showDot={false}
-              className='w-fit font-mono'
-            />
-            {row.original.channel_name && (
-              <span className='text-muted-foreground truncate text-[11px]'>
-                {row.original.channel_name}
-              </span>
-            )}
-          </div>
-        )
-      },
-      meta: { label: t('Channel') },
-    },
-    {
       accessorKey: 'mode',
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('Mode')} />
@@ -167,11 +167,17 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
             copyText={row.original.request_id}
             variant='neutral'
             size='sm'
-            className='border-border/60 bg-muted/30 !text-foreground max-w-48 truncate rounded-md border px-1.5 py-0.5 font-mono'
-          />
+            className='border-border/60 bg-muted/30 !text-foreground rounded-md border px-1.5 py-0.5 font-mono'
+          >
+            <span className='leading-normal whitespace-nowrap'>
+              {row.original.request_id}
+            </span>
+          </StatusBadge>
         ) : (
           <span className='text-muted-foreground/60 text-xs'>-</span>
         ),
+      size: 360,
+      minSize: 360,
       meta: { label: t('Request ID'), mobileTitle: true },
     },
     {

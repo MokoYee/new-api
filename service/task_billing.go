@@ -2,14 +2,15 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -54,6 +55,9 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 	if info.IsModelMapped {
 		other["is_model_mapped"] = true
 		other["upstream_model_name"] = info.UpstreamModelName
+	}
+	if snapshot := info.TieredBillingSnapshot; snapshot != nil {
+		InjectTieredBillingInfo(other, info, &billingexpr.TieredResult{MatchedTier: snapshot.EstimatedTier})
 	}
 	if upstreamRequestID := info.UpstreamRequestID; upstreamRequestID != "" {
 		logContent = fmt.Sprintf("%s，上游 request_id: %s", logContent, upstreamRequestID)
@@ -145,6 +149,11 @@ func taskBillingOther(task *model.Task) map[string]interface{} {
 				other[k] = v
 			}
 		}
+		if snapshot := bc.TieredBillingSnapshot; snapshot != nil {
+			other["billing_mode"] = snapshot.BillingMode
+			other["expr_b64"] = base64.StdEncoding.EncodeToString([]byte(snapshot.ExprString))
+			other["matched_tier"] = snapshot.EstimatedTier
+		}
 	}
 	props := task.Properties
 	if props.UpstreamModelName != "" && props.UpstreamModelName != props.OriginModelName {
@@ -213,7 +222,13 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) {
 // reason 用于日志记录（例如 "token重算" 或 "adaptor调整"）。
 // clamps 可选：若计算 actualQuota 时发生额度饱和，将其记入日志 admin_info（仅管理员可见）。
 func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int, reason string, clamps ...*common.QuotaClamp) {
-	if actualQuota <= 0 {
+	recalculateTaskQuota(ctx, task, actualQuota, reason, "", false, clamps...)
+}
+
+// recalculateTaskQuota 为表达式结算保留实际命中档位，并允许零费用档位退回全部预扣。
+// 非表达式调用继续通过 RecalculateTaskQuota 保持原有的零值保护语义。
+func recalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int, reason string, matchedTier string, allowZero bool, clamps ...*common.QuotaClamp) {
+	if actualQuota < 0 || (!allowZero && actualQuota == 0) {
 		return
 	}
 	preConsumedQuota := task.Quota
@@ -259,6 +274,9 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		logQuota = -quotaDelta
 	}
 	other := taskBillingOther(task)
+	if matchedTier != "" {
+		other["matched_tier"] = matchedTier
+	}
 	other["task_id"] = task.TaskID
 	other["pre_consumed_quota"] = preConsumedQuota
 	other["actual_quota"] = actualQuota
@@ -280,11 +298,47 @@ func RecalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	})
 }
 
-// RecalculateTaskQuotaByTokens 根据实际 token 消耗重新计费（异步差额结算）。
-// 当任务成功且返回了 totalTokens 时，根据模型倍率和分组倍率重新计算实际扣费额度，
+// RecalculateTaskQuotaByTokens 根据实际上游计费 token 重新计费（异步差额结算）。
+// 视频表达式优先使用 completion_tokens，历史渠道仍按原口径传入 total_tokens，
 // 与预扣费的差额进行补扣或退还。支持钱包和订阅计费来源。
-func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTokens int) {
-	if totalTokens <= 0 {
+func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, billingTokens int) {
+	if billingTokens <= 0 {
+		return
+	}
+
+	billingContext := task.PrivateData.BillingContext
+	if billingContext != nil && billingContext.TieredBillingSnapshot != nil {
+		requestBody, err := common.Marshal(struct {
+			Resolution    string `json:"resolution"`
+			InputHasVideo bool   `json:"input_has_video"`
+		}{
+			Resolution:    billingContext.Resolution,
+			InputHasVideo: billingContext.InputHasVideo != nil && *billingContext.InputHasVideo,
+		})
+		if err != nil {
+			logger.LogError(ctx, fmt.Sprintf("任务 %s 构建表达式计费上下文失败: %s", task.TaskID, err.Error()))
+			return
+		}
+		result, err := billingexpr.ComputeTieredQuotaWithRequest(
+			billingContext.TieredBillingSnapshot,
+			billingexpr.TokenParams{C: float64(billingTokens)},
+			billingexpr.RequestInput{Body: requestBody},
+		)
+		if err != nil {
+			// 结算失败时保留原预扣，不允许改用当前运营价格或旧倍率静默重算。
+			logger.LogError(ctx, fmt.Sprintf("任务 %s 表达式计费结算失败: %s", task.TaskID, err.Error()))
+			return
+		}
+		reason := fmt.Sprintf(
+			"表达式重算：tokens=%d, tier=%s, groupRatio=%.2f",
+			billingTokens,
+			result.MatchedTier,
+			billingContext.TieredBillingSnapshot.GroupRatio,
+		)
+		if details := videoTaskBillingDetails(billingContext); details != "" {
+			reason += "\n" + details
+		}
+		recalculateTaskQuota(ctx, task, result.ActualQuotaAfterGroup, reason, result.MatchedTier, true, result.Clamp)
 		return
 	}
 
@@ -292,7 +346,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 
 	modelRatio := 0.0
 	finalGroupRatio := 0.0
-	if billingContext := task.PrivateData.BillingContext; billingContext != nil {
+	if billingContext != nil {
 		// 异步任务必须使用提交时快照，避免生成期间修改价格或分组倍率导致结算漂移。
 		modelRatio = billingContext.ModelRatio
 		finalGroupRatio = billingContext.GroupRatio
@@ -336,18 +390,16 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, totalTo
 	}
 
 	// 计算实际应扣费额度: totalTokens * modelRatio * groupRatio * otherMultiplier（饱和转换，防止溢出成负数）
-	actualQuota, clamp := common.QuotaFromFloatChecked(float64(totalTokens) * modelRatio * finalGroupRatio * otherMultiplier)
+	actualQuota, clamp := common.QuotaFromFloatChecked(float64(billingTokens) * modelRatio * finalGroupRatio * otherMultiplier)
 
-	reason := fmt.Sprintf("token重算：tokens=%d, modelRatio=%.2f, groupRatio=%.2f, otherMultiplier=%.4f", totalTokens, modelRatio, finalGroupRatio, otherMultiplier)
-	if task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVVDance)) {
-		if details := vvdanceTaskBillingDetails(task.PrivateData.BillingContext); details != "" {
-			reason += "\n" + details
-		}
+	reason := fmt.Sprintf("token重算：tokens=%d, modelRatio=%.2f, groupRatio=%.2f, otherMultiplier=%.4f", billingTokens, modelRatio, finalGroupRatio, otherMultiplier)
+	if details := videoTaskBillingDetails(task.PrivateData.BillingContext); details != "" {
+		reason += "\n" + details
 	}
 	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
 }
 
-func vvdanceTaskBillingDetails(billingContext *model.TaskBillingContext) string {
+func videoTaskBillingDetails(billingContext *model.TaskBillingContext) string {
 	if billingContext == nil || (billingContext.Resolution == "" && billingContext.Duration == 0 && billingContext.InputHasVideo == nil) {
 		return ""
 	}

@@ -863,11 +863,27 @@ func isVideoTaskProxyURL(value string, taskID string) bool {
 }
 
 // settleTaskBillingOnComplete 任务完成时的统一计费调整。
-// 优先级：1. adaptor.AdjustBillingOnComplete 返回正数 → 使用 adaptor 计算的额度
+// 优先级：1. 冻结的视频表达式 + 上游 token → 统一重算
 //
-//  2. 上游返回 token 用量 → 按渠道计费口径重算
-//  3. 都不满足 → 保持预扣额度不变
+//  2. adaptor.AdjustBillingOnComplete 返回正数 → 使用 adaptor 计算的额度
+//  3. 上游返回 token 用量 → 按历史渠道计费口径重算
+//  4. 都不满足 → 保持预扣额度不变
 func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, taskResult *relaycommon.TaskInfo) {
+	if task == nil || taskResult == nil {
+		return
+	}
+	if bc := task.PrivateData.BillingContext; bc != nil && bc.TieredBillingSnapshot != nil {
+		billingTokens := taskResult.CompletionTokens
+		if billingTokens <= 0 {
+			billingTokens = taskResult.TotalTokens
+		}
+		if billingTokens > 0 {
+			RecalculateTaskQuotaByTokens(ctx, task, billingTokens)
+		} else {
+			logger.LogWarn(ctx, fmt.Sprintf("任务 %s 表达式计费缺少上游 token，保留预扣额度", task.TaskID))
+		}
+		return
+	}
 	// 0. 按次计费的任务不做差额结算
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.PerCallBilling {
 		logger.LogInfo(ctx, fmt.Sprintf("任务 %s 按次计费，跳过差额结算", task.TaskID))
