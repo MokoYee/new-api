@@ -414,6 +414,8 @@ func TestFinalizeResponseCacheStoresSmallJSONResponse(t *testing.T) {
 	rule := operation_setting.ResponseCacheRule{
 		Name: "probe", Enabled: true, MaxResponseBytes: 4096, TTLSeconds: 900,
 	}
+	beforeStats := GetResponseCacheStats()
+	beforeRuleStats := beforeStats.Rules["probe"]
 	capture := beginResponseCacheCapture(c, rule, "newapi:response-cache:v1:test")
 	resp := &http.Response{
 		StatusCode: http.StatusOK,
@@ -431,6 +433,14 @@ func TestFinalizeResponseCacheStoresSmallJSONResponse(t *testing.T) {
 	require.NotNil(t, capture.usage)
 	require.Equal(t, http.StatusOK, capture.status)
 	require.Equal(t, body, capture.body.Bytes())
+	afterStats := GetResponseCacheStats()
+	afterRuleStats := afterStats.Rules["probe"]
+	assert.Equal(t, beforeStats.Captures+1, afterStats.Captures)
+	assert.Equal(t, beforeStats.FinalizeAttempts+1, afterStats.FinalizeAttempts)
+	assert.Equal(t, beforeStats.Writes+1, afterStats.Writes)
+	assert.Equal(t, beforeRuleStats.Captures+1, afterRuleStats.Captures)
+	assert.Equal(t, beforeRuleStats.FinalizeAttempts+1, afterRuleStats.FinalizeAttempts)
+	assert.Equal(t, beforeRuleStats.Writes+1, afterRuleStats.Writes)
 	select {
 	case command := <-commands:
 		require.Len(t, command, 5)
@@ -450,6 +460,32 @@ func TestFinalizeResponseCacheStoresSmallJSONResponse(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("expected response cache SET command")
 	}
+}
+
+func TestAbortResponseCacheTracksRootOnlyDiagnostics(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	rule := operation_setting.ResponseCacheRule{
+		Name: "abort-probe", Enabled: true, MaxResponseBytes: 4096, TTLSeconds: 900,
+	}
+	beforeStats := GetResponseCacheStats()
+	beforeRuleStats := beforeStats.Rules["abort-probe"]
+	originalWriter := c.Writer
+
+	capture := beginResponseCacheCapture(c, rule, "newapi:response-cache:v1:abort-test")
+	AbortResponseCache(c, &relaycommon.RelayInfo{}, capture)
+
+	afterStats := GetResponseCacheStats()
+	afterRuleStats := afterStats.Rules["abort-probe"]
+	assert.Equal(t, beforeStats.Captures+1, afterStats.Captures)
+	assert.Equal(t, beforeStats.Aborts+1, afterStats.Aborts)
+	assert.Equal(t, beforeStats.AbortReasons["new_api_error"]+1, afterStats.AbortReasons["new_api_error"])
+	assert.Equal(t, beforeRuleStats.Captures+1, afterRuleStats.Captures)
+	assert.Equal(t, beforeRuleStats.Aborts+1, afterRuleStats.Aborts)
+	assert.Equal(t, beforeRuleStats.AbortReasons["new_api_error"]+1, afterRuleStats.AbortReasons["new_api_error"])
+	assert.Same(t, originalWriter, c.Writer)
 }
 
 func startResponseCacheFakeRedis(t *testing.T) (string, <-chan []string) {

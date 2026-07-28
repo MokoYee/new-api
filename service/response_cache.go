@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -55,24 +56,75 @@ type responseCacheWriter struct {
 }
 
 type ResponseCacheStats struct {
-	Enabled      bool             `json:"enabled"`
-	RedisEnabled bool             `json:"redis_enabled"`
-	Hits         int64            `json:"hits"`
-	Misses       int64            `json:"misses"`
-	Writes       int64            `json:"writes"`
-	Errors       int64            `json:"errors"`
-	Skips        map[string]int64 `json:"skips"`
+	Enabled          bool                              `json:"enabled"`
+	RedisEnabled     bool                              `json:"redis_enabled"`
+	Matches          int64                             `json:"matches"`
+	Hits             int64                             `json:"hits"`
+	Misses           int64                             `json:"misses"`
+	Captures         int64                             `json:"captures"`
+	FinalizeAttempts int64                             `json:"finalize_attempts"`
+	Writes           int64                             `json:"writes"`
+	Aborts           int64                             `json:"aborts"`
+	Errors           int64                             `json:"errors"`
+	PreflightSkips   map[string]int64                  `json:"preflight_skips"`
+	Skips            map[string]int64                  `json:"skips"`
+	AbortReasons     map[string]int64                  `json:"abort_reasons"`
+	Rules            map[string]ResponseCacheRuleStats `json:"rules"`
+}
+
+type ResponseCacheRuleStats struct {
+	Matches          int64            `json:"matches"`
+	Hits             int64            `json:"hits"`
+	Misses           int64            `json:"misses"`
+	Captures         int64            `json:"captures"`
+	FinalizeAttempts int64            `json:"finalize_attempts"`
+	Writes           int64            `json:"writes"`
+	Aborts           int64            `json:"aborts"`
+	Skips            map[string]int64 `json:"skips"`
+	AbortReasons     map[string]int64 `json:"abort_reasons"`
+}
+
+type responseCacheRuleCounters struct {
+	matches          atomic.Int64
+	hits             atomic.Int64
+	misses           atomic.Int64
+	captures         atomic.Int64
+	finalizeAttempts atomic.Int64
+	writes           atomic.Int64
+	aborts           atomic.Int64
+	skipOverflow     atomic.Int64
+	skipMissingUsage atomic.Int64
+	skipEmptyBody    atomic.Int64
+	skipBadStatus    atomic.Int64
+	skipUnsupported  atomic.Int64
+	abortNewAPIError atomic.Int64
+	abortClient      atomic.Int64
+	abortPayload     atomic.Int64
+	abortWritten     atomic.Int64
 }
 
 var responseCacheHits atomic.Int64
 var responseCacheMisses atomic.Int64
+var responseCacheMatches atomic.Int64
+var responseCacheCaptures atomic.Int64
+var responseCacheFinalizeAttempts atomic.Int64
 var responseCacheWrites atomic.Int64
+var responseCacheAborts atomic.Int64
 var responseCacheErrors atomic.Int64
+var responseCacheSkipUnavailable atomic.Int64
+var responseCacheSkipUnsupportedFormat atomic.Int64
+var responseCacheSkipUnsafeRequest atomic.Int64
+var responseCacheSkipNoRule atomic.Int64
 var responseCacheSkipOverflow atomic.Int64
 var responseCacheSkipMissingUsage atomic.Int64
 var responseCacheSkipEmptyBody atomic.Int64
 var responseCacheSkipBadStatus atomic.Int64
 var responseCacheSkipUnsupportedContent atomic.Int64
+var responseCacheAbortNewAPIError atomic.Int64
+var responseCacheAbortClientAborted atomic.Int64
+var responseCacheAbortPayloadStarted atomic.Int64
+var responseCacheAbortWriterWritten atomic.Int64
+var responseCacheRuleCountersByName sync.Map
 
 func (w *responseCacheWriter) WriteHeader(code int) {
 	if w.capture.status == 0 {
@@ -108,6 +160,60 @@ func responseCacheAvailable() bool {
 
 func ResponseCacheAvailable() bool {
 	return responseCacheAvailable()
+}
+
+func responseCacheRuleName(rule operation_setting.ResponseCacheRule) string {
+	name := strings.TrimSpace(rule.Name)
+	if name == "" {
+		return "(empty)"
+	}
+	return name
+}
+
+func getResponseCacheRuleCounters(rule operation_setting.ResponseCacheRule) *responseCacheRuleCounters {
+	name := responseCacheRuleName(rule)
+	if value, ok := responseCacheRuleCountersByName.Load(name); ok {
+		if counters, ok := value.(*responseCacheRuleCounters); ok {
+			return counters
+		}
+	}
+	counters := &responseCacheRuleCounters{}
+	actual, _ := responseCacheRuleCountersByName.LoadOrStore(name, counters)
+	if existing, ok := actual.(*responseCacheRuleCounters); ok {
+		return existing
+	}
+	return counters
+}
+
+func incrementResponseCacheSkip(capture *ResponseCacheCapture, reason string) {
+	switch reason {
+	case "overflow":
+		responseCacheSkipOverflow.Add(1)
+	case "missing_usage":
+		responseCacheSkipMissingUsage.Add(1)
+	case "empty_body":
+		responseCacheSkipEmptyBody.Add(1)
+	case "bad_status":
+		responseCacheSkipBadStatus.Add(1)
+	case "unsupported_content":
+		responseCacheSkipUnsupportedContent.Add(1)
+	}
+	if capture == nil {
+		return
+	}
+	counters := getResponseCacheRuleCounters(capture.rule)
+	switch reason {
+	case "overflow":
+		counters.skipOverflow.Add(1)
+	case "missing_usage":
+		counters.skipMissingUsage.Add(1)
+	case "empty_body":
+		counters.skipEmptyBody.Add(1)
+	case "bad_status":
+		counters.skipBadStatus.Add(1)
+	case "unsupported_content":
+		counters.skipUnsupported.Add(1)
+	}
 }
 
 func isResponseCacheFormatSupported(format types.RelayFormat) bool {
@@ -178,7 +284,19 @@ func containsNonCacheableContent(value any) bool {
 }
 
 func BeginResponseCache(c *gin.Context, info *relaycommon.RelayInfo, format types.RelayFormat, body []byte) (*ResponseCacheCapture, bool, error) {
-	if !responseCacheAvailable() || c == nil || info == nil || !isResponseCacheFormatSupported(format) || !isSafeResponseCacheRequest(body) {
+	if c == nil || info == nil {
+		return nil, false, nil
+	}
+	if !responseCacheAvailable() {
+		responseCacheSkipUnavailable.Add(1)
+		return nil, false, nil
+	}
+	if !isResponseCacheFormatSupported(format) {
+		responseCacheSkipUnsupportedFormat.Add(1)
+		return nil, false, nil
+	}
+	if !isSafeResponseCacheRequest(body) {
+		responseCacheSkipUnsafeRequest.Add(1)
 		return nil, false, nil
 	}
 	rule, ok := MatchResponseCacheRule(ResponseCacheMatchInput{
@@ -192,8 +310,11 @@ func BeginResponseCache(c *gin.Context, info *relaycommon.RelayInfo, format type
 		EstimatedTokens: info.GetEstimatePromptTokens(),
 	})
 	if !ok {
+		responseCacheSkipNoRule.Add(1)
 		return nil, false, nil
 	}
+	responseCacheMatches.Add(1)
+	getResponseCacheRuleCounters(rule).matches.Add(1)
 	key, err := BuildResponseCacheKey(rule, ResponseCacheKeyInput{
 		UserId: info.UserId, TokenId: info.TokenId, Group: info.UsingGroup,
 		Format: format, Path: c.Request.URL.RequestURI(), Model: info.OriginModelName,
@@ -218,6 +339,7 @@ func BeginResponseCache(c *gin.Context, info *relaycommon.RelayInfo, format type
 		if err := common.Unmarshal(raw, &entry); err != nil {
 			responseCacheErrors.Add(1)
 			responseCacheMisses.Add(1)
+			getResponseCacheRuleCounters(rule).misses.Add(1)
 			_, _ = common.RDB.Unlink(ctx, key).Result()
 			return beginResponseCacheCapture(c, rule, key), false, nil
 		}
@@ -225,12 +347,14 @@ func BeginResponseCache(c *gin.Context, info *relaycommon.RelayInfo, format type
 			responseCacheErrors.Add(1)
 			if !c.Writer.Written() {
 				responseCacheMisses.Add(1)
+				getResponseCacheRuleCounters(rule).misses.Add(1)
 				_, _ = common.RDB.Unlink(ctx, key).Result()
 				return beginResponseCacheCapture(c, rule, key), false, nil
 			}
 			return nil, true, err
 		}
 		responseCacheHits.Add(1)
+		getResponseCacheRuleCounters(rule).hits.Add(1)
 		return nil, true, nil
 	}
 	if !errors.Is(err, redis.Nil) {
@@ -238,6 +362,7 @@ func BeginResponseCache(c *gin.Context, info *relaycommon.RelayInfo, format type
 		return nil, false, err
 	}
 	responseCacheMisses.Add(1)
+	getResponseCacheRuleCounters(rule).misses.Add(1)
 	return beginResponseCacheCapture(c, rule, key), false, nil
 }
 
@@ -246,6 +371,8 @@ func beginResponseCacheCapture(c *gin.Context, rule operation_setting.ResponseCa
 	capture.writer = &responseCacheWriter{ResponseWriter: c.Writer, capture: capture}
 	c.Writer = capture.writer
 	c.Set(responseCacheCaptureContextKey, capture)
+	responseCacheCaptures.Add(1)
+	getResponseCacheRuleCounters(rule).captures.Add(1)
 	return capture
 }
 
@@ -273,28 +400,30 @@ func FinalizeResponseCache(c *gin.Context, info *relaycommon.RelayInfo, capture 
 	if capture == nil || c == nil || info == nil {
 		return nil
 	}
+	responseCacheFinalizeAttempts.Add(1)
+	getResponseCacheRuleCounters(capture.rule).finalizeAttempts.Add(1)
 	if capture.writer != nil {
 		c.Writer = capture.writer.ResponseWriter
 	}
 	contentType := c.Writer.Header().Get("Content-Type")
 	if capture.overflow {
-		responseCacheSkipOverflow.Add(1)
+		incrementResponseCacheSkip(capture, "overflow")
 		return nil
 	}
 	if capture.usage == nil {
-		responseCacheSkipMissingUsage.Add(1)
+		incrementResponseCacheSkip(capture, "missing_usage")
 		return nil
 	}
 	if capture.body.Len() == 0 {
-		responseCacheSkipEmptyBody.Add(1)
+		incrementResponseCacheSkip(capture, "empty_body")
 		return nil
 	}
 	if capture.status < 200 || capture.status >= 300 {
-		responseCacheSkipBadStatus.Add(1)
+		incrementResponseCacheSkip(capture, "bad_status")
 		return nil
 	}
 	if !isCacheableResponseContent(capture.body.Bytes(), contentType) {
-		responseCacheSkipUnsupportedContent.Add(1)
+		incrementResponseCacheSkip(capture, "unsupported_content")
 		return nil
 	}
 	entry := responseCacheEntry{
@@ -320,12 +449,41 @@ func FinalizeResponseCache(c *gin.Context, info *relaycommon.RelayInfo, capture 
 		return err
 	}
 	responseCacheWrites.Add(1)
+	getResponseCacheRuleCounters(capture.rule).writes.Add(1)
 	return nil
 }
 
-func AbortResponseCache(c *gin.Context, capture *ResponseCacheCapture) {
+func AbortResponseCache(c *gin.Context, info *relaycommon.RelayInfo, capture *ResponseCacheCapture) {
 	if c != nil && capture != nil && capture.writer != nil {
 		c.Writer = capture.writer.ResponseWriter
+	}
+	if capture == nil {
+		return
+	}
+	reason := "new_api_error"
+	if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
+		reason = "client_aborted"
+	} else if info != nil && info.HasPayloadStarted() {
+		reason = "payload_started"
+	} else if c != nil && c.Writer != nil && c.Writer.Written() {
+		reason = "writer_written"
+	}
+	responseCacheAborts.Add(1)
+	counters := getResponseCacheRuleCounters(capture.rule)
+	counters.aborts.Add(1)
+	switch reason {
+	case "client_aborted":
+		responseCacheAbortClientAborted.Add(1)
+		counters.abortClient.Add(1)
+	case "payload_started":
+		responseCacheAbortPayloadStarted.Add(1)
+		counters.abortPayload.Add(1)
+	case "writer_written":
+		responseCacheAbortWriterWritten.Add(1)
+		counters.abortWritten.Add(1)
+	default:
+		responseCacheAbortNewAPIError.Add(1)
+		counters.abortNewAPIError.Add(1)
 	}
 }
 
@@ -372,6 +530,51 @@ func isCacheableResponseContent(body []byte, contentType string) bool {
 
 func IsResponseCacheHit(c *gin.Context) bool {
 	return c != nil && c.GetBool(responseCacheHitContextKey)
+}
+
+func responseCacheRuleStatsSnapshot(counters *responseCacheRuleCounters) ResponseCacheRuleStats {
+	if counters == nil {
+		return ResponseCacheRuleStats{}
+	}
+	return ResponseCacheRuleStats{
+		Matches:          counters.matches.Load(),
+		Hits:             counters.hits.Load(),
+		Misses:           counters.misses.Load(),
+		Captures:         counters.captures.Load(),
+		FinalizeAttempts: counters.finalizeAttempts.Load(),
+		Writes:           counters.writes.Load(),
+		Aborts:           counters.aborts.Load(),
+		Skips: map[string]int64{
+			"overflow":            counters.skipOverflow.Load(),
+			"missing_usage":       counters.skipMissingUsage.Load(),
+			"empty_body":          counters.skipEmptyBody.Load(),
+			"bad_status":          counters.skipBadStatus.Load(),
+			"unsupported_content": counters.skipUnsupported.Load(),
+		},
+		AbortReasons: map[string]int64{
+			"new_api_error":   counters.abortNewAPIError.Load(),
+			"client_aborted":  counters.abortClient.Load(),
+			"payload_started": counters.abortPayload.Load(),
+			"writer_written":  counters.abortWritten.Load(),
+		},
+	}
+}
+
+func responseCacheRuleStatsSnapshots() map[string]ResponseCacheRuleStats {
+	rules := map[string]ResponseCacheRuleStats{}
+	responseCacheRuleCountersByName.Range(func(key, value any) bool {
+		name, ok := key.(string)
+		if !ok {
+			return true
+		}
+		counters, ok := value.(*responseCacheRuleCounters)
+		if !ok {
+			return true
+		}
+		rules[name] = responseCacheRuleStatsSnapshot(counters)
+		return true
+	})
+	return rules
 }
 
 func rewriteCachedResponse(body []byte, contentType string) ([]byte, error) {
@@ -441,7 +644,15 @@ func GetResponseCacheStats() ResponseCacheStats {
 	setting := operation_setting.GetResponseCacheSetting()
 	return ResponseCacheStats{
 		Enabled: setting != nil && setting.Enabled, RedisEnabled: common.RedisEnabled && common.RDB != nil,
-		Hits: responseCacheHits.Load(), Misses: responseCacheMisses.Load(), Writes: responseCacheWrites.Load(), Errors: responseCacheErrors.Load(),
+		Matches: responseCacheMatches.Load(), Hits: responseCacheHits.Load(), Misses: responseCacheMisses.Load(),
+		Captures: responseCacheCaptures.Load(), FinalizeAttempts: responseCacheFinalizeAttempts.Load(),
+		Writes: responseCacheWrites.Load(), Aborts: responseCacheAborts.Load(), Errors: responseCacheErrors.Load(),
+		PreflightSkips: map[string]int64{
+			"unavailable":        responseCacheSkipUnavailable.Load(),
+			"unsupported_format": responseCacheSkipUnsupportedFormat.Load(),
+			"unsafe_request":     responseCacheSkipUnsafeRequest.Load(),
+			"no_rule":            responseCacheSkipNoRule.Load(),
+		},
 		Skips: map[string]int64{
 			"overflow":            responseCacheSkipOverflow.Load(),
 			"missing_usage":       responseCacheSkipMissingUsage.Load(),
@@ -449,6 +660,13 @@ func GetResponseCacheStats() ResponseCacheStats {
 			"bad_status":          responseCacheSkipBadStatus.Load(),
 			"unsupported_content": responseCacheSkipUnsupportedContent.Load(),
 		},
+		AbortReasons: map[string]int64{
+			"new_api_error":   responseCacheAbortNewAPIError.Load(),
+			"client_aborted":  responseCacheAbortClientAborted.Load(),
+			"payload_started": responseCacheAbortPayloadStarted.Load(),
+			"writer_written":  responseCacheAbortWriterWritten.Load(),
+		},
+		Rules: responseCacheRuleStatsSnapshots(),
 	}
 }
 

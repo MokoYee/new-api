@@ -215,7 +215,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 					responseCacheCapture = capture
 					defer func() {
 						if newAPIError != nil {
-							service.AbortResponseCache(c, responseCacheCapture)
+							service.AbortResponseCache(c, relayInfo, responseCacheCapture)
 							return
 						}
 						if cacheErr := service.FinalizeResponseCache(c, relayInfo, responseCacheCapture); cacheErr != nil {
