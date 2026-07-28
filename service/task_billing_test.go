@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
@@ -579,6 +580,43 @@ func TestRefundTaskQuota_NoToken(t *testing.T) {
 	assert.Equal(t, model.LogTypeRefund, log.Type)
 }
 
+func TestRefundTaskQuota_TieredVideoRefundsFullPreConsume(t *testing.T) {
+	truncate(t)
+	ctx := context.Background()
+
+	const userID, tokenID, channelID = 5, 5, 5
+	const initialQuota, preConsumedQuota = 1_000_000, 587_500
+	seedUser(t, userID, initialQuota)
+	seedToken(t, tokenID, userID, "sk-tiered-refund", initialQuota)
+	seedChannel(t, channelID)
+
+	expression := `tier("1080p_video", c * 4.7)`
+	task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
+	task.PrivateData.BillingContext.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode:              "tiered_expr",
+		ExprString:               expression,
+		ExprHash:                 billingexpr.ExprHashString(expression),
+		GroupRatio:               1,
+		EstimatedQuotaAfterGroup: preConsumedQuota,
+		EstimatedTier:            "1080p_video",
+		QuotaPerUnit:             common.QuotaPerUnit,
+		ExprVersion:              1,
+	}
+
+	RefundTaskQuota(ctx, task, "upstream task failed")
+
+	assert.Equal(t, initialQuota+preConsumedQuota, getUserQuota(t, userID))
+	assert.Equal(t, initialQuota+preConsumedQuota, getTokenRemainQuota(t, tokenID))
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.Equal(t, preConsumedQuota, log.Quota)
+	var other map[string]any
+	require.NoError(t, common.Unmarshal([]byte(log.Other), &other))
+	assert.Equal(t, "tiered_expr", other["billing_mode"])
+	assert.Equal(t, "1080p_video", other["matched_tier"])
+}
+
 // ===========================================================================
 // RecalculateTaskQuota tests
 // ===========================================================================
@@ -907,6 +945,7 @@ func TestNonTerminalUpdate_NoBilling(t *testing.T) {
 
 type mockAdaptor struct {
 	adjustReturn int
+	adjustCalls  int
 }
 
 func (m *mockAdaptor) Init(_ *relaycommon.RelayInfo) {}
@@ -915,6 +954,7 @@ func (m *mockAdaptor) FetchTask(string, string, map[string]any, string) (*http.R
 }
 func (m *mockAdaptor) ParseTaskResult([]byte) (*relaycommon.TaskInfo, error) { return nil, nil }
 func (m *mockAdaptor) AdjustBillingOnComplete(_ *model.Task, _ *relaycommon.TaskInfo) int {
+	m.adjustCalls++
 	return m.adjustReturn
 }
 
@@ -1005,4 +1045,133 @@ func TestSettle_NonPerCallBilling_AppliesAdaptorAdjustment(t *testing.T) {
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, model.LogTypeRefund, log.Type)
+}
+
+func TestSettle_TieredVideoBillingUsesFrozenExpressionAndUpstreamTokens(t *testing.T) {
+	testCases := []struct {
+		name             string
+		platform         constant.TaskPlatform
+		completionTokens int
+		totalTokens      int
+	}{
+		{
+			name:             "vvdance prefers completion tokens",
+			platform:         constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVVDance)),
+			completionTokens: 100000,
+			totalTokens:      999999,
+		},
+		{
+			name:        "turbo falls back to total tokens",
+			platform:    constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTurboVideo)),
+			totalTokens: 100000,
+		},
+	}
+
+	for index, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			truncate(t)
+			ctx := context.Background()
+			userID := 60 + index
+			tokenID := 60 + index
+			channelID := 60 + index
+			const initialQuota = 1_000_000
+			const preConsumedQuota = 587_500
+
+			seedUser(t, userID, initialQuota)
+			seedToken(t, tokenID, userID, "sk-tiered-video-"+strconv.Itoa(index), initialQuota)
+			seedChannel(t, channelID)
+
+			inputHasVideo := true
+			expression := `c < 150000 && param("resolution") == "1080p" && param("input_has_video") == true ? tier("actual_1080p_video", c * 4.7) : tier("estimated_1080p_video", c * 4.7)`
+			task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
+			task.Platform = testCase.platform
+			task.PrivateData.BillingContext.Resolution = "1080p"
+			task.PrivateData.BillingContext.Duration = 4
+			task.PrivateData.BillingContext.InputHasVideo = &inputHasVideo
+			task.PrivateData.BillingContext.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+				BillingMode:               "tiered_expr",
+				ModelName:                 "seedance-tiered-video-test",
+				ExprString:                expression,
+				ExprHash:                  billingexpr.ExprHashString(expression),
+				GroupRatio:                1,
+				EstimatedCompletionTokens: 250_000,
+				EstimatedQuotaAfterGroup:  preConsumedQuota,
+				EstimatedTier:             "estimated_1080p_video",
+				QuotaPerUnit:              common.QuotaPerUnit,
+				ExprVersion:               1,
+			}
+			require.NoError(t, model.DB.Create(task).Error)
+			var persistedTask model.Task
+			require.NoError(t, model.DB.First(&persistedTask, task.ID).Error)
+			require.NotNil(t, persistedTask.PrivateData.BillingContext)
+			require.NotNil(t, persistedTask.PrivateData.BillingContext.TieredBillingSnapshot)
+			require.Equal(t, expression, persistedTask.PrivateData.BillingContext.TieredBillingSnapshot.ExprString)
+			task = &persistedTask
+
+			adaptor := &mockAdaptor{adjustReturn: 900000}
+			settleTaskBillingOnComplete(ctx, adaptor, task, &relaycommon.TaskInfo{
+				Status:           model.TaskStatusSuccess,
+				CompletionTokens: testCase.completionTokens,
+				TotalTokens:      testCase.totalTokens,
+			})
+
+			const actualQuota = 235_000
+			assert.Equal(t, actualQuota, task.Quota)
+			assert.Equal(t, 0, adaptor.adjustCalls, "表达式模式不能再调用渠道适配器调价")
+			assert.Equal(t, initialQuota+(preConsumedQuota-actualQuota), getUserQuota(t, userID))
+			assert.Equal(t, initialQuota+(preConsumedQuota-actualQuota), getTokenRemainQuota(t, tokenID))
+
+			log := getLastLog(t)
+			require.NotNil(t, log)
+			assert.Equal(t, model.LogTypeRefund, log.Type)
+			assert.Contains(t, log.Content, "tokens=100000")
+			assert.Contains(t, log.Content, "tier=actual_1080p_video")
+			assert.Contains(t, log.Content, "分辨率 1080p，输入包含视频 是，时长 4s")
+			var other map[string]any
+			require.NoError(t, common.Unmarshal([]byte(log.Other), &other))
+			assert.Equal(t, "actual_1080p_video", other["matched_tier"])
+		})
+	}
+}
+
+func TestSettle_TieredVideoBillingAllowsZeroCostTier(t *testing.T) {
+	truncate(t)
+	ctx := context.Background()
+
+	const userID, tokenID, channelID = 70, 70, 70
+	const initialQuota, preConsumedQuota = 1_000_000, 250_000
+	seedUser(t, userID, initialQuota)
+	seedToken(t, tokenID, userID, "sk-tiered-video-zero", initialQuota)
+	seedChannel(t, channelID)
+
+	expression := `c < 150000 ? tier("free_tier", c * 0) : tier("paid_tier", c * 2)`
+	task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
+	task.PrivateData.BillingContext.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode:               "tiered_expr",
+		ExprString:                expression,
+		ExprHash:                  billingexpr.ExprHashString(expression),
+		GroupRatio:                1,
+		EstimatedCompletionTokens: 250_000,
+		EstimatedQuotaAfterGroup:  preConsumedQuota,
+		EstimatedTier:             "paid_tier",
+		QuotaPerUnit:              common.QuotaPerUnit,
+		ExprVersion:               1,
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+
+	settleTaskBillingOnComplete(ctx, &mockAdaptor{}, task, &relaycommon.TaskInfo{
+		Status:           model.TaskStatusSuccess,
+		CompletionTokens: 100_000,
+	})
+
+	assert.Zero(t, task.Quota)
+	assert.Equal(t, initialQuota+preConsumedQuota, getUserQuota(t, userID))
+	assert.Equal(t, initialQuota+preConsumedQuota, getTokenRemainQuota(t, tokenID))
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.Equal(t, preConsumedQuota, log.Quota)
+	var other map[string]any
+	require.NoError(t, common.Unmarshal([]byte(log.Other), &other))
+	assert.Equal(t, "free_tier", other["matched_tier"])
 }

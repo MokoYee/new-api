@@ -40,6 +40,10 @@ const claudeCacheCreation1hMultiplier = 6 / 3.75
 // the pre-consumed quota still reflects a plausible output cost in paid groups.
 const defaultTieredPreConsumeMaxTokens = 8192
 
+// defaultTaskTieredPreConsumeTokens 与历史任务“模型倍率的一半”预扣语义等价。
+// 最终费用仍严格使用上游返回的实际视频 token 通过冻结表达式结算。
+const defaultTaskTieredPreConsumeTokens = 250_000
+
 // HandleGroupRatio checks for "auto_group" in the context and updates the group ratio and relayInfo.UsingGroup if present
 func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) types.GroupRatioInfo {
 	groupRatioInfo := types.GroupRatioInfo{
@@ -185,6 +189,29 @@ func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens 
 // ModelPriceHelperPerCall 按次/按量计费的 PriceHelper (MJ、Task)
 func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types.PriceData, error) {
 	groupRatioInfo := HandleGroupRatio(c, info)
+	if snapshot := info.TieredBillingSnapshot; snapshot != nil {
+		// 渠道重试必须复用第一次预扣时的表达式快照，不能重新读取运营配置。
+		groupRatioInfo.GroupRatio = snapshot.GroupRatio
+		priceData := types.PriceData{
+			GroupRatioInfo:    groupRatioInfo,
+			Quota:             snapshot.EstimatedQuotaAfterGroup,
+			QuotaToPreConsume: snapshot.EstimatedQuotaAfterGroup,
+			FreeModel:         snapshot.EstimatedQuotaAfterGroup == 0,
+		}
+		info.PriceData = priceData
+		return priceData, nil
+	}
+	if info.BillingRequestInput != nil && billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeTieredExpr {
+		priceData, err := modelPriceHelperTiered(c, info, 0, &types.TokenCountMeta{
+			MaxTokens: defaultTaskTieredPreConsumeTokens,
+		}, groupRatioInfo)
+		if err != nil {
+			return types.PriceData{}, err
+		}
+		priceData.Quota = priceData.QuotaToPreConsume
+		info.PriceData = priceData
+		return priceData, nil
+	}
 
 	modelPrice, success := ratio_setting.GetModelPrice(info.OriginModelName, true)
 	usePrice := success

@@ -1,7 +1,6 @@
 package turbovideo
 
 import (
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -138,82 +137,6 @@ func TestValidateRequestRejectsInvalidJSON(t *testing.T) {
 	require.Equal(t, "invalid_request", taskErr.Code)
 	require.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 	require.True(t, taskErr.LocalError)
-}
-
-func TestEstimateBillingUsesOfficialDreaminaSeedancePricingTiers(t *testing.T) {
-	testCases := []struct {
-		name       string
-		model      string
-		resolution string
-		hasVideo   bool
-		wantRatio  float64
-	}{
-		{name: "standard 720 image input", model: "dreamina-seedance-2-0-260128", resolution: "720p", wantRatio: 7.0 / 4.3},
-		{name: "standard 720 video input", model: "dreamina-seedance-2-0-260128", resolution: "720p", hasVideo: true, wantRatio: 1},
-		{name: "standard 1080 image input", model: "dreamina-seedance-2-0-260128", resolution: "1080p", wantRatio: 7.7 / 4.3},
-		{name: "standard 1080 video input", model: "dreamina-seedance-2-0-260128", resolution: "1080p", hasVideo: true, wantRatio: 4.7 / 4.3},
-		{name: "standard 4k image input", model: "dreamina-seedance-2-0-260128", resolution: "4K", wantRatio: 4.0 / 4.3},
-		{name: "standard 4k video input", model: "dreamina-seedance-2-0-260128", resolution: "4K", hasVideo: true, wantRatio: 2.4 / 4.3},
-		{name: "fast image input", model: "dreamina-seedance-2-0-fast-260128", resolution: "720p", wantRatio: 5.6 / 3.3},
-		{name: "fast video input", model: "dreamina-seedance-2-0-fast-260128", resolution: "720p", hasVideo: true, wantRatio: 1},
-		{name: "mini image input", model: "dreamina-seedance-2-0-mini-260615", resolution: "480p", wantRatio: 3.5 / 2.1},
-		{name: "mini video input", model: "dreamina-seedance-2-0-mini", resolution: "480p", hasVideo: true, wantRatio: 1},
-		{name: "missing resolution uses standard tier", model: "dreamina-seedance-2-0", wantRatio: 7.0 / 4.3},
-	}
-
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			contentType := "image_url"
-			if testCase.hasVideo {
-				contentType = "video_url"
-			}
-			body := fmt.Sprintf(
-				`{"model":"public-model","content":[{"type":"text","text":"hello"},{"type":"%s"}],"resolution":"%s"}`,
-				contentType,
-				testCase.resolution,
-			)
-			gin.SetMode(gin.TestMode)
-			c, _ := gin.CreateTestContext(httptest.NewRecorder())
-			c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(body))
-			c.Request.Header.Set("Content-Type", "application/json")
-			info := &relaycommon.RelayInfo{
-				ChannelMeta: &relaycommon.ChannelMeta{
-					UpstreamModelName: testCase.model,
-				},
-				TaskRelayInfo: &relaycommon.TaskRelayInfo{},
-			}
-			adaptor := &TaskAdaptor{}
-			adaptor.Init(info)
-			require.Nil(t, adaptor.ValidateRequestAndSetAction(c, info))
-
-			ratios := adaptor.EstimateBilling(c, info)
-
-			require.InDelta(t, testCase.wantRatio, ratios["turbo_tier"], 1e-9)
-			require.Equal(t, strings.ToLower(testCase.resolution), info.TaskRelayInfo.BillingResolution)
-			require.NotNil(t, info.TaskRelayInfo.BillingInputHasVideo)
-			require.Equal(t, testCase.hasVideo, *info.TaskRelayInfo.BillingInputHasVideo)
-		})
-	}
-}
-
-func TestEstimateBillingSkipsUnknownTurboModel(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(
-		http.MethodPost,
-		"/api/v3/contents/generations/tasks",
-		strings.NewReader(`{"model":"future-model","content":[{"type":"text","text":"hello"}],"resolution":"720p"}`),
-	)
-	c.Request.Header.Set("Content-Type", "application/json")
-	info := &relaycommon.RelayInfo{
-		ChannelMeta:   &relaycommon.ChannelMeta{UpstreamModelName: "future-model"},
-		TaskRelayInfo: &relaycommon.TaskRelayInfo{},
-	}
-	adaptor := &TaskAdaptor{}
-	adaptor.Init(info)
-	require.Nil(t, adaptor.ValidateRequestAndSetAction(c, info))
-
-	require.Nil(t, adaptor.EstimateBilling(c, info))
 }
 
 func TestConfirmedMissingVideoAssetBindingsUsesTurboContract(t *testing.T) {

@@ -1,0 +1,94 @@
+package helper
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/gin-gonic/gin"
+)
+
+type videoTaskBillingContent struct {
+	Type string `json:"type"`
+}
+
+type videoTaskBillingMetadata struct {
+	Resolution string                    `json:"resolution"`
+	Content    []videoTaskBillingContent `json:"content"`
+}
+
+type videoTaskBillingRequest struct {
+	Resolution string                    `json:"resolution"`
+	Duration   *int                      `json:"duration"`
+	Content    []videoTaskBillingContent `json:"content"`
+	Metadata   *videoTaskBillingMetadata `json:"metadata"`
+}
+
+type normalizedVideoTaskBillingRequest struct {
+	Resolution    string `json:"resolution"`
+	InputHasVideo bool   `json:"input_has_video"`
+}
+
+// PrepareVideoTaskBillingRequest 提取与渠道无关的视频计费维度，并只保留计费必需字段。
+// 完整提示词和素材地址不能进入异步任务快照，避免任务表膨胀和敏感信息重复存储。
+func PrepareVideoTaskBillingRequest(c *gin.Context, info *relaycommon.RelayInfo) error {
+	if c == nil || c.Request == nil || info == nil {
+		return nil
+	}
+	isUnifiedVideoTask := relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
+	isCompatiblePrivateTask := info.ChannelType == constant.ChannelTypeTurboVideo || info.ChannelType == constant.ChannelTypeVVDance
+	if !isUnifiedVideoTask && !isCompatiblePrivateTask {
+		return nil
+	}
+	contentType := strings.ToLower(strings.TrimSpace(c.GetHeader("Content-Type")))
+	if strings.HasPrefix(contentType, "multipart/") {
+		return nil
+	}
+
+	var request videoTaskBillingRequest
+	if err := common.UnmarshalBodyReusable(c, &request); err != nil {
+		return fmt.Errorf("parse video billing request: %w", err)
+	}
+	if info.TaskRelayInfo == nil {
+		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
+	}
+
+	resolution := request.Resolution
+	contents := request.Content
+	if request.Metadata != nil {
+		if strings.TrimSpace(resolution) == "" {
+			resolution = request.Metadata.Resolution
+		}
+		if len(contents) == 0 {
+			contents = request.Metadata.Content
+		}
+	}
+	resolution = strings.ToLower(strings.TrimSpace(resolution))
+	hasVideo := false
+	for _, content := range contents {
+		if strings.EqualFold(strings.TrimSpace(content.Type), "video_url") {
+			hasVideo = true
+			break
+		}
+	}
+
+	info.TaskRelayInfo.BillingResolution = resolution
+	info.TaskRelayInfo.BillingInputHasVideo = common.GetPointer(hasVideo)
+	if request.Duration != nil {
+		info.TaskRelayInfo.BillingDuration = *request.Duration
+	}
+
+	body, err := common.Marshal(normalizedVideoTaskBillingRequest{
+		Resolution:    resolution,
+		InputHasVideo: hasVideo,
+	})
+	if err != nil {
+		return fmt.Errorf("build video billing request: %w", err)
+	}
+	info.BillingRequestInput = &billingexpr.RequestInput{Body: body}
+	return nil
+}

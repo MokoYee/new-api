@@ -20,27 +20,16 @@ import (
 
 type TaskAdaptor struct {
 	taskcommon.BaseBilling
-	generic        genericvideo.TaskAdaptor
-	ChannelType    int
-	apiKey         string
-	baseURL        string
-	billingRequest turboBillingRequest
-}
-
-type turboBillingContent struct {
-	Type string `json:"type"`
-}
-
-type turboBillingRequest struct {
-	Content    []turboBillingContent `json:"content"`
-	Resolution string                `json:"resolution,omitempty"`
+	generic     genericvideo.TaskAdaptor
+	ChannelType int
+	apiKey      string
+	baseURL     string
 }
 
 func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 	a.ChannelType = info.ChannelType
 	a.baseURL = strings.TrimRight(info.ChannelBaseUrl, "/")
 	a.apiKey = info.ApiKey
-	a.billingRequest = turboBillingRequest{}
 	a.generic.Init(info)
 }
 
@@ -58,103 +47,9 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
 	}
-	var billingRequest turboBillingRequest
-	if err := common.UnmarshalBodyReusable(c, &billingRequest); err != nil {
-		return &dto.TaskError{
-			Code:       "invalid_request",
-			Message:    err.Error(),
-			StatusCode: http.StatusBadRequest,
-			LocalError: true,
-			Error:      err,
-		}
-	}
 	info.Action = constant.TaskActionGenerate
 	c.Set("task_request", req)
-	a.billingRequest = billingRequest
 	return nil
-}
-
-func (a *TaskAdaptor) EstimateBilling(_ *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {
-	hasVideo := false
-	for _, content := range a.billingRequest.Content {
-		if strings.EqualFold(strings.TrimSpace(content.Type), "video_url") {
-			hasVideo = true
-			break
-		}
-	}
-	resolution := strings.ToLower(strings.TrimSpace(a.billingRequest.Resolution))
-	if info.TaskRelayInfo != nil {
-		info.TaskRelayInfo.BillingResolution = resolution
-		info.TaskRelayInfo.BillingInputHasVideo = &hasVideo
-	}
-
-	profile, ok := turboPricingProfileForModel(info.UpstreamModelName)
-	if !ok {
-		return nil
-	}
-	return map[string]float64{
-		"turbo_tier": profile.ratio(resolution, hasVideo),
-	}
-}
-
-type turboPricingProfile struct {
-	standardWithoutVideo float64
-	standardWithVideo    float64
-	highWithoutVideo     float64
-	highWithVideo        float64
-	ultraWithoutVideo    float64
-	ultraWithVideo       float64
-}
-
-func (p turboPricingProfile) ratio(resolution string, hasVideo bool) float64 {
-	switch resolution {
-	case "1080p":
-		if p.highWithoutVideo > 0 && p.highWithVideo > 0 {
-			if hasVideo {
-				return p.highWithVideo
-			}
-			return p.highWithoutVideo
-		}
-	case "4k":
-		if p.ultraWithoutVideo > 0 && p.ultraWithVideo > 0 {
-			if hasVideo {
-				return p.ultraWithVideo
-			}
-			return p.ultraWithoutVideo
-		}
-	}
-	if hasVideo {
-		return p.standardWithVideo
-	}
-	return p.standardWithoutVideo
-}
-
-// turboPricingProfileForModel 以后台当前配置的“包含视频输入”价格为基准，
-// 只计算 BytePlus 官方 Dreamina Seedance 2.0 档位之间的相对倍率。
-func turboPricingProfileForModel(modelName string) (turboPricingProfile, bool) {
-	switch strings.ToLower(strings.TrimSpace(modelName)) {
-	case "dreamina-seedance-2-0", "dreamina-seedance-2-0-260128":
-		return turboPricingProfile{
-			standardWithoutVideo: 7.0 / 4.3,
-			standardWithVideo:    1,
-			highWithoutVideo:     7.7 / 4.3,
-			highWithVideo:        4.7 / 4.3,
-			ultraWithoutVideo:    4.0 / 4.3,
-			ultraWithVideo:       2.4 / 4.3,
-		}, true
-	case "dreamina-seedance-2-0-fast", "dreamina-seedance-2-0-fast-260128":
-		return turboPricingProfile{
-			standardWithoutVideo: 5.6 / 3.3,
-			standardWithVideo:    1,
-		}, true
-	case "dreamina-seedance-2-0-mini", "dreamina-seedance-2-0-mini-260615":
-		return turboPricingProfile{
-			standardWithoutVideo: 3.5 / 2.1,
-			standardWithVideo:    1,
-		}, true
-	default:
-		return turboPricingProfile{}, false
-	}
 }
 
 func (a *TaskAdaptor) BuildRequestURL(_ *relaycommon.RelayInfo) (string, error) {

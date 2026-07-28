@@ -181,6 +181,69 @@ func TestModelPriceHelperTieredRejectsPreConsumeOverflow(t *testing.T) {
 	require.Equal(t, common.QuotaClampOverflow, clamp.Kind)
 }
 
+func TestModelPriceHelperPerCallUsesFrozenVideoExpression(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error {
+		saved[key] = value
+		return nil
+	}))
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
+	})
+
+	const modelName = "seedance-tiered-video-test"
+	const expression = `param("resolution") == "4k" ? (param("input_has_video") == true ? tier("4k_video", c * 2.4) : tier("4k", c * 4)) : param("resolution") == "1080p" ? (param("input_has_video") == true ? tier("1080p_video", c * 4.7) : tier("1080p", c * 7.7)) : param("input_has_video") == true ? tier("480p_720p_video", c * 4.3) : tier("480p_720p", c * 7)`
+	billingModes, err := common.Marshal(map[string]string{modelName: billing_setting.BillingModeTieredExpr})
+	require.NoError(t, err)
+	billingExpressions, err := common.Marshal(map[string]string{modelName: expression})
+	require.NoError(t, err)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode":    string(billingModes),
+		"billing_setting.billing_expr":    string(billingExpressions),
+		"group_ratio_setting.group_ratio": `{"default":1}`,
+	}))
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", nil)
+	ctx.Set("group", "default")
+	info := &relaycommon.RelayInfo{
+		OriginModelName: modelName,
+		UserGroup:       "default",
+		UsingGroup:      "default",
+		BillingRequestInput: &billingexpr.RequestInput{
+			Body: []byte(`{"resolution":"1080p","input_has_video":true}`),
+		},
+	}
+
+	priceData, err := ModelPriceHelperPerCall(ctx, info)
+	require.NoError(t, err)
+	require.Equal(t, 587500, priceData.QuotaToPreConsume)
+	require.Equal(t, 587500, priceData.Quota)
+	require.NotNil(t, info.TieredBillingSnapshot)
+	require.Equal(t, expression, info.TieredBillingSnapshot.ExprString)
+	require.Equal(t, defaultTaskTieredPreConsumeTokens, info.TieredBillingSnapshot.EstimatedCompletionTokens)
+	require.Equal(t, "1080p_video", info.TieredBillingSnapshot.EstimatedTier)
+	require.Empty(t, priceData.OtherRatios())
+
+	// 运营修改价格后，同一次请求的渠道重试仍必须使用首次冻结的额度和表达式。
+	changedExpressions, err := common.Marshal(map[string]string{modelName: `tier("changed", c * 99)`})
+	require.NoError(t, err)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode":    string(billingModes),
+		"billing_setting.billing_expr":    string(changedExpressions),
+		"group_ratio_setting.group_ratio": `{"default":2}`,
+	}))
+
+	retriedPriceData, err := ModelPriceHelperPerCall(ctx, info)
+	require.NoError(t, err)
+	require.Equal(t, 587500, retriedPriceData.QuotaToPreConsume)
+	require.Equal(t, 1.0, retriedPriceData.GroupRatioInfo.GroupRatio)
+	require.Equal(t, expression, info.TieredBillingSnapshot.ExprString)
+	require.Equal(t, "1080p_video", info.TieredBillingSnapshot.EstimatedTier)
+}
+
 func TestModelPriceHelperRequestBillingRatiosOnlyApplyToFixedPrice(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	savedModelPrices := ratio_setting.ModelPrice2JSONString()
