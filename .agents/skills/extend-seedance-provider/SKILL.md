@@ -3,10 +3,11 @@ name: extend-seedance-provider
 description: >-
   Add or review a Seedance-compatible upstream channel through the project's
   unified video and material adapter standards. Use when adding a video channel
-  type, implementing channel.TaskAdaptor or videoMaterialAdapter, registering
-  task polling, converting material requests, handling asset:// IDs, or changing
-  video billing and asynchronous refunds. Require new integrations to preserve
-  the unified public API, token isolation, billing lifecycle, and test contract.
+  type, implementing channel.TaskAdaptor or videoMaterialAdapter, registering an
+  adapter, converting material requests, handling asset:// IDs or asset repair,
+  classifying provider errors, or changing tiered video billing and asynchronous
+  refunds. Require new integrations to preserve the unified public API, registry
+  invariants, token isolation, billing lifecycle, and test contract.
 ---
 
 # Extend Seedance Provider
@@ -25,38 +26,59 @@ the unified public protocol.
 
 1. Define the channel type and channel-configured credentials/base URL.
 2. Implement `channel.TaskAdaptor` for task validation, conversion, submission,
-   polling, terminal-state mapping, and billing ratios.
+   polling, terminal-state mapping, and normalized billing inputs.
 3. Implement `videoMaterialAdapter` for supported material-group and material
-   operations.
-4. Register both adapters only in the existing internal dispatch points.
-5. Reuse the existing local group, material, task, polling, settlement, refund,
+   operations and any provider-specific optional recovery capability.
+4. Register the task adapter in the task dispatch point and the material adapter
+   once in the material adapter registry.
+5. Derive channel selection, repair eligibility, compatibility scope, and token
+   isolation from that registry. Do not add another provider list or switch.
+6. Reuse the existing local group, material, task, polling, settlement, refund,
    and logging models.
-6. Add focused adapter tests and end-to-end contract regression tests.
+7. Add focused adapter tests and end-to-end contract regression tests.
 
 ## Hard Rules
 
 - Do not add an upstream-specific public Router, Controller, Action, or response
   field.
+- Treat the material adapter registry as the only source of supported material
+  providers. Shared services and controllers MUST NOT hardcode provider names
+  for membership, eligibility, compatibility, repair-scope, or ownership
+  decisions.
 - Do not hardcode upstream domains, credentials, or provider-specific
   environment variables. Read them from channel configuration.
+- Parse provider-specific status codes, error codes, response paths, and recovery
+  protocols only inside that provider's adapter. Return structured, provider-
+  neutral error semantics to shared orchestration.
+- Let shared orchestration own idempotency, state transitions, retry/replay
+  limits, billing, refunds, and request-correlated logging. A provider adapter
+  may execute a private recovery operation but MUST NOT create an independent
+  public workflow or billing lifecycle.
+- Retry or replay a material write only after a confirmed upstream rejection.
+  Never replay a transport error, timeout, malformed success, or 5xx result with
+  an unknown outcome. Bound every automatic replay to one attempt.
 - Use `token_id` as the material ownership boundary. Do not authorize unified
-  materials by `user_id`.
+  materials by `user_id`, including materials without a group.
 - Return only platform group, material, and task IDs. Keep upstream identities
   and credentials internal.
 - Persist the selected stateful material channel and reuse it for later material
   operations and tasks referencing those materials.
 - Reject unavailable or ambiguous stateful channel selection with stable,
   provider-neutral errors.
-- Reuse shared pre-consume, settlement, polling, terminal failure refund, and
-  request-ID correlation. Do not create adapter-local billing.
+- Use model-level `tiered_expr` pricing and the frozen billing snapshot for video
+  pre-consume, settlement, adjustment, and refunds. Do not add adapter-local
+  price tables, hidden ratios, or a fixed-price fallback.
+- Preserve one request ID across submit, repair/replay, settlement, and refund.
 - Keep SQLite, MySQL, and PostgreSQL compatibility.
 
 ## Verification
 
 Cover request/response conversion, channel selection, cross-token denial,
 public-to-upstream ID rewriting, channel locking, lifecycle transitions,
-idempotency, polling terminal states, billing adjustment, failure refund,
-secret-free logs, and unchanged public routes.
+idempotency, registry-derived behavior, polling terminal states, exact error
+classification, unknown-outcome no-replay, one-attempt recovery, tiered billing
+snapshot settlement, failure refund, secret-free logs, and unchanged public
+routes.
 
 Run targeted tests and then `go test ./...`. Do not finish while a new upstream
 requires client code changes or a new public route.
