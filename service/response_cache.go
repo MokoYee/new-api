@@ -55,18 +55,24 @@ type responseCacheWriter struct {
 }
 
 type ResponseCacheStats struct {
-	Enabled      bool  `json:"enabled"`
-	RedisEnabled bool  `json:"redis_enabled"`
-	Hits         int64 `json:"hits"`
-	Misses       int64 `json:"misses"`
-	Writes       int64 `json:"writes"`
-	Errors       int64 `json:"errors"`
+	Enabled      bool             `json:"enabled"`
+	RedisEnabled bool             `json:"redis_enabled"`
+	Hits         int64            `json:"hits"`
+	Misses       int64            `json:"misses"`
+	Writes       int64            `json:"writes"`
+	Errors       int64            `json:"errors"`
+	Skips        map[string]int64 `json:"skips"`
 }
 
 var responseCacheHits atomic.Int64
 var responseCacheMisses atomic.Int64
 var responseCacheWrites atomic.Int64
 var responseCacheErrors atomic.Int64
+var responseCacheSkipOverflow atomic.Int64
+var responseCacheSkipMissingUsage atomic.Int64
+var responseCacheSkipEmptyBody atomic.Int64
+var responseCacheSkipBadStatus atomic.Int64
+var responseCacheSkipUnsupportedContent atomic.Int64
 
 func (w *responseCacheWriter) WriteHeader(code int) {
 	if w.capture.status == 0 {
@@ -271,7 +277,24 @@ func FinalizeResponseCache(c *gin.Context, info *relaycommon.RelayInfo, capture 
 		c.Writer = capture.writer.ResponseWriter
 	}
 	contentType := c.Writer.Header().Get("Content-Type")
-	if capture.overflow || capture.usage == nil || capture.body.Len() == 0 || capture.status < 200 || capture.status >= 300 || !isCacheableResponseContent(capture.body.Bytes(), contentType) {
+	if capture.overflow {
+		responseCacheSkipOverflow.Add(1)
+		return nil
+	}
+	if capture.usage == nil {
+		responseCacheSkipMissingUsage.Add(1)
+		return nil
+	}
+	if capture.body.Len() == 0 {
+		responseCacheSkipEmptyBody.Add(1)
+		return nil
+	}
+	if capture.status < 200 || capture.status >= 300 {
+		responseCacheSkipBadStatus.Add(1)
+		return nil
+	}
+	if !isCacheableResponseContent(capture.body.Bytes(), contentType) {
+		responseCacheSkipUnsupportedContent.Add(1)
 		return nil
 	}
 	entry := responseCacheEntry{
@@ -419,6 +442,13 @@ func GetResponseCacheStats() ResponseCacheStats {
 	return ResponseCacheStats{
 		Enabled: setting != nil && setting.Enabled, RedisEnabled: common.RedisEnabled && common.RDB != nil,
 		Hits: responseCacheHits.Load(), Misses: responseCacheMisses.Load(), Writes: responseCacheWrites.Load(), Errors: responseCacheErrors.Load(),
+		Skips: map[string]int64{
+			"overflow":            responseCacheSkipOverflow.Load(),
+			"missing_usage":       responseCacheSkipMissingUsage.Load(),
+			"empty_body":          responseCacheSkipEmptyBody.Load(),
+			"bad_status":          responseCacheSkipBadStatus.Load(),
+			"unsupported_content": responseCacheSkipUnsupportedContent.Load(),
+		},
 	}
 }
 

@@ -1,9 +1,13 @@
 package service
 
 import (
+	"bufio"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -389,6 +394,130 @@ func TestResponseCacheOnlyStoresStructuredTextResponses(t *testing.T) {
 	assert.True(t, isCacheableResponseContent([]byte(`{"id":"chatcmpl-1"}`), "application/json"))
 	assert.True(t, isCacheableResponseContent([]byte("data: {\"id\":\"chatcmpl-1\"}\n\ndata: [DONE]\n\n"), "text/event-stream"))
 	assert.False(t, isCacheableResponseContent([]byte{0x00, 0x01}, "application/octet-stream"))
+}
+
+func TestFinalizeResponseCacheStoresSmallJSONResponse(t *testing.T) {
+	addr, commands := startResponseCacheFakeRedis(t)
+	originalRedisEnabled := common.RedisEnabled
+	originalRedis := common.RDB
+	common.RedisEnabled = true
+	common.RDB = redis.NewClient(&redis.Options{Addr: addr})
+	t.Cleanup(func() {
+		common.RedisEnabled = originalRedisEnabled
+		common.RDB = originalRedis
+	})
+
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	rule := operation_setting.ResponseCacheRule{
+		Name: "probe", Enabled: true, MaxResponseBytes: 4096, TTLSeconds: 900,
+	}
+	capture := beginResponseCacheCapture(c, rule, "newapi:response-cache:v1:test")
+	resp := &http.Response{
+		StatusCode: http.StatusOK,
+		Header:     http.Header{"Content-Type": []string{"application/json"}},
+	}
+	body := []byte(`{"id":"chatcmpl-1","created":100,"choices":[{"message":{"content":"ok"}}],"usage":{"prompt_tokens":8,"completion_tokens":3,"total_tokens":11}}`)
+
+	serviceBodyBefore := recorder.Body.Len()
+	IOCopyBytesGracefully(c, resp, body)
+	CaptureResponseCacheUsage(c, &dto.Usage{PromptTokens: 8, CompletionTokens: 3, TotalTokens: 11})
+	err := FinalizeResponseCache(c, &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI}, capture)
+
+	require.NoError(t, err)
+	require.Greater(t, recorder.Body.Len(), serviceBodyBefore)
+	require.NotNil(t, capture.usage)
+	require.Equal(t, http.StatusOK, capture.status)
+	require.Equal(t, body, capture.body.Bytes())
+	select {
+	case command := <-commands:
+		require.Len(t, command, 5)
+		assert.Equal(t, "set", strings.ToLower(command[0]))
+		assert.Equal(t, "newapi:response-cache:v1:test", command[1])
+		var entry responseCacheEntry
+		require.NoError(t, common.Unmarshal([]byte(command[2]), &entry))
+		assert.Equal(t, http.StatusOK, entry.StatusCode)
+		assert.Equal(t, "application/json", entry.ContentType)
+		assert.Equal(t, body, entry.Body)
+		assert.Equal(t, 8, entry.Usage.PromptTokens)
+		assert.Equal(t, 3, entry.Usage.CompletionTokens)
+		assert.Equal(t, 11, entry.Usage.TotalTokens)
+		assert.Equal(t, types.RelayFormatOpenAI, entry.FinalFormat)
+		assert.Equal(t, "ex", strings.ToLower(command[3]))
+		assert.Equal(t, "900", command[4])
+	case <-time.After(time.Second):
+		t.Fatal("expected response cache SET command")
+	}
+}
+
+func startResponseCacheFakeRedis(t *testing.T) (string, <-chan []string) {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	commands := make(chan []string, 4)
+	t.Cleanup(func() { _ = listener.Close() })
+
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go handleResponseCacheFakeRedisConn(conn, commands)
+		}
+	}()
+	return listener.Addr().String(), commands
+}
+
+func handleResponseCacheFakeRedisConn(conn net.Conn, commands chan<- []string) {
+	defer conn.Close()
+	reader := bufio.NewReader(conn)
+	for {
+		args, err := readRESPArray(reader)
+		if err != nil {
+			return
+		}
+		if len(args) > 0 {
+			commands <- args
+		}
+		_, _ = conn.Write([]byte("+OK\r\n"))
+	}
+}
+
+func readRESPArray(reader *bufio.Reader) ([]string, error) {
+	line, err := reader.ReadString('\n')
+	if err != nil {
+		return nil, err
+	}
+	if !strings.HasPrefix(line, "*") {
+		return nil, io.ErrUnexpectedEOF
+	}
+	count, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "*")))
+	if err != nil {
+		return nil, err
+	}
+	args := make([]string, 0, count)
+	for i := 0; i < count; i++ {
+		line, err = reader.ReadString('\n')
+		if err != nil {
+			return nil, err
+		}
+		if !strings.HasPrefix(line, "$") {
+			return nil, io.ErrUnexpectedEOF
+		}
+		size, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(line, "$")))
+		if err != nil {
+			return nil, err
+		}
+		data := make([]byte, size+2)
+		if _, err := io.ReadFull(reader, data); err != nil {
+			return nil, err
+		}
+		args = append(args, string(data[:size]))
+	}
+	return args, nil
 }
 
 func TestRewriteCachedResponseRefreshesIdentityAndTimestamps(t *testing.T) {
