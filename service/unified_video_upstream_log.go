@@ -18,6 +18,7 @@ import (
 const unifiedVideoUpstreamLogBodyLimit = 16 * 1024
 
 type unifiedVideoMaterialLogContextKey struct{}
+type unifiedVideoMaterialReplayLogContextKey struct{}
 
 type unifiedVideoMaterialLogState struct {
 	mu      sync.Mutex
@@ -29,7 +30,7 @@ type unifiedVideoMaterialUpstreamCall struct {
 	enabled     bool
 	requestID   string
 	stage       string
-	attempt     int
+	attemptText string
 	method      string
 	target      string
 	channelID   int
@@ -50,6 +51,22 @@ func WithUnifiedVideoMaterialUpstreamLogging(ctx context.Context, stage string) 
 	return context.WithValue(ctx, unifiedVideoMaterialLogContextKey{}, &unifiedVideoMaterialLogState{stage: strings.TrimSpace(stage)})
 }
 
+// withUnifiedVideoMaterialUpstreamStage 为同一客户请求中的内部子流程建立独立计数，
+// 避免容量清理的查询、删除把 CreateAsset 的重放编号冲乱。
+func withUnifiedVideoMaterialUpstreamStage(ctx context.Context, stage string) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, unifiedVideoMaterialLogContextKey{}, &unifiedVideoMaterialLogState{stage: strings.TrimSpace(stage)})
+}
+
+func withUnifiedVideoMaterialReplayLogging(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, unifiedVideoMaterialReplayLogContextKey{}, true)
+}
+
 func beginUnifiedVideoMaterialUpstreamCall(ctx context.Context, channel *model.Channel, provider, method, target string, body []byte) unifiedVideoMaterialUpstreamCall {
 	if ctx == nil {
 		return unifiedVideoMaterialUpstreamCall{}
@@ -65,22 +82,25 @@ func beginUnifiedVideoMaterialUpstreamCall(ctx context.Context, channel *model.C
 	state.mu.Unlock()
 
 	call := unifiedVideoMaterialUpstreamCall{
-		enabled:   true,
-		requestID: requestIDFromContext(ctx),
-		stage:     stage,
-		attempt:   attempt,
-		method:    method,
-		target:    relaycommon.SanitizeURLForLog(target),
-		provider:  provider,
-		startedAt: time.Now(),
+		enabled:     true,
+		requestID:   requestIDFromContext(ctx),
+		stage:       stage,
+		attemptText: fmt.Sprintf("%d", attempt),
+		method:      method,
+		target:      relaycommon.SanitizeURLForLog(target),
+		provider:    provider,
+		startedAt:   time.Now(),
+	}
+	if replay, _ := ctx.Value(unifiedVideoMaterialReplayLogContextKey{}).(bool); replay {
+		call.attemptText = "2/2"
 	}
 	if channel != nil {
 		call.channelID = channel.Id
 		call.channelName = channel.Name
 	}
 	logger.LogInfo(ctx, fmt.Sprintf(
-		"video_material_upstream_request request_id=%q stage=%q attempt=%d method=%q target=%q channel_id=%d channel_name=%q provider=%q body=%s",
-		call.requestID, call.stage, call.attempt, call.method, call.target, call.channelID, call.channelName, call.provider,
+		"video_material_upstream_request request_id=%q stage=%q attempt=%s method=%q target=%q channel_id=%d channel_name=%q provider=%q body=%s",
+		call.requestID, call.stage, call.attemptText, call.method, call.target, call.channelID, call.channelName, call.provider,
 		logger.FormatPayloadForLog(unifiedVideoUpstreamBodyPreview(body)),
 	))
 	return call
@@ -91,8 +111,8 @@ func (call unifiedVideoMaterialUpstreamCall) finish(ctx context.Context, statusC
 		return
 	}
 	message := fmt.Sprintf(
-		"video_material_upstream_response request_id=%q stage=%q attempt=%d method=%q target=%q status_code=%d duration_ms=%d channel_id=%d channel_name=%q provider=%q body=%s",
-		call.requestID, call.stage, call.attempt, call.method, call.target, statusCode, time.Since(call.startedAt).Milliseconds(),
+		"video_material_upstream_response request_id=%q stage=%q attempt=%s method=%q target=%q status_code=%d duration_ms=%d channel_id=%d channel_name=%q provider=%q body=%s",
+		call.requestID, call.stage, call.attemptText, call.method, call.target, statusCode, time.Since(call.startedAt).Milliseconds(),
 		call.channelID, call.channelName, call.provider, logger.FormatPayloadForLog(unifiedVideoUpstreamBodyPreview(body)),
 	)
 	if requestErr != nil {

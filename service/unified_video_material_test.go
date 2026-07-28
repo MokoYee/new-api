@@ -510,7 +510,7 @@ func TestUnifiedVideoMaterialFallsBackWhenUpstreamErrorHasNoPublicMessage(t *tes
 	require.NotNil(t, materialErr)
 	assert.Equal(t, "asset_create_result_unknown", materialErr.Code)
 	assert.Equal(t, http.StatusBadGateway, materialErr.StatusCode)
-	assert.Equal(t, "素材创建结果未知，请勿立即重复上传，请联系平台运营并提供请求 ID。", materialErr.Message)
+	assert.Equal(t, "The asset creation result is unknown. Please do not retry immediately.", materialErr.Message)
 	assert.NotContains(t, materialErr.Message, "must-not-leak")
 }
 

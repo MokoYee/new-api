@@ -160,14 +160,15 @@ func selectUnifiedVideoMaterialChannel(c *gin.Context, modelName, requiredProvid
 	}
 	allCandidates := make(map[int]*unifiedVideoMaterialChannelCandidate)
 	for _, group := range groups {
-		for _, channelType := range []int{constant.ChannelTypeTurboVideo, constant.ChannelTypeVVDance} {
-			if requiredProvider == model.VideoAssetProviderTurboVideo && channelType != constant.ChannelTypeTurboVideo {
+		for _, registration := range videoMaterialAdapterRegistry {
+			if registration.Factory == nil {
 				continue
 			}
-			if requiredProvider == model.VideoAssetProviderVVDance && channelType != constant.ChannelTypeVVDance {
+			adapter := registration.Factory()
+			if adapter == nil || (requiredProvider != "" && adapter.Provider() != requiredProvider) {
 				continue
 			}
-			channels, err := model.GetChannelsByTypeAndGroup(channelType, group)
+			channels, err := model.GetChannelsByTypeAndGroup(registration.ChannelType, group)
 			if err != nil {
 				return nil, nil, "", newUnifiedVideoMaterialError("asset_channel_unavailable", "当前分组的素材渠道暂不可用，请联系平台运营检查配置。", http.StatusServiceUnavailable, err)
 			}
@@ -210,9 +211,11 @@ func selectUnifiedVideoMaterialChannel(c *gin.Context, modelName, requiredProvid
 	default:
 		candidate := available[0]
 		channel := candidate.channel
+		adapter := videoMaterialAdapterForChannel(channel)
 		c.Set("channel_id", channel.Id)
 		c.Set("channel_name", channel.Name)
-		return channel, videoMaterialAdapterForChannel(channel), candidate.group, nil
+		c.Set("video_material_provider", adapter.Provider())
+		return channel, adapter, candidate.group, nil
 	}
 
 	ids := make([]int, 0, len(allCandidates))
@@ -683,7 +686,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 				}
 				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", fmt.Errorf("save state after unknown upstream create result: %w", stateErr))
 			}
-			return nil, unifiedVideoMaterialUpstreamError("asset_create_result_unknown", "素材创建结果未知，请勿立即重复上传，请联系平台运营并提供请求 ID。", adapterErr)
+			return nil, unifiedVideoMaterialUpstreamError("asset_create_result_unknown", "The asset creation result is unknown. Please do not retry immediately.", adapterErr)
 		}
 		stateSaved, stateErr := model.UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, model.VideoAssetUpdate{
 			Status: common.GetPointer("failed"),
@@ -976,12 +979,7 @@ func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) 
 }
 
 func isTurboVideoCompatibleMaterialProvider(provider string) bool {
-	switch strings.TrimSpace(provider) {
-	case model.VideoAssetProviderTurboVideo, model.VideoAssetProviderVVDance:
-		return true
-	default:
-		return false
-	}
+	return IsUnifiedVideoMaterialProvider(provider)
 }
 
 // loadOrRebindTurboVideoCompatibleGroupChannel 保持私有 Turbo group_id 不变，
@@ -1088,6 +1086,7 @@ func loadUnifiedVideoMaterialChannel(c *gin.Context, channelID int, provider str
 	}
 	c.Set("channel_id", channel.Id)
 	c.Set("channel_name", channel.Name)
+	c.Set("video_material_provider", adapter.Provider())
 	return channel, adapter, nil
 }
 

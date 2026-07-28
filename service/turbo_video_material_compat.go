@@ -134,7 +134,7 @@ func proxyTurboVideoCompatibleGroup(c *gin.Context, route videoMaterialRoute, bo
 				return nil, pageErr
 			}
 			groups, total, err := model.ListVideoAssetGroups(model.VideoAssetGroupListQuery{
-				TokenID: c.GetInt("token_id"), Providers: []string{model.VideoAssetProviderTurboVideo, model.VideoAssetProviderVVDance},
+				TokenID: c.GetInt("token_id"), Providers: registeredVideoMaterialProviders(),
 				Status: model.VideoAssetGroupStatusActive, Offset: (page - 1) * size, Limit: size,
 			})
 			if err != nil {
@@ -251,7 +251,7 @@ func proxyTurboVideoCompatibleAsset(c *gin.Context, route videoMaterialRoute, bo
 				return nil, pageErr
 			}
 			assets, total, err := model.ListVideoAssetsByTokenAndGroup(model.VideoAssetGroupAssetListQuery{
-				TokenID: c.GetInt("token_id"), Providers: []string{model.VideoAssetProviderTurboVideo, model.VideoAssetProviderVVDance},
+				TokenID: c.GetInt("token_id"), Providers: registeredVideoMaterialProviders(),
 				Offset: (page - 1) * size, Limit: size,
 			})
 			if err != nil {

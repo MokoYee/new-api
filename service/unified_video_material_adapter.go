@@ -51,8 +51,8 @@ type videoMaterialAdapterError struct {
 	// RetryableCreate 仅在上游明确拒绝创建且错误属于瞬时下载失败时设置。
 	// CreateAsset 不是天然幂等操作，结果未知的网络错误严禁设置该标记。
 	RetryableCreate bool
-	// CapacityExhausted 预留给经过真实上游样本验证的容量错误分类。
-	// 未确认结构化错误码前必须保持 false，禁止按模糊文案触发素材淘汰。
+	// CapacityExhausted 只允许由适配器按真实上游样本中的结构化错误分类。
+	// 未确认结构化错误码时必须保持 false，禁止按模糊文案触发素材淘汰。
 	CapacityExhausted bool
 }
 
@@ -98,36 +98,114 @@ type videoMaterialAdapter interface {
 	DeleteAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError
 }
 
+// videoMaterialCapacityReclaimer 是上游容量回收的可选协议能力。
+// 是否清理、是否重放以及重放次数由统一层控制，适配器只执行上游协议操作。
+type videoMaterialCapacityReclaimer interface {
+	reclaimAssetCapacity(ctx context.Context, channel *model.Channel) bool
+}
+
+type videoMaterialAdapterRegistration struct {
+	ChannelType int
+	Factory     func() videoMaterialAdapter
+}
+
+// videoMaterialAdapterRegistry 是统一素材层唯一的渠道注册入口。
+// 新渠道实现适配器后只需在此注册，渠道选择与适配器查找会自动复用统一编排。
+var videoMaterialAdapterRegistry = []videoMaterialAdapterRegistration{
+	{ChannelType: constant.ChannelTypeTurboVideo, Factory: func() videoMaterialAdapter { return turboVideoMaterialAdapter{} }},
+	{ChannelType: constant.ChannelTypeVVDance, Factory: func() videoMaterialAdapter { return vvdanceVideoMaterialAdapter{} }},
+}
+
+// IsUnifiedVideoMaterialProvider 判断素材记录是否属于已注册的统一素材适配器。
+func IsUnifiedVideoMaterialProvider(provider string) bool {
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return false
+	}
+	for _, registration := range videoMaterialAdapterRegistry {
+		if registration.Factory == nil {
+			continue
+		}
+		adapter := registration.Factory()
+		if adapter != nil && adapter.Provider() == provider {
+			return true
+		}
+	}
+	return false
+}
+
+// UnifiedVideoMaterialProviderForChannel 返回渠道当前注册的素材 Provider。
+func UnifiedVideoMaterialProviderForChannel(channel *model.Channel) (string, bool) {
+	adapter := videoMaterialAdapterForChannel(channel)
+	if adapter == nil {
+		return "", false
+	}
+	provider := strings.TrimSpace(adapter.Provider())
+	return provider, provider != ""
+}
+
+func registeredVideoMaterialProviders() []string {
+	providers := make([]string, 0, len(videoMaterialAdapterRegistry))
+	seen := make(map[string]struct{}, len(videoMaterialAdapterRegistry))
+	for _, registration := range videoMaterialAdapterRegistry {
+		if registration.Factory == nil {
+			continue
+		}
+		adapter := registration.Factory()
+		if adapter == nil {
+			continue
+		}
+		provider := strings.TrimSpace(adapter.Provider())
+		if provider == "" {
+			continue
+		}
+		if _, exists := seen[provider]; exists {
+			continue
+		}
+		seen[provider] = struct{}{}
+		providers = append(providers, provider)
+	}
+	return providers
+}
+
 // createVideoMaterialAssetWithRetry 对适配器明确标记的瞬时创建失败重放一次。
 // 首次请求已被上游确定拒绝，因此不会在结果未知时制造重复素材。
 func createVideoMaterialAssetWithRetry(ctx context.Context, adapter videoMaterialAdapter, channel *model.Channel, input videoMaterialAssetInput) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
 	binding, adapterErr := adapter.CreateAsset(ctx, channel, input)
-	if adapterErr == nil || adapterErr.OutcomeUnknown || !adapterErr.RetryableCreate {
+	if adapterErr == nil || adapterErr.OutcomeUnknown {
 		return binding, adapterErr
 	}
-	channelID := 0
-	if channel != nil {
-		channelID = channel.Id
+	replay := false
+	if adapterErr.RetryableCreate {
+		channelID := 0
+		if channel != nil {
+			channelID = channel.Id
+		}
+		logger.LogWarn(ctx, fmt.Sprintf(
+			"retrying video material asset create after transient upstream download failure channel_id=%d provider=%q status_code=%d",
+			channelID, adapter.Provider(), adapterErr.StatusCode,
+		))
+		replay = true
+	} else if adapterErr.CapacityExhausted {
+		reclaimer, ok := adapter.(videoMaterialCapacityReclaimer)
+		replay = ok && reclaimer.reclaimAssetCapacity(ctx, channel)
 	}
-	logger.LogWarn(ctx, fmt.Sprintf(
-		"retrying video material asset create after transient upstream download failure channel_id=%d provider=%q status_code=%d",
-		channelID, adapter.Provider(), adapterErr.StatusCode,
-	))
-	return adapter.CreateAsset(ctx, channel, input)
+	if !replay {
+		return binding, adapterErr
+	}
+	return adapter.CreateAsset(withUnifiedVideoMaterialReplayLogging(ctx), channel, input)
 }
 
 func videoMaterialAdapterForChannel(channel *model.Channel) videoMaterialAdapter {
 	if channel == nil {
 		return nil
 	}
-	switch channel.Type {
-	case constant.ChannelTypeTurboVideo:
-		return turboVideoMaterialAdapter{}
-	case constant.ChannelTypeVVDance:
-		return vvdanceVideoMaterialAdapter{}
-	default:
-		return nil
+	for _, registration := range videoMaterialAdapterRegistry {
+		if registration.ChannelType == channel.Type && registration.Factory != nil {
+			return registration.Factory()
+		}
 	}
+	return nil
 }
 
 type turboVideoMaterialAdapter struct{}
@@ -381,6 +459,8 @@ func (a turboVideoMaterialAdapter) do(ctx context.Context, channel *model.Channe
 
 type vvdanceVideoMaterialAdapter struct{}
 
+const vvdanceAssetCapacityCleanupLeaseTTL = time.Minute
+
 func (vvdanceVideoMaterialAdapter) Provider() string {
 	return model.VideoAssetProviderVVDance
 }
@@ -423,23 +503,9 @@ func (a vvdanceVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *m
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
 	}
-	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
-		return nil, &videoMaterialAdapterError{
-			Cause:           fmt.Errorf("upstream HTTP %d", statusCode),
-			StatusCode:      statusCode,
-			ResponseBody:    append([]byte(nil), responseBody...),
-			UpstreamMessage: normalizedVideoMaterialUpstreamMessage(responseBody),
-			OutcomeUnknown:  statusCode >= http.StatusInternalServerError,
-			NotFound:        statusCode == http.StatusNotFound,
-		}
-	}
-	if !vvdanceResponseSucceeded(responseBody) {
-		return nil, &videoMaterialAdapterError{
-			Cause:           fmt.Errorf("upstream rejected asset create"),
-			StatusCode:      statusCode,
-			ResponseBody:    append([]byte(nil), responseBody...),
-			UpstreamMessage: normalizedVideoMaterialUpstreamMessage(responseBody),
-		}
+	requestErr := vvdanceAssetCreateResponseError(statusCode, responseBody)
+	if requestErr != nil {
+		return nil, requestErr
 	}
 	upstreamAsset, err := parseVVDanceCreateResponse(responseBody)
 	if err != nil || (upstreamAsset.ID == "" && upstreamAsset.AssetID == "") {
@@ -453,6 +519,97 @@ func (a vvdanceVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *m
 		binding.NextPollAt = common.GetTimestamp() + int64(vvdanceAssetInitialPollDelay/time.Second)
 	}
 	return binding, nil
+}
+
+func (vvdanceVideoMaterialAdapter) reclaimAssetCapacity(ctx context.Context, channel *model.Channel) bool {
+	if channel == nil {
+		return false
+	}
+	client, err := newVVDanceAssetClient(channel)
+	if err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("vvdance asset capacity client initialization failed channel_id=%d err=%v", channel.Id, err))
+		return false
+	}
+	leaseName := fmt.Sprintf("asset-capacity-channel-%d", channel.Id)
+	leaseOwner := requestIDFromContext(ctx) + ":" + strings.ToLower(common.GetRandomString(12))
+	locked, err := model.AcquireNamedLease(ctx, leaseName, leaseOwner, vvdanceAssetCapacityCleanupLeaseTTL)
+	if err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("vvdance asset capacity lease failed channel_id=%d err=%v", channel.Id, err))
+		return false
+	}
+	if !locked {
+		return false
+	}
+	defer func() {
+		if releaseErr := model.ReleaseNamedLease(context.WithoutCancel(ctx), leaseName, leaseOwner); releaseErr != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("vvdance asset capacity lease release failed channel_id=%d err=%v", channel.Id, releaseErr))
+		}
+	}()
+
+	cleanupCtx := withUnifiedVideoMaterialUpstreamStage(ctx, "CapacityCleanup")
+	deletedAssetID, err := deleteLastVVDanceUpstreamAsset(cleanupCtx, client)
+	if err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("vvdance asset capacity cleanup failed channel_id=%d err=%v", channel.Id, err))
+		return false
+	}
+	if err := model.MarkVVDanceAssetMappingsStale(channel.Id, deletedAssetID); err != nil {
+		// 上游容量已经释放，不能因本地审计状态更新失败阻断当前素材创建；
+		// 旧素材后续仍会通过“上游素材不存在”路径触发按需修复。
+		logger.LogWarn(ctx, fmt.Sprintf("vvdance evicted asset mapping update failed channel_id=%d err=%v", channel.Id, err))
+	}
+	return true
+}
+
+func vvdanceAssetCreateResponseError(statusCode int, responseBody []byte) *videoMaterialAdapterError {
+	if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices && vvdanceResponseSucceeded(responseBody) {
+		return nil
+	}
+	cause := fmt.Errorf("upstream rejected asset create")
+	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
+		cause = fmt.Errorf("upstream HTTP %d", statusCode)
+	}
+	return &videoMaterialAdapterError{
+		Cause:             cause,
+		StatusCode:        statusCode,
+		ResponseBody:      append([]byte(nil), responseBody...),
+		UpstreamMessage:   normalizedVVDanceAssetUpstreamMessage(responseBody),
+		OutcomeUnknown:    statusCode >= http.StatusInternalServerError,
+		NotFound:          statusCode == http.StatusNotFound,
+		CapacityExhausted: isVVDanceAssetCapacityExhausted(statusCode, responseBody),
+	}
+}
+
+func normalizedVVDanceAssetUpstreamMessage(body []byte) string {
+	if message := normalizedVideoMaterialUpstreamMessage(body); message != "" {
+		return message
+	}
+	code := strings.TrimSpace(gjson.GetBytes(body, "ResponseMetadata.Error.Code").String())
+	message := strings.TrimSpace(gjson.GetBytes(body, "ResponseMetadata.Error.Message").String())
+	if code == "" {
+		return message
+	}
+	if message == "" || message == code {
+		return code
+	}
+	return code + ": " + message
+}
+
+func isVVDanceAssetCapacityExhausted(statusCode int, body []byte) bool {
+	if statusCode != http.StatusConflict {
+		return false
+	}
+	for _, path := range []string{"error.code", "code", "data.error.code", "data.code", "ResponseMetadata.Error.Code"} {
+		if strings.EqualFold(strings.TrimSpace(gjson.GetBytes(body, path).String()), "LOCAL_ASSET_LIMIT_REACHED") {
+			return true
+		}
+	}
+	for _, path := range []string{"error.message", "message", "data.error.message", "data.message", "ResponseMetadata.Error.Message"} {
+		message := strings.TrimSpace(gjson.GetBytes(body, path).String())
+		if strings.EqualFold(message, "LOCAL_ASSET_LIMIT_REACHED") || strings.HasPrefix(strings.ToUpper(message), "LOCAL_ASSET_LIMIT_REACHED:") {
+			return true
+		}
+	}
+	return false
 }
 
 func (a vvdanceVideoMaterialAdapter) RefreshAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {

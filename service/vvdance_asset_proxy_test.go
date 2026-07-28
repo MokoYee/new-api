@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	vvdancepkg "github.com/QuantumNous/new-api/pkg/vvdance"
 	"github.com/glebarez/sqlite"
@@ -230,6 +231,160 @@ func TestCheckVVDanceAssetChannelRejectsInvalidSuccessBody(t *testing.T) {
 	}
 
 	require.ErrorContains(t, CheckVVDanceAssetChannel(context.Background(), channel), "invalid asset capacity response")
+}
+
+func TestVVDanceAssetCapacityErrorClassificationUsesConfirmedSignature(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		body       string
+		want       bool
+	}{
+		{
+			name:       "structured upstream code",
+			statusCode: http.StatusConflict,
+			body:       `{"success":false,"error":{"code":"LOCAL_ASSET_LIMIT_REACHED","message":"素材数量已达到上限（1000）"}}`,
+			want:       true,
+		},
+		{
+			name:       "unified response metadata message",
+			statusCode: http.StatusConflict,
+			body:       `{"ResponseMetadata":{"Error":{"Code":"asset_create_failed","Message":"LOCAL_ASSET_LIMIT_REACHED: 素材数量已达到上限（1000）"}}}`,
+			want:       true,
+		},
+		{
+			name:       "generic limit message is not destructive",
+			statusCode: http.StatusConflict,
+			body:       `{"success":false,"error":{"code":"asset_create_failed","message":"asset limit reached"}}`,
+		},
+		{
+			name:       "confirmed code with unexpected status is not destructive",
+			statusCode: http.StatusBadRequest,
+			body:       `{"success":false,"error":{"code":"LOCAL_ASSET_LIMIT_REACHED"}}`,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.want, isVVDanceAssetCapacityExhausted(test.statusCode, []byte(test.body)))
+		})
+	}
+}
+
+func TestUnifiedMaterialOrchestrationEvictsLastVVDanceAssetAndReplaysOnceOnCapacity(t *testing.T) {
+	setupVVDanceAssetTestDB(t)
+	logBuffer := captureVideoMaterialTestLogs(t)
+	var createCalls atomic.Int32
+	var listCalls atomic.Int32
+	var deleteCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == vvdanceAssetPath:
+			if createCalls.Add(1) == 1 {
+				w.WriteHeader(http.StatusConflict)
+				_, _ = w.Write([]byte(`{"success":false,"error":{"code":"LOCAL_ASSET_LIMIT_REACHED","message":"素材数量已达到上限（1000）"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-created","assetId":"asset-created","status":"ready"}}}`))
+		case r.Method == http.MethodGet && r.URL.Path == vvdanceAssetPath:
+			listCalls.Add(1)
+			assert.Equal(t, "100", r.URL.Query().Get("pageSize"))
+			switch r.URL.Query().Get("page") {
+			case "1":
+				_, _ = w.Write([]byte(`{"success":true,"data":{"items":[{"id":"record-newer","assetId":"asset-newer","status":"ready","createdAt":"2026-07-28T08:00:00.000Z"}],"total":101}}`))
+			case "2":
+				_, _ = w.Write([]byte(`{"success":true,"data":{"items":[{"id":"record-oldest","assetId":"asset-oldest","status":"ready","createdAt":"2026-07-01T08:00:00.000Z"}],"total":101}}`))
+			default:
+				http.Error(w, "unexpected page", http.StatusBadRequest)
+			}
+		case r.Method == http.MethodDelete && r.URL.Path == vvdanceAssetPath:
+			deleteCalls.Add(1)
+			var request dto.VVDanceAssetDeleteRequest
+			require.NoError(t, common.DecodeJson(r.Body, &request))
+			assert.Equal(t, []string{"asset-oldest"}, request.AssetIDs)
+			_, _ = w.Write([]byte(`{"success":true,"deletedCount":1}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	const channelID = 92
+	insertVVDanceAssetTestChannel(t, channelID, server.URL, "default", common.ChannelStatusEnabled)
+	require.NoError(t, model.DB.Create(&model.VideoAsset{
+		PublicAssetID:    "asset-public-oldest",
+		UserID:           120,
+		TokenID:          73,
+		ChannelID:        channelID,
+		Provider:         model.VideoAssetProviderVVDance,
+		AssetType:        "Image",
+		Status:           model.VideoAssetStatusCompleted,
+		DisplayName:      "oldest",
+		SourceURL:        "https://example.com/oldest.png",
+		UpstreamAssetID:  "asset-oldest",
+		UpstreamAssetURL: "asset://asset-oldest",
+	}).Error)
+	channel, err := model.GetChannelById(channelID, true)
+	require.NoError(t, err)
+	ctx := context.WithValue(context.Background(), common.RequestIdKey, "req-vvdance-capacity")
+	ctx = WithUnifiedVideoMaterialUpstreamLogging(ctx, "CreateAsset")
+
+	binding, adapterErr := createVideoMaterialAssetWithRetry(ctx, vvdanceVideoMaterialAdapter{}, channel, videoMaterialAssetInput{
+		Name:      "replacement",
+		URL:       "https://example.com/replacement.png",
+		AssetType: "Image",
+	})
+
+	require.Nil(t, adapterErr)
+	require.NotNil(t, binding)
+	assert.Equal(t, "asset-created", binding.UpstreamAssetID)
+	assert.Equal(t, model.VideoAssetStatusCompleted, binding.Status)
+	assert.Equal(t, int32(2), createCalls.Load())
+	assert.Equal(t, int32(2), listCalls.Load())
+	assert.Equal(t, int32(1), deleteCalls.Load())
+	var evicted model.VideoAsset
+	require.NoError(t, model.DB.Where("public_asset_id = ?", "asset-public-oldest").First(&evicted).Error)
+	assert.Equal(t, model.VideoAssetStatusStale, evicted.Status)
+
+	logOutput := logBuffer.String()
+	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=1 method="POST"`)
+	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=2/2 method="POST"`)
+	assert.Contains(t, logOutput, `stage="CapacityCleanup"`)
+	assert.Contains(t, logOutput, `{"purpose":"capacity_cleanup","items":1,"total":101}`)
+}
+
+func TestVVDanceCreateAssetDoesNotEvictOnUnclassifiedConflict(t *testing.T) {
+	setupVVDanceAssetTestDB(t)
+	var createCalls atomic.Int32
+	var cleanupCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			cleanupCalls.Add(1)
+		}
+		createCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		_, _ = w.Write([]byte(`{"success":false,"error":{"code":"asset_create_failed","message":"asset limit reached"}}`))
+	}))
+	defer server.Close()
+
+	const channelID = 93
+	insertVVDanceAssetTestChannel(t, channelID, server.URL, "default", common.ChannelStatusEnabled)
+	channel, err := model.GetChannelById(channelID, true)
+	require.NoError(t, err)
+
+	binding, adapterErr := (vvdanceVideoMaterialAdapter{}).CreateAsset(context.Background(), channel, videoMaterialAssetInput{
+		Name:      "must-not-retry",
+		URL:       "https://example.com/input.png",
+		AssetType: "Image",
+	})
+
+	require.Nil(t, binding)
+	require.NotNil(t, adapterErr)
+	assert.False(t, adapterErr.CapacityExhausted)
+	assert.Equal(t, int32(1), createCalls.Load())
+	assert.Zero(t, cleanupCalls.Load())
 }
 
 func TestRunVVDanceAssetPollingOnceCompletesPendingAsset(t *testing.T) {

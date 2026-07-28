@@ -94,7 +94,7 @@ func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 		}
 		channelID := c.GetInt("channel_id")
 		channelName := c.GetString("channel_name")
-		provider := ""
+		provider := c.GetString("video_material_provider")
 		if channelID > 0 {
 			if channel, err := model.CacheGetChannel(channelID); err == nil && channel != nil {
 				if channelName == "" {

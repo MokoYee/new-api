@@ -575,6 +575,56 @@ func TestResolveVideoAssetsForTaskUsesRepairedTurboUpstreamIDWithoutSourceURL(t 
 	require.NotNil(t, info.TaskRelayInfo)
 }
 
+func TestOfficialVideoTaskRepairsVVDanceAssetEvictedForCapacity(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+
+	const modelName = "doubao-seedance-2-0-260128"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/api/open/v1/local-assets", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-repaired","assetId":"upstream-repaired","status":"ready"}}}`))
+	}))
+	defer server.Close()
+
+	insertVideoAssetResolveChannel(t, 10, "default", modelName)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 10).Updates(map[string]any{
+		"type":     constant.ChannelTypeVVDance,
+		"key":      "api-key|api-secret",
+		"base_url": server.URL,
+	}).Error)
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID:    "asset-evicted",
+		UserID:           7,
+		TokenID:          8,
+		Model:            modelName,
+		ChannelID:        10,
+		Provider:         model.VideoAssetProviderVVDance,
+		AssetType:        "Image",
+		Status:           model.VideoAssetStatusStale,
+		DisplayName:      "evicted-reference",
+		SourceURL:        "https://example.com/reference.png",
+		UpstreamAssetID:  "upstream-evicted",
+		UpstreamAssetURL: "asset://upstream-evicted",
+	}))
+	ctx := newVideoAssetResolveContext(t, `{
+		"model":"doubao-seedance-2-0-260128",
+		"content":[{"type":"image_url","image_url":{"url":"asset://asset-evicted"}}]
+	}`)
+	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+	info := &relaycommon.RelayInfo{OriginModelName: modelName}
+
+	taskErr := resolveVideoAssetsForTask(ctx, info)
+
+	require.Nil(t, taskErr)
+	require.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://upstream-repaired")
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, "asset-evicted")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
+	require.Equal(t, "upstream-repaired", stored.UpstreamAssetID)
+}
+
 func TestResolveVideoAssetsForTaskRejectsDifferentChannels(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 

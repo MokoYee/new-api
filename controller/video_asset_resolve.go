@@ -64,8 +64,11 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 				(strings.EqualFold(status, model.VideoAssetStatusRepairFailed) || strings.EqualFold(status, model.VideoAssetStatusRepairUnknown)) {
 				return service.TaskErrorWrapperLocal(fmt.Errorf("asset must be uploaded again"), "asset_reupload_required", http.StatusConflict)
 			}
-			if rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo &&
-				strings.EqualFold(status, model.VideoAssetStatusStale) {
+			if officialVideoTask && rewrite.Asset.Provider == model.VideoAssetProviderVVDance && strings.EqualFold(status, model.VideoAssetStatusStale) {
+				repairBindings[rewrite.Asset.PublicAssetID] = rewrite.Asset.UpstreamAssetID
+				continue
+			}
+			if rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo && strings.EqualFold(status, model.VideoAssetStatusStale) {
 				continue
 			}
 			if officialVideoTask &&
@@ -102,8 +105,11 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			sourceBindingErr = service.TaskErrorWrapperLocal(fmt.Errorf("asset channel is currently unavailable"), "asset_channel_unavailable", http.StatusConflict)
 			channel = nil
 		default:
-			providerChanged := (sourceProvider == model.VideoAssetProviderTurboVideo && channel.Type != constant.ChannelTypeTurboVideo) ||
-				(sourceProvider == model.VideoAssetProviderVVDance && channel.Type != constant.ChannelTypeVVDance)
+			providerChanged := false
+			if service.IsUnifiedVideoMaterialProvider(sourceProvider) {
+				currentProvider, registered := service.UnifiedVideoMaterialProviderForChannel(channel)
+				providerChanged = !registered || currentProvider != sourceProvider
+			}
 			if channel.ChannelInfo.IsMultiKey || providerChanged {
 				sourceBindingErr = service.TaskErrorWrapperLocal(fmt.Errorf("asset channel binding has changed; please upload the asset again"), "asset_channel_unavailable", http.StatusConflict)
 				channel = nil
@@ -191,7 +197,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
 	}
-	repairEnabled := officialVideoTask || provider == model.VideoAssetProviderTurboVideo
+	repairEnabled := officialVideoTask || service.IsUnifiedVideoMaterialProvider(provider)
 	if repairEnabled {
 		originalBody, bindings := buildVideoAssetRepairContext(body, rewrites)
 		info.TaskRelayInfo.VideoAssetRepairOriginalBody = originalBody
@@ -363,7 +369,7 @@ func getVideoAssetForToken(userID, tokenID int, assetID string, strict bool) (*m
 	}
 	// TurboVideo、VVDance 都是有状态素材渠道，即使素材未归组也必须以 Token 为权限边界。
 	// 仅历史其它适配器保留用户级兼容。
-	if asset.GroupID > 0 || asset.Provider == model.VideoAssetProviderTurboVideo || asset.Provider == model.VideoAssetProviderVVDance {
+	if asset.GroupID > 0 || service.IsUnifiedVideoMaterialProvider(asset.Provider) {
 		return nil, false, nil
 	}
 	return asset, true, nil

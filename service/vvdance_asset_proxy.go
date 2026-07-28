@@ -45,6 +45,7 @@ type vvdanceUpstreamAsset struct {
 	ImageCategory string          `json:"imageCategory"`
 	MimeType      string          `json:"mimeType"`
 	Status        string          `json:"status"`
+	CreatedAt     string          `json:"createdAt,omitempty"`
 	Error         json.RawMessage `json:"error"`
 }
 
@@ -81,12 +82,19 @@ type vvdanceMatchedAsset struct {
 }
 
 type vvdanceAssetLogTargetContextKey struct{}
+type vvdanceAssetListLogSummaryContextKey struct{}
 
 type vvdanceAssetPollLogSummary struct {
 	TargetRecordID string `json:"target_record_id"`
 	Found          bool   `json:"found"`
 	Status         string `json:"status"`
 	AssetID        string `json:"asset_id"`
+}
+
+type vvdanceAssetListLogSummary struct {
+	Purpose string `json:"purpose"`
+	Items   int    `json:"items"`
+	Total   int    `json:"total"`
 }
 
 func newVVDanceAssetClient(channel *model.Channel) (*vvdanceAssetClient, error) {
@@ -182,6 +190,84 @@ func deleteVVDanceUpstreamAssets(ctx context.Context, client *vvdanceAssetClient
 	return nil
 }
 
+// deleteLastVVDanceUpstreamAsset 删除上游列表中的最后一个可删除素材，为当前创建释放一个槽位。
+// 该操作只由适配器确认的容量错误触发，并且调用方必须先持有渠道级租约。
+func deleteLastVVDanceUpstreamAsset(ctx context.Context, client *vvdanceAssetClient) (string, error) {
+	if client == nil {
+		return "", fmt.Errorf("asset client is nil")
+	}
+	listCtx := context.WithValue(ctx, vvdanceAssetListLogSummaryContextKey{}, true)
+	items, total, err := client.listAssetPage(listCtx, 1)
+	if err != nil {
+		return "", err
+	}
+	oldestAssetID, oldestCreatedAt := oldestReadyVVDanceAsset(items)
+	if total > vvdanceAssetPageSize {
+		lastPage := (total + vvdanceAssetPageSize - 1) / vvdanceAssetPageSize
+		if lastPage > vvdanceAssetMaxPages {
+			return "", fmt.Errorf("asset list exceeded pagination safety limit")
+		}
+		for page := lastPage; page > 1; page-- {
+			items, _, err = client.listAssetPage(listCtx, page)
+			if err != nil {
+				return "", err
+			}
+			candidateID, candidateCreatedAt := oldestReadyVVDanceAsset(items)
+			if candidateID == "" {
+				continue
+			}
+			if oldestAssetID == "" || candidateCreatedAt == "" || oldestCreatedAt == "" || candidateCreatedAt < oldestCreatedAt {
+				oldestAssetID = candidateID
+				oldestCreatedAt = candidateCreatedAt
+			}
+			break
+		}
+	}
+	if oldestAssetID == "" {
+		return "", fmt.Errorf("upstream asset list has no deletable asset")
+	}
+	if err := deleteVVDanceUpstreamAssets(ctx, client, []string{oldestAssetID}); err != nil {
+		return "", err
+	}
+	return oldestAssetID, nil
+}
+
+func (c *vvdanceAssetClient) listAssetPage(ctx context.Context, page int) ([]vvdanceUpstreamAsset, int, error) {
+	query := url.Values{
+		"page":     {strconv.Itoa(page)},
+		"pageSize": {strconv.Itoa(vvdanceAssetPageSize)},
+	}
+	statusCode, responseBody, err := c.do(ctx, http.MethodGet, vvdanceAssetPath, query, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
+		return nil, 0, fmt.Errorf("upstream list HTTP %d", statusCode)
+	}
+	if !vvdanceResponseSucceeded(responseBody) {
+		return nil, 0, fmt.Errorf("upstream rejected asset list")
+	}
+	return parseVVDanceListResponse(responseBody)
+}
+
+func oldestReadyVVDanceAsset(items []vvdanceUpstreamAsset) (string, string) {
+	assetID := ""
+	createdAt := ""
+	for i := range items {
+		candidateID := strings.TrimSpace(items[i].AssetID)
+		status := strings.TrimSpace(items[i].Status)
+		if candidateID == "" || (status != "" && normalizeVVDanceAssetStatus(status) != model.VideoAssetStatusCompleted) {
+			continue
+		}
+		candidateCreatedAt := strings.TrimSpace(items[i].CreatedAt)
+		if assetID == "" || candidateCreatedAt == "" || createdAt == "" || candidateCreatedAt < createdAt {
+			assetID = candidateID
+			createdAt = candidateCreatedAt
+		}
+	}
+	return assetID, createdAt
+}
+
 // CheckVVDanceAssetChannel 使用账号级容量接口校验 Base URL、API Key、API Secret 和 HMAC 配置。
 // 该能力只供管理员渠道测试使用，不向普通令牌暴露共享账号容量。
 func CheckVVDanceAssetChannel(ctx context.Context, channel *model.Channel) error {
@@ -264,6 +350,20 @@ func (c *vvdanceAssetClient) findByRecordID(ctx context.Context, recordID, displ
 func vvdanceAssetResponseBodyForLog(ctx context.Context, method, path string, statusCode int, body []byte) []byte {
 	if ctx == nil || method != http.MethodGet || path != vvdanceAssetPath || statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
 		return body
+	}
+	if summarize, _ := ctx.Value(vvdanceAssetListLogSummaryContextKey{}).(bool); summarize {
+		items, total, err := parseVVDanceListResponse(body)
+		if err != nil {
+			return body
+		}
+		logBody, err := common.Marshal(vvdanceAssetListLogSummary{
+			Purpose: "capacity_cleanup",
+			Items:   len(items),
+			Total:   total,
+		})
+		if err == nil {
+			return logBody
+		}
 	}
 	targetRecordID, _ := ctx.Value(vvdanceAssetLogTargetContextKey{}).(string)
 	targetRecordID = strings.TrimSpace(targetRecordID)

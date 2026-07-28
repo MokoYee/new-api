@@ -101,14 +101,14 @@ function PayloadBlock(props: {
 
 function MaterialLogDetails({ detail }: { detail: MaterialLogDetail }) {
   const { t } = useTranslation()
-  const modeLabel =
-    detail.mode === 'unified' ? t('Unified API') : t('Turbo-compatible API')
-  let channelLabel = '-'
-  if (detail.channel_id > 0) {
-    channelLabel = detail.channel_name
-      ? `#${detail.channel_id} (${detail.channel_name})`
-      : `#${detail.channel_id}`
-  }
+  const tokenLabel =
+    detail.token_name || (detail.token_id > 0 ? `#${detail.token_id}` : '-')
+  const errorSummary = [
+    detail.status_code >= 400 ? `HTTP ${detail.status_code}` : '',
+    detail.error_code,
+  ]
+    .filter(Boolean)
+    .join(' · ')
 
   return (
     <div className='min-w-0 space-y-4'>
@@ -119,7 +119,6 @@ function MaterialLogDetails({ detail }: { detail: MaterialLogDetail }) {
           value={formatTimestampToDate(detail.created_at, 'seconds')}
           mono
         />
-        <DetailRow label={t('Mode')} value={modeLabel} />
         <DetailRow
           label={t('Endpoint')}
           value={`${detail.method || '-'} ${detail.path || '-'}`}
@@ -131,23 +130,14 @@ function MaterialLogDetails({ detail }: { detail: MaterialLogDetail }) {
           mono
         />
         <DetailRow
-          label={t('Status Code')}
-          value={String(detail.status_code || '-')}
-          mono
-        />
-        <DetailRow
-          label={t('Duration')}
+          label={t('Response Time')}
           value={`${Math.max(0, detail.duration_ms).toLocaleString()} ms`}
           mono
         />
-        <DetailRow label={t('Channel')} value={channelLabel} mono />
-        <DetailRow
-          label={t('User')}
-          value={detail.username || `#${detail.user_id}`}
-        />
-        <DetailRow label={t('Provider')} value={detail.provider || '-'} mono />
-        {detail.error_code && (
-          <DetailRow label={t('Error Code')} value={detail.error_code} mono />
+        <DetailRow label={t('Token')} value={tokenLabel} mono />
+        <DetailRow label={t('Group')} value={detail.group_name || '-'} />
+        {errorSummary && (
+          <DetailRow label={t('Error')} value={errorSummary} mono />
         )}
         {detail.error_message && (
           <DetailRow label={t('Error Message')} value={detail.error_message} />

@@ -93,7 +93,7 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 		normalizedMissing[publicAssetID] = upstreamAssetID
 	}
 
-	assets, err := model.GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs(tokenID, publicAssetIDs)
+	assets, err := model.GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs(tokenID, publicAssetIDs, registeredVideoMaterialProviders())
 	if err != nil {
 		return false, unifiedVideoMaterialStorageError("asset_repair_lookup_failed", "素材恢复失败，请稍后重试。", err)
 	}

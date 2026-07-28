@@ -210,8 +210,8 @@ func GetRepairableTurboVideoAssetsByTokenAndPublicIDs(tokenID int, publicAssetID
 
 // GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs 读取当前 Token 真实登记过的统一视频素材。
 // 查询不按 UserID 回退，也不接受未接入统一素材适配器的普通视频资产记录。
-func GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs(tokenID int, publicAssetIDs []string) ([]*VideoAsset, error) {
-	if tokenID <= 0 || len(publicAssetIDs) == 0 || len(publicAssetIDs) > maxVideoAssetFilterItems {
+func GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs(tokenID int, publicAssetIDs, providers []string) ([]*VideoAsset, error) {
+	if tokenID <= 0 || len(publicAssetIDs) == 0 || len(publicAssetIDs) > maxVideoAssetFilterItems || len(providers) == 0 {
 		return nil, nil
 	}
 	var assets []*VideoAsset
@@ -219,7 +219,7 @@ func GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs(tokenID int, publicAsset
 		"token_id = ? and public_asset_id IN ? and provider IN ? and deleted_at = ?",
 		tokenID,
 		publicAssetIDs,
-		[]string{VideoAssetProviderTurboVideo, VideoAssetProviderVVDance},
+		providers,
 		0,
 	).Find(&assets).Error
 	return assets, err
@@ -992,6 +992,31 @@ func CountActiveVVDanceAssetMappings(channelID int, upstreamAssetID string) (int
 		Where("channel_id = ? and upstream_asset_id = ? and provider = ? and deleted_at = ?", channelID, upstreamAssetID, VideoAssetProviderVVDance, 0).
 		Count(&count).Error
 	return count, err
+}
+
+// MarkVVDanceAssetMappingsStale 将容量回收时被物理删除的上游素材标记为待修复。
+// 逻辑素材、Token 归属和源地址保持不变，后续使用时由统一修复链路重新上传。
+func MarkVVDanceAssetMappingsStale(channelID int, upstreamAssetID string) error {
+	upstreamAssetID = NormalizeVideoAssetID(upstreamAssetID)
+	if channelID <= 0 || upstreamAssetID == "" {
+		return gorm.ErrInvalidData
+	}
+	now := common.GetTimestamp()
+	return DB.Model(&VideoAsset{}).
+		Where(
+			"channel_id = ? and upstream_asset_id = ? and provider = ? and status = ? and deleted_at = ?",
+			channelID,
+			upstreamAssetID,
+			VideoAssetProviderVVDance,
+			VideoAssetStatusCompleted,
+			0,
+		).
+		Updates(map[string]any{
+			"status":       VideoAssetStatusStale,
+			"error":        "upstream asset evicted for capacity recovery",
+			"next_poll_at": 0,
+			"updated_at":   now,
+		}).Error
 }
 
 func MarkVVDanceVideoAssetsDeleted(tokenID int, publicAssetIDs []string) error {
