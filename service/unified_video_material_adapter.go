@@ -114,6 +114,7 @@ type videoMaterialAdapterRegistration struct {
 var videoMaterialAdapterRegistry = []videoMaterialAdapterRegistration{
 	{ChannelType: constant.ChannelTypeTurboVideo, Factory: func() videoMaterialAdapter { return turboVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeVVDance, Factory: func() videoMaterialAdapter { return vvdanceVideoMaterialAdapter{} }},
+	{ChannelType: constant.ChannelTypeECloudDance, Factory: func() videoMaterialAdapter { return ecloudDanceVideoMaterialAdapter{} }},
 }
 
 // IsUnifiedVideoMaterialProvider 判断素材记录是否属于已注册的统一素材适配器。

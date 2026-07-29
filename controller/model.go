@@ -120,6 +120,11 @@ func init() {
 }
 
 func channelOwnerName(channelType int) string {
+	for _, endpointType := range common.GetEndpointTypesByChannelType(channelType, "") {
+		if endpointType == constant.EndpointTypeSeedance {
+			return string(constant.EndpointTypeSeedance)
+		}
+	}
 	apiType, success := common.ChannelType2APIType(channelType)
 	if !success {
 		return strings.ToLower(constant.GetChannelTypeName(channelType))

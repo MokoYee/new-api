@@ -82,7 +82,25 @@ func tasksToDto(tasks []*model.Task, fillUser bool) []*dto.TaskDto {
 				task.Username = user.Username
 			}
 		}
-		result[i] = relay.TaskModel2Dto(task)
+		item := relay.TaskModel2Dto(task)
+		item.Platform = publicTaskPlatform(task.Platform)
+		result[i] = item
 	}
 	return result
+}
+
+// publicTaskPlatform 将内部渠道类型投影为稳定的公开协议名称，
+// 避免任务日志向用户暴露实际适配器及运营切换记录。
+func publicTaskPlatform(platform constant.TaskPlatform) string {
+	value := string(platform)
+	channelType, err := strconv.Atoi(value)
+	if err != nil {
+		return value
+	}
+	for _, endpointType := range common.GetEndpointTypesByChannelType(channelType, "") {
+		if endpointType == constant.EndpointTypeSeedance {
+			return string(constant.EndpointTypeSeedance)
+		}
+	}
+	return value
 }

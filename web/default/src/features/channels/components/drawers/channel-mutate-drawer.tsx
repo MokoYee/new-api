@@ -273,6 +273,8 @@ const SENSITIVE_FORM_FIELDS = [
   'base_url',
   'key',
   'api_secret',
+  'material_access_key',
+  'material_secret_key',
   'openai_organization',
   'other',
   'key_mode',
@@ -727,8 +729,11 @@ export function ChannelMutateDrawer({
   const currentStatus = form.watch('status')
   const currentBaseUrl = form.watch('base_url')
   const currentAssetBaseUrl = form.watch('asset_base_url')
+  const currentAssetPoolId = form.watch('asset_pool_id')
   const currentKey = form.watch('key')
   const currentApiSecret = form.watch('api_secret')
+  const currentMaterialAccessKey = form.watch('material_access_key')
+  const currentMaterialSecretKey = form.watch('material_secret_key')
   const currentOther = form.watch('other')
   const currentModels = form.watch('models')
   const currentName = form.watch('name')
@@ -859,6 +864,7 @@ export function ChannelMutateDrawer({
   const supportsMultiKeyAddMode =
     currentType !== 57 &&
     currentType !== 10021 &&
+    currentType !== 10022 &&
     !(currentType === 41 && vertexKeyType === 'api_key')
   const addModeOptions = useMemo(
     () =>
@@ -963,8 +969,11 @@ export function ChannelMutateDrawer({
   const credentialsHaveErrors = Boolean(
     formErrors.key ||
     formErrors.api_secret ||
+    formErrors.material_access_key ||
+    formErrors.material_secret_key ||
     formErrors.base_url ||
     formErrors.asset_base_url ||
+    formErrors.asset_pool_id ||
     formErrors.video_cdn_base_url ||
     formErrors.other ||
     formErrors.multi_key_mode ||
@@ -979,20 +988,27 @@ export function ChannelMutateDrawer({
   )
   const advancedHaveErrors =
     hasAdvancedSettingsErrors(formErrors) || Boolean(formErrors.advanced_custom)
-  const providerRequiresBaseUrl = [3, 8, 36, 45, 10020, 10021].includes(
+  const providerRequiresBaseUrl = [3, 8, 36, 45, 10020, 10021, 10022].includes(
     currentType
   )
   const providerRequiresOther = [3, 18, 21, 39, 41, 49].includes(currentType)
   const identityComplete = Boolean(currentName?.trim() && currentType > 0)
   const requiresFreshCredential =
-    !isEditing || (currentRow?.type === 10021) !== (currentType === 10021)
+    !isEditing ||
+    (currentRow?.type !== currentType &&
+      ([10021, 10022].includes(currentRow?.type ?? -1) ||
+        [10021, 10022].includes(currentType)))
   const credentialsComplete = Boolean(
     (!requiresFreshCredential || currentKey?.trim()) &&
     (currentType !== 10021 ||
       !requiresFreshCredential ||
       currentApiSecret?.trim()) &&
+    (currentType !== 10022 ||
+      !requiresFreshCredential ||
+      (currentMaterialAccessKey?.trim() && currentMaterialSecretKey?.trim())) &&
     (!providerRequiresBaseUrl || currentBaseUrl?.trim()) &&
-    (currentType !== 10020 || currentAssetBaseUrl?.trim()) &&
+    (![10020, 10022].includes(currentType) || currentAssetBaseUrl?.trim()) &&
+    (currentType !== 10022 || currentAssetPoolId?.trim()) &&
     (!providerRequiresOther || currentOther?.trim())
   )
   const modelsComplete = Boolean(
@@ -1299,6 +1315,18 @@ export function ChannelMutateDrawer({
       }
     }
 
+    if (currentType === 10022) {
+      if (!form.getValues('base_url')) {
+        form.setValue('base_url', 'https://zhenze-huhehaote.cmecloud.cn/api/v3')
+      }
+      if (!form.getValues('asset_base_url')) {
+        form.setValue('asset_base_url', 'https://ecloud.10086.cn')
+      }
+      if (!form.getValues('asset_pool_id')) {
+        form.setValue('asset_pool_id', 'CIDC-CORE-00')
+      }
+    }
+
     // Type 18 (Xunfei) - set default other (version)
     if (currentType === 18) {
       const currentOther = form.getValues('other')
@@ -1333,6 +1361,20 @@ export function ChannelMutateDrawer({
       shouldDirty: false,
       shouldValidate: false,
     })
+  }, [currentType, form])
+
+  useEffect(() => {
+    if (currentType === 10022) return
+    for (const fieldName of [
+      'material_access_key',
+      'material_secret_key',
+    ] as const) {
+      if (!form.getValues(fieldName)) continue
+      form.setValue(fieldName, '', {
+        shouldDirty: false,
+        shouldValidate: false,
+      })
+    }
   }, [currentType, form])
 
   // Validate base_url - warn if it ends with /v1
@@ -1667,10 +1709,39 @@ export function ChannelMutateDrawer({
         return
       }
 
+      const requiresECloudDanceCredential =
+        data.type === 10022 && (!isEditing || currentRow?.type !== 10022)
+      if (
+        requiresECloudDanceCredential &&
+        (!data.key?.trim() ||
+          !data.material_access_key?.trim() ||
+          !data.material_secret_key?.trim())
+      ) {
+        if (!data.key?.trim()) {
+          form.setError('key', {
+            type: 'manual',
+            message: 'Video API Key is required',
+          })
+        }
+        if (!data.material_access_key?.trim()) {
+          form.setError('material_access_key', {
+            type: 'manual',
+            message: 'Material AccessKey is required',
+          })
+        }
+        if (!data.material_secret_key?.trim()) {
+          form.setError('material_secret_key', {
+            type: 'manual',
+            message: 'Material SecretKey is required',
+          })
+        }
+        return
+      }
+
       if (
         isEditing &&
-        currentRow?.type === 10021 &&
-        data.type !== 10021 &&
+        (currentRow?.type === 10021 || currentRow?.type === 10022) &&
+        data.type !== currentRow.type &&
         !data.key?.trim()
       ) {
         form.setError('key', {
@@ -2897,8 +2968,82 @@ export function ChannelMutateDrawer({
                               </>
                             )}
 
+                            {currentType === 10022 && (
+                              <>
+                                <FormField
+                                  control={form.control}
+                                  name='base_url'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>
+                                        {t('Video API Base URL *')}
+                                      </FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          placeholder='https://zhenze-huhehaote.cmecloud.cn/api/v3'
+                                          {...field}
+                                        />
+                                      </FormControl>
+                                      <FormDescription>
+                                        {t(
+                                          'Base URL for encrypted ECloudDance video task requests.'
+                                        )}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                                <FormField
+                                  control={form.control}
+                                  name='asset_base_url'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>
+                                        {t('Material Base URL *')}
+                                      </FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          placeholder='https://ecloud.10086.cn'
+                                          {...field}
+                                        />
+                                      </FormControl>
+                                      <FormDescription>
+                                        {t(
+                                          'Base URL for ECloudDance material group and asset requests.'
+                                        )}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                                <FormField
+                                  control={form.control}
+                                  name='asset_pool_id'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>
+                                        {t('Material Pool ID *')}
+                                      </FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          placeholder='CIDC-CORE-00'
+                                          {...field}
+                                        />
+                                      </FormControl>
+                                      <FormDescription>
+                                        {t(
+                                          'Pool ID sent with every ECloudDance material request.'
+                                        )}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              </>
+                            )}
+
                             {/* General base_url for other types */}
-                            {![3, 8, 22, 36, 45, 10020].includes(
+                            {![3, 8, 22, 36, 45, 10020, 10022].includes(
                               currentType
                             ) && (
                               <FormField
@@ -3170,6 +3315,75 @@ export function ChannelMutateDrawer({
                                 </>
                               )}
 
+                              {currentType === 10022 && (
+                                <>
+                                  <FormField
+                                    control={form.control}
+                                    name='material_access_key'
+                                    render={({ field }) => (
+                                      <FormItem>
+                                        <FormLabel>
+                                          {t('Material AccessKey *')}
+                                        </FormLabel>
+                                        <FormControl>
+                                          <PasswordInput
+                                            autoComplete='new-password'
+                                            placeholder={
+                                              isEditing
+                                                ? t(
+                                                    'Leave all credential fields empty to keep the existing credential'
+                                                  )
+                                                : t(
+                                                    'Enter the material AccessKey'
+                                                  )
+                                            }
+                                            {...field}
+                                          />
+                                        </FormControl>
+                                        <FormDescription>
+                                          {t(
+                                            'Used with the material SecretKey to sign material library requests.'
+                                          )}
+                                        </FormDescription>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                  <FormField
+                                    control={form.control}
+                                    name='material_secret_key'
+                                    render={({ field }) => (
+                                      <FormItem>
+                                        <FormLabel>
+                                          {t('Material SecretKey *')}
+                                        </FormLabel>
+                                        <FormControl>
+                                          <PasswordInput
+                                            autoComplete='new-password'
+                                            placeholder={
+                                              isEditing
+                                                ? t(
+                                                    'Leave all credential fields empty to keep the existing credential'
+                                                  )
+                                                : t(
+                                                    'Enter the material SecretKey'
+                                                  )
+                                            }
+                                            {...field}
+                                          />
+                                        </FormControl>
+                                        <FormDescription>
+                                          {t(
+                                            'Stored only in the protected channel key and never returned in channel details.'
+                                          )}
+                                        </FormDescription>
+                                        <FormMessage />
+                                      </FormItem>
+                                    )}
+                                  />
+                                </>
+                              )}
+
                               {currentType !== 10021 && (
                                 <FormField
                                   control={form.control}
@@ -3182,6 +3396,11 @@ export function ChannelMutateDrawer({
                                       keyPlaceholder = t(
                                         'Leave empty to keep existing key'
                                       )
+                                      if (currentType === 10022) {
+                                        keyPlaceholder = t(
+                                          'Leave all credential fields empty to keep the existing credential'
+                                        )
+                                      }
                                     } else if (
                                       currentType === 33 &&
                                       awsKeyType === 'api_key' &&
@@ -3243,15 +3462,32 @@ export function ChannelMutateDrawer({
                                         'Enter one API key per line for batch creation'
                                       )
                                     }
+                                    const keyLabel =
+                                      currentType === 10022
+                                        ? 'Video API Key *'
+                                        : 'API Key *'
+                                    if (currentType === 10022) {
+                                      keyDescription = t(
+                                        'Bearer credential used only for encrypted video task requests.'
+                                      )
+                                    }
                                     return (
                                       <FormItem>
-                                        <FormLabel>{t('API Key *')}</FormLabel>
+                                        <FormLabel>{t(keyLabel)}</FormLabel>
                                         <FormControl>
-                                          <Textarea
-                                            placeholder={keyPlaceholder}
-                                            rows={isBatchMode ? 8 : 4}
-                                            {...field}
-                                          />
+                                          {currentType === 10022 ? (
+                                            <PasswordInput
+                                              autoComplete='new-password'
+                                              placeholder={keyPlaceholder}
+                                              {...field}
+                                            />
+                                          ) : (
+                                            <Textarea
+                                              placeholder={keyPlaceholder}
+                                              rows={isBatchMode ? 8 : 4}
+                                              {...field}
+                                            />
+                                          )}
                                         </FormControl>
                                         <FormDescription>
                                           <div className='flex flex-col gap-2'>

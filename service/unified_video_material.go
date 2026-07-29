@@ -491,7 +491,8 @@ func DeleteUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, projectName str
 
 	var channel *model.Channel
 	var adapter videoMaterialAdapter
-	if group.Provider == model.VideoAssetProviderTurboVideo && strings.TrimSpace(group.UpstreamGroupID) != "" {
+	if (group.Provider == model.VideoAssetProviderTurboVideo || group.Provider == model.VideoAssetProviderECloudDance) &&
+		strings.TrimSpace(group.UpstreamGroupID) != "" {
 		var channelErr *UnifiedVideoMaterialError
 		channel, adapter, channelErr = loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, false)
 		if channelErr != nil {
@@ -707,7 +708,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		}
 		return nil, unifiedVideoMaterialUpstreamError("asset_create_failed", "素材创建失败，请检查请求参数后重试。", adapterErr)
 	}
-	if groupErr := syncUnifiedTurboVideoMaterialGroupBinding(group, binding); groupErr != nil {
+	if groupErr := syncUnifiedVideoMaterialGroupBinding(group, binding); groupErr != nil {
 		// 上游素材已经创建成功，先保存素材映射，保证同一幂等键可以恢复成功结果，
 		// 再向调用方报告组绑定持久化异常，避免重复调用上游 CreateAsset。
 		if applyErr := applyUnifiedVideoMaterialBinding(asset, binding); applyErr != nil {
@@ -1140,10 +1141,10 @@ func applyUnifiedVideoMaterialBinding(asset *model.VideoAsset, binding *videoMat
 	return nil
 }
 
-// syncUnifiedTurboVideoMaterialGroupBinding 保存 Turbo 自动重建后的上游组 ID。
+// syncUnifiedVideoMaterialGroupBinding 保存适配器自动创建或重建后的上游组 ID。
 // 无归组素材没有平台组记录，继续保持 GroupID=0，兜底组仅作为上游实现细节存在。
-func syncUnifiedTurboVideoMaterialGroupBinding(group *model.VideoAssetGroup, binding *videoMaterialAssetBinding) error {
-	if group == nil || binding == nil || group.Provider != model.VideoAssetProviderTurboVideo {
+func syncUnifiedVideoMaterialGroupBinding(group *model.VideoAssetGroup, binding *videoMaterialAssetBinding) error {
+	if group == nil || binding == nil {
 		return nil
 	}
 	upstreamGroupID := strings.TrimSpace(binding.UpstreamGroupID)

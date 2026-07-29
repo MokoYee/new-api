@@ -19,6 +19,7 @@ type ChannelSettings struct {
 	SystemPromptOverride   bool   `json:"system_prompt_override,omitempty"`
 	AssetAdapter           string `json:"asset_adapter,omitempty"`
 	AssetBaseURL           string `json:"asset_base_url,omitempty"`
+	AssetPoolID            string `json:"asset_pool_id,omitempty"`
 	AssetGroupID           string `json:"asset_group_id,omitempty"`
 	AssetPollInterval      int    `json:"asset_poll_interval_seconds,omitempty"`
 	AssetPollTimeout       int    `json:"asset_poll_timeout_seconds,omitempty"`

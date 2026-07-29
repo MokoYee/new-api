@@ -28,7 +28,7 @@ func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, re
 	if _, ok := requestData["param_override"]; ok && !equalStringPtr(channel.ParamOverride, origin.ParamOverride) {
 		return true
 	}
-	if _, ok := requestData["setting"]; ok && turboSettingHasSensitiveChanges(channel, origin) {
+	if _, ok := requestData["setting"]; ok && videoMaterialSettingHasSensitiveChanges(channel, origin) {
 		return true
 	}
 	if _, ok := requestData["other"]; ok && channel.Other != origin.Other {
@@ -63,13 +63,13 @@ func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, re
 	return false
 }
 
-// turboSettingHasSensitiveChanges 仅将 Turbo 素材库与 CDN 地址视为普通渠道配置，
+// videoMaterialSettingHasSensitiveChanges 仅放行对应渠道的素材运行参数，
 // 其余 setting 子字段仍需敏感配置权限，避免统一 JSON 字段造成越权修改。
-func turboSettingHasSensitiveChanges(channel *PatchChannel, origin *model.Channel) bool {
+func videoMaterialSettingHasSensitiveChanges(channel *PatchChannel, origin *model.Channel) bool {
 	if equalStringPtr(channel.Setting, origin.Setting) {
 		return false
 	}
-	if channel.Type != constant.ChannelTypeTurboVideo || origin.Type != constant.ChannelTypeTurboVideo {
+	if channel.Type != origin.Type {
 		return true
 	}
 
@@ -81,8 +81,16 @@ func turboSettingHasSensitiveChanges(channel *PatchChannel, origin *model.Channe
 				return true
 			}
 		}
-		delete(setting, "asset_base_url")
-		delete(setting, "video_cdn_base_url")
+		switch channel.Type {
+		case constant.ChannelTypeTurboVideo:
+			delete(setting, "asset_base_url")
+			delete(setting, "video_cdn_base_url")
+		case constant.ChannelTypeECloudDance:
+			delete(setting, "asset_base_url")
+			delete(setting, "asset_pool_id")
+		default:
+			return true
+		}
 		settings = append(settings, setting)
 	}
 

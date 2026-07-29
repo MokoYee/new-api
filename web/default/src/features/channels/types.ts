@@ -87,6 +87,7 @@ export interface ChannelSettings {
   system_prompt?: string
   system_prompt_override?: boolean
   asset_base_url?: string
+  asset_pool_id?: string
   video_cdn_base_url?: string
 }
 

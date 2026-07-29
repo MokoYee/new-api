@@ -14,6 +14,7 @@ const VideoAssetURLPrefix = "asset://"
 const (
 	VideoAssetProviderVVDance     = "vvdance"
 	VideoAssetProviderTurboVideo  = "turbo_video"
+	VideoAssetProviderECloudDance = "ecloud_dance"
 	VideoAssetStatusCompleted     = "completed"
 	VideoAssetStatusStale         = "stale"
 	VideoAssetStatusRepairing     = "repairing"

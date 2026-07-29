@@ -211,6 +211,24 @@ function isOptionalHTTPSOrigin(value: string | undefined): boolean {
   }
 }
 
+function isOptionalHTTPSBaseURL(value: string | undefined): boolean {
+  const trimmed = String(value || '').trim()
+  if (trimmed === '') return true
+  try {
+    const parsed = new URL(trimmed)
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname !== '' &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      parsed.search === '' &&
+      parsed.hash === ''
+    )
+  } catch {
+    return false
+  }
+}
+
 function isCodexCredential(value: string | undefined): boolean {
   try {
     const parsed = parseOptionalJson(value)
@@ -259,6 +277,8 @@ export const channelFormSchema = z
     base_url: z.string().optional(),
     key: z.string(),
     api_secret: z.string().optional(),
+    material_access_key: z.string().optional(),
+    material_secret_key: z.string().optional(),
     openai_organization: z.string().optional(),
     models: z.string().min(1, ERROR_MESSAGES.REQUIRED_MODELS),
     group: z.array(z.string()).min(1, ERROR_MESSAGES.REQUIRED_GROUP),
@@ -317,6 +337,7 @@ export const channelFormSchema = z
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
     asset_base_url: z.string().optional(),
+    asset_pool_id: z.string().optional(),
     video_cdn_base_url: z.string().optional(),
     // Type-specific settings (stored in settings JSON)
     is_enterprise_account: z.boolean().optional(), // OpenRouter specific
@@ -353,7 +374,7 @@ export const channelFormSchema = z
   })
   .superRefine((data, ctx) => {
     if (
-      [3, 8, 36, 45, 10020, 10021].includes(data.type) &&
+      [3, 8, 36, 45, 10020, 10021, 10022].includes(data.type) &&
       !normalizeBaseUrl(data.base_url)
     ) {
       addRequiredIssue(
@@ -396,6 +417,79 @@ export const channelFormSchema = z
           ctx,
           'key',
           'API Key and API Secret cannot contain separators or line breaks'
+        )
+      }
+    }
+
+    if (data.type === 10022) {
+      const credentialFields = [
+        data.key?.trim(),
+        data.material_access_key?.trim(),
+        data.material_secret_key?.trim(),
+      ]
+      const providedCount = credentialFields.filter(Boolean).length
+      if (providedCount > 0 && providedCount < credentialFields.length) {
+        if (!credentialFields[0]) {
+          addRequiredIssue(ctx, 'key', 'Video API Key is required')
+        }
+        if (!credentialFields[1]) {
+          addRequiredIssue(
+            ctx,
+            'material_access_key',
+            'Material AccessKey is required'
+          )
+        }
+        if (!credentialFields[2]) {
+          addRequiredIssue(
+            ctx,
+            'material_secret_key',
+            'Material SecretKey is required'
+          )
+        }
+      }
+      if (data.multi_key_mode && data.multi_key_mode !== 'single') {
+        addRequiredIssue(
+          ctx,
+          'multi_key_mode',
+          'ECloudDance channels only support single credential mode'
+        )
+      }
+      if (
+        /[|\r\n]/.test(data.key || '') ||
+        /[|\r\n]/.test(data.material_access_key || '') ||
+        /[|\r\n]/.test(data.material_secret_key || '')
+      ) {
+        addRequiredIssue(
+          ctx,
+          'key',
+          'ECloudDance credentials cannot contain separators or line breaks'
+        )
+      }
+      if (!isOptionalHTTPSBaseURL(data.base_url)) {
+        addRequiredIssue(
+          ctx,
+          'base_url',
+          'Video API Base URL must be a valid HTTPS URL'
+        )
+      }
+      if (!normalizeBaseUrl(data.asset_base_url)) {
+        addRequiredIssue(
+          ctx,
+          'asset_base_url',
+          'Material Base URL is required for ECloudDance'
+        )
+      } else if (!isOptionalHTTPSOrigin(data.asset_base_url)) {
+        addRequiredIssue(
+          ctx,
+          'asset_base_url',
+          'Material Base URL must be an HTTPS origin without a path'
+        )
+      }
+      if (!/^[A-Za-z0-9._-]{1,128}$/.test(data.asset_pool_id?.trim() || '')) {
+        addRequiredIssue(
+          ctx,
+          'asset_pool_id',
+          'Material Pool ID must contain 1 to 128 letters, numbers, dots, underscores, or hyphens'
         )
       }
     }
@@ -496,6 +590,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   base_url: '',
   key: '',
   api_secret: '',
+  material_access_key: '',
+  material_secret_key: '',
   openai_organization: '',
   models: '',
   group: ['default'],
@@ -525,6 +621,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   system_prompt: '',
   system_prompt_override: false,
   asset_base_url: '',
+  asset_pool_id: '',
   video_cdn_base_url: '',
   // Type-specific settings
   is_enterprise_account: false,
@@ -567,6 +664,7 @@ export function transformChannelToFormDefaults(
     system_prompt: '',
     system_prompt_override: false,
     asset_base_url: '',
+    asset_pool_id: '',
     video_cdn_base_url: '',
   }
 
@@ -581,6 +679,7 @@ export function transformChannelToFormDefaults(
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
         asset_base_url: parsed.asset_base_url || '',
+        asset_pool_id: parsed.asset_pool_id || '',
         video_cdn_base_url: parsed.video_cdn_base_url || '',
       }
     } catch (error) {
@@ -663,6 +762,8 @@ export function transformChannelToFormDefaults(
     base_url: channel.base_url || '',
     key: '', // Never populate key from backend for security
     api_secret: '', // Secret only exists in temporary form state
+    material_access_key: '', // Material credentials only exist in temporary form state
+    material_secret_key: '',
     openai_organization: channel.openai_organization || '',
     models: channel.models || '',
     group: parseGroups(channel.group || 'default'),
@@ -725,6 +826,10 @@ function buildSettingJSON(formData: ChannelFormValues): string {
     settingObj.video_cdn_base_url = normalizeBaseUrl(
       formData.video_cdn_base_url
     )
+  }
+  if (formData.type === 10022) {
+    settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)
+    settingObj.asset_pool_id = formData.asset_pool_id?.trim() || ''
   }
   return JSON.stringify(settingObj)
 }
@@ -890,14 +995,18 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
     formData.status_code_mapping
   )
 
+  let key = formData.key
+  if (formData.type === 10021) {
+    key = `${formData.key.trim()}|${formData.api_secret?.trim() || ''}`
+  } else if (formData.type === 10022) {
+    key = `${formData.key.trim()}|${formData.material_access_key?.trim() || ''}|${formData.material_secret_key?.trim() || ''}`
+  }
+
   const channel: Partial<Channel> = {
     name: formData.name,
     type: formData.type,
     base_url: normalizeBaseUrl(formData.base_url) || null,
-    key:
-      formData.type === 10021
-        ? `${formData.key.trim()}|${formData.api_secret?.trim() || ''}`
-        : formData.key,
+    key,
     openai_organization: formData.openai_organization || null,
     models: formData.models,
     group: formatGroups(formData.group),
@@ -972,6 +1081,14 @@ export function transformFormDataToUpdatePayload(
   if (formData.type === 10021) {
     if (formData.key?.trim() && formData.api_secret?.trim()) {
       payload.key = `${formData.key.trim()}|${formData.api_secret.trim()}`
+    }
+  } else if (formData.type === 10022) {
+    if (
+      formData.key?.trim() &&
+      formData.material_access_key?.trim() &&
+      formData.material_secret_key?.trim()
+    ) {
+      payload.key = `${formData.key.trim()}|${formData.material_access_key.trim()}|${formData.material_secret_key.trim()}`
     }
   } else if (formData.key && formData.key.trim()) {
     payload.key = formData.key

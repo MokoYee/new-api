@@ -56,12 +56,6 @@ function parseTaskData(data: unknown): unknown[] {
   return []
 }
 
-function taskPlatformLabel(platform: string): string {
-  if (platform === '10020') return 'TurboVideo'
-  if (platform === '10021') return 'VVDanceVideo'
-  return platform
-}
-
 function AudioPreviewCell({ log }: { log: TaskLog }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -188,7 +182,7 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
               className='border-border/60 bg-muted/30 !text-foreground max-w-full truncate rounded-md border px-1.5 py-0.5 font-mono'
             />
             <span className='text-muted-foreground/60 truncate text-[11px]'>
-              {t(taskPlatformLabel(log.platform))} ·{' '}
+              {log.platform === 'seedance' ? t('Seedance') : t(log.platform)} ·{' '}
               {t(taskActionMapper.getLabel(log.action))}
             </span>
           </div>
@@ -252,8 +246,7 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
           log.action === TASK_ACTIONS.REFERENCE_GENERATE ||
           log.action === TASK_ACTIONS.REMIX_GENERATE
         const isSuccess = status === TASK_STATUS.SUCCESS
-        const isDirectVideoTask =
-          log.platform === '10020' || log.platform === '10021'
+        const isDirectVideoTask = log.platform === 'seedance'
         const resultUrl = log.result_url?.trim() || ''
         const isSafeResultUrl =
           /^https?:\/\//i.test(resultUrl) ||

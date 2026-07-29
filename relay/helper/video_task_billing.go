@@ -42,7 +42,9 @@ func requiresTieredVideoTaskBilling(c *gin.Context, info *relaycommon.RelayInfo)
 	if info == nil || info.ChannelMeta == nil {
 		return false
 	}
-	return info.ChannelType == constant.ChannelTypeTurboVideo || info.ChannelType == constant.ChannelTypeVVDance
+	return info.ChannelType == constant.ChannelTypeTurboVideo ||
+		info.ChannelType == constant.ChannelTypeVVDance ||
+		info.ChannelType == constant.ChannelTypeECloudDance
 }
 
 // PrepareVideoTaskBillingRequest 提取与渠道无关的视频计费维度，并只保留计费必需字段。

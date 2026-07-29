@@ -98,6 +98,28 @@ func insertTurboChannelForUpdate(t *testing.T) model.Channel {
 	return channel
 }
 
+func insertECloudDanceChannelForUpdate(t *testing.T) model.Channel {
+	t.Helper()
+
+	baseURL := "https://video.example.com/api/v3"
+	setting := `{"proxy":"","asset_base_url":"https://material-old.example.com","asset_pool_id":"CIDC-CORE-00"}`
+	channel := model.Channel{
+		Id:            70,
+		Type:          constant.ChannelTypeECloudDance,
+		Key:           "video-key|material-access|material-secret",
+		Status:        common.ChannelStatusEnabled,
+		Name:          "ecloud-dance",
+		BaseURL:       &baseURL,
+		Models:        "doubao-seedance-2.0",
+		Group:         "default",
+		Setting:       common.GetPointer(setting),
+		OtherSettings: "{}",
+	}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	require.NoError(t, channel.AddAbilities(nil))
+	return channel
+}
+
 func performChannelUpdate(t *testing.T, body string) (bool, string) {
 	t.Helper()
 
@@ -212,4 +234,55 @@ func TestUpdateChannelVVDanceExplicitTypeChangeStillRequiresNewKey(t *testing.T)
 	require.NoError(t, err)
 	assert.Equal(t, constant.ChannelTypeVVDance, updated.Type)
 	assert.Equal(t, origin.Key, updated.Key)
+}
+
+func TestUpdateChannelECloudDanceMaterialSettingsPreservesCredentials(t *testing.T) {
+	setupChannelUpdateTestDB(t)
+	origin := insertECloudDanceChannelForUpdate(t)
+	setting := `{"proxy":"","asset_base_url":"https://material-new.example.com","asset_pool_id":"CIDC-CORE-01"}`
+
+	success, message := performChannelUpdate(t, fmt.Sprintf(`{"id":%d,"setting":%q}`, origin.Id, setting))
+	require.True(t, success, message)
+
+	updated, err := model.GetChannelById(origin.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, origin.Key, updated.Key)
+	assert.Equal(t, "https://material-new.example.com", updated.GetSetting().AssetBaseURL)
+	assert.Equal(t, "CIDC-CORE-01", updated.GetSetting().AssetPoolID)
+}
+
+func TestUpdateChannelECloudDanceRejectsCredentialFormatChanges(t *testing.T) {
+	t.Run("switching away requires a new credential", func(t *testing.T) {
+		setupChannelUpdateTestDB(t)
+		origin := insertECloudDanceChannelForUpdate(t)
+
+		success, message := performChannelUpdate(t, fmt.Sprintf(`{"id":%d,"type":1}`, origin.Id))
+		assert.False(t, success)
+		assert.Contains(t, message, "必须填写新的 API Key")
+	})
+
+	t.Run("partial replacement is rejected", func(t *testing.T) {
+		setupChannelUpdateTestDB(t)
+		origin := insertECloudDanceChannelForUpdate(t)
+		setting := `{"asset_base_url":"https://material-old.example.com","asset_pool_id":"CIDC-CORE-00"}`
+
+		success, message := performChannelUpdate(t, fmt.Sprintf(
+			`{"id":%d,"type":%d,"key":"new-video-key","base_url":"https://video.example.com/api/v3","setting":%q}`,
+			origin.Id,
+			constant.ChannelTypeECloudDance,
+			setting,
+		))
+		assert.False(t, success)
+		assert.Contains(t, message, "凭证格式错误")
+	})
+}
+
+func TestUpdateChannelECloudDanceRejectsMaterialBaseURLPath(t *testing.T) {
+	setupChannelUpdateTestDB(t)
+	origin := insertECloudDanceChannelForUpdate(t)
+	setting := `{"asset_base_url":"https://material.example.com/api","asset_pool_id":"CIDC-CORE-00"}`
+
+	success, message := performChannelUpdate(t, fmt.Sprintf(`{"id":%d,"setting":%q}`, origin.Id, setting))
+	assert.False(t, success)
+	assert.Contains(t, message, "without a path")
 }

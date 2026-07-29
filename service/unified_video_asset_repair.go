@@ -410,7 +410,7 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 			}
 			return nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "素材恢复结果未知，请重新上传素材。", http.StatusBadGateway, nil)
 		}
-		if groupErr := syncUnifiedTurboVideoMaterialGroupBinding(group, binding); groupErr != nil {
+		if groupErr := syncUnifiedVideoMaterialGroupBinding(group, binding); groupErr != nil {
 			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "replacement upstream group binding could not be saved", false); stateErr != nil {
 				return nil, stateErr
 			}

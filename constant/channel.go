@@ -61,6 +61,7 @@ const (
 	ChannelTypeGenericVideo = 10001
 	ChannelTypeTurboVideo   = 10020
 	ChannelTypeVVDance      = 10021
+	ChannelTypeECloudDance  = 10022
 )
 
 var ChannelBaseURLs = map[int]string{
@@ -121,6 +122,7 @@ var ChannelBaseURLs = map[int]string{
 	ChannelTypeGenericVideo:   "",
 	ChannelTypeTurboVideo:     "https://turbo-api.com",
 	ChannelTypeVVDance:        "",
+	ChannelTypeECloudDance:    "",
 }
 
 var ChannelTypeNames = map[int]string{
@@ -182,6 +184,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeGenericVideo:   "GenericVideo",
 	ChannelTypeTurboVideo:     "TurboVideo",
 	ChannelTypeVVDance:        "VVDance",
+	ChannelTypeECloudDance:    "ECloudDance",
 }
 
 func GetChannelTypeName(channelType int) string {

@@ -97,7 +97,7 @@ func TestChannelHasSensitiveChanges(t *testing.T) {
 	})
 }
 
-func TestTurboSettingHasSensitiveChanges(t *testing.T) {
+func TestVideoMaterialSettingHasSensitiveChanges(t *testing.T) {
 	originSetting := `{"force_format":true,"proxy":"https://proxy.example.com","asset_adapter":"turbo","asset_base_url":"https://assets-old.example.com","video_cdn_base_url":"https://cdn-old.example.com"}`
 	origin := &model.Channel{
 		Type:    constant.ChannelTypeTurboVideo,
@@ -159,9 +159,32 @@ func TestTurboSettingHasSensitiveChanges(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			assert.Equal(t, tt.sensitive, turboSettingHasSensitiveChanges(&tt.channel, origin))
+			assert.Equal(t, tt.sensitive, videoMaterialSettingHasSensitiveChanges(&tt.channel, origin))
 		})
 	}
+}
+
+func TestECloudDanceMaterialSettingsKeepSensitiveFieldsProtected(t *testing.T) {
+	origin := &model.Channel{
+		Type: constant.ChannelTypeECloudDance,
+		Setting: common.GetPointer(
+			`{"proxy":"https://proxy.example.com","asset_base_url":"https://material-old.example.com","asset_pool_id":"CIDC-CORE-00"}`,
+		),
+	}
+
+	operationalUpdate := PatchChannel{Channel: model.Channel{
+		Type: constant.ChannelTypeECloudDance,
+		Setting: common.GetPointer(
+			`{"proxy":"https://proxy.example.com","asset_base_url":"https://material-new.example.com","asset_pool_id":"CIDC-CORE-01"}`,
+		),
+	}}
+	assert.False(t, videoMaterialSettingHasSensitiveChanges(&operationalUpdate, origin))
+
+	sensitiveUpdate := operationalUpdate
+	sensitiveUpdate.Setting = common.GetPointer(
+		`{"proxy":"https://changed.example.com","asset_base_url":"https://material-new.example.com","asset_pool_id":"CIDC-CORE-01"}`,
+	)
+	assert.True(t, videoMaterialSettingHasSensitiveChanges(&sensitiveUpdate, origin))
 }
 
 func TestClearChannelReadOnlyFields(t *testing.T) {
