@@ -207,6 +207,14 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	summary.PromptTokens = usage.PromptTokens
 	summary.CompletionTokens = usage.CompletionTokens
 	summary.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+	if IsResponseCacheHit(ctx) {
+		if latencyMs := ctx.GetInt(responseCacheSyntheticLatencyKey); latencyMs > 0 {
+			minUseTimeSeconds := int64((latencyMs + 999) / 1000)
+			if summary.UseTimeSeconds < minUseTimeSeconds {
+				summary.UseTimeSeconds = minUseTimeSeconds
+			}
+		}
+	}
 	summary.CacheTokens = usage.PromptTokensDetails.CachedTokens
 	summary.CacheCreationTokens = usage.PromptTokensDetails.CacheCreationTokensTotal()
 	summary.CacheCreationTokens5m = usage.ClaudeCacheCreation5mTokens

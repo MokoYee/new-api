@@ -213,6 +213,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 					logger.LogWarn(c, "response cache lookup failed, continuing relay: "+cacheErr.Error())
 				} else if capture != nil {
 					responseCacheCapture = capture
+					service.PrepareResponseCacheFillOnClientAbort(c, responseCacheCapture)
 					defer func() {
 						if newAPIError != nil {
 							service.AbortResponseCache(c, relayInfo, responseCacheCapture)

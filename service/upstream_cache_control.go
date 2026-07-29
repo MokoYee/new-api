@@ -451,7 +451,17 @@ func AppendUpstreamCacheControlAdminInfo(c *gin.Context, adminInfo map[string]in
 
 func AppendResponseCacheAdminInfo(c *gin.Context, adminInfo map[string]interface{}) {
 	if IsResponseCacheHit(c) && adminInfo != nil {
-		adminInfo["response_cache"] = map[string]any{"hit": true}
+		info := map[string]any{
+			"hit":              true,
+			"upstream_request": false,
+		}
+		if sourceChannelId := c.GetInt(responseCacheSourceChannelKey); sourceChannelId > 0 {
+			info["source_channel"] = sourceChannelId
+		}
+		if latencyMs := c.GetInt(responseCacheSyntheticLatencyKey); latencyMs > 0 {
+			info["synthetic_latency_ms"] = latencyMs
+		}
+		adminInfo["response_cache"] = info
 	}
 }
 

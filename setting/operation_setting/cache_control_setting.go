@@ -10,21 +10,24 @@ import (
 )
 
 type ResponseCacheRule struct {
-	Name             string   `json:"name"`
-	Enabled          bool     `json:"enabled"`
-	Priority         int      `json:"priority"`
-	Version          int      `json:"version"`
-	UserIds          []int    `json:"user_ids,omitempty"`
-	TokenIds         []int    `json:"token_ids,omitempty"`
-	Groups           []string `json:"groups,omitempty"`
-	ModelRegex       []string `json:"model_regex"`
-	PathRegex        []string `json:"path_regex"`
-	Stream           *bool    `json:"stream,omitempty"`
-	MaxInputTokens   int      `json:"max_input_tokens"`
-	MaxRequestBytes  int      `json:"max_request_bytes"`
-	MaxResponseBytes int      `json:"max_response_bytes"`
-	TTLSeconds       int      `json:"ttl_seconds"`
-	Scope            string   `json:"scope,omitempty"`
+	Name              string   `json:"name"`
+	Enabled           bool     `json:"enabled"`
+	Priority          int      `json:"priority"`
+	Version           int      `json:"version"`
+	UserIds           []int    `json:"user_ids,omitempty"`
+	TokenIds          []int    `json:"token_ids,omitempty"`
+	Groups            []string `json:"groups,omitempty"`
+	ModelRegex        []string `json:"model_regex"`
+	PathRegex         []string `json:"path_regex"`
+	Stream            *bool    `json:"stream,omitempty"`
+	MaxInputTokens    int      `json:"max_input_tokens"`
+	MaxRequestBytes   int      `json:"max_request_bytes"`
+	MaxResponseBytes  int      `json:"max_response_bytes"`
+	TTLSeconds        int      `json:"ttl_seconds"`
+	Scope             string   `json:"scope,omitempty"`
+	FillOnClientAbort bool     `json:"fill_on_client_abort,omitempty"`
+	HitLatencyMinMs   int      `json:"hit_latency_min_ms,omitempty"`
+	HitLatencyMaxMs   int      `json:"hit_latency_max_ms,omitempty"`
 }
 
 type ResponseCacheSetting struct {
@@ -122,6 +125,12 @@ func ValidateResponseCacheRulesJSON(value string) error {
 		}
 		if rule.MaxResponseBytes > 16*1024*1024 {
 			return fmt.Errorf("response cache rule %q max_response_bytes exceeds 16 MiB", name)
+		}
+		if rule.HitLatencyMinMs < 0 || rule.HitLatencyMaxMs < 0 {
+			return fmt.Errorf("response cache rule %q hit latency bounds must be non-negative", name)
+		}
+		if rule.HitLatencyMaxMs > 0 && rule.HitLatencyMinMs > rule.HitLatencyMaxMs {
+			return fmt.Errorf("response cache rule %q hit_latency_min_ms cannot exceed hit_latency_max_ms", name)
 		}
 		scope := strings.ToLower(strings.TrimSpace(rule.Scope))
 		if scope != "" && scope != "user" && scope != "token" {

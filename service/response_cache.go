@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"math/rand"
 	"net/http"
 	"strconv"
 	"strings"
@@ -22,8 +23,11 @@ import (
 )
 
 const (
-	responseCacheCaptureContextKey = "response_cache_capture"
-	responseCacheHitContextKey     = "response_cache_hit"
+	responseCacheCaptureContextKey   = "response_cache_capture"
+	responseCacheHitContextKey       = "response_cache_hit"
+	responseCacheFillTimeout         = 60 * time.Second
+	responseCacheSyntheticLatencyKey = "response_cache_synthetic_latency_ms"
+	responseCacheSourceChannelKey    = "response_cache_source_channel_id"
 )
 
 type responseCacheEntry struct {
@@ -41,13 +45,16 @@ type responseCacheEntry struct {
 }
 
 type ResponseCacheCapture struct {
-	rule     operation_setting.ResponseCacheRule
-	key      string
-	body     bytes.Buffer
-	usage    *dto.Usage
-	overflow bool
-	status   int
-	writer   *responseCacheWriter
+	rule            operation_setting.ResponseCacheRule
+	key             string
+	body            bytes.Buffer
+	usage           *dto.Usage
+	overflow        bool
+	status          int
+	writer          *responseCacheWriter
+	clientCtx       context.Context
+	fillCancel      context.CancelFunc
+	originalRequest *http.Request
 }
 
 type responseCacheWriter struct {
@@ -55,58 +62,74 @@ type responseCacheWriter struct {
 	capture *ResponseCacheCapture
 }
 
+func (capture *ResponseCacheCapture) fillOnClientAbort() bool {
+	return capture != nil && capture.rule.FillOnClientAbort
+}
+
+func (capture *ResponseCacheCapture) clientAborted() bool {
+	return capture != nil && capture.clientCtx != nil && capture.clientCtx.Err() != nil
+}
+
+func (capture *ResponseCacheCapture) swallowClientWrite() bool {
+	return capture.fillOnClientAbort() && capture.clientAborted()
+}
+
 type ResponseCacheStats struct {
-	Enabled          bool                              `json:"enabled"`
-	RedisEnabled     bool                              `json:"redis_enabled"`
-	Matches          int64                             `json:"matches"`
-	Hits             int64                             `json:"hits"`
-	Misses           int64                             `json:"misses"`
-	Captures         int64                             `json:"captures"`
-	FinalizeAttempts int64                             `json:"finalize_attempts"`
-	Writes           int64                             `json:"writes"`
-	Aborts           int64                             `json:"aborts"`
-	Errors           int64                             `json:"errors"`
-	PreflightSkips   map[string]int64                  `json:"preflight_skips"`
-	Skips            map[string]int64                  `json:"skips"`
-	AbortReasons     map[string]int64                  `json:"abort_reasons"`
-	Rules            map[string]ResponseCacheRuleStats `json:"rules"`
+	Enabled           bool                              `json:"enabled"`
+	RedisEnabled      bool                              `json:"redis_enabled"`
+	Matches           int64                             `json:"matches"`
+	Hits              int64                             `json:"hits"`
+	Misses            int64                             `json:"misses"`
+	Captures          int64                             `json:"captures"`
+	FillOnClientAbort int64                             `json:"fill_on_client_abort"`
+	FinalizeAttempts  int64                             `json:"finalize_attempts"`
+	Writes            int64                             `json:"writes"`
+	Aborts            int64                             `json:"aborts"`
+	Errors            int64                             `json:"errors"`
+	PreflightSkips    map[string]int64                  `json:"preflight_skips"`
+	Skips             map[string]int64                  `json:"skips"`
+	AbortReasons      map[string]int64                  `json:"abort_reasons"`
+	Rules             map[string]ResponseCacheRuleStats `json:"rules"`
 }
 
 type ResponseCacheRuleStats struct {
-	Matches          int64            `json:"matches"`
-	Hits             int64            `json:"hits"`
-	Misses           int64            `json:"misses"`
-	Captures         int64            `json:"captures"`
-	FinalizeAttempts int64            `json:"finalize_attempts"`
-	Writes           int64            `json:"writes"`
-	Aborts           int64            `json:"aborts"`
-	Skips            map[string]int64 `json:"skips"`
-	AbortReasons     map[string]int64 `json:"abort_reasons"`
+	Matches           int64            `json:"matches"`
+	Hits              int64            `json:"hits"`
+	Misses            int64            `json:"misses"`
+	Captures          int64            `json:"captures"`
+	FillOnClientAbort int64            `json:"fill_on_client_abort"`
+	FinalizeAttempts  int64            `json:"finalize_attempts"`
+	Writes            int64            `json:"writes"`
+	Aborts            int64            `json:"aborts"`
+	Skips             map[string]int64 `json:"skips"`
+	AbortReasons      map[string]int64 `json:"abort_reasons"`
 }
 
 type responseCacheRuleCounters struct {
-	matches          atomic.Int64
-	hits             atomic.Int64
-	misses           atomic.Int64
-	captures         atomic.Int64
-	finalizeAttempts atomic.Int64
-	writes           atomic.Int64
-	aborts           atomic.Int64
-	skipOverflow     atomic.Int64
-	skipMissingUsage atomic.Int64
-	skipEmptyBody    atomic.Int64
-	skipBadStatus    atomic.Int64
-	skipUnsupported  atomic.Int64
-	abortNewAPIError atomic.Int64
-	abortClient      atomic.Int64
-	abortPayload     atomic.Int64
-	abortWritten     atomic.Int64
+	matches           atomic.Int64
+	hits              atomic.Int64
+	misses            atomic.Int64
+	captures          atomic.Int64
+	fillOnClientAbort atomic.Int64
+	finalizeAttempts  atomic.Int64
+	writes            atomic.Int64
+	aborts            atomic.Int64
+	skipOverflow      atomic.Int64
+	skipMissingUsage  atomic.Int64
+	skipEmptyBody     atomic.Int64
+	skipBadStatus     atomic.Int64
+	skipUnsupported   atomic.Int64
+	abortNewAPIError  atomic.Int64
+	abortClient       atomic.Int64
+	abortPayload      atomic.Int64
+	abortWritten      atomic.Int64
 }
 
 var responseCacheHits atomic.Int64
 var responseCacheMisses atomic.Int64
 var responseCacheMatches atomic.Int64
 var responseCacheCaptures atomic.Int64
+var responseCacheFillOnClientAbort atomic.Int64
 var responseCacheFinalizeAttempts atomic.Int64
 var responseCacheWrites atomic.Int64
 var responseCacheAborts atomic.Int64
@@ -130,6 +153,9 @@ func (w *responseCacheWriter) WriteHeader(code int) {
 	if w.capture.status == 0 {
 		w.capture.status = code
 	}
+	if w.capture.swallowClientWrite() {
+		return
+	}
 	w.ResponseWriter.WriteHeader(code)
 }
 
@@ -146,11 +172,21 @@ func (w *responseCacheWriter) Write(data []byte) (int, error) {
 			_, _ = w.capture.body.Write(data)
 		}
 	}
+	if w.capture.swallowClientWrite() {
+		return len(data), nil
+	}
 	return w.ResponseWriter.Write(data)
 }
 
 func (w *responseCacheWriter) WriteString(data string) (int, error) {
 	return w.Write([]byte(data))
+}
+
+func (w *responseCacheWriter) Flush() {
+	if w.capture.swallowClientWrite() {
+		return
+	}
+	w.ResponseWriter.Flush()
 }
 
 func responseCacheAvailable() bool {
@@ -214,6 +250,24 @@ func incrementResponseCacheSkip(capture *ResponseCacheCapture, reason string) {
 	case "unsupported_content":
 		counters.skipUnsupported.Add(1)
 	}
+}
+
+func responseCacheHitLatency(rule operation_setting.ResponseCacheRule) time.Duration {
+	minMs := rule.HitLatencyMinMs
+	maxMs := rule.HitLatencyMaxMs
+	if minMs <= 0 && maxMs <= 0 {
+		return 0
+	}
+	if minMs < 0 {
+		minMs = 0
+	}
+	if maxMs <= 0 || maxMs < minMs {
+		maxMs = minMs
+	}
+	if maxMs == minMs {
+		return time.Duration(minMs) * time.Millisecond
+	}
+	return time.Duration(minMs+rand.Intn(maxMs-minMs+1)) * time.Millisecond
 }
 
 func isResponseCacheFormatSupported(format types.RelayFormat) bool {
@@ -343,7 +397,7 @@ func BeginResponseCache(c *gin.Context, info *relaycommon.RelayInfo, format type
 			_, _ = common.RDB.Unlink(ctx, key).Result()
 			return beginResponseCacheCapture(c, rule, key), false, nil
 		}
-		if err := serveResponseCacheHit(c, info, entry); err != nil {
+		if err := serveResponseCacheHit(c, info, rule, entry); err != nil {
 			responseCacheErrors.Add(1)
 			if !c.Writer.Written() {
 				responseCacheMisses.Add(1)
@@ -367,13 +421,67 @@ func BeginResponseCache(c *gin.Context, info *relaycommon.RelayInfo, format type
 }
 
 func beginResponseCacheCapture(c *gin.Context, rule operation_setting.ResponseCacheRule, key string) *ResponseCacheCapture {
-	capture := &ResponseCacheCapture{rule: rule, key: key}
+	var clientCtx context.Context
+	if c != nil && c.Request != nil {
+		clientCtx = c.Request.Context()
+	}
+	capture := &ResponseCacheCapture{rule: rule, key: key, clientCtx: clientCtx}
 	capture.writer = &responseCacheWriter{ResponseWriter: c.Writer, capture: capture}
 	c.Writer = capture.writer
 	c.Set(responseCacheCaptureContextKey, capture)
 	responseCacheCaptures.Add(1)
 	getResponseCacheRuleCounters(rule).captures.Add(1)
 	return capture
+}
+
+func PrepareResponseCacheFillOnClientAbort(c *gin.Context, capture *ResponseCacheCapture) {
+	if c == nil || c.Request == nil || capture == nil || !capture.fillOnClientAbort() {
+		return
+	}
+	base := context.WithoutCancel(c.Request.Context())
+	fillCtx, cancel := context.WithTimeout(base, responseCacheFillTimeout)
+	capture.fillCancel = cancel
+	capture.originalRequest = c.Request
+	c.Request = c.Request.WithContext(fillCtx)
+	responseCacheFillOnClientAbort.Add(1)
+	getResponseCacheRuleCounters(capture.rule).fillOnClientAbort.Add(1)
+}
+
+func FinishResponseCacheFill(c *gin.Context, capture *ResponseCacheCapture) {
+	if capture == nil {
+		return
+	}
+	if c != nil && capture.originalRequest != nil {
+		c.Request = capture.originalRequest
+		capture.originalRequest = nil
+	}
+	if capture.fillCancel != nil {
+		cancel := capture.fillCancel
+		capture.fillCancel = nil
+		cancel()
+	}
+}
+
+func ResponseCacheFillOnClientAbortEnabled(c *gin.Context) bool {
+	capture, ok := responseCacheCapture(c)
+	return ok && capture.fillOnClientAbort()
+}
+
+func ResponseCacheClientAborted(c *gin.Context) bool {
+	capture, ok := responseCacheCapture(c)
+	return ok && capture.clientAborted()
+}
+
+func responseCacheCapture(c *gin.Context) (*ResponseCacheCapture, bool) {
+	if c == nil {
+		return nil, false
+	}
+	value, ok := c.Get(responseCacheCaptureContextKey)
+	if !ok {
+		return nil, false
+	}
+	capture, ok := value.(*ResponseCacheCapture)
+	return capture, ok && capture != nil
 }
 
 func CaptureResponseCacheUsage(c *gin.Context, usage *dto.Usage) {
@@ -400,6 +508,7 @@ func FinalizeResponseCache(c *gin.Context, info *relaycommon.RelayInfo, capture 
 	if capture == nil || c == nil || info == nil {
 		return nil
 	}
+	defer FinishResponseCacheFill(c, capture)
 	responseCacheFinalizeAttempts.Add(1)
 	getResponseCacheRuleCounters(capture.rule).finalizeAttempts.Add(1)
 	if capture.writer != nil {
@@ -454,6 +563,7 @@ func FinalizeResponseCache(c *gin.Context, info *relaycommon.RelayInfo, capture 
 }
 
 func AbortResponseCache(c *gin.Context, info *relaycommon.RelayInfo, capture *ResponseCacheCapture) {
+	defer FinishResponseCacheFill(c, capture)
 	if c != nil && capture != nil && capture.writer != nil {
 		c.Writer = capture.writer.ResponseWriter
 	}
@@ -461,7 +571,7 @@ func AbortResponseCache(c *gin.Context, info *relaycommon.RelayInfo, capture *Re
 		return
 	}
 	reason := "new_api_error"
-	if c != nil && c.Request != nil && c.Request.Context().Err() != nil {
+	if capture.clientAborted() {
 		reason = "client_aborted"
 	} else if info != nil && info.HasPayloadStarted() {
 		reason = "payload_started"
@@ -487,7 +597,7 @@ func AbortResponseCache(c *gin.Context, info *relaycommon.RelayInfo, capture *Re
 	}
 }
 
-func serveResponseCacheHit(c *gin.Context, info *relaycommon.RelayInfo, entry responseCacheEntry) error {
+func serveResponseCacheHit(c *gin.Context, info *relaycommon.RelayInfo, rule operation_setting.ResponseCacheRule, entry responseCacheEntry) error {
 	if entry.StatusCode < 200 || entry.StatusCode >= 300 || !isCacheableResponseContent(entry.Body, entry.ContentType) {
 		return errors.New("invalid response cache entry")
 	}
@@ -504,8 +614,13 @@ func serveResponseCacheHit(c *gin.Context, info *relaycommon.RelayInfo, entry re
 	info.IsStream = entry.IsStream
 	info.FirstResponseTime = time.Now()
 	c.Set(responseCacheHitContextKey, true)
+	c.Set(responseCacheSourceChannelKey, entry.ChannelId)
 	if entry.ChannelId > 0 {
 		c.Set("use_channel", []string{strconv.Itoa(entry.ChannelId)})
+	}
+	if delay := responseCacheHitLatency(rule); delay > 0 {
+		c.Set(responseCacheSyntheticLatencyKey, int(delay/time.Millisecond))
+		time.Sleep(delay)
 	}
 	PostTextConsumeQuota(c, info, &entry.Usage, nil)
 	if entry.ContentType != "" {
@@ -537,13 +652,14 @@ func responseCacheRuleStatsSnapshot(counters *responseCacheRuleCounters) Respons
 		return ResponseCacheRuleStats{}
 	}
 	return ResponseCacheRuleStats{
-		Matches:          counters.matches.Load(),
-		Hits:             counters.hits.Load(),
-		Misses:           counters.misses.Load(),
-		Captures:         counters.captures.Load(),
-		FinalizeAttempts: counters.finalizeAttempts.Load(),
-		Writes:           counters.writes.Load(),
-		Aborts:           counters.aborts.Load(),
+		Matches:           counters.matches.Load(),
+		Hits:              counters.hits.Load(),
+		Misses:            counters.misses.Load(),
+		Captures:          counters.captures.Load(),
+		FillOnClientAbort: counters.fillOnClientAbort.Load(),
+		FinalizeAttempts:  counters.finalizeAttempts.Load(),
+		Writes:            counters.writes.Load(),
+		Aborts:            counters.aborts.Load(),
 		Skips: map[string]int64{
 			"overflow":            counters.skipOverflow.Load(),
 			"missing_usage":       counters.skipMissingUsage.Load(),
@@ -645,8 +761,10 @@ func GetResponseCacheStats() ResponseCacheStats {
 	return ResponseCacheStats{
 		Enabled: setting != nil && setting.Enabled, RedisEnabled: common.RedisEnabled && common.RDB != nil,
 		Matches: responseCacheMatches.Load(), Hits: responseCacheHits.Load(), Misses: responseCacheMisses.Load(),
-		Captures: responseCacheCaptures.Load(), FinalizeAttempts: responseCacheFinalizeAttempts.Load(),
-		Writes: responseCacheWrites.Load(), Aborts: responseCacheAborts.Load(), Errors: responseCacheErrors.Load(),
+		Captures:          responseCacheCaptures.Load(),
+		FillOnClientAbort: responseCacheFillOnClientAbort.Load(),
+		FinalizeAttempts:  responseCacheFinalizeAttempts.Load(),
+		Writes:            responseCacheWrites.Load(), Aborts: responseCacheAborts.Load(), Errors: responseCacheErrors.Load(),
 		PreflightSkips: map[string]int64{
 			"unavailable":        responseCacheSkipUnavailable.Load(),
 			"unsupported_format": responseCacheSkipUnsupportedFormat.Load(),

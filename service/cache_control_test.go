@@ -2,6 +2,7 @@ package service
 
 import (
 	"bufio"
+	"context"
 	"io"
 	"net"
 	"net/http"
@@ -488,6 +489,47 @@ func TestAbortResponseCacheTracksRootOnlyDiagnostics(t *testing.T) {
 	assert.Same(t, originalWriter, c.Writer)
 }
 
+func TestResponseCacheFillOnClientAbortDetachesRequestContextAndSwallowsWrites(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	request := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	clientCtx, cancelClient := context.WithCancel(request.Context())
+	originalRequest := request.WithContext(clientCtx)
+	c.Request = originalRequest
+	rule := operation_setting.ResponseCacheRule{
+		Name: "abort-fill-probe", Enabled: true, MaxResponseBytes: 4096, TTLSeconds: 900, FillOnClientAbort: true,
+	}
+	beforeStats := GetResponseCacheStats()
+	beforeRuleStats := beforeStats.Rules["abort-fill-probe"]
+	capture := beginResponseCacheCapture(c, rule, "newapi:response-cache:v1:abort-fill-test")
+
+	PrepareResponseCacheFillOnClientAbort(c, capture)
+	fillCtx := c.Request.Context()
+	cancelClient()
+	require.Error(t, clientCtx.Err())
+	require.NoError(t, fillCtx.Err())
+	require.True(t, ResponseCacheClientAborted(c))
+	require.True(t, ResponseCacheFillOnClientAbortEnabled(c))
+	afterPrepareStats := GetResponseCacheStats()
+	afterPrepareRuleStats := afterPrepareStats.Rules["abort-fill-probe"]
+	assert.Equal(t, beforeStats.FillOnClientAbort+1, afterPrepareStats.FillOnClientAbort)
+	assert.Equal(t, beforeRuleStats.FillOnClientAbort+1, afterPrepareRuleStats.FillOnClientAbort)
+
+	c.Writer.Header().Set("Content-Type", "application/json")
+	c.Writer.WriteHeader(http.StatusOK)
+	n, err := c.Writer.Write([]byte(`{"id":"chatcmpl-fill"}`))
+	require.NoError(t, err)
+	assert.Equal(t, len(`{"id":"chatcmpl-fill"}`), n)
+	assert.Equal(t, 0, recorder.Body.Len())
+	assert.Equal(t, http.StatusOK, capture.status)
+	assert.Equal(t, []byte(`{"id":"chatcmpl-fill"}`), capture.body.Bytes())
+
+	FinishResponseCacheFill(c, capture)
+	assert.Error(t, fillCtx.Err())
+	assert.Same(t, originalRequest, c.Request)
+}
+
 func startResponseCacheFakeRedis(t *testing.T) (string, <-chan []string) {
 	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
@@ -682,6 +724,8 @@ func TestCacheControlRuleValidationKeepsModulesIndependent(t *testing.T) {
 	require.NoError(t, operation_setting.ValidateUpstreamCacheControlRulesJSON(upstreamRules))
 
 	assert.Error(t, operation_setting.ValidateResponseCacheRulesJSON(`[{"name":"global","model_regex":[".*"],"path_regex":[".*"],"max_request_bytes":4096,"max_response_bytes":65536,"ttl_seconds":900}]`))
+	assert.Error(t, operation_setting.ValidateResponseCacheRulesJSON(`[{"name":"latency","user_ids":[1],"model_regex":[".*"],"path_regex":[".*"],"max_request_bytes":4096,"max_response_bytes":65536,"ttl_seconds":900,"hit_latency_min_ms":2000,"hit_latency_max_ms":1000}]`))
+	assert.Error(t, operation_setting.ValidateResponseCacheRulesJSON(`[{"name":"negative-latency","user_ids":[1],"model_regex":[".*"],"path_regex":[".*"],"max_request_bytes":4096,"max_response_bytes":65536,"ttl_seconds":900,"hit_latency_min_ms":-1}]`))
 	assert.Error(t, operation_setting.ValidateUpstreamCacheControlRulesJSON(`[{"name":"all-channels","model_regex":[".*"],"min_input_tokens":8192,"mode":"per_request","sample_percent":100}]`))
 	assert.Error(t, operation_setting.ValidateUpstreamCacheControlRulesJSON(`[{"name":"offset","channel_ids":[2],"model_regex":["^gpt-"],"min_input_tokens":8192,"mode":"per_request","sample_percent":100,"usage_offset_tokens":257}]`))
 }
