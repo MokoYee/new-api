@@ -109,6 +109,37 @@ func TestDecideRetryPolicyTransportErrorAndRetryExhaustion(t *testing.T) {
 	require.Equal(t, RetryStopRetryExhausted, exhausted.StopReason)
 }
 
+func TestEffectiveRelayRetryLimitCapsLargeImageProtocols(t *testing.T) {
+	tests := []struct {
+		name string
+		path string
+		want int
+	}{
+		{name: "OpenAI image edit", path: "/v1/images/edits", want: 1},
+		{name: "OpenAI image edit trailing slash", path: "/v1/images/edits/", want: 1},
+		{name: "OpenAI image generation unchanged", path: "/v1/images/generations", want: 3},
+		{name: "Gemini image generation", path: "/v1beta/models/gemini-3.1-flash-image:generateContent", want: 1},
+		{name: "Future Gemini image generation", path: "/v1beta/models/gemini-3.3-pro-image:generateContent", want: 1},
+		{name: "Gemini text generation unchanged", path: "/v1beta/models/gemini-3.1-flash:generateContent", want: 3},
+		{name: "Gemini image understanding model unchanged", path: "/v1beta/models/gemini-3.1-image-understanding:generateContent", want: 3},
+		{name: "Gemini image count tokens unchanged", path: "/v1beta/models/gemini-3.1-flash-image:countTokens", want: 3},
+		{name: "Chat completions unchanged", path: "/v1/chat/completions", want: 3},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest("POST", tt.path, nil)
+			require.Equal(t, tt.want, effectiveRelayRetryLimit(c, 3))
+		})
+	}
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest("POST", "/v1/images/edits", nil)
+	require.Equal(t, 0, effectiveRelayRetryLimit(c, 0))
+	require.Equal(t, 1, effectiveRelayRetryLimit(c, 1))
+}
+
 func TestSameChannelBackoffBaseIsBounded(t *testing.T) {
 	require.Equal(t, 200*time.Millisecond, sameChannelBackoffBase(1))
 	require.Equal(t, 500*time.Millisecond, sameChannelBackoffBase(2))

@@ -238,8 +238,9 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.LastError = nil
 	var pendingChannel *model.Channel
 	var pendingFailure *pendingChannelFailure
+	retryLimit := effectiveRelayRetryLimit(c, common.RetryTimes)
 
-	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+	for ; retryParam.GetRetry() <= retryLimit; retryParam.IncreaseRetry() {
 		relayInfo.RetryIndex = retryParam.GetRetry()
 		relayInfo.ResetAttemptState()
 		service.ResetUpstreamCacheControlAttempt(c)
@@ -331,7 +332,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 
 		newAPIError = service.NormalizeViolationFeeError(newAPIError)
 		relayInfo.LastError = newAPIError
-		decision := decideRelayRetry(c, relayInfo, newAPIError, common.RetryTimes-retryParam.GetRetry())
+		decision := decideRelayRetry(c, relayInfo, newAPIError, retryLimit-retryParam.GetRetry())
 		recordFailure := shouldRecordChannelFailure(decision)
 		if recordFailure && markChannelPendingAutoDisable(retryParam, channelFailure, newAPIError) {
 			scheduleChannelAutoDisable(channelFailure, newAPIError)

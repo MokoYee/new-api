@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/dto"
@@ -165,6 +166,28 @@ func decideRelayRetry(c *gin.Context, info *relaycommon.RelayInfo, err *types.Ne
 		UpstreamStatusCode:  statusCode,
 		RemainingRetries:    remainingRetries,
 	})
+}
+
+func effectiveRelayRetryLimit(c *gin.Context, configuredLimit int) int {
+	if configuredLimit <= 1 || c == nil || c.Request == nil || c.Request.URL == nil {
+		return configuredLimit
+	}
+
+	path := c.Request.URL.Path
+	if path == "/v1/images/edits" || strings.HasPrefix(path, "/v1/images/edits/") {
+		return 1
+	}
+
+	const geminiModelsPrefix = "/v1beta/models/"
+	const generateContentSuffix = ":generateContent"
+	if !strings.HasPrefix(path, geminiModelsPrefix) || !strings.HasSuffix(path, generateContentSuffix) {
+		return configuredLimit
+	}
+	modelName := strings.TrimSuffix(strings.TrimPrefix(path, geminiModelsPrefix), generateContentSuffix)
+	if strings.HasPrefix(modelName, "gemini-") && strings.HasSuffix(modelName, "-image") {
+		return 1
+	}
+	return configuredLimit
 }
 
 func hasSpecificChannel(c *gin.Context) bool {
