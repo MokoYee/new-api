@@ -33,6 +33,10 @@ import { installBuildMetadata } from '@/lib/build-metadata'
 import { applyFaviconToDom } from '@/lib/dom-utils'
 import '@/lib/dayjs'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
+import {
+  clearFrontendRefreshMarker,
+  startFrontendUpdateChecks,
+} from '@/lib/frontend-update'
 import { handleServerError } from '@/lib/handle-server-error'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -50,6 +54,7 @@ import './styles/index.css'
 // VChart theme is driven by our ThemeProvider (html.light/html.dark) via per-chart `theme` prop.
 initializeFrontendCache()
 installBuildMetadata()
+clearFrontendRefreshMarker()
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -116,7 +121,10 @@ declare module '@tanstack/react-router' {
 }
 
 // Render the app
-const rootElement = document.getElementById('root')!
+const rootElement = document.querySelector<HTMLElement>('#root')
+if (!rootElement) {
+  throw new Error('Application root element was not found')
+}
 // Set document.title and favicon from cached status, then refresh from network
 ;(function initSystemBranding() {
   try {
@@ -175,3 +183,4 @@ if (!rootElement.innerHTML) {
     </StrictMode>
   )
 }
+startFrontendUpdateChecks()

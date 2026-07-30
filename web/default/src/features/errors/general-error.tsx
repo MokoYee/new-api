@@ -20,6 +20,10 @@ import { useNavigate, useRouter } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import {
+  isFrontendAssetLoadError,
+  reloadLatestFrontend,
+} from '@/lib/frontend-update'
 import { cn } from '@/lib/utils'
 
 const FEEDBACK_URL = 'https://github.com/QuantumNous/new-api/issues'
@@ -46,6 +50,21 @@ export function GeneralError({
   const navigate = useNavigate()
   const { history } = useRouter()
   const status = getHttpStatus(error)
+  const frontendAssetLoadFailed = isFrontendAssetLoadError(error)
+
+  if (frontendAssetLoadFailed) {
+    return (
+      <div className={cn('h-svh w-full', className)}>
+        <div className='m-auto flex h-full w-full flex-col items-center justify-center gap-4 px-6 text-center'>
+          <span className='font-medium'>
+            {t('Page updated. Please refresh.')}
+          </span>
+          <Button onClick={reloadLatestFrontend}>{t('Refresh')}</Button>
+        </div>
+      </div>
+    )
+  }
+
   const isRateLimited = status === 429
   const title = isRateLimited
     ? t('Too many requests')
