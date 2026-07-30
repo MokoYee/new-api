@@ -87,7 +87,7 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 				OriginModelName: "doubao-seedance-2-0-260128",
 			},
 			PrivateData: model.TaskPrivateData{TokenId: 2002},
-			FailReason:  "upstream task upstream-task-secret failed at https://provider.example.com",
+			FailReason:  "OutputVideoSensitiveContentDetected.PolicyViolation: The request failed because the output video may be related to copyright restrictions.",
 			Data:        []byte(`{"error":{"code":"CONTENT_POLICY","message":"asset asset-upstream-secret was not found"}}`),
 		},
 		{
@@ -133,8 +133,8 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 			taskID:           "task_failed",
 			wantStatus:       "failed",
 			wantModel:        "doubao-seedance-2-0-260128",
-			wantErrorCode:    "task_failed",
-			wantErrorMessage: "The video generation task failed.",
+			wantErrorCode:    "OutputVideoSensitiveContentDetected.PolicyViolation",
+			wantErrorMessage: "The request failed because the output video may be related to copyright restrictions.",
 		},
 	}
 
@@ -206,6 +206,46 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 	_, taskErr = videoFetchByIDRespBodyBuilder(unknownContext)
 	require.NotNil(t, taskErr)
 	assert.Equal(t, "task_not_exist", taskErr.Code)
+}
+
+func TestOfficialVideoTaskFailureResponseRedactsProviderDetails(t *testing.T) {
+	task := &model.Task{
+		TaskID: "task_public",
+		Status: model.TaskStatusFailure,
+		FailReason: "UPSTREAM_FAILURE: upstream task mvt-private failed for asset asset-private at " +
+			"https://provider.example.com/internal/path?api_key=secret using model internal-model",
+		Properties: model.Properties{
+			OriginModelName:   "public-model",
+			UpstreamModelName: "internal-model",
+		},
+		PrivateData: model.TaskPrivateData{UpstreamTaskID: "mvt-private"},
+	}
+
+	response := TaskModel2VideoGenerationTask(task)
+	require.NotNil(t, response.Error)
+	assert.Equal(t, "UPSTREAM_FAILURE", response.Error.Code)
+	assert.Contains(t, response.Error.Message, "upstream task [redacted]")
+	assert.Contains(t, response.Error.Message, "asset [redacted]")
+	for _, privateValue := range []string{
+		"mvt-private",
+		"asset-private",
+		"provider.example.com",
+		"internal-model",
+		"secret",
+	} {
+		assert.NotContains(t, response.Error.Message, privateValue)
+	}
+}
+
+func TestOfficialVideoTaskFailureResponseFallsBackWithoutReason(t *testing.T) {
+	response := TaskModel2VideoGenerationTask(&model.Task{
+		TaskID: "task_public",
+		Status: model.TaskStatusFailure,
+	})
+
+	require.NotNil(t, response.Error)
+	assert.Equal(t, "task_failed", response.Error.Code)
+	assert.Equal(t, "The video generation task failed.", response.Error.Message)
 }
 
 func TestLegacyVideoTaskFetchReturnsCompatibleSanitizedResponse(t *testing.T) {

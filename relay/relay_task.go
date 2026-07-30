@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -30,6 +31,8 @@ type TaskSubmitResult struct {
 	Quota          int
 	//PerCallPrice   types.PriceData
 }
+
+var upstreamVideoAssetIDPattern = regexp.MustCompile(`(?i)\b(?:asset|material|dla)-[a-z0-9][a-z0-9._-]*\b`)
 
 // ResolveOriginTask 处理基于已有任务的提交（remix / continuation）：
 // 查找原始任务、从中提取模型名称、将渠道锁定到原始任务的渠道
@@ -713,12 +716,67 @@ func TaskModel2VideoGenerationTask(task *model.Task) *dto.VideoGenerationTaskRes
 		}
 	}
 	if task.Status == model.TaskStatusFailure {
-		response.Error = &dto.VideoGenerationTaskError{
-			Code:    "task_failed",
-			Message: "The video generation task failed.",
-		}
+		response.Error = publicVideoGenerationTaskError(task)
 	}
 	return response
+}
+
+func publicVideoGenerationTaskError(task *model.Task) *dto.VideoGenerationTaskError {
+	const fallbackMessage = "The video generation task failed."
+
+	reason := strings.TrimSpace(task.FailReason)
+	if reason == "" {
+		return &dto.VideoGenerationTaskError{Code: "task_failed", Message: fallbackMessage}
+	}
+
+	// 内部任务日志保留完整 FailReason；对外响应仅移除会暴露路由实现的上游标识。
+	privateValues := []struct {
+		private string
+		public  string
+	}{
+		{private: task.PrivateData.UpstreamTaskID, public: task.TaskID},
+		{private: task.Properties.UpstreamModelName, public: task.Properties.OriginModelName},
+	}
+	for _, value := range privateValues {
+		privateValue := strings.TrimSpace(value.private)
+		if privateValue == "" || privateValue == strings.TrimSpace(value.public) {
+			continue
+		}
+		reason = strings.ReplaceAll(reason, privateValue, "[redacted]")
+	}
+	reason = upstreamVideoAssetIDPattern.ReplaceAllString(reason, "[redacted]")
+
+	code := "task_failed"
+	message := reason
+	if candidate, detail, found := strings.Cut(reason, ":"); found {
+		candidate = strings.TrimSpace(candidate)
+		detail = strings.TrimSpace(detail)
+		if isVideoTaskErrorCode(candidate) && detail != "" {
+			code = candidate
+			message = detail
+		}
+	}
+	message = strings.TrimSpace(common.MaskSensitiveInfo(message))
+	if message == "" {
+		message = fallbackMessage
+	}
+	return &dto.VideoGenerationTaskError{Code: code, Message: message}
+}
+
+func isVideoTaskErrorCode(value string) bool {
+	if len(value) == 0 || len(value) > 128 {
+		return false
+	}
+	for index, char := range value {
+		if (char >= 'a' && char <= 'z') || (char >= 'A' && char <= 'Z') {
+			continue
+		}
+		if index > 0 && ((char >= '0' && char <= '9') || char == '_' || char == '-' || char == '.') {
+			continue
+		}
+		return false
+	}
+	return true
 }
 
 func videoGenerationTaskStatus(status model.TaskStatus) string {
