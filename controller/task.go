@@ -22,6 +22,7 @@ func GetAllTask(c *gin.Context) {
 	queryParams := model.SyncTaskQueryParams{
 		Platform:       constant.TaskPlatform(c.Query("platform")),
 		TaskID:         c.Query("task_id"),
+		RequestID:      c.Query("request_id"),
 		Status:         c.Query("status"),
 		Action:         c.Query("action"),
 		StartTimestamp: startTimestamp,
@@ -47,6 +48,7 @@ func GetUserTask(c *gin.Context) {
 	queryParams := model.SyncTaskQueryParams{
 		Platform:       constant.TaskPlatform(c.Query("platform")),
 		TaskID:         c.Query("task_id"),
+		RequestID:      c.Query("request_id"),
 		Status:         c.Query("status"),
 		Action:         c.Query("action"),
 		StartTimestamp: startTimestamp,
@@ -83,6 +85,10 @@ func tasksToDto(tasks []*model.Task, fillUser bool) []*dto.TaskDto {
 			}
 		}
 		item := relay.TaskModel2Dto(task)
+		item.RequestID = task.GetRequestID()
+		if fillUser {
+			item.UpstreamTaskID = task.PrivateData.UpstreamTaskID
+		}
 		item.Platform = publicTaskPlatform(task.Platform)
 		result[i] = item
 	}

@@ -213,7 +213,7 @@ func TestRespondTaskErrorNormalizesProviderErrors(t *testing.T) {
 			assert.NotContains(t, recorder.Body.String(), "internal-task-id")
 			assert.NotContains(t, recorder.Body.String(), "upstream_response")
 			if tt.wantLog {
-				assert.Contains(t, logBuffer.String(), `video_task_error request_id="req-video-task-error"`)
+				assert.Contains(t, logBuffer.String(), `| req-video-task-error | video_task_error`)
 				assert.Contains(t, logBuffer.String(), `status_code=`)
 				assert.Contains(t, logBuffer.String(), `internal_code="`+tt.code+`"`)
 				assert.Contains(t, logBuffer.String(), `channel_id=90`)

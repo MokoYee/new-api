@@ -571,10 +571,10 @@ func DoTaskApiRequest(a TaskAdaptor, c *gin.Context, info *common.RelayInfo, req
 	resp, err := doRequest(c, req, info)
 	if err != nil {
 		if logUpstream {
-			logger.LogWarn(c.Request.Context(), fmt.Sprintf(
-				"video_upstream_response request_id=%q stage=%q attempt=%d method=%q target=%q status_code=0 duration_ms=%d channel_id=%d channel_name=%q provider=%q error=%q body=%s",
-				c.GetString(common2.RequestIdKey), "submit", attempt, c.Request.Method, common.SanitizeURLForLog(fullRequestURL), time.Since(startedAt).Milliseconds(), info.ChannelId,
-				c.GetString("channel_name"), a.GetChannelName(), err.Error(), logger.FormatPayloadForLog(""),
+			logger.LogWarn(c, fmt.Sprintf(
+				"video_upstream_response stage=%q attempt=%d duration_ms=%d channel_id=%d channel_name=%q provider=%q method=%q target=%q status_code=0 body=%s error=%q",
+				"submit", attempt, time.Since(startedAt).Milliseconds(), info.ChannelId, c.GetString("channel_name"), a.GetChannelName(),
+				c.Request.Method, common.SanitizeURLForLog(fullRequestURL), logger.FormatPayloadForLog(""), err.Error(),
 			))
 		}
 		return nil, fmt.Errorf("do request failed: %w", err)

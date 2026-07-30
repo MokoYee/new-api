@@ -73,6 +73,7 @@ export function buildSearchParams(
       return {
         ...baseParams,
         ...(taskFilters.taskId && { filter: taskFilters.taskId }),
+        ...(taskFilters.requestId && { requestId: taskFilters.requestId }),
       }
     }
     case 'material': {

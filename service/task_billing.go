@@ -66,6 +66,9 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 	adminInfo := map[string]interface{}{
 		"use_channel": c.GetStringSlice("use_channel"),
 	}
+	if upstreamTaskID := strings.TrimSpace(info.UpstreamTaskID); upstreamTaskID != "" {
+		adminInfo["upstream_task_id"] = upstreamTaskID
+	}
 	AppendRetrySuccessAdminInfo(c, info, adminInfo)
 	other["admin_info"] = adminInfo
 	attachQuotaSaturation(c, info, other)
@@ -207,7 +210,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) {
 		UserId:    task.UserId,
 		LogType:   model.LogTypeRefund,
 		Content:   "",
-		RequestId: task.PrivateData.RequestId,
+		RequestId: task.GetRequestID(),
 		ChannelId: task.ChannelId,
 		ModelName: taskModelName(task),
 		Quota:     quota,
@@ -287,7 +290,7 @@ func recalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 		UserId:    task.UserId,
 		LogType:   logType,
 		Content:   reason,
-		RequestId: task.PrivateData.RequestId,
+		RequestId: task.GetRequestID(),
 		ChannelId: task.ChannelId,
 		ModelName: taskModelName(task),
 		Quota:     logQuota,

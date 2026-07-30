@@ -5034,6 +5034,7 @@
     "Upstream Response (billing-usage-openai-estimated)": "上游返回（billing-usage-openai-estimated）",
     "Upstream Response (billing-usage-openai)": "上游返回（billing-usage-openai）",
     "upstream services integrated": "上游服务适配",
+    "Upstream Task ID": "上游任务 ID",
     "Upstream Updates": "上游更新",
     "Upstream URL": "上游 URL",
     "Upstream URL must be a full URL": "上游 URL 必须是完整 URL",

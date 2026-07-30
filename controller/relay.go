@@ -1037,6 +1037,7 @@ func RelayTask(c *gin.Context) {
 	if taskErr == nil {
 		task := model.InitTask(result.Platform, relayInfo)
 		task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
+		relayInfo.UpstreamTaskID = result.UpstreamTaskID
 		task.PrivateData.BillingSource = relayInfo.BillingSource
 		task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
 		task.PrivateData.TokenId = relayInfo.TokenId
@@ -1068,6 +1069,11 @@ func RelayTask(c *gin.Context) {
 					http.StatusInternalServerError,
 				)
 			}
+		} else {
+			logger.LogInfo(c, fmt.Sprintf(
+				"task_submit_success channel_id=%d platform=%q public_task_id=%q upstream_task_id=%q",
+				task.ChannelId, task.Platform, task.TaskID, task.PrivateData.UpstreamTaskID,
+			))
 		}
 		if taskErr == nil {
 			if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
@@ -1240,18 +1246,17 @@ func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 		sanitizedMessage = "视频任务查询失败，请稍后重试。"
 	}
 	if (!taskErr.LocalError || sanitizeOfficialError) && !upstreamResponseLogged {
-		logger.LogError(c.Request.Context(), fmt.Sprintf(
-			"video_task_error request_id=%q method=%q path=%q status_code=%d internal_code=%q local_error=%t user_id=%d token_id=%d channel_id=%d channel_name=%q reason=%s",
-			requestID,
+		logger.LogError(c, fmt.Sprintf(
+			"video_task_error user_id=%d token_id=%d channel_id=%d channel_name=%q method=%q path=%q status_code=%d internal_code=%q local_error=%t reason=%s",
+			c.GetInt("id"),
+			c.GetInt("token_id"),
+			c.GetInt("channel_id"),
+			c.GetString("channel_name"),
 			c.Request.Method,
 			path,
 			taskErr.StatusCode,
 			taskErr.Code,
 			taskErr.LocalError,
-			c.GetInt("id"),
-			c.GetInt("token_id"),
-			c.GetInt("channel_id"),
-			c.GetString("channel_name"),
 			logger.FormatPayloadForLog(common.LocalLogPreview(taskErr.Message)),
 		))
 	}

@@ -766,6 +766,8 @@ type TaskRelayInfo struct {
 	VideoAssetRepairRetried        bool
 
 	UpstreamRequestID string
+	// UpstreamTaskID 仅用于持久化和管理员排障，不得写入公开任务响应。
+	UpstreamTaskID string
 
 	ConsumeQuota bool
 

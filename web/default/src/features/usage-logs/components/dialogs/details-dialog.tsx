@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { TFunction } from 'i18next'
 import {
   Copy,
   Check,
@@ -31,7 +32,6 @@ import {
   Info,
   LogIn,
 } from 'lucide-react'
-import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
@@ -179,7 +179,9 @@ function getUsageBillingPathLabel(
   }
 }
 
-function isUsageBillingPathLocal(adminInfo: LogOtherData['admin_info']): boolean {
+function isUsageBillingPathLocal(
+  adminInfo: LogOtherData['admin_info']
+): boolean {
   if (adminInfo?.usage_billing_path) {
     return adminInfo.usage_billing_path === USAGE_BILLING_PATH.LOCAL
   }
@@ -635,6 +637,14 @@ export function DetailsDialog(props: DetailsDialogProps) {
               mono
             />
           )}
+
+          {props.isAdmin && other?.admin_info?.upstream_task_id ? (
+            <DetailRow
+              label={t('Upstream Task ID')}
+              value={other.admin_info.upstream_task_id}
+              mono
+            />
+          ) : null}
 
           {other?.task_id ? (
             <DetailRow label={t('Task ID')} value={other.task_id} mono />

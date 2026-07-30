@@ -21,5 +21,6 @@ func TestInitTaskUsesAdaptorPollingKey(t *testing.T) {
 
 	assert.Equal(t, "api-key", task.PrivateData.Key)
 	assert.NotContains(t, task.PrivateData.Key, "api-secret")
+	assert.Equal(t, "req-task-create", task.RequestId)
 	assert.Equal(t, "req-task-create", task.PrivateData.RequestId)
 }
