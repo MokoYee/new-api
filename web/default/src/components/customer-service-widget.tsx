@@ -16,22 +16,31 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { PointerEvent as ReactPointerEvent, ReactNode } from 'react'
 import { Headphones, X } from 'lucide-react'
-import { useTranslation } from 'react-i18next'
-import { IconTelegram, IconWhatsapp } from '@/assets/brand-icons'
 import {
-  DEFAULT_CUSTOMER_SERVICE_CONFIG,
-  useSystemConfigStore,
-} from '@/stores/system-config-store'
-import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
-import { cn } from '@/lib/utils'
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import { useTranslation } from 'react-i18next'
+
+import { IconTelegram, IconWhatsapp } from '@/assets/brand-icons'
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
+import { useMediaQuery } from '@/hooks/use-media-query'
+import { cn } from '@/lib/utils'
+import {
+  DEFAULT_CUSTOMER_SERVICE_CONFIG,
+  useSystemConfigStore,
+} from '@/stores/system-config-store'
 
 type CustomerServiceChannel = {
   id: 'telegram' | 'whatsapp'
@@ -101,6 +110,7 @@ function useCustomerServiceChannels() {
 
 export function CustomerServiceWidget() {
   const { t, i18n } = useTranslation()
+  const isMobile = useMediaQuery('(max-width: 639px)')
   const { copiedText, copyToClipboard } = useCopyToClipboard({
     notify: false,
     resetAfterMs: 1000,
@@ -186,7 +196,7 @@ export function CustomerServiceWidget() {
 
   useEffect(() => {
     let cancelled = false
-    const urls = Array.from(new Set(channels.map((channel) => channel.qrCodeUrl)))
+    const urls = [...new Set(channels.map((channel) => channel.qrCodeUrl))]
 
     setLoadedQrCodes((current) => {
       const next = new Set<string>()
@@ -231,6 +241,8 @@ export function CustomerServiceWidget() {
   }
 
   const handleWidgetPointerDown = (event: ReactPointerEvent) => {
+    if (isMobile) return
+
     dragStateRef.current = {
       dragging: true,
       moved: false,
@@ -240,6 +252,8 @@ export function CustomerServiceWidget() {
   }
 
   const handleWidgetPointerMove = (event: ReactPointerEvent) => {
+    if (isMobile) return
+
     const dragState = dragStateRef.current
     if (!dragState?.dragging) return
 
@@ -254,6 +268,8 @@ export function CustomerServiceWidget() {
   }
 
   const handleWidgetPointerUp = (event: ReactPointerEvent) => {
+    if (isMobile) return
+
     const dragState = dragStateRef.current
     if (dragState?.moved) {
       ignoreNextClickRef.current = true
@@ -278,14 +294,18 @@ export function CustomerServiceWidget() {
     <div
       ref={widgetRef}
       onBlur={handleBlur}
-      style={{ top: widgetTop ?? '50%' }}
-      className='fixed right-4 z-40 flex -translate-y-1/2 items-center gap-3 px-0 sm:gap-5'
+      style={
+        isMobile
+          ? { bottom: 'calc(0.75rem + env(safe-area-inset-bottom, 0px))' }
+          : { top: widgetTop ?? '50%' }
+      }
+      className='fixed right-3 z-40 flex items-end gap-2 px-0 sm:right-4 sm:-translate-y-1/2 sm:items-center sm:gap-5'
     >
       {open ? (
-        <div className='flex max-w-[calc(100vw-4.75rem)] flex-col-reverse items-end gap-3 sm:max-w-[min(86vw,760px)] sm:flex-row sm:items-center sm:gap-5'>
+        <div className='absolute right-0 bottom-[calc(100%+0.75rem)] flex max-h-[calc(100dvh-7rem)] w-[min(22rem,calc(100vw-1.5rem))] flex-col gap-2 overflow-y-auto overscroll-contain sm:static sm:max-h-none sm:w-auto sm:max-w-[min(86vw,760px)] sm:flex-row sm:items-center sm:gap-5 sm:overflow-visible'>
           {selected ? (
-            <div className='bg-background/95 flex w-[min(76vw,310px)] shrink-0 flex-col items-center gap-4 rounded-2xl border border-border/70 px-5 py-5 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:w-[340px] sm:px-7 sm:py-6'>
-              <div className='bg-background relative flex aspect-square w-[210px] items-center justify-center overflow-hidden rounded-2xl border border-border p-2 shadow-sm sm:w-[260px]'>
+            <div className='bg-background/95 border-border/70 supports-backdrop-filter:bg-background/80 flex w-full shrink-0 flex-col items-center gap-3 rounded-xl border px-3 py-3 shadow-xl backdrop-blur sm:w-[340px] sm:gap-4 sm:rounded-2xl sm:px-7 sm:py-6'>
+              <div className='bg-background border-border relative flex aspect-square w-[min(52vw,180px)] items-center justify-center overflow-hidden rounded-xl border p-2 shadow-sm sm:w-[260px] sm:rounded-2xl'>
                 {!selectedQrLoaded ? (
                   <div className='bg-muted absolute inset-2 animate-pulse rounded-xl' />
                 ) : null}
@@ -316,7 +336,7 @@ export function CustomerServiceWidget() {
                         render={
                           <button
                             type='button'
-                            className='text-foreground inline-block max-w-full truncate text-lg font-semibold outline-none hover:text-primary focus-visible:text-primary'
+                            className='text-foreground hover:text-primary focus-visible:text-primary inline-block max-w-full truncate text-base font-semibold outline-none sm:text-lg'
                             onClick={() =>
                               copyToClipboard(selected.label ?? '')
                             }
@@ -330,8 +350,8 @@ export function CustomerServiceWidget() {
                       </TooltipContent>
                     </Tooltip>
                     {copiedText === selected.label ? (
-                      <div className='absolute top-full mt-2 rounded-md bg-popover px-3 py-1.5 text-sm font-medium text-popover-foreground shadow-md ring-1 ring-border'>
-                        <span className='absolute left-1/2 top-0 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border-l border-t border-border bg-popover' />
+                      <div className='bg-popover text-popover-foreground ring-border absolute top-full mt-2 rounded-md px-3 py-1.5 text-sm font-medium shadow-md ring-1'>
+                        <span className='border-border bg-popover absolute top-0 left-1/2 size-2 -translate-x-1/2 -translate-y-1/2 rotate-45 border-t border-l' />
                         {t('Copied')}
                       </div>
                     ) : null}
@@ -342,7 +362,7 @@ export function CustomerServiceWidget() {
                     href={selected.contactUrl}
                     target='_blank'
                     rel='noopener noreferrer'
-                    className='inline-flex h-8 items-center rounded-md px-2 text-sm font-semibold text-blue-600 underline-offset-4 hover:text-blue-700 hover:underline dark:text-blue-400 dark:hover:text-blue-300'
+                    className='inline-flex h-7 items-center rounded-md px-2 text-sm font-semibold text-blue-600 underline-offset-4 hover:text-blue-700 hover:underline sm:h-8 dark:text-blue-400 dark:hover:text-blue-300'
                   >
                     {t('Contact')}
                   </a>
@@ -351,16 +371,16 @@ export function CustomerServiceWidget() {
             </div>
           ) : null}
 
-          <div className='bg-background/95 relative flex w-[min(76vw,260px)] shrink-0 flex-col rounded-2xl border border-border/70 p-3.5 shadow-xl backdrop-blur supports-backdrop-filter:bg-background/80 sm:w-[270px] sm:p-4'>
+          <div className='bg-background/95 border-border/70 supports-backdrop-filter:bg-background/80 relative flex w-full shrink-0 flex-col rounded-xl border p-2.5 shadow-xl backdrop-blur sm:w-[270px] sm:rounded-2xl sm:p-4'>
             <button
               type='button'
               onClick={closeWidget}
-              className='absolute right-3 top-3 inline-flex size-8 items-center justify-center rounded-full text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-primary/30'
+              className='text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-primary/30 absolute top-3 right-3 inline-flex size-8 items-center justify-center rounded-full outline-none focus-visible:ring-3'
               aria-label={t('Close')}
             >
               <X className='size-5' aria-hidden='true' />
             </button>
-            <div className='flex flex-col items-start gap-2 pr-7'>
+            <div className='flex items-stretch gap-1 pr-8 sm:flex-col sm:items-start sm:gap-2 sm:pr-7'>
               {channels.map((channel) => {
                 const active = channel.id === selected?.id
                 return (
@@ -371,7 +391,7 @@ export function CustomerServiceWidget() {
                     onFocus={() => setSelectedId(channel.id)}
                     onClick={() => setSelectedId(channel.id)}
                     className={cn(
-                      'flex min-w-[190px] items-center gap-3 rounded-xl px-3 py-3 text-left transition',
+                      'flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left transition sm:min-w-[190px] sm:gap-3 sm:rounded-xl sm:px-3 sm:py-3',
                       active
                         ? 'bg-muted text-primary shadow-sm'
                         : 'text-foreground hover:bg-muted/60'
@@ -379,14 +399,14 @@ export function CustomerServiceWidget() {
                   >
                     <span
                       className={cn(
-                        'flex size-9 shrink-0 items-center justify-center rounded-full bg-background',
+                        'flex size-8 shrink-0 items-center justify-center rounded-full bg-background sm:size-9',
                         channel.accentClassName
                       )}
                     >
                       {channel.icon}
                     </span>
                     <span className='flex min-w-0 flex-1 flex-col gap-0.5'>
-                      <span className='truncate text-base font-semibold'>
+                      <span className='truncate text-sm font-semibold sm:text-base'>
                         {channel.name}
                       </span>
                       {workTime ? (
@@ -410,23 +430,23 @@ export function CustomerServiceWidget() {
         onPointerMove={handleWidgetPointerMove}
         onPointerUp={handleWidgetPointerUp}
         onPointerCancel={handleWidgetPointerUp}
-        className='flex w-[4.25rem] cursor-grab touch-none flex-col items-center gap-2 rounded-3xl border border-border/70 bg-card/95 px-3 py-5 text-card-foreground shadow-xl outline-none backdrop-blur transition-[transform,background-color,border-color,box-shadow] hover:-translate-x-0.5 hover:border-primary/40 hover:bg-accent active:cursor-grabbing focus-visible:ring-3 focus-visible:ring-primary/30 supports-backdrop-filter:bg-card/85'
+        className='border-border/70 bg-card/95 text-card-foreground hover:border-primary/40 hover:bg-accent focus-visible:ring-primary/30 supports-backdrop-filter:bg-card/85 flex size-12 touch-manipulation items-center justify-center rounded-full border p-0 shadow-lg backdrop-blur transition-[transform,background-color,border-color,box-shadow] outline-none focus-visible:ring-3 sm:h-auto sm:w-[4.25rem] sm:cursor-grab sm:touch-none sm:flex-col sm:gap-2 sm:rounded-3xl sm:px-3 sm:py-5 sm:shadow-xl sm:hover:-translate-x-0.5 sm:active:cursor-grabbing'
         aria-label={t('Contact Service')}
         aria-expanded={open}
       >
         <Headphones
-          className='size-7 text-primary'
+          className='text-primary size-5 sm:size-7'
           strokeWidth={2}
           aria-hidden='true'
         />
         {isChineseLocale ? (
-          <span className='flex flex-col items-center text-xl font-semibold leading-none'>
-            {'联系客服'.split('').map((char) => (
+          <span className='hidden flex-col items-center text-xl leading-none font-semibold sm:flex'>
+            {[...'联系客服'].map((char) => (
               <span key={char}>{char}</span>
             ))}
           </span>
         ) : (
-          <span className='text-center text-sm font-semibold leading-tight'>
+          <span className='hidden text-center text-sm leading-tight font-semibold sm:block'>
             {t('Contact Service')}
           </span>
         )}
