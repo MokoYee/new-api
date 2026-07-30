@@ -46,6 +46,19 @@ func (e *UnifiedVideoMaterialError) Error() string {
 	return e.Message
 }
 
+// InternalCause 仅返回需要额外记录的平台内部根因。
+// 客户输入错误已在客户端响应日志中体现；适配器错误已由 material_upstream_response 记录。
+func (e *UnifiedVideoMaterialError) InternalCause() error {
+	if e == nil || e.Cause == nil || e.Code == "invalid_request" {
+		return nil
+	}
+	var adapterErr *videoMaterialAdapterError
+	if errors.As(e.Cause, &adapterErr) {
+		return nil
+	}
+	return e.Cause
+}
+
 type UnifiedVideoAssetRecord struct {
 	Asset *model.VideoAsset
 	Group *model.VideoAssetGroup
@@ -538,6 +551,36 @@ func DeleteUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, projectName str
 		return unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", completeErr)
 	}
 	return nil
+}
+
+// RequestUnifiedVideoAssetGroupCascadeDeletion 仅供统一 Action 接口受理异步级联删除。
+// 专属兼容接口继续调用 DeleteUnifiedVideoAssetGroup，保持原有空组同步删除契约。
+func RequestUnifiedVideoAssetGroupCascadeDeletion(c *gin.Context, publicGroupID, projectName string) *UnifiedVideoMaterialError {
+	group, groupErr := GetUnifiedVideoAssetGroup(c, publicGroupID, projectName)
+	if groupErr != nil {
+		if groupErr.StatusCode == http.StatusNotFound {
+			return nil
+		}
+		return groupErr
+	}
+	claimedGroup, claimed, err := model.ClaimVideoAssetGroupCascadeDeletion(
+		group.TokenID,
+		group.PublicGroupID,
+		c.GetString(common.RequestIdKey),
+	)
+	if err != nil {
+		return unifiedVideoMaterialStorageError("asset_group_delete_failed", "素材组删除失败，请稍后重试。", err)
+	}
+	if claimed {
+		return nil
+	}
+	if claimedGroup == nil {
+		return nil
+	}
+	if claimedGroup.Status == model.VideoAssetGroupStatusDeleting && claimedGroup.CascadeDeleteAt > 0 {
+		return nil
+	}
+	return newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许删除。", http.StatusConflict, nil)
 }
 
 func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {

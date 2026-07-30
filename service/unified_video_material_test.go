@@ -19,6 +19,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUnifiedVideoMaterialErrorInternalCauseClassification(t *testing.T) {
+	clientErr := invalidUnifiedVideoMaterialRequest(fmt.Errorf("invalid field"))
+	assert.NoError(t, clientErr.InternalCause())
+
+	upstreamErr := unifiedVideoMaterialUpstreamError("asset_create_failed", "create failed", &videoMaterialAdapterError{
+		StatusCode: http.StatusBadRequest,
+		Cause:      fmt.Errorf("upstream rejected request"),
+	})
+	assert.NoError(t, upstreamErr.InternalCause())
+
+	storageCause := fmt.Errorf("database unavailable")
+	storageErr := unifiedVideoMaterialStorageError("asset_state_save_failed", "save failed", storageCause)
+	assert.ErrorIs(t, storageErr.InternalCause(), storageCause)
+}
+
 func setupUnifiedVideoMaterialTestDB(t *testing.T) {
 	t.Helper()
 	setupVVDanceAssetTestDB(t)

@@ -28,7 +28,6 @@ type unifiedVideoMaterialLogState struct {
 
 type unifiedVideoMaterialUpstreamCall struct {
 	enabled     bool
-	requestID   string
 	stage       string
 	attemptText string
 	method      string
@@ -83,7 +82,6 @@ func beginUnifiedVideoMaterialUpstreamCall(ctx context.Context, channel *model.C
 
 	call := unifiedVideoMaterialUpstreamCall{
 		enabled:     true,
-		requestID:   requestIDFromContext(ctx),
 		stage:       stage,
 		attemptText: fmt.Sprintf("%d", attempt),
 		method:      method,
@@ -99,8 +97,8 @@ func beginUnifiedVideoMaterialUpstreamCall(ctx context.Context, channel *model.C
 		call.channelName = channel.Name
 	}
 	logger.LogInfo(ctx, fmt.Sprintf(
-		"video_material_upstream_request request_id=%q stage=%q attempt=%s method=%q target=%q channel_id=%d channel_name=%q provider=%q body=%s",
-		call.requestID, call.stage, call.attemptText, call.method, call.target, call.channelID, call.channelName, call.provider,
+		"material_upstream_request stage=%q attempt=%s channel_id=%d channel_name=%q provider=%q method=%q target=%q body=%s",
+		call.stage, call.attemptText, call.channelID, call.channelName, call.provider, call.method, call.target,
 		logger.FormatPayloadForLog(unifiedVideoUpstreamBodyPreview(body)),
 	))
 	return call
@@ -111,9 +109,9 @@ func (call unifiedVideoMaterialUpstreamCall) finish(ctx context.Context, statusC
 		return
 	}
 	message := fmt.Sprintf(
-		"video_material_upstream_response request_id=%q stage=%q attempt=%s method=%q target=%q status_code=%d duration_ms=%d channel_id=%d channel_name=%q provider=%q body=%s",
-		call.requestID, call.stage, call.attemptText, call.method, call.target, statusCode, time.Since(call.startedAt).Milliseconds(),
-		call.channelID, call.channelName, call.provider, logger.FormatPayloadForLog(unifiedVideoUpstreamBodyPreview(body)),
+		"material_upstream_response stage=%q attempt=%s duration_ms=%d channel_id=%d channel_name=%q provider=%q method=%q target=%q status_code=%d body=%s",
+		call.stage, call.attemptText, time.Since(call.startedAt).Milliseconds(), call.channelID, call.channelName, call.provider,
+		call.method, call.target, statusCode, logger.FormatPayloadForLog(unifiedVideoUpstreamBodyPreview(body)),
 	)
 	if requestErr != nil {
 		message += fmt.Sprintf(" error=%q", requestErr.Error())

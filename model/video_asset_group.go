@@ -41,9 +41,13 @@ type VideoAssetGroup struct {
 	Description        string  `json:"description" gorm:"type:text"`
 	GroupType          string  `json:"group_type" gorm:"type:varchar(64)"`
 	ProjectName        string  `json:"project_name" gorm:"type:varchar(255);index:idx_video_asset_groups_token_project,priority:2"`
-	Status             string  `json:"status" gorm:"type:varchar(32);index;not null"`
+	Status             string  `json:"status" gorm:"type:varchar(32);index;not null;index:idx_video_asset_groups_delete_queue,priority:1"`
 	Error              string  `json:"-" gorm:"type:text"`
-	DeletedAt          int64   `json:"-" gorm:"bigint;not null;index;index:idx_video_asset_groups_token_project,priority:3;index:idx_video_asset_groups_token_channel,priority:3"`
+	CascadeDeleteAt    int64   `json:"-" gorm:"bigint;not null;default:0;index:idx_video_asset_groups_delete_queue,priority:2"`
+	DeleteRequestID    string  `json:"-" gorm:"type:varchar(64)"`
+	DeleteAttempts     int     `json:"-" gorm:"not null;default:0"`
+	NextDeleteAt       int64   `json:"-" gorm:"bigint;not null;default:0;index:idx_video_asset_groups_delete_queue,priority:3"`
+	DeletedAt          int64   `json:"-" gorm:"bigint;not null;index;index:idx_video_asset_groups_token_project,priority:3;index:idx_video_asset_groups_token_channel,priority:3;index:idx_video_asset_groups_delete_queue,priority:4"`
 	CreatedAt          int64   `json:"created_at" gorm:"bigint"`
 	UpdatedAt          int64   `json:"updated_at" gorm:"bigint"`
 }
@@ -453,6 +457,141 @@ func CountActiveVideoAssetsInGroup(tokenID, groupID int) (int64, error) {
 		Where("token_id = ? and group_id = ? and deleted_at = ?", tokenID, groupID, 0).
 		Count(&count).Error
 	return count, err
+}
+
+// ClaimVideoAssetGroupCascadeDeletion 为统一协议持久化异步级联删除请求。
+// 素材组先进入 deleting，阻止并发创建；已经具备稳定绑定的子素材同时冻结，
+// pending/repairing 素材保留原状态，允许正在执行的创建或修复先提交上游标识。
+func ClaimVideoAssetGroupCascadeDeletion(tokenID int, publicGroupID, requestID string) (*VideoAssetGroup, bool, error) {
+	publicGroupID = NormalizeVideoAssetGroupID(publicGroupID)
+	requestID = strings.TrimSpace(requestID)
+	if tokenID <= 0 || publicGroupID == "" {
+		return nil, false, nil
+	}
+
+	var claimedGroup *VideoAssetGroup
+	claimed := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var group VideoAssetGroup
+		result := lockForUpdate(tx).
+			Where("token_id = ? and public_group_id = ? and deleted_at = ?", tokenID, publicGroupID, 0).
+			Limit(1).Find(&group)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return nil
+		}
+		claimedGroup = &group
+		now := common.GetTimestamp()
+		if group.Status == VideoAssetGroupStatusDeleting {
+			if group.CascadeDeleteAt > 0 {
+				return nil
+			}
+			updates := map[string]any{
+				"cascade_delete_at": now,
+				"delete_request_id": requestID,
+				"delete_attempts":   0,
+				"next_delete_at":    now,
+				"updated_at":        now,
+			}
+			promoted := tx.Model(&VideoAssetGroup{}).
+				Where("id = ? and token_id = ? and status = ? and deleted_at = ? and cascade_delete_at = ?", group.ID, tokenID, VideoAssetGroupStatusDeleting, 0, 0).
+				Updates(updates)
+			if promoted.Error != nil {
+				return promoted.Error
+			}
+			if promoted.RowsAffected != 1 {
+				return nil
+			}
+			if err := tx.Model(&VideoAsset{}).
+				Where("token_id = ? and group_id = ? and deleted_at = ? and status NOT IN ?", tokenID, group.ID, 0, []string{"pending", VideoAssetStatusRepairing, VideoAssetStatusDeleting, VideoAssetStatusDeleted}).
+				Updates(map[string]any{
+					"status":       VideoAssetStatusDeleting,
+					"error":        "",
+					"next_poll_at": 0,
+					"updated_at":   now,
+				}).Error; err != nil {
+				return err
+			}
+			claimed = true
+			return nil
+		}
+		if group.Status != VideoAssetGroupStatusActive && group.Status != VideoAssetGroupStatusFailed {
+			return nil
+		}
+
+		updateResult := tx.Model(&VideoAssetGroup{}).
+			Where("id = ? and token_id = ? and status = ? and deleted_at = ?", group.ID, tokenID, group.Status, 0).
+			Updates(map[string]any{
+				"status":            VideoAssetGroupStatusDeleting,
+				"error":             "",
+				"cascade_delete_at": now,
+				"delete_request_id": requestID,
+				"delete_attempts":   0,
+				"next_delete_at":    now,
+				"updated_at":        now,
+			})
+		if updateResult.Error != nil {
+			return updateResult.Error
+		}
+		if updateResult.RowsAffected != 1 {
+			return nil
+		}
+
+		// pending/repairing 可能仍有上游请求在途，提前改状态会让其无法保存新素材 ID，
+		// 从而失去后续清理依据。其它状态可以立即冻结，避免删除受理后继续用于视频任务。
+		if err := tx.Model(&VideoAsset{}).
+			Where("token_id = ? and group_id = ? and deleted_at = ? and status NOT IN ?", tokenID, group.ID, 0, []string{"pending", VideoAssetStatusRepairing, VideoAssetStatusDeleting, VideoAssetStatusDeleted}).
+			Updates(map[string]any{
+				"status":       VideoAssetStatusDeleting,
+				"error":        "",
+				"next_poll_at": 0,
+				"updated_at":   now,
+			}).Error; err != nil {
+			return err
+		}
+		claimed = true
+		return nil
+	})
+	return claimedGroup, claimed, err
+}
+
+// HasDueVideoAssetGroupCascadeDeletions 判断是否存在应由后台继续处理的统一级联删除。
+func HasDueVideoAssetGroupCascadeDeletions(now int64) bool {
+	var id int
+	err := DB.Model(&VideoAssetGroup{}).
+		Where("status = ? and cascade_delete_at > ? and next_delete_at <= ? and deleted_at = ?", VideoAssetGroupStatusDeleting, 0, now, 0).
+		Limit(1).Pluck("id", &id).Error
+	return err == nil && id > 0
+}
+
+// ListDueVideoAssetGroupCascadeDeletions 以固定批次读取待清理素材组，避免大表全量加载。
+func ListDueVideoAssetGroupCascadeDeletions(now int64, limit int) ([]*VideoAssetGroup, error) {
+	if limit <= 0 {
+		limit = 1
+	}
+	var groups []*VideoAssetGroup
+	err := DB.Where("status = ? and cascade_delete_at > ? and next_delete_at <= ? and deleted_at = ?", VideoAssetGroupStatusDeleting, 0, now, 0).
+		Order("next_delete_at asc, id asc").
+		Limit(limit).
+		Find(&groups).Error
+	return groups, err
+}
+
+// ScheduleVideoAssetGroupCascadeDeletion 保存退避状态；素材组保持不可见且不可再写入。
+func ScheduleVideoAssetGroupCascadeDeletion(groupID int, attempts int, nextDeleteAt int64, message string) error {
+	if groupID <= 0 || attempts < 0 || nextDeleteAt < 0 {
+		return gorm.ErrInvalidData
+	}
+	return DB.Model(&VideoAssetGroup{}).
+		Where("id = ? and status = ? and cascade_delete_at > ? and deleted_at = ?", groupID, VideoAssetGroupStatusDeleting, 0, 0).
+		Updates(map[string]any{
+			"delete_attempts": attempts,
+			"next_delete_at":  nextDeleteAt,
+			"error":           strings.TrimSpace(message),
+			"updated_at":      common.GetTimestamp(),
+		}).Error
 }
 
 // ClaimVideoAssetGroupDeletion 在上游 RPC 前把空组原子切换到 deleting。

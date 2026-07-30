@@ -111,7 +111,7 @@ func UnifiedVideoMaterialVolcArk(c *gin.Context) {
 		if !decodeUnifiedVideoMaterialRequest(c, action, version, &req) {
 			return
 		}
-		if materialErr := service.DeleteUnifiedVideoAssetGroup(c, req.ID, req.ProjectName); materialErr != nil {
+		if materialErr := service.RequestUnifiedVideoAssetGroupCascadeDeletion(c, req.ID, req.ProjectName); materialErr != nil {
 			writeUnifiedVideoMaterialError(c, action, version, materialErr)
 			return
 		}
@@ -240,10 +240,10 @@ func writeUnifiedVideoMaterialError(c *gin.Context, action, version string, mate
 	if materialErr == nil {
 		materialErr = &service.UnifiedVideoMaterialError{Code: "internal_error", Message: "素材请求失败，请稍后重试。", StatusCode: http.StatusInternalServerError}
 	}
-	if materialErr.Cause != nil {
-		logger.LogWarn(c.Request.Context(), fmt.Sprintf(
-			"unified video material request failed trace_id=%s token_id=%d action=%s code=%s err=%v",
-			c.GetString(common.RequestIdKey), c.GetInt("token_id"), action, materialErr.Code, materialErr.Cause,
+	if internalCause := materialErr.InternalCause(); internalCause != nil {
+		logger.LogWarn(c, fmt.Sprintf(
+			"material_internal_error token_id=%d action=%q code=%q error=%q",
+			c.GetInt("token_id"), action, materialErr.Code, internalCause,
 		))
 	}
 	metadata := unifiedVideoMaterialMetadata(c, action, version)
@@ -258,7 +258,7 @@ func writeUnifiedVideoMaterialError(c *gin.Context, action, version string, mate
 func writeUnifiedVideoMaterialJSON(c *gin.Context, action, version string, statusCode int, payload any) {
 	body, err := common.Marshal(payload)
 	if err != nil {
-		logger.LogWarn(c.Request.Context(), "unified video material response marshal failed: "+err.Error())
+		logger.LogWarn(c, "unified video material response marshal failed: "+err.Error())
 		c.JSON(statusCode, payload)
 		return
 	}
@@ -270,24 +270,18 @@ func logUnifiedVideoMaterialRequest(c *gin.Context, action, version string) {
 	if version == "" {
 		version = service.UnifiedVideoMaterialVersion
 	}
-	requestURI := ""
 	requestPath := ""
 	method := ""
 	if c.Request != nil {
 		method = c.Request.Method
 		if c.Request.URL != nil {
 			requestPath = c.Request.URL.Path
-			requestURI = c.Request.URL.RequestURI()
 		}
 	}
-	requestID := c.GetString(common.RequestIdKey)
-	logger.LogInfo(c.Request.Context(), fmt.Sprintf(
-		"video_material_proxy_context request_id=%q mode=%q method=%q path=%q uri=%q action=%q version=%q user_id=%d token_id=%d",
-		requestID, "unified", method, requestPath, requestURI, action, version, c.GetInt("id"), c.GetInt("token_id"),
-	))
-	logger.LogInfo(c.Request.Context(), fmt.Sprintf(
-		"video_material_proxy_request request_id=%q body=%s",
-		requestID, logger.FormatPayloadForLog(unifiedVideoMaterialRequestBody(c)),
+	logger.LogInfo(c, fmt.Sprintf(
+		"material_client_request mode=%q action=%q version=%q user_id=%d token_id=%d method=%q path=%q body=%s",
+		"unified", action, version, c.GetInt("id"), c.GetInt("token_id"), method, requestPath,
+		logger.FormatPayloadForLog(unifiedVideoMaterialRequestBody(c)),
 	))
 }
 
@@ -301,24 +295,23 @@ func logUnifiedVideoMaterialResponse(c *gin.Context, action, version string, sta
 		version = service.UnifiedVideoMaterialVersion
 	}
 	message := fmt.Sprintf(
-		"video_material_proxy_response request_id=%q mode=%q action=%q version=%q status_code=%d duration_ms=%d user_id=%d token_id=%d channel_id=%d channel_name=%q body=%s",
-		c.GetString(common.RequestIdKey),
+		"material_client_response mode=%q action=%q version=%q duration_ms=%d user_id=%d token_id=%d channel_id=%d channel_name=%q status_code=%d body=%s",
 		"unified",
 		action,
 		version,
-		statusCode,
 		time.Since(startedTime).Milliseconds(),
 		c.GetInt("id"),
 		c.GetInt("token_id"),
 		c.GetInt("channel_id"),
 		c.GetString("channel_name"),
+		statusCode,
 		logger.FormatPayloadForLog(truncateUnifiedVideoMaterialLogValue(string(responseBody), unifiedVideoMaterialLogBodyLimit)),
 	)
 	if statusCode >= http.StatusBadRequest {
-		logger.LogWarn(c.Request.Context(), message)
+		logger.LogWarn(c, message)
 		return
 	}
-	logger.LogInfo(c.Request.Context(), message)
+	logger.LogInfo(c, message)
 }
 
 func unifiedVideoMaterialRequestBody(c *gin.Context) string {

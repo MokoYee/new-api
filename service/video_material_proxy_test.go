@@ -638,7 +638,7 @@ func TestProxyVideoMaterialRetriesTransientDownloadTimeoutOnce(t *testing.T) {
 	logOutput := logBuffer.String()
 	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=1`)
 	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=2`)
-	assert.Equal(t, 2, strings.Count(logOutput, "video_material_upstream_request "))
+	assert.Equal(t, 2, strings.Count(logOutput, "material_upstream_request "))
 }
 
 func TestProxyVideoMaterialLogsClientAndConvertedUpstreamRequests(t *testing.T) {
@@ -658,18 +658,24 @@ func TestProxyVideoMaterialLogsClientAndConvertedUpstreamRequests(t *testing.T) 
 	require.Equal(t, http.StatusBadRequest, resp.StatusCode)
 
 	logOutput := logBuffer.String()
-	contextLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_context")
-	requestLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_request")
-	upstreamRequestLine := lastVideoMaterialLogLine(t, logOutput, "video_material_upstream_request")
-	upstreamResponseLine := lastVideoMaterialLogLine(t, logOutput, "video_material_upstream_response")
-	responseLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_response")
-	assert.Contains(t, contextLine, `request_id="req-material-log"`)
+	requestLine := lastVideoMaterialLogLine(t, logOutput, "material_client_request")
+	upstreamRequestLine := lastVideoMaterialLogLine(t, logOutput, "material_upstream_request")
+	upstreamResponseLine := lastVideoMaterialLogLine(t, logOutput, "material_upstream_response")
+	responseLine := lastVideoMaterialLogLine(t, logOutput, "material_client_response")
+	assert.Contains(t, logOutput, `| req-material-log | material_client_request`)
 	assert.Contains(t, requestLine, "body="+requestBody)
-	assert.Contains(t, upstreamRequestLine, `request_id="req-material-log"`)
+	assert.NotContains(t, requestLine, `request_id=`)
+	assert.NotContains(t, upstreamRequestLine, `request_id=`)
 	assert.Contains(t, upstreamRequestLine, `"name":"reference"`)
 	assert.NotContains(t, upstreamRequestLine, `"model"`)
 	assert.Contains(t, upstreamResponseLine, "InvalidParameter.DownloadFailed")
 	assert.Contains(t, responseLine, `"code":"asset_create_failed"`)
+	assert.Contains(t, responseLine, `status_code=400 body=`)
+	assert.NotContains(t, responseLine, `upstream_body=`)
+	assert.Less(t, strings.Index(upstreamResponseLine, `provider="turbo_video"`), strings.Index(upstreamResponseLine, `method="POST"`))
+	assert.Less(t, strings.Index(upstreamResponseLine, `method="POST"`), strings.Index(upstreamResponseLine, `target="`))
+	assert.Less(t, strings.Index(upstreamResponseLine, `target="`), strings.Index(upstreamResponseLine, `status_code=400`))
+	assert.Less(t, strings.Index(upstreamResponseLine, `status_code=400`), strings.Index(upstreamResponseLine, `body=`))
 	assert.NotContains(t, logOutput, "upstream-key")
 }
 
@@ -908,14 +914,23 @@ func TestProxyVideoMaterialAuxiliaryRoutesRemainUnmodified(t *testing.T) {
 	require.JSONEq(t, `{"access_key":"ak-test"}`, string(credentialResp.Body))
 	require.JSONEq(t, `{"name":"client-credential"}`, credentialBody)
 	logOutput := logBuffer.String()
-	requestLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_request")
-	responseLine := lastVideoMaterialLogLine(t, logOutput, "video_material_proxy_response")
+	requestLine := lastVideoMaterialLogLine(t, logOutput, "material_client_request")
+	responseLine := lastVideoMaterialLogLine(t, logOutput, "material_client_response")
+	upstreamRequestLine := lastVideoMaterialLogLine(t, logOutput, "material_upstream_request")
+	upstreamResponseLine := lastVideoMaterialLogLine(t, logOutput, "material_upstream_response")
 	assert.Contains(t, requestLine, `body={"name":"client-credential"}`)
 	assert.Contains(t, responseLine, `body={"access_key":"ak-test"}`)
+	assert.Contains(t, upstreamRequestLine, `stage="/api/v1/credentials"`)
+	assert.Contains(t, upstreamRequestLine, `body={"name":"client-credential"}`)
+	assert.Contains(t, upstreamResponseLine, `status_code=200 body={"access_key":"ak-test"}`)
+	assert.Equal(t, 2, strings.Count(logOutput, "material_upstream_request "))
+	assert.Equal(t, 2, strings.Count(logOutput, "material_upstream_response "))
+	assert.NotContains(t, responseLine, `upstream_body=`)
 }
 
 func TestProxySignedVideoMaterialPreservesSignatureHeaders(t *testing.T) {
 	setupVideoAssetServiceTestDB(t)
+	logBuffer := captureVideoMaterialTestLogs(t)
 
 	var upstreamPath string
 	var upstreamQuery string
@@ -958,6 +973,8 @@ func TestProxySignedVideoMaterialPreservesSignatureHeaders(t *testing.T) {
 	ctx.Request.Header.Set("Authorization", "HMAC-SHA256 Credential=ak/test, SignedHeaders=host;x-date, Signature=abc")
 	ctx.Request.Header.Set("X-Date", "20260706T010203Z")
 	ctx.Request.Header.Set("Content-Type", "application/json")
+	ctx.Set(common.RequestIdKey, "req-signed-material")
+	ctx.Request = ctx.Request.WithContext(context.WithValue(ctx.Request.Context(), common.RequestIdKey, "req-signed-material"))
 
 	resp, proxyErr := ProxySignedVideoMaterial(ctx, "/api/v3/")
 	require.Nil(t, proxyErr)
@@ -969,6 +986,16 @@ func TestProxySignedVideoMaterialPreservesSignatureHeaders(t *testing.T) {
 	require.Equal(t, "HMAC-SHA256 Credential=ak/test, SignedHeaders=host;x-date, Signature=abc", upstreamAuthorization)
 	require.Equal(t, "20260706T010203Z", upstreamDate)
 	require.JSONEq(t, `{"PageNumber":1}`, upstreamBody)
+	logOutput := logBuffer.String()
+	upstreamRequestLine := lastVideoMaterialLogLine(t, logOutput, "material_upstream_request")
+	upstreamResponseLine := lastVideoMaterialLogLine(t, logOutput, "material_upstream_response")
+	clientResponseLine := lastVideoMaterialLogLine(t, logOutput, "material_client_response")
+	assert.Contains(t, upstreamRequestLine, `stage="ListAssets"`)
+	assert.Contains(t, upstreamRequestLine, `body={"PageNumber":1}`)
+	assert.Contains(t, upstreamResponseLine, `status_code=200 body={"ResponseMetadata"`)
+	assert.NotContains(t, logOutput, "unused-for-signed-proxy")
+	assert.NotContains(t, upstreamRequestLine, "HMAC-SHA256")
+	assert.NotContains(t, clientResponseLine, `upstream_body=`)
 }
 
 func TestProxySignedVideoMaterialPreservesCanonicalPathAndRejectsBearer(t *testing.T) {

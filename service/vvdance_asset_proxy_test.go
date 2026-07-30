@@ -112,9 +112,10 @@ func TestVVDanceAssetClientLogsUnifiedUpstreamCallWithoutCredentials(t *testing.
 	assert.Equal(t, http.StatusBadRequest, statusCode)
 	assert.JSONEq(t, `{"success":false,"message":"invalid asset URL"}`, string(responseBody))
 	logOutput := logBuffer.String()
-	requestLine := lastVideoMaterialLogLine(t, logOutput, "video_material_upstream_request")
-	responseLine := lastVideoMaterialLogLine(t, logOutput, "video_material_upstream_response")
-	assert.Contains(t, requestLine, `request_id="req-material-upstream"`)
+	requestLine := lastVideoMaterialLogLine(t, logOutput, "material_upstream_request")
+	responseLine := lastVideoMaterialLogLine(t, logOutput, "material_upstream_response")
+	assert.Contains(t, logOutput, `| req-material-upstream | material_upstream_request`)
+	assert.NotContains(t, requestLine, `request_id=`)
 	assert.Contains(t, requestLine, `stage="CreateAsset" attempt=1`)
 	assert.Contains(t, requestLine, `channel_id=91`)
 	assert.Contains(t, requestLine, `channel_name="seedance-overseas"`)
@@ -123,8 +124,12 @@ func TestVVDanceAssetClientLogsUnifiedUpstreamCallWithoutCredentials(t *testing.
 	assert.Contains(t, requestLine, "access_token=%2A%2A%2Amasked%2A%2A%2A")
 	assert.Contains(t, responseLine, `status_code=400`)
 	assert.Contains(t, responseLine, `body={"success":false,"message":"invalid asset URL"}`)
-	assert.Equal(t, 1, strings.Count(logOutput, "video_material_upstream_request "))
-	assert.Equal(t, 1, strings.Count(logOutput, "video_material_upstream_response "))
+	assert.Less(t, strings.Index(responseLine, `provider="vvdance"`), strings.Index(responseLine, `method="POST"`))
+	assert.Less(t, strings.Index(responseLine, `method="POST"`), strings.Index(responseLine, `target="`))
+	assert.Less(t, strings.Index(responseLine, `target="`), strings.Index(responseLine, `status_code=400`))
+	assert.Less(t, strings.Index(responseLine, `status_code=400`), strings.Index(responseLine, `body=`))
+	assert.Equal(t, 1, strings.Count(logOutput, "material_upstream_request "))
+	assert.Equal(t, 1, strings.Count(logOutput, "material_upstream_response "))
 	assert.NotContains(t, logOutput, "api-secret")
 	assert.NotContains(t, logOutput, "query-secret")
 }
@@ -152,7 +157,7 @@ func TestVVDanceAssetClientLogsOnlyPolledTargetSummary(t *testing.T) {
 	require.NotNil(t, asset)
 	assert.Equal(t, "target-asset", asset.AssetID)
 	assert.JSONEq(t, `{"id":"target-record","assetId":"target-asset","assetUrl":"","name":"wanted","kind":"","imageCategory":"","mimeType":"","status":"processing","error":null}`, string(raw))
-	responseLine := lastVideoMaterialLogLine(t, logBuffer.String(), "video_material_upstream_response")
+	responseLine := lastVideoMaterialLogLine(t, logBuffer.String(), "material_upstream_response")
 	assert.Contains(t, responseLine, `body={"target_record_id":"target-record","found":true,"status":"processing","asset_id":"target-asset"}`)
 	assert.NotContains(t, responseLine, "other-record")
 	assert.NotContains(t, responseLine, "unrelated")
@@ -177,7 +182,7 @@ func TestVVDanceAssetClientKeepsRawPollResponseWhenParsingFails(t *testing.T) {
 	_, _, err := client.findByRecordID(ctx, "target-record", "")
 
 	require.Error(t, err)
-	responseLine := lastVideoMaterialLogLine(t, logBuffer.String(), "video_material_upstream_response")
+	responseLine := lastVideoMaterialLogLine(t, logBuffer.String(), "material_upstream_response")
 	assert.Contains(t, responseLine, `body={"success":true,"data":`)
 }
 
@@ -348,8 +353,8 @@ func TestUnifiedMaterialOrchestrationEvictsLastVVDanceAssetAndReplaysOnceOnCapac
 	assert.Equal(t, model.VideoAssetStatusStale, evicted.Status)
 
 	logOutput := logBuffer.String()
-	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=1 method="POST"`)
-	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=2/2 method="POST"`)
+	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=1 channel_id=92`)
+	assert.Contains(t, logOutput, `stage="CreateAsset" attempt=2/2 channel_id=92`)
 	assert.Contains(t, logOutput, `stage="CapacityCleanup"`)
 	assert.Contains(t, logOutput, `{"purpose":"capacity_cleanup","items":1,"total":101}`)
 }

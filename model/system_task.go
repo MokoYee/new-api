@@ -22,6 +22,7 @@ const (
 	SystemTaskTypeMidjourneyPoll            = "midjourney_poll"
 	SystemTaskTypeAsyncTaskPoll             = "async_task_poll"
 	SystemTaskTypeVVDanceAssetPoll          = "vvdance_asset_poll"
+	SystemTaskTypeVideoAssetGroupCleanup    = "video_asset_group_cleanup"
 	SystemTaskTypeGatewayTelemetryRetention = "gateway_telemetry_retention"
 )
 
