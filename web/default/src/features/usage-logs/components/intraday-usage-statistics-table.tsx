@@ -44,11 +44,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import {
-  formatDateTimeStr,
-  formatLogQuota,
-  formatTimestampToDate,
-} from '@/lib/format'
+import dayjs from '@/lib/dayjs'
+import { formatLogQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { getIntradayUsageStats } from '../intraday-api'
@@ -524,8 +521,9 @@ function formatCompactNumber(value: number) {
 
 function formatIntradayAsOf(value: string | number) {
   if (typeof value === 'number') {
-    const unit = value >= 1_000_000_000_000 ? 'milliseconds' : 'seconds'
-    return formatTimestampToDate(value, unit)
+    if (value === 0) return '-'
+    const milliseconds = value >= 1_000_000_000_000 ? value : value * 1000
+    return dayjs(milliseconds).format('HH:mm')
   }
 
   const normalized = value.trim()
@@ -533,13 +531,15 @@ function formatIntradayAsOf(value: string | number) {
   if (/^\d+$/.test(normalized)) {
     const timestamp = Number(normalized)
     if (Number.isSafeInteger(timestamp)) {
-      const unit = timestamp >= 1_000_000_000_000 ? 'milliseconds' : 'seconds'
-      return formatTimestampToDate(timestamp, unit)
+      if (timestamp === 0) return '-'
+      const milliseconds =
+        timestamp >= 1_000_000_000_000 ? timestamp : timestamp * 1000
+      return dayjs(milliseconds).format('HH:mm')
     }
   }
 
   const date = new Date(normalized)
-  return Number.isNaN(date.getTime()) ? normalized : formatDateTimeStr(date)
+  return Number.isNaN(date.getTime()) ? normalized : dayjs(date).format('HH:mm')
 }
 
 function intradayFiltersEqual(left: IntradayFilters, right: IntradayFilters) {
