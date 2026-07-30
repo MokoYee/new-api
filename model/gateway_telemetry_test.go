@@ -156,6 +156,51 @@ func TestGetBillingEventsAfterContextReadsExistingConsumeLogs(t *testing.T) {
 	assert.Equal(t, "req-refund", afterConsume[0].RequestId)
 }
 
+func TestGetLatestBillingEventCursorIgnoresNonBillingLogs(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+
+	require.NoError(t, LOG_DB.Create(&Log{
+		RequestId: "req-consume", CreatedAt: 1, Type: LogTypeConsume,
+	}).Error)
+	require.NoError(t, LOG_DB.Create(&Log{
+		RequestId: "req-error", CreatedAt: 2, Type: LogTypeError,
+	}).Error)
+	refund := &Log{RequestId: "req-refund", CreatedAt: 3, Type: LogTypeRefund}
+	require.NoError(t, LOG_DB.Create(refund).Error)
+	require.NoError(t, LOG_DB.Create(&Log{
+		RequestId: "req-latest-error", CreatedAt: 4, Type: LogTypeError,
+	}).Error)
+
+	cursor, err := GetLatestBillingEventCursorContext(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, int64(refund.Id), cursor.Id)
+}
+
+func TestGetBillingEventsBeforeContextRespectsExclusiveBounds(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+
+	floor := &Log{RequestId: "req-floor", CreatedAt: 1, Type: LogTypeConsume}
+	require.NoError(t, LOG_DB.Create(floor).Error)
+	require.NoError(t, LOG_DB.Create(&Log{
+		RequestId: "req-error", CreatedAt: 2, Type: LogTypeError,
+	}).Error)
+	refund := &Log{RequestId: "req-refund", CreatedAt: 3, Type: LogTypeRefund}
+	require.NoError(t, LOG_DB.Create(refund).Error)
+	latest := &Log{RequestId: "req-latest", CreatedAt: 4, Type: LogTypeConsume}
+	require.NoError(t, LOG_DB.Create(latest).Error)
+
+	rows, err := GetBillingEventsBeforeContext(
+		context.Background(),
+		GatewayTelemetryCursor{Id: int64(latest.Id) + 1},
+		GatewayTelemetryCursor{Id: int64(floor.Id)},
+		10,
+	)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, "req-latest", rows[0].RequestId)
+	assert.Equal(t, "req-refund", rows[1].RequestId)
+}
+
 func TestInsertRelayRequestTelemetryStoresTraceWithOutcome(t *testing.T) {
 	setupGatewayTelemetryTestDB(t)
 

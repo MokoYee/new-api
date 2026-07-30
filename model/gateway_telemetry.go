@@ -275,6 +275,58 @@ func GetBillingEventsAfterContext(ctx context.Context, cursor GatewayTelemetryCu
 	if err != nil {
 		return nil, err
 	}
+	return billingEventsFromLogs(logs), nil
+}
+
+func GetLatestBillingEventCursorContext(ctx context.Context) (GatewayTelemetryCursor, error) {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return GatewayTelemetryCursor{}, ErrGatewayTelemetryExportUnsupported
+	}
+	var latest Log
+	err := LOG_DB.WithContext(ctx).Model(&Log{}).
+		Select("id").
+		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
+		Order("id DESC").
+		Take(&latest).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return GatewayTelemetryCursor{}, nil
+	}
+	if err != nil {
+		return GatewayTelemetryCursor{}, err
+	}
+	return GatewayTelemetryCursor{Id: int64(latest.Id)}, nil
+}
+
+func GetBillingEventsBeforeContext(
+	ctx context.Context,
+	cursor GatewayTelemetryCursor,
+	floor GatewayTelemetryCursor,
+	limit int,
+) ([]BillingEvent, error) {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return nil, ErrGatewayTelemetryExportUnsupported
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	if cursor.Id <= 0 || floor.Id >= cursor.Id {
+		return []BillingEvent{}, nil
+	}
+	var logs []Log
+	err := LOG_DB.WithContext(ctx).Model(&Log{}).
+		Where("id < ?", cursor.Id).
+		Where("id > ?", floor.Id).
+		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
+		Order("id DESC").
+		Limit(limit).
+		Find(&logs).Error
+	if err != nil {
+		return nil, err
+	}
+	return billingEventsFromLogs(logs), nil
+}
+
+func billingEventsFromLogs(logs []Log) []BillingEvent {
 	rows := make([]BillingEvent, 0, len(logs))
 	for _, log := range logs {
 		other, _ := common.StrToMap(log.Other)
@@ -297,7 +349,7 @@ func GetBillingEventsAfterContext(ctx context.Context, cursor GatewayTelemetryCu
 			CompletionTokens: int64(log.CompletionTokens),
 		})
 	}
-	return rows, nil
+	return rows
 }
 
 func GetRelayRequestTraceByRequestId(requestId string) (*RelayRequestTrace, error) {

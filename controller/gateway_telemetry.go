@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -33,9 +34,10 @@ func GetGatewayTelemetrySchema(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data": gin.H{
-			"schema_version":   model.GatewayTelemetrySchemaVersion,
-			"export_supported": model.GatewayTelemetryExportSupported(),
-			"streams":          []string{"request_outcome", "request_trace", "billing_event"},
+			"schema_version":             model.GatewayTelemetrySchemaVersion,
+			"export_supported":           model.GatewayTelemetryExportSupported(),
+			"streams":                    []string{"request_outcome", "request_trace", "billing_event"},
+			"billing_backfill_supported": true,
 			"cursor": gin.H{
 				"version": gatewayTelemetryCursorVersion,
 				"order":   []string{"id"},
@@ -153,6 +155,102 @@ func GetGatewayTelemetryBillingEvents(c *gin.Context) {
 	gatewayTelemetryPageResponse(c, rows, nextCursor, hasMore)
 }
 
+func GetGatewayTelemetryBillingCheckpoint(c *gin.Context) {
+	if gatewayTelemetryExportUnavailable(c) || gatewayTelemetryBillingUnavailable(c) {
+		return
+	}
+	floor, err := decodeGatewayTelemetryCursor(strings.TrimSpace(c.Query("floor_cursor")))
+	if err != nil {
+		gatewayTelemetryBadRequest(c, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), gatewayTelemetryQueryTimeout)
+	defer cancel()
+	latest, err := model.GetLatestBillingEventCursorContext(ctx)
+	if err != nil {
+		gatewayTelemetryQueryError(c)
+		return
+	}
+	if latest.Id <= floor.Id {
+		forwardCursor := strings.TrimSpace(c.Query("floor_cursor"))
+		c.JSON(http.StatusOK, gin.H{
+			"success": true,
+			"data": gin.H{
+				"schema_version":  model.GatewayTelemetrySchemaVersion,
+				"forward_cursor":  forwardCursor,
+				"backfill_cursor": "",
+				"has_backfill":    false,
+				"generated_at":    time.Now().UTC().Format(gatewayTelemetryGeneratedTimeFormat),
+			},
+		})
+		return
+	}
+	if latest.Id == math.MaxInt64 {
+		gatewayTelemetryQueryError(c)
+		return
+	}
+	forwardCursor, err := encodeGatewayTelemetryCursor(latest)
+	if err != nil {
+		gatewayTelemetryQueryError(c)
+		return
+	}
+	backfillCursor, err := encodeGatewayTelemetryCursor(model.GatewayTelemetryCursor{Id: latest.Id + 1})
+	if err != nil {
+		gatewayTelemetryQueryError(c)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"data": gin.H{
+			"schema_version":  model.GatewayTelemetrySchemaVersion,
+			"forward_cursor":  forwardCursor,
+			"backfill_cursor": backfillCursor,
+			"has_backfill":    true,
+			"generated_at":    time.Now().UTC().Format(gatewayTelemetryGeneratedTimeFormat),
+		},
+	})
+}
+
+func GetGatewayTelemetryBillingBackfill(c *gin.Context) {
+	if gatewayTelemetryExportUnavailable(c) || gatewayTelemetryBillingUnavailable(c) {
+		return
+	}
+	cursor, limit, err := parseGatewayTelemetryPage(c)
+	if err != nil {
+		gatewayTelemetryBadRequest(c, err)
+		return
+	}
+	floor, err := decodeGatewayTelemetryCursor(strings.TrimSpace(c.Query("floor_cursor")))
+	if err != nil || cursor.Id <= 0 || floor.Id >= cursor.Id {
+		gatewayTelemetryBadRequest(c, errors.New("invalid billing backfill bounds"))
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), gatewayTelemetryQueryTimeout)
+	defer cancel()
+	rows, err := model.GetBillingEventsBeforeContext(ctx, cursor, floor, limit+1)
+	if err != nil {
+		gatewayTelemetryQueryError(c)
+		return
+	}
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	nextCursor := ""
+	if len(rows) > 0 {
+		if rows[len(rows)-1].Id <= 0 {
+			gatewayTelemetryQueryError(c)
+			return
+		}
+		nextCursor, err = encodeGatewayTelemetryCursor(model.GatewayTelemetryCursor{Id: rows[len(rows)-1].Id})
+		if err != nil {
+			gatewayTelemetryQueryError(c)
+			return
+		}
+	}
+	gatewayTelemetryPageResponse(c, rows, nextCursor, hasMore)
+}
+
 func GetGatewayTelemetryRequestTrace(c *gin.Context) {
 	if gatewayTelemetryExportUnavailable(c) {
 		return
@@ -215,6 +313,17 @@ func gatewayTelemetryExportUnavailable(c *gin.Context) bool {
 	c.JSON(http.StatusNotFound, gin.H{
 		"success": false,
 		"message": model.ErrGatewayTelemetryExportUnsupported.Error(),
+	})
+	return true
+}
+
+func gatewayTelemetryBillingUnavailable(c *gin.Context) bool {
+	if service.GatewayTelemetryBillingEventsEnabled() {
+		return false
+	}
+	c.JSON(http.StatusNotFound, gin.H{
+		"success": false,
+		"message": "gateway billing telemetry is disabled",
 	})
 	return true
 }
