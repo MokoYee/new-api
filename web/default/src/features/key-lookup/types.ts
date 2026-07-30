@@ -29,6 +29,8 @@ export type KeyLookupToken = {
   unlimited_quota: boolean
   model_limits_enabled: boolean
   model_limits: Record<string, boolean>
+  current_group_ratio?: number
+  has_special_group_ratio: boolean
 }
 
 export type KeyLookupLog = {
@@ -44,9 +46,17 @@ export type KeyLookupLog = {
   cache_write_1h_tokens: number
   quota: number
   use_time: number
+  first_response_time_ms?: number
   is_stream: boolean
   detail: string
   request_path: string
+  pricing?: KeyLookupPricing
+}
+
+export type KeyLookupPricing = {
+  model_ratio?: number
+  completion_ratio?: number
+  model_price?: number
 }
 
 export type KeyLookupSummary = {

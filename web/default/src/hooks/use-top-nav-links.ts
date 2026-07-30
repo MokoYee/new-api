@@ -88,7 +88,7 @@ export function useTopNavLinks(): TopNavLink[] {
 
   // Key lookup
   if (modules?.keyLookup !== false) {
-    links.push({ title: t('Key Lookup'), href: '/key' })
+    links.push({ title: t('Usage Lookup'), href: '/key' })
   }
 
   // Docs (supports external links)

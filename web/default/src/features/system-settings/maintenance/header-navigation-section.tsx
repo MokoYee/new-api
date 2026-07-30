@@ -171,7 +171,7 @@ export function HeaderNavigationSection({
     },
     {
       key: 'keyLookup',
-      title: t('Key Lookup'),
+      title: t('Usage Lookup'),
       description: t('Public key balance and usage lookup.'),
     },
     {

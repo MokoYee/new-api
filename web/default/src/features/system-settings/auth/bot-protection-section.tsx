@@ -108,7 +108,7 @@ export function BotProtectionSection({
                   <FormLabel>{t('Enable Turnstile')}</FormLabel>
                   <FormDescription>
                     {t(
-                      'Protect login, registration, password recovery, check-in, and key lookup with Cloudflare Turnstile.'
+                      'Protect login, registration, password recovery, check-in, and usage lookup with Cloudflare Turnstile.'
                     )}
                   </FormDescription>
                 </SettingsSwitchContent>
@@ -128,10 +128,12 @@ export function BotProtectionSection({
             render={({ field }) => (
               <SettingsSwitchItem>
                 <SettingsSwitchContent>
-                  <FormLabel>{t('Enable Turnstile for key lookup')}</FormLabel>
+                  <FormLabel>
+                    {t('Enable Turnstile for usage lookup')}
+                  </FormLabel>
                   <FormDescription>
                     {t(
-                      'Protect only the public key lookup page when the global Turnstile switch is off.'
+                      'Protect only the public usage lookup page when the global Turnstile switch is off.'
                     )}
                   </FormDescription>
                 </SettingsSwitchContent>

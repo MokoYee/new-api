@@ -10,6 +10,8 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
@@ -23,9 +25,13 @@ func setupKeyLookupControllerTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 
 	db := openTokenControllerTestDB(t)
-	if err := db.AutoMigrate(&model.Token{}, &model.Log{}); err != nil {
-		t.Fatalf("failed to migrate key lookup tables: %v", err)
-	}
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.Log{}))
+	require.NoError(t, db.Create(&model.User{
+		Id:       1,
+		Username: "lookup-user",
+		Password: "test-password",
+		Group:    "default",
+	}).Error)
 	return db
 }
 
@@ -204,10 +210,19 @@ func TestQueryKeyUsageReturnsLatest100Records(t *testing.T) {
 			RequestId:         "req-hidden",
 			UpstreamRequestId: "upstream-hidden",
 			Other: common.MapToJsonStr(map[string]interface{}{
-				"request_path":       "/v1/chat/completions",
-				"cache_tokens":       3,
-				"cache_write_tokens": 4,
-				"admin_info":         map[string]interface{}{"use_channel": []string{"hidden-channel"}},
+				"request_path":        "/v1/chat/completions",
+				"cache_tokens":        3,
+				"cache_write_tokens":  4,
+				"frt":                 1250.0,
+				"model_ratio":         2.5,
+				"completion_ratio":    6.0,
+				"group_ratio":         0.9,
+				"user_group_ratio":    -1.0,
+				"billing_mode":        "tiered_expr",
+				"expr_b64":            "encoded-expression",
+				"matched_tier":        "standard",
+				"upstream_model_name": "hidden-upstream-model",
+				"admin_info":          map[string]interface{}{"use_channel": []string{"hidden-channel"}},
 			}),
 		}
 		if err := db.Create(log).Error; err != nil {
@@ -238,13 +253,27 @@ func TestQueryKeyUsageReturnsLatest100Records(t *testing.T) {
 	if response.Data.Summary.NetQuota != keyLookupLogLimit*10 {
 		t.Fatalf("expected net quota=%d, got %d", keyLookupLogLimit*10, response.Data.Summary.NetQuota)
 	}
+	latest := response.Data.Logs[0]
+	require.NotNil(t, latest.FirstResponseTimeMs)
+	assert.InDelta(t, 1250, *latest.FirstResponseTimeMs, 0.001)
+	require.NotNil(t, latest.Pricing)
+	require.NotNil(t, latest.Pricing.ModelRatio)
+	require.NotNil(t, latest.Pricing.CompletionRatio)
+	assert.InDelta(t, 2.5, *latest.Pricing.ModelRatio, 0.001)
+	assert.InDelta(t, 6, *latest.Pricing.CompletionRatio, 0.001)
+	require.NotNil(t, response.Data.Token.CurrentGroupRatio)
+	assert.InDelta(t, 1, *response.Data.Token.CurrentGroupRatio, 0.001)
+	assert.False(t, response.Data.Token.HasSpecialRatio)
 	if strings.Contains(recorder.Body.String(), token.Key) {
 		t.Fatalf("response leaked full token key")
 	}
 	if strings.Contains(recorder.Body.String(), "req-hidden") ||
 		strings.Contains(recorder.Body.String(), "upstream-hidden") ||
 		strings.Contains(recorder.Body.String(), "127.0.0.1") ||
-		strings.Contains(recorder.Body.String(), "hidden-channel") {
+		strings.Contains(recorder.Body.String(), "hidden-channel") ||
+		strings.Contains(recorder.Body.String(), "hidden-upstream-model") ||
+		strings.Contains(recorder.Body.String(), "encoded-expression") ||
+		strings.Contains(recorder.Body.String(), "matched_tier") {
 		t.Fatalf("response leaked internal log fields")
 	}
 }

@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -37,24 +39,35 @@ type keyLookupTokenDTO struct {
 	UnlimitedQuota     bool            `json:"unlimited_quota"`
 	ModelLimitsEnabled bool            `json:"model_limits_enabled"`
 	ModelLimits        map[string]bool `json:"model_limits"`
+	CurrentGroupRatio  *float64        `json:"current_group_ratio,omitempty"`
+	HasSpecialRatio    bool            `json:"has_special_group_ratio"`
 }
 
 type keyLookupLogDTO struct {
-	CreatedAt        int64  `json:"created_at"`
-	Type             int    `json:"type"`
-	ModelName        string `json:"model_name"`
-	PromptTokens     int    `json:"prompt_tokens"`
-	CompletionTokens int    `json:"completion_tokens"`
-	TotalTokens      int    `json:"total_tokens"`
-	CacheTokens      int    `json:"cache_tokens"`
-	CacheWriteTokens int    `json:"cache_write_tokens"`
-	CacheWrite5m     int    `json:"cache_write_5m_tokens"`
-	CacheWrite1h     int    `json:"cache_write_1h_tokens"`
-	Quota            int    `json:"quota"`
-	UseTime          int    `json:"use_time"`
-	IsStream         bool   `json:"is_stream"`
-	Detail           string `json:"detail"`
-	RequestPath      string `json:"request_path"`
+	CreatedAt           int64                `json:"created_at"`
+	Type                int                  `json:"type"`
+	ModelName           string               `json:"model_name"`
+	PromptTokens        int                  `json:"prompt_tokens"`
+	CompletionTokens    int                  `json:"completion_tokens"`
+	TotalTokens         int                  `json:"total_tokens"`
+	CacheTokens         int                  `json:"cache_tokens"`
+	CacheWriteTokens    int                  `json:"cache_write_tokens"`
+	CacheWrite5m        int                  `json:"cache_write_5m_tokens"`
+	CacheWrite1h        int                  `json:"cache_write_1h_tokens"`
+	Quota               int                  `json:"quota"`
+	UseTime             int                  `json:"use_time"`
+	FirstResponseTimeMs *float64             `json:"first_response_time_ms,omitempty"`
+	IsStream            bool                 `json:"is_stream"`
+	Detail              string               `json:"detail"`
+	RequestPath         string               `json:"request_path"`
+	Pricing             *keyLookupPricingDTO `json:"pricing,omitempty"`
+}
+
+// keyLookupPricingDTO 只公开生成基础价格文案所需的历史快照。
+type keyLookupPricingDTO struct {
+	ModelRatio      *float64 `json:"model_ratio,omitempty"`
+	CompletionRatio *float64 `json:"completion_ratio,omitempty"`
+	ModelPrice      *float64 `json:"model_price,omitempty"`
 }
 
 type keyLookupSummaryDTO struct {
@@ -163,6 +176,46 @@ func stringFromLogOther(other map[string]interface{}, keys ...string) string {
 	return ""
 }
 
+func numberFromLogOther(other map[string]interface{}, key string) *float64 {
+	if other == nil {
+		return nil
+	}
+	value, ok := other[key]
+	if !ok {
+		return nil
+	}
+
+	var number float64
+	switch v := value.(type) {
+	case int:
+		number = float64(v)
+	case int64:
+		number = float64(v)
+	case float64:
+		number = v
+	case float32:
+		number = float64(v)
+	default:
+		return nil
+	}
+	if math.IsNaN(number) || math.IsInf(number, 0) {
+		return nil
+	}
+	return &number
+}
+
+func buildKeyLookupPricing(other map[string]interface{}) *keyLookupPricingDTO {
+	pricing := keyLookupPricingDTO{
+		ModelRatio:      numberFromLogOther(other, "model_ratio"),
+		CompletionRatio: numberFromLogOther(other, "completion_ratio"),
+		ModelPrice:      numberFromLogOther(other, "model_price"),
+	}
+	if pricing == (keyLookupPricingDTO{}) {
+		return nil
+	}
+	return &pricing
+}
+
 func buildKeyLookupLog(log *model.Log) keyLookupLogDTO {
 	other, _ := common.StrToMap(log.Other)
 	cacheTokens := intFromLogOther(other, "cache_tokens")
@@ -172,21 +225,23 @@ func buildKeyLookupLog(log *model.Log) keyLookupLogDTO {
 	requestPath := stringFromLogOther(other, "request_path")
 
 	return keyLookupLogDTO{
-		CreatedAt:        log.CreatedAt,
-		Type:             log.Type,
-		ModelName:        log.ModelName,
-		PromptTokens:     log.PromptTokens,
-		CompletionTokens: log.CompletionTokens,
-		TotalTokens:      log.PromptTokens + log.CompletionTokens,
-		CacheTokens:      cacheTokens,
-		CacheWriteTokens: cacheWriteTokens,
-		CacheWrite5m:     cacheWrite5m,
-		CacheWrite1h:     cacheWrite1h,
-		Quota:            log.Quota,
-		UseTime:          log.UseTime,
-		IsStream:         log.IsStream,
-		Detail:           log.Content,
-		RequestPath:      requestPath,
+		CreatedAt:           log.CreatedAt,
+		Type:                log.Type,
+		ModelName:           log.ModelName,
+		PromptTokens:        log.PromptTokens,
+		CompletionTokens:    log.CompletionTokens,
+		TotalTokens:         log.PromptTokens + log.CompletionTokens,
+		CacheTokens:         cacheTokens,
+		CacheWriteTokens:    cacheWriteTokens,
+		CacheWrite5m:        cacheWrite5m,
+		CacheWrite1h:        cacheWrite1h,
+		Quota:               log.Quota,
+		UseTime:             log.UseTime,
+		FirstResponseTimeMs: numberFromLogOther(other, "frt"),
+		IsStream:            log.IsStream,
+		Detail:              log.Content,
+		RequestPath:         requestPath,
+		Pricing:             buildKeyLookupPricing(other),
 	}
 }
 
@@ -264,6 +319,29 @@ func QueryKeyUsage(c *gin.Context) {
 		items = append(items, buildKeyLookupLog(log))
 	}
 
+	var currentGroupRatio *float64
+	hasSpecialGroupRatio := false
+	if token.Group != "auto" {
+		user, err := model.GetUserCache(token.UserId)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		userGroup := user.Group
+		usingGroup := token.Group
+		if usingGroup == "" {
+			usingGroup = userGroup
+		}
+		if usingGroup != "" {
+			ratio, hasSpecialRatio := ratio_setting.GetGroupGroupRatio(userGroup, usingGroup)
+			if !hasSpecialRatio {
+				ratio = ratio_setting.GetGroupRatio(usingGroup)
+			}
+			hasSpecialGroupRatio = hasSpecialRatio
+			currentGroupRatio = &ratio
+		}
+	}
+
 	response := keyLookupResponse{
 		Token: keyLookupTokenDTO{
 			Name:               token.Name,
@@ -278,6 +356,8 @@ func QueryKeyUsage(c *gin.Context) {
 			UnlimitedQuota:     token.UnlimitedQuota,
 			ModelLimitsEnabled: token.ModelLimitsEnabled,
 			ModelLimits:        token.GetModelLimitsMap(),
+			CurrentGroupRatio:  currentGroupRatio,
+			HasSpecialRatio:    hasSpecialGroupRatio,
 		},
 		Summary: buildKeyLookupSummary(logs),
 		Logs:    items,

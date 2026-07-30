@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ChevronLeft,
   ChevronRight,
@@ -25,12 +24,15 @@ import {
   EyeOff,
   KeyRound,
   Search,
-  ShieldCheck,
 } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
+
 import { PublicLayout } from '@/components/layout'
 import { PageTransition } from '@/components/page-transition'
+import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
+import { Turnstile } from '@/components/turnstile'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import {
@@ -60,7 +62,6 @@ import {
   InputGroupInput,
 } from '@/components/ui/input-group'
 import { Spinner } from '@/components/ui/spinner'
-import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
 import {
   Table,
   TableBody,
@@ -69,18 +70,22 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import { Turnstile } from '@/components/turnstile'
+import { ModelBadge } from '@/features/usage-logs/components/model-badge'
+import {
+  StreamTpsCell,
+  TimingMetricsCell,
+} from '@/features/usage-logs/components/timing-metrics-cell'
+import { isTimingLogType } from '@/features/usage-logs/lib/utils'
+import { useStatus } from '@/hooks/use-status'
 import {
   formatLogQuota,
   formatTimestampToDate,
   formatTokens,
-  formatUseTime,
 } from '@/lib/format'
 import { cn, getPageNumbers } from '@/lib/utils'
-import { useStatus } from '@/hooks/use-status'
-import { ModelBadge } from '@/features/usage-logs/components/model-badge'
-import { getResponseTimeColor } from '@/features/usage-logs/lib/format'
+
 import { queryKeyUsage } from './api'
+import { PricingCell } from './pricing-cell'
 import type { KeyLookupData, KeyLookupLog } from './types'
 
 const PAGE_SIZE = 10
@@ -172,12 +177,12 @@ function MetricCard(props: {
   accent?: 'default' | 'success' | 'warning'
   mono?: boolean
 }) {
-  const accent =
-    props.accent === 'success'
-      ? 'text-emerald-600 dark:text-emerald-400'
-      : props.accent === 'warning'
-        ? 'text-amber-600 dark:text-amber-400'
-        : 'text-foreground'
+  let accent = 'text-foreground'
+  if (props.accent === 'success') {
+    accent = 'text-emerald-600 dark:text-emerald-400'
+  } else if (props.accent === 'warning') {
+    accent = 'text-amber-600 dark:text-amber-400'
+  }
 
   return (
     <div className='bg-muted/35 flex min-h-[76px] min-w-0 flex-col justify-center rounded-lg border px-3 py-2.5'>
@@ -205,7 +210,7 @@ function KeyInfoPanel({ data }: { data: KeyLookupData }) {
     <Card className='overflow-hidden'>
       <CardContent className='p-4'>
         <div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-5'>
-          <div className='bg-muted/25 flex min-h-[76px] min-w-0 items-center rounded-lg border px-3 py-2.5'>
+          <div className='bg-muted/25 flex min-h-[76px] min-w-0 flex-col justify-center rounded-lg border px-3 py-2.5'>
             <div className='flex min-w-0 items-center gap-2'>
               <span className='truncate text-base font-semibold'>
                 {token.name || t('Unnamed key')}
@@ -220,6 +225,16 @@ function KeyInfoPanel({ data }: { data: KeyLookupData }) {
                 {statusLabel(token.status, t)}
               </Badge>
             </div>
+            {token.current_group_ratio != null && (
+              <span className='text-muted-foreground mt-1 text-xs tabular-nums'>
+                {t(
+                  token.has_special_group_ratio
+                    ? 'User Exclusive Ratio'
+                    : 'Group Ratio'
+                )}{' '}
+                {Number(token.current_group_ratio.toFixed(4))}x
+              </span>
+            )}
           </div>
           <MetricCard
             label={t('Remaining quota')}
@@ -274,7 +289,8 @@ function TokensCell({ log }: { log: KeyLookupLog }) {
     <div className='flex min-w-0 flex-col gap-0.5'>
       {hasPrimaryTokens && (
         <span className='font-mono text-xs font-medium tabular-nums'>
-          {formatTokens(log.prompt_tokens)} / {formatTokens(log.completion_tokens)}
+          {formatTokens(log.prompt_tokens)} /{' '}
+          {formatTokens(log.completion_tokens)}
         </span>
       )}
       {cacheTotal > 0 && (
@@ -288,36 +304,9 @@ function TokensCell({ log }: { log: KeyLookupLog }) {
 
 function QuotaPill({ value }: { value: number }) {
   return (
-    <span className='border-border/80 bg-muted/60 inline-flex h-6 w-fit items-center rounded-md border px-2 text-sm leading-none [font-family:var(--font-body)] font-semibold tabular-nums'>
+    <span className='border-border/80 bg-muted/60 inline-flex h-6 w-fit items-center rounded-md border px-2 [font-family:var(--font-body)] text-sm leading-none font-semibold tabular-nums'>
       {formatLogQuota(value)}
     </span>
-  )
-}
-
-function DurationPill({ value }: { value: number }) {
-  const variant = getResponseTimeColor(value || 0, 0)
-  const timingBgMap: Record<string, string> = {
-    success:
-      'border border-emerald-200/40 bg-emerald-50/35 dark:border-emerald-900/40 dark:bg-emerald-950/15',
-    warning:
-      'border border-amber-200/45 bg-amber-50/35 dark:border-amber-900/40 dark:bg-amber-950/15',
-    danger:
-      'border border-rose-200/50 bg-rose-50/35 dark:border-rose-900/40 dark:bg-rose-950/15',
-    neutral:
-      'border border-border/60 bg-muted/30 dark:border-border/40 dark:bg-muted/20',
-  }
-
-  return (
-    <StatusBadge
-      label={formatUseTime(value || 0)}
-      variant={variant as StatusBadgeProps['variant']}
-      size='sm'
-      copyable={false}
-      className={cn(
-        'rounded-md font-mono tabular-nums',
-        timingBgMap[variant] || timingBgMap.neutral
-      )}
-    />
   )
 }
 
@@ -326,10 +315,26 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
   const [page, setPage] = useState(1)
   const totalPages = Math.max(1, Math.ceil(logs.length / PAGE_SIZE))
   const currentPage = Math.min(page, totalPages)
-  const pageNumbers = getPageNumbers(currentPage, totalPages)
+  const keyedLogs = useMemo(
+    () =>
+      logs.map((log, position) => ({
+        log,
+        rowKey: `${log.created_at}-${log.type}-${position}`,
+      })),
+    [logs]
+  )
   const visibleLogs = useMemo(
-    () => logs.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
-    [currentPage, logs]
+    () =>
+      keyedLogs.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE),
+    [currentPage, keyedLogs]
+  )
+  const keyedPageNumbers = useMemo(
+    () =>
+      getPageNumbers(currentPage, totalPages).map((pageNumber, position) => ({
+        pageNumber,
+        pageKey: `${pageNumber}-${position}`,
+      })),
+    [currentPage, totalPages]
   )
 
   useEffect(() => {
@@ -362,49 +367,54 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
       </CardHeader>
       <CardContent className='space-y-3 px-5 pb-5'>
         <div className='rounded-lg border'>
-          <Table className='w-full min-w-[820px] table-fixed text-sm'>
+          <Table className='w-full min-w-[1170px] table-fixed text-sm'>
             <colgroup>
-              <col className='w-[180px]' />
-              <col className='w-[210px]' />
-              <col className='w-[150px]' />
-              <col className='w-[126px]' />
-              <col className='w-[112px]' />
+              <col className='w-[165px]' />
+              <col className='w-[160px]' />
+              <col className='w-[85px]' />
+              <col className='w-[135px]' />
+              <col className='w-[100px]' />
+              <col className='w-[135px]' />
+              <col className='w-[220px]' />
               <col className='w-[170px]' />
             </colgroup>
             <TableHeader className='bg-muted/45'>
               <TableRow className='hover:bg-transparent'>
-                <TableHead className='h-10 px-3 text-xs font-medium text-muted-foreground'>
+                <TableHead className='text-muted-foreground h-10 px-3 text-xs font-medium'>
                   {t('Time')}
                 </TableHead>
-                <TableHead className='h-10 px-3 text-xs font-medium text-muted-foreground'>
+                <TableHead className='text-muted-foreground h-10 px-3 text-xs font-medium'>
                   {t('Model')}
                 </TableHead>
-                <TableHead className='h-10 px-3 text-left text-xs font-medium text-muted-foreground'>
+                <TableHead className='text-muted-foreground h-10 px-3 text-left text-xs font-medium'>
+                  {t('Stream')}
+                </TableHead>
+                <TableHead className='text-muted-foreground h-10 px-3 text-left text-xs font-medium'>
                   {t('Tokens')}
                 </TableHead>
-                <TableHead className='h-10 px-3 text-left text-xs font-medium text-muted-foreground'>
-                  {t('Usage')}
+                <TableHead className='text-muted-foreground h-10 px-3 text-left text-xs font-medium'>
+                  {t('Cost')}
                 </TableHead>
-                <TableHead className='h-10 px-3 text-left text-xs font-medium text-muted-foreground'>
-                  {t('Duration')}
+                <TableHead className='text-muted-foreground h-10 px-3 text-left text-xs font-medium'>
+                  {t('Timing')}
                 </TableHead>
-                <TableHead className='h-10 px-3 text-xs font-medium text-muted-foreground'>
-                  {t('Detail')}
+                <TableHead className='text-muted-foreground h-10 px-3 text-left text-xs font-medium'>
+                  {t('Pricing')}
+                </TableHead>
+                <TableHead className='text-muted-foreground h-10 px-3 text-xs font-medium'>
+                  {t('Endpoint')}
                 </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visibleLogs.map((log, index) => {
+              {visibleLogs.map(({ log, rowKey }) => {
                 const typeMeta = getLogTypeMeta(log.type, t)
                 return (
                   <TableRow
-                    key={`${log.created_at}-${index}`}
-                    className={cn(
-                      'hover:bg-muted/30',
-                      getLogRowTint(log.type)
-                    )}
+                    key={rowKey}
+                    className={cn('hover:bg-muted/30', getLogRowTint(log.type))}
                   >
-                    <TableCell className='h-12 px-3 whitespace-nowrap text-muted-foreground'>
+                    <TableCell className='text-muted-foreground h-14 px-3 whitespace-nowrap'>
                       <div className='flex flex-col gap-0.5'>
                         <span className='font-mono text-xs tabular-nums'>
                           {formatTimestampToDate(log.created_at)}
@@ -418,7 +428,7 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
                         />
                       </div>
                     </TableCell>
-                    <TableCell className='h-12 px-3'>
+                    <TableCell className='h-14 px-3'>
                       <div className='flex max-w-[198px] min-w-0'>
                         {log.model_name ? (
                           <ModelBadge modelName={log.model_name} />
@@ -429,21 +439,61 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
                         )}
                       </div>
                     </TableCell>
-                    <TableCell className='h-12 px-3 text-left'>
+                    <TableCell className='h-14 px-3 text-left'>
+                      {isTimingLogType(log.type) ? (
+                        <StreamTpsCell
+                          isStream={log.is_stream}
+                          tokensPerSecond={
+                            log.use_time > 0 && log.completion_tokens > 0
+                              ? log.completion_tokens / log.use_time
+                              : null
+                          }
+                        />
+                      ) : (
+                        <span className='text-muted-foreground/40 text-xs'>
+                          —
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className='h-14 px-3 text-left'>
                       <TokensCell log={log} />
                     </TableCell>
-                    <TableCell className='h-12 px-3 text-left'>
+                    <TableCell className='h-14 px-3 text-left'>
                       <QuotaPill value={log.quota} />
                     </TableCell>
-                    <TableCell className='h-12 px-3 text-left'>
-                      <DurationPill value={log.use_time} />
+                    <TableCell className='h-14 px-3 text-left'>
+                      {isTimingLogType(log.type) ? (
+                        <TimingMetricsCell
+                          useTimeSec={log.use_time}
+                          completionTokens={log.completion_tokens}
+                          frtMs={log.first_response_time_ms}
+                          isStream={log.is_stream}
+                        />
+                      ) : (
+                        <span className='text-muted-foreground/40 text-xs'>
+                          —
+                        </span>
+                      )}
                     </TableCell>
-                    <TableCell className='h-12 px-3'>
-                      <div
-                        className='truncate text-sm text-muted-foreground'
-                        title={log.detail || log.request_path || undefined}
-                      >
-                        {log.detail || log.request_path || '-'}
+                    <TableCell className='h-14 px-3 text-left'>
+                      <PricingCell log={log} />
+                    </TableCell>
+                    <TableCell className='h-14 px-3'>
+                      <div className='flex min-w-0 flex-col gap-0.5'>
+                        <span
+                          className='text-muted-foreground truncate text-sm'
+                          title={log.request_path || undefined}
+                        >
+                          {log.request_path || '-'}
+                        </span>
+                        {log.type === LOG_TYPE_ERROR && log.detail && (
+                          <span
+                            className='truncate text-xs text-red-500/80'
+                            title={log.detail}
+                          >
+                            {log.detail}
+                          </span>
+                        )}
                       </div>
                     </TableCell>
                   </TableRow>
@@ -469,10 +519,10 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
               <span className='sr-only'>{t('Go to previous page')}</span>
               <ChevronLeft className='size-4' />
             </Button>
-            {pageNumbers.map((pageNumber, index) =>
+            {keyedPageNumbers.map(({ pageNumber, pageKey }) =>
               pageNumber === '...' ? (
                 <span
-                  key={`${pageNumber}-${index}`}
+                  key={pageKey}
                   className='text-muted-foreground px-1 text-sm'
                 >
                   ...
@@ -577,14 +627,12 @@ export function KeyLookup() {
       return
     }
     setTurnstileOpen(true)
-  }, [
-    key,
-    status,
-    statusLoading,
-    t,
-    turnstileEnabled,
-    turnstileSiteKey,
-  ])
+  }, [key, status, statusLoading, t, turnstileEnabled, turnstileSiteKey])
+
+  let queryIcon = <Search className='size-4' />
+  if (loading || statusLoading) {
+    queryIcon = <Spinner className='size-4' />
+  }
 
   return (
     <PublicLayout showMainContainer={false}>
@@ -623,7 +671,7 @@ export function KeyLookup() {
             </div>
             <div>
               <h1 className='text-2xl font-semibold tracking-tight'>
-                {t('Key Lookup')}
+                {t('Key Usage Lookup')}
               </h1>
               <p className='text-muted-foreground text-sm'>
                 {t('Query key balance and recent usage.')}
@@ -674,13 +722,7 @@ export function KeyLookup() {
                 onClick={handleQuery}
                 disabled={loading || statusLoading || !status}
               >
-                {loading || statusLoading ? (
-                  <Spinner className='size-4' />
-                ) : turnstileEnabled ? (
-                  <ShieldCheck className='size-4' />
-                ) : (
-                  <Search className='size-4' />
-                )}
+                {queryIcon}
                 {t('Query')}
               </Button>
             </div>
