@@ -64,7 +64,6 @@ import {
   sideDrawerSwitchItemClassName,
 } from '@/components/drawer-layout'
 import { MultiSelect } from '@/components/multi-select'
-import { PasswordInput } from '@/components/password-input'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -185,6 +184,14 @@ import {
 import { ParamOverrideEditorDialog } from '../dialogs/param-override-editor-dialog'
 import { StatusCodeRiskDialog } from '../dialogs/status-code-risk-dialog'
 import { ModelMappingEditor } from '../model-mapping-editor'
+import {
+  getSeedanceChannelEditorConfig,
+  SEEDANCE_CHANNEL_TYPES,
+} from './provider-extensions/seedance-channel-config'
+import {
+  SeedanceCredentialFields,
+  SeedanceEndpointFields,
+} from './provider-extensions/seedance-provider-fields'
 import {
   ChannelAdvancedSection,
   ChannelApiAccessSection,
@@ -778,6 +785,10 @@ export function ChannelMutateDrawer({
   const currentUpstreamModelUpdateIgnoredModels = form.watch(
     'upstream_model_update_ignored_models'
   )
+  const seedanceEditorConfig = getSeedanceChannelEditorConfig(currentType)
+  const previousSeedanceEditorConfig = getSeedanceChannelEditorConfig(
+    currentRow?.type
+  )
   const {
     unlocked: doubaoApiEditUnlocked,
     handleClick: handleApiConfigSecretClick,
@@ -863,8 +874,7 @@ export function ChannelMutateDrawer({
   const isChannelDetailLoading = isEditing && isChannelLoading
   const supportsMultiKeyAddMode =
     currentType !== 57 &&
-    currentType !== 10021 &&
-    currentType !== 10022 &&
+    (seedanceEditorConfig?.supportsMultiKeyAddMode ?? true) &&
     !(currentType === 41 && vertexKeyType === 'api_key')
   const addModeOptions = useMemo(
     () =>
@@ -988,27 +998,28 @@ export function ChannelMutateDrawer({
   )
   const advancedHaveErrors =
     hasAdvancedSettingsErrors(formErrors) || Boolean(formErrors.advanced_custom)
-  const providerRequiresBaseUrl = [3, 8, 36, 45, 10020, 10021, 10022].includes(
-    currentType
-  )
+  const providerRequiresBaseUrl =
+    [3, 8, 36, 45].includes(currentType) || Boolean(seedanceEditorConfig)
   const providerRequiresOther = [3, 18, 21, 39, 41, 49].includes(currentType)
   const identityComplete = Boolean(currentName?.trim() && currentType > 0)
   const requiresFreshCredential =
     !isEditing ||
     (currentRow?.type !== currentType &&
-      ([10021, 10022].includes(currentRow?.type ?? -1) ||
-        [10021, 10022].includes(currentType)))
+      (Boolean(previousSeedanceEditorConfig?.usesCompositeCredential) ||
+        Boolean(seedanceEditorConfig?.usesCompositeCredential)))
   const credentialsComplete = Boolean(
     (!requiresFreshCredential || currentKey?.trim()) &&
-    (currentType !== 10021 ||
+    (!seedanceEditorConfig?.requiresApiSecret ||
       !requiresFreshCredential ||
       currentApiSecret?.trim()) &&
-    (currentType !== 10022 ||
+    (!seedanceEditorConfig?.requiresMaterialCredential ||
       !requiresFreshCredential ||
       (currentMaterialAccessKey?.trim() && currentMaterialSecretKey?.trim())) &&
     (!providerRequiresBaseUrl || currentBaseUrl?.trim()) &&
-    (![10020, 10022].includes(currentType) || currentAssetBaseUrl?.trim()) &&
-    (currentType !== 10022 || currentAssetPoolId?.trim()) &&
+    (!seedanceEditorConfig?.requiresAssetBaseUrl ||
+      currentAssetBaseUrl?.trim()) &&
+    (!seedanceEditorConfig?.requiresAssetPoolId ||
+      currentAssetPoolId?.trim()) &&
     (!providerRequiresOther || currentOther?.trim())
   )
   const modelsComplete = Boolean(
@@ -1315,7 +1326,7 @@ export function ChannelMutateDrawer({
       }
     }
 
-    if (currentType === 10022) {
+    if (currentType === SEEDANCE_CHANNEL_TYPES.eCloudDance) {
       if (!form.getValues('base_url')) {
         form.setValue('base_url', 'https://zhenze-huhehaote.cmecloud.cn/api/v3')
       }
@@ -1356,15 +1367,20 @@ export function ChannelMutateDrawer({
   }, [form, isEditing, multiKeyMode, supportsMultiKeyAddMode])
 
   useEffect(() => {
-    if (currentType === 10021 || !form.getValues('api_secret')) return
+    if (
+      seedanceEditorConfig?.requiresApiSecret ||
+      !form.getValues('api_secret')
+    ) {
+      return
+    }
     form.setValue('api_secret', '', {
       shouldDirty: false,
       shouldValidate: false,
     })
-  }, [currentType, form])
+  }, [form, seedanceEditorConfig?.requiresApiSecret])
 
   useEffect(() => {
-    if (currentType === 10022) return
+    if (seedanceEditorConfig?.requiresMaterialCredential) return
     for (const fieldName of [
       'material_access_key',
       'material_secret_key',
@@ -1375,7 +1391,7 @@ export function ChannelMutateDrawer({
         shouldValidate: false,
       })
     }
-  }, [currentType, form])
+  }, [form, seedanceEditorConfig?.requiresMaterialCredential])
 
   // Validate base_url - warn if it ends with /v1
   useEffect(() => {
@@ -1680,7 +1696,11 @@ export function ChannelMutateDrawer({
   const onSubmit = useCallback(
     async (data: ChannelFormValues) => {
       // Validate key is required when creating
-      if (!isEditing && data.type !== 10021 && !data.key?.trim()) {
+      if (
+        !isEditing &&
+        data.type !== SEEDANCE_CHANNEL_TYPES.vvDance &&
+        !data.key?.trim()
+      ) {
         form.setError('key', {
           type: 'manual',
           message: ERROR_MESSAGES.REQUIRED_KEY,
@@ -1689,7 +1709,8 @@ export function ChannelMutateDrawer({
       }
 
       const requiresVVDanceCredential =
-        data.type === 10021 && (!isEditing || currentRow?.type !== 10021)
+        data.type === SEEDANCE_CHANNEL_TYPES.vvDance &&
+        (!isEditing || currentRow?.type !== SEEDANCE_CHANNEL_TYPES.vvDance)
       if (
         requiresVVDanceCredential &&
         (!data.key?.trim() || !data.api_secret?.trim())
@@ -1710,7 +1731,8 @@ export function ChannelMutateDrawer({
       }
 
       const requiresECloudDanceCredential =
-        data.type === 10022 && (!isEditing || currentRow?.type !== 10022)
+        data.type === SEEDANCE_CHANNEL_TYPES.eCloudDance &&
+        (!isEditing || currentRow?.type !== SEEDANCE_CHANNEL_TYPES.eCloudDance)
       if (
         requiresECloudDanceCredential &&
         (!data.key?.trim() ||
@@ -1740,8 +1762,9 @@ export function ChannelMutateDrawer({
 
       if (
         isEditing &&
-        (currentRow?.type === 10021 || currentRow?.type === 10022) &&
-        data.type !== currentRow.type &&
+        getSeedanceChannelEditorConfig(currentRow?.type)
+          ?.usesCompositeCredential &&
+        data.type !== currentRow?.type &&
         !data.key?.trim()
       ) {
         form.setError('key', {
@@ -2247,7 +2270,10 @@ export function ChannelMutateDrawer({
 
                         <div className='border-border/60 bg-muted/10 rounded-lg border p-4'>
                           <fieldset
-                            disabled={sensitiveLocked && currentType !== 10020}
+                            disabled={
+                              sensitiveLocked &&
+                              !seedanceEditorConfig?.keepsAssetFieldsEditableWhenSensitiveLocked
+                            }
                             className='space-y-4 disabled:opacity-60'
                           >
                             {/* Azure (type 3) */}
@@ -2886,190 +2912,38 @@ export function ChannelMutateDrawer({
                               />
                             )}
 
-                            {/* TurboVideo (type 10020) */}
-                            {currentType === 10020 && (
-                              <>
-                                <FormField
-                                  control={form.control}
-                                  name='base_url'
-                                  render={({ field }) => (
-                                    <FormItem>
-                                      <FormLabel>
-                                        {t('Video API Base URL *')}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder={t(
-                                            'e.g., https://your-video-api.example.com'
-                                          )}
-                                          disabled={sensitiveLocked}
-                                          {...field}
-                                        />
-                                      </FormControl>
-                                      <FormDescription>
-                                        {t(
-                                          'TurboVideo video task API endpoint.'
-                                        )}
-                                      </FormDescription>
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={form.control}
-                                  name='asset_base_url'
-                                  render={({ field }) => (
-                                    <FormItem>
-                                      <FormLabel>
-                                        {t('Material Base URL *')}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder={t(
-                                            'e.g., https://your-material-api.example.com'
-                                          )}
-                                          {...field}
-                                        />
-                                      </FormControl>
-                                      <FormDescription>
-                                        {t(
-                                          'Material library base URL for TurboVideo material, asset, and avatar APIs.'
-                                        )}
-                                      </FormDescription>
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={form.control}
-                                  name='video_cdn_base_url'
-                                  render={({ field }) => (
-                                    <FormItem>
-                                      <FormLabel>
-                                        {t('Video CDN Base URL')}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder={t(
-                                            'Optional HTTPS origin'
-                                          )}
-                                          {...field}
-                                        />
-                                      </FormControl>
-                                      <FormDescription>
-                                        {t(
-                                          'Replaces the source video host in successful TurboVideo task results.'
-                                        )}
-                                      </FormDescription>
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                              </>
-                            )}
-
-                            {currentType === 10022 && (
-                              <>
-                                <FormField
-                                  control={form.control}
-                                  name='base_url'
-                                  render={({ field }) => (
-                                    <FormItem>
-                                      <FormLabel>
-                                        {t('Video API Base URL *')}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder='https://zhenze-huhehaote.cmecloud.cn/api/v3'
-                                          {...field}
-                                        />
-                                      </FormControl>
-                                      <FormDescription>
-                                        {t(
-                                          'Base URL for encrypted ECloudDance video task requests.'
-                                        )}
-                                      </FormDescription>
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={form.control}
-                                  name='asset_base_url'
-                                  render={({ field }) => (
-                                    <FormItem>
-                                      <FormLabel>
-                                        {t('Material Base URL *')}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder='https://ecloud.10086.cn'
-                                          {...field}
-                                        />
-                                      </FormControl>
-                                      <FormDescription>
-                                        {t(
-                                          'Base URL for ECloudDance material group and asset requests.'
-                                        )}
-                                      </FormDescription>
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                                <FormField
-                                  control={form.control}
-                                  name='asset_pool_id'
-                                  render={({ field }) => (
-                                    <FormItem>
-                                      <FormLabel>
-                                        {t('Material Pool ID *')}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          placeholder='CIDC-CORE-00'
-                                          {...field}
-                                        />
-                                      </FormControl>
-                                      <FormDescription>
-                                        {t(
-                                          'Pool ID sent with every ECloudDance material request.'
-                                        )}
-                                      </FormDescription>
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                              </>
-                            )}
+                            <SeedanceEndpointFields
+                              channelType={currentType}
+                              sensitiveLocked={sensitiveLocked}
+                            />
 
                             {/* General base_url for other types */}
-                            {![3, 8, 22, 36, 45, 10020, 10022].includes(
-                              currentType
-                            ) && (
-                              <FormField
-                                control={form.control}
-                                name='base_url'
-                                render={({ field }) => (
-                                  <FormItem>
-                                    <FormLabel>{t('Base URL')}</FormLabel>
-                                    <FormControl>
-                                      <Input
-                                        placeholder={t(
-                                          FIELD_PLACEHOLDERS.BASE_URL
+                            {![3, 8, 22, 36, 45].includes(currentType) &&
+                              !seedanceEditorConfig?.usesCustomEndpointFields && (
+                                <FormField
+                                  control={form.control}
+                                  name='base_url'
+                                  render={({ field }) => (
+                                    <FormItem>
+                                      <FormLabel>{t('Base URL')}</FormLabel>
+                                      <FormControl>
+                                        <Input
+                                          placeholder={t(
+                                            FIELD_PLACEHOLDERS.BASE_URL
+                                          )}
+                                          {...field}
+                                        />
+                                      </FormControl>
+                                      <FormDescription>
+                                        {t(
+                                          'Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. Do not add /v1 or trailing slash.'
                                         )}
-                                        {...field}
-                                      />
-                                    </FormControl>
-                                    <FormDescription>
-                                      {t(
-                                        'Custom API base URL. For official channels, New API has built-in addresses. Only fill this for third-party proxy sites or special endpoints. Do not add /v1 or trailing slash.'
-                                      )}
-                                    </FormDescription>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            )}
+                                      </FormDescription>
+                                      <FormMessage />
+                                    </FormItem>
+                                  )}
+                                />
+                              )}
 
                             {currentType === CHANNEL_TYPE_ADVANCED_CUSTOM && (
                               <FormField
@@ -3144,247 +3018,69 @@ export function ChannelMutateDrawer({
                             )}
 
                             <ChannelAuthSection disabled={sensitiveLocked}>
-                              {!isEditing && currentType !== 10021 && (
-                                <FormField
-                                  control={form.control}
-                                  name='multi_key_mode'
-                                  render={({ field }) => (
-                                    <FormItem className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-                                      <FormLabel className='text-muted-foreground text-xs font-medium'>
-                                        {t('Add Mode')}
-                                      </FormLabel>
-                                      <Select
-                                        items={addModeOptions.map((option) => ({
-                                          value: option.value,
-                                          label: t(option.label),
-                                        }))}
-                                        onValueChange={field.onChange}
-                                        value={field.value}
-                                      >
-                                        <FormControl>
-                                          <SelectTrigger
-                                            size='sm'
-                                            className='w-full sm:w-56'
-                                          >
-                                            <SelectValue />
-                                          </SelectTrigger>
-                                        </FormControl>
-                                        <SelectContent
-                                          alignItemWithTrigger={false}
+                              {!isEditing &&
+                                !seedanceEditorConfig?.hidesAddMode && (
+                                  <FormField
+                                    control={form.control}
+                                    name='multi_key_mode'
+                                    render={({ field }) => (
+                                      <FormItem className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+                                        <FormLabel className='text-muted-foreground text-xs font-medium'>
+                                          {t('Add Mode')}
+                                        </FormLabel>
+                                        <Select
+                                          items={addModeOptions.map(
+                                            (option) => ({
+                                              value: option.value,
+                                              label: t(option.label),
+                                            })
+                                          )}
+                                          onValueChange={field.onChange}
+                                          value={field.value}
                                         >
-                                          <SelectGroup>
-                                            {addModeOptions.map((option) => (
-                                              <SelectItem
-                                                key={option.value}
-                                                value={option.value}
-                                              >
-                                                {t(option.label)}
-                                              </SelectItem>
-                                            ))}
-                                          </SelectGroup>
-                                        </SelectContent>
-                                      </Select>
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                              )}
-
-                              {currentType === 10021 && (
-                                <>
-                                  <FormField
-                                    control={form.control}
-                                    name='key'
-                                    render={({ field }) => (
-                                      <FormItem>
-                                        <FormLabel>{t('API Key *')}</FormLabel>
-                                        <FormControl>
-                                          <PasswordInput
-                                            autoComplete='new-password'
-                                            placeholder={
-                                              isEditing
-                                                ? t(
-                                                    'Leave both fields empty to keep the existing credential'
-                                                  )
-                                                : t('Enter the VVDance API Key')
-                                            }
-                                            {...field}
-                                          />
-                                        </FormControl>
-                                        <FormDescription>
-                                          {t(
-                                            'Used as the Bearer credential for video tasks and for signed asset requests.'
-                                          )}
-                                        </FormDescription>
-                                        <FormMessage />
-                                      </FormItem>
-                                    )}
-                                  />
-                                  <FormField
-                                    control={form.control}
-                                    name='api_secret'
-                                    render={({ field }) => (
-                                      <FormItem>
-                                        <FormLabel>
-                                          {t('API Secret *')}
-                                        </FormLabel>
-                                        <FormControl>
-                                          <PasswordInput
-                                            autoComplete='new-password'
-                                            placeholder={
-                                              isEditing
-                                                ? t(
-                                                    'Leave both fields empty to keep the existing credential'
-                                                  )
-                                                : t(
-                                                    'Enter the VVDance API Secret'
-                                                  )
-                                            }
-                                            {...field}
-                                          />
-                                        </FormControl>
-                                        <FormDescription>
-                                          {t(
-                                            'Used only to sign asset library requests. It is never sent as a video Bearer credential.'
-                                          )}
-                                        </FormDescription>
-                                        <FormMessage />
-                                      </FormItem>
-                                    )}
-                                  />
-                                  {isEditing && canRevealChannelKey && (
-                                    <div className='border-border/60 flex flex-col gap-3 border-y border-dashed py-4'>
-                                      <div className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
-                                        <div>
-                                          <p className='text-sm font-medium'>
-                                            {t('Current credential')}
-                                          </p>
-                                          <p className='text-muted-foreground text-xs'>
-                                            {t(
-                                              'Verification required to reveal the saved credential.'
-                                            )}
-                                          </p>
-                                        </div>
-                                        <div className='flex items-center gap-2'>
-                                          <Button
-                                            type='button'
-                                            variant='outline'
-                                            size='sm'
-                                            onClick={handleRevealKey}
-                                            disabled={
-                                              isChannelKeyLoading ||
-                                              verificationState.loading
-                                            }
+                                          <FormControl>
+                                            <SelectTrigger
+                                              size='sm'
+                                              className='w-full sm:w-56'
+                                            >
+                                              <SelectValue />
+                                            </SelectTrigger>
+                                          </FormControl>
+                                          <SelectContent
+                                            alignItemWithTrigger={false}
                                           >
-                                            {isChannelKeyLoading ||
-                                            verificationState.loading ? (
-                                              <Loader2 className='mr-2 h-4 w-4 animate-spin' />
-                                            ) : (
-                                              <Eye className='mr-2 h-4 w-4' />
-                                            )}
-                                            {t('Reveal key')}
-                                          </Button>
-                                          <Button
-                                            type='button'
-                                            variant='ghost'
-                                            size='sm'
-                                            onClick={async () => {
-                                              if (channelKey) {
-                                                await copyToClipboard(
-                                                  channelKey
-                                                )
-                                              }
-                                            }}
-                                            disabled={!channelKey}
-                                          >
-                                            <Copy className='mr-2 h-4 w-4' />
-                                            {t('Copy')}
-                                          </Button>
-                                        </div>
-                                      </div>
-                                      <Input
-                                        readOnly
-                                        value={channelKey ?? ''}
-                                        placeholder={t(
-                                          'Hidden - verify to reveal'
-                                        )}
-                                        className='font-mono'
-                                      />
-                                    </div>
-                                  )}
-                                </>
-                              )}
-
-                              {currentType === 10022 && (
-                                <>
-                                  <FormField
-                                    control={form.control}
-                                    name='material_access_key'
-                                    render={({ field }) => (
-                                      <FormItem>
-                                        <FormLabel>
-                                          {t('Material AccessKey *')}
-                                        </FormLabel>
-                                        <FormControl>
-                                          <PasswordInput
-                                            autoComplete='new-password'
-                                            placeholder={
-                                              isEditing
-                                                ? t(
-                                                    'Leave all credential fields empty to keep the existing credential'
-                                                  )
-                                                : t(
-                                                    'Enter the material AccessKey'
-                                                  )
-                                            }
-                                            {...field}
-                                          />
-                                        </FormControl>
-                                        <FormDescription>
-                                          {t(
-                                            'Used with the material SecretKey to sign material library requests.'
-                                          )}
-                                        </FormDescription>
+                                            <SelectGroup>
+                                              {addModeOptions.map((option) => (
+                                                <SelectItem
+                                                  key={option.value}
+                                                  value={option.value}
+                                                >
+                                                  {t(option.label)}
+                                                </SelectItem>
+                                              ))}
+                                            </SelectGroup>
+                                          </SelectContent>
+                                        </Select>
                                         <FormMessage />
                                       </FormItem>
                                     )}
                                   />
-                                  <FormField
-                                    control={form.control}
-                                    name='material_secret_key'
-                                    render={({ field }) => (
-                                      <FormItem>
-                                        <FormLabel>
-                                          {t('Material SecretKey *')}
-                                        </FormLabel>
-                                        <FormControl>
-                                          <PasswordInput
-                                            autoComplete='new-password'
-                                            placeholder={
-                                              isEditing
-                                                ? t(
-                                                    'Leave all credential fields empty to keep the existing credential'
-                                                  )
-                                                : t(
-                                                    'Enter the material SecretKey'
-                                                  )
-                                            }
-                                            {...field}
-                                          />
-                                        </FormControl>
-                                        <FormDescription>
-                                          {t(
-                                            'Stored only in the protected channel key and never returned in channel details.'
-                                          )}
-                                        </FormDescription>
-                                        <FormMessage />
-                                      </FormItem>
-                                    )}
-                                  />
-                                </>
-                              )}
+                                )}
 
-                              {currentType !== 10021 && (
+                              <SeedanceCredentialFields
+                                channelType={currentType}
+                                isEditing={isEditing}
+                                canRevealChannelKey={canRevealChannelKey}
+                                channelKey={channelKey}
+                                isChannelKeyLoading={isChannelKeyLoading}
+                                isVerificationLoading={
+                                  verificationState.loading
+                                }
+                                onRevealKey={handleRevealKey}
+                                onCopyKey={copyToClipboard}
+                              />
+
+                              {!seedanceEditorConfig?.usesCustomCredentialFields && (
                                 <FormField
                                   control={form.control}
                                   name='key'
@@ -3396,11 +3092,6 @@ export function ChannelMutateDrawer({
                                       keyPlaceholder = t(
                                         'Leave empty to keep existing key'
                                       )
-                                      if (currentType === 10022) {
-                                        keyPlaceholder = t(
-                                          'Leave all credential fields empty to keep the existing credential'
-                                        )
-                                      }
                                     } else if (
                                       currentType === 33 &&
                                       awsKeyType === 'api_key' &&
@@ -3462,32 +3153,15 @@ export function ChannelMutateDrawer({
                                         'Enter one API key per line for batch creation'
                                       )
                                     }
-                                    const keyLabel =
-                                      currentType === 10022
-                                        ? 'Video API Key *'
-                                        : 'API Key *'
-                                    if (currentType === 10022) {
-                                      keyDescription = t(
-                                        'Bearer credential used only for encrypted video task requests.'
-                                      )
-                                    }
                                     return (
                                       <FormItem>
-                                        <FormLabel>{t(keyLabel)}</FormLabel>
+                                        <FormLabel>{t('API Key *')}</FormLabel>
                                         <FormControl>
-                                          {currentType === 10022 ? (
-                                            <PasswordInput
-                                              autoComplete='new-password'
-                                              placeholder={keyPlaceholder}
-                                              {...field}
-                                            />
-                                          ) : (
-                                            <Textarea
-                                              placeholder={keyPlaceholder}
-                                              rows={isBatchMode ? 8 : 4}
-                                              {...field}
-                                            />
-                                          )}
+                                          <Textarea
+                                            placeholder={keyPlaceholder}
+                                            rows={isBatchMode ? 8 : 4}
+                                            {...field}
+                                          />
                                         </FormControl>
                                         <FormDescription>
                                           <div className='flex flex-col gap-2'>
