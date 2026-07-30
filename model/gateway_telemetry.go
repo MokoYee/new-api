@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -64,6 +65,27 @@ type RelayRequestTrace struct {
 	ErrorFingerprint string `json:"error_fingerprint" gorm:"type:varchar(64);not null;default:''"`
 	ErrorSummary     string `json:"error_summary" gorm:"type:varchar(1000);not null;default:''"`
 	AttemptsJson     string `json:"attempts_json" gorm:"type:text;not null"`
+}
+
+type BillingEvent struct {
+	Id               int64  `json:"-"`
+	EventId          string `json:"event_id"`
+	RequestId        string `json:"request_id"`
+	RecordedAt       int64  `json:"recorded_at"`
+	SourceInstance   string `json:"source_instance"`
+	BillingEventType string `json:"billing_event_type"`
+	BusinessKind     string `json:"business_kind"`
+	UserId           int    `json:"user_id"`
+	Username         string `json:"username"`
+	TokenId          int    `json:"token_id"`
+	TokenName        string `json:"token_name"`
+	GroupName        string `json:"group_name"`
+	ChannelId        int    `json:"channel_id"`
+	ModelName        string `json:"model_name"`
+	QuotaUnits       int64  `json:"quota_units"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens int64  `json:"completion_tokens"`
+	CacheTokens      int64  `json:"cache_tokens"`
 }
 
 type RelayTelemetryWriterHealth struct {
@@ -234,6 +256,48 @@ func GetRelayRequestTracesAfterContext(ctx context.Context, cursor GatewayTeleme
 		Limit(limit).
 		Find(&rows).Error
 	return rows, err
+}
+
+func GetBillingEventsAfterContext(ctx context.Context, cursor GatewayTelemetryCursor, limit int) ([]BillingEvent, error) {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return nil, ErrGatewayTelemetryExportUnsupported
+	}
+	if limit < 1 {
+		limit = 1
+	}
+	var logs []Log
+	err := LOG_DB.WithContext(ctx).Model(&Log{}).
+		Where("id > ?", cursor.Id).
+		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
+		Order("id ASC").
+		Limit(limit).
+		Find(&logs).Error
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]BillingEvent, 0, len(logs))
+	for _, log := range logs {
+		other, _ := common.StrToMap(log.Other)
+		rows = append(rows, BillingEvent{
+			Id:               int64(log.Id),
+			EventId:          fmt.Sprintf("log-%d", log.Id),
+			RequestId:        log.RequestId,
+			RecordedAt:       log.CreatedAt * 1000,
+			BillingEventType: billingEventTypeFromLogType(log.Type),
+			BusinessKind:     billingBusinessKind(log.ModelName, other),
+			UserId:           log.UserId,
+			Username:         log.Username,
+			TokenId:          log.TokenId,
+			TokenName:        log.TokenName,
+			GroupName:        log.Group,
+			ChannelId:        log.ChannelId,
+			ModelName:        log.ModelName,
+			QuotaUnits:       int64(log.Quota),
+			PromptTokens:     int64(log.PromptTokens),
+			CompletionTokens: int64(log.CompletionTokens),
+		})
+	}
+	return rows, nil
 }
 
 func GetRelayRequestTraceByRequestId(requestId string) (*RelayRequestTrace, error) {

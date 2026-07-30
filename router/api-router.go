@@ -44,6 +44,7 @@ func SetApiRouter(router *gin.Engine) {
 			gatewayTelemetryRoute.GET("/schema", controller.GetGatewayTelemetrySchema)
 			gatewayTelemetryRoute.GET("/request-outcomes", controller.GetGatewayTelemetryRequestOutcomes)
 			gatewayTelemetryRoute.GET("/request-traces", controller.GetGatewayTelemetryRequestTraces)
+			gatewayTelemetryRoute.GET("/billing-events", controller.GetGatewayTelemetryBillingEvents)
 			gatewayTelemetryRoute.GET("/request-traces/:request_id", controller.GetGatewayTelemetryRequestTrace)
 			gatewayTelemetryRoute.GET("/health", controller.GetGatewayTelemetryHealth)
 		}

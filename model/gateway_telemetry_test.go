@@ -17,7 +17,8 @@ func setupGatewayTelemetryTestDB(t *testing.T) {
 	originalLogDB := LOG_DB
 	db, err := gorm.Open(sqlite.Open("file:gateway-telemetry?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&RelayRequestOutcome{}, &RelayRequestTrace{}))
+	require.NoError(t, db.AutoMigrate(&Log{}, &RelayRequestOutcome{}, &RelayRequestTrace{}))
+	require.NoError(t, db.Exec("DELETE FROM logs").Error)
 	require.NoError(t, db.Exec("DELETE FROM relay_request_traces").Error)
 	require.NoError(t, db.Exec("DELETE FROM relay_request_outcomes").Error)
 	LOG_DB = db
@@ -80,6 +81,7 @@ func TestMigrateGatewayTelemetryDBCreatesTablesAndHealthChecksThem(t *testing.T)
 	require.NoError(t, migrateGatewayTelemetryDB())
 	assert.True(t, db.Migrator().HasTable(&RelayRequestOutcome{}))
 	assert.True(t, db.Migrator().HasTable(&RelayRequestTrace{}))
+	assert.False(t, db.Migrator().HasTable("billing_events"))
 	assert.True(t, db.Migrator().HasTable(&RelayTelemetryWriterHealth{}))
 	require.NoError(t, CheckGatewayTelemetryStorage(context.Background()))
 
@@ -105,6 +107,53 @@ func TestUpsertRelayTelemetryWriterHealthKeepsLatestInstanceCounters(t *testing.
 	assert.Equal(t, int64(20), rows[0].Enqueued)
 	assert.Equal(t, int64(2), rows[0].Dropped)
 	assert.Equal(t, int64(200), rows[0].UpdatedAt)
+}
+
+func TestGetBillingEventsAfterContextReadsExistingConsumeLogs(t *testing.T) {
+	setupGatewayTelemetryTestDB(t)
+
+	consume := &Log{
+		RequestId:        "req-billing",
+		CreatedAt:        1,
+		Type:             LogTypeConsume,
+		UserId:           7,
+		Username:         "customer",
+		TokenId:          9,
+		TokenName:        "token",
+		Group:            "video",
+		ChannelId:        90,
+		ModelName:        "dreamina-seedance-2-0",
+		Quota:            770000,
+		PromptTokens:     10,
+		CompletionTokens: 20,
+		Other:            `{"is_task":true}`,
+	}
+	require.NoError(t, LOG_DB.Create(consume).Error)
+	require.NoError(t, LOG_DB.Create(&Log{
+		RequestId: "req-error", CreatedAt: 2, Type: LogTypeError, UserId: 7,
+	}).Error)
+	require.NoError(t, LOG_DB.Create(&Log{
+		RequestId: "req-refund", CreatedAt: 3, Type: LogTypeRefund, UserId: 7,
+		ModelName: "dreamina-seedance-2-0", Quota: 1000, Other: `{"task_id":"task-1"}`,
+	}).Error)
+
+	rows, err := GetBillingEventsAfterContext(context.Background(), GatewayTelemetryCursor{}, 10)
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.Equal(t, fmt.Sprintf("log-%d", consume.Id), rows[0].EventId)
+	assert.Equal(t, int64(1000), rows[0].RecordedAt)
+	assert.Equal(t, "video_task", rows[0].BusinessKind)
+	assert.Equal(t, int64(770000), rows[0].QuotaUnits)
+	assert.Equal(t, int64(10), rows[0].PromptTokens)
+	assert.Equal(t, int64(20), rows[0].CompletionTokens)
+	assert.Equal(t, "refund", rows[1].BillingEventType)
+
+	afterConsume, err := GetBillingEventsAfterContext(
+		context.Background(), GatewayTelemetryCursor{Id: int64(consume.Id)}, 10,
+	)
+	require.NoError(t, err)
+	require.Len(t, afterConsume, 1)
+	assert.Equal(t, "req-refund", afterConsume[0].RequestId)
 }
 
 func TestInsertRelayRequestTelemetryStoresTraceWithOutcome(t *testing.T) {

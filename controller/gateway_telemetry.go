@@ -35,7 +35,7 @@ func GetGatewayTelemetrySchema(c *gin.Context) {
 		"data": gin.H{
 			"schema_version":   model.GatewayTelemetrySchemaVersion,
 			"export_supported": model.GatewayTelemetryExportSupported(),
-			"streams":          []string{"request_outcome", "request_trace"},
+			"streams":          []string{"request_outcome", "request_trace", "billing_event"},
 			"cursor": gin.H{
 				"version": gatewayTelemetryCursorVersion,
 				"order":   []string{"id"},
@@ -99,6 +99,41 @@ func GetGatewayTelemetryRequestTraces(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), gatewayTelemetryQueryTimeout)
 	defer cancel()
 	rows, err := model.GetRelayRequestTracesAfterContext(ctx, cursor, limit+1)
+	if err != nil {
+		gatewayTelemetryQueryError(c)
+		return
+	}
+	hasMore := len(rows) > limit
+	if hasMore {
+		rows = rows[:limit]
+	}
+	nextCursor := ""
+	if len(rows) > 0 {
+		nextCursor, err = encodeGatewayTelemetryCursor(model.GatewayTelemetryCursor{Id: rows[len(rows)-1].Id})
+		if err != nil {
+			gatewayTelemetryQueryError(c)
+			return
+		}
+	}
+	gatewayTelemetryPageResponse(c, rows, nextCursor, hasMore)
+}
+
+func GetGatewayTelemetryBillingEvents(c *gin.Context) {
+	if gatewayTelemetryExportUnavailable(c) {
+		return
+	}
+	if !service.GatewayTelemetryBillingEventsEnabled() {
+		gatewayTelemetryPageResponse(c, []model.BillingEvent{}, "", false)
+		return
+	}
+	cursor, limit, err := parseGatewayTelemetryPage(c)
+	if err != nil {
+		gatewayTelemetryBadRequest(c, err)
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), gatewayTelemetryQueryTimeout)
+	defer cancel()
+	rows, err := model.GetBillingEventsAfterContext(ctx, cursor, limit+1)
 	if err != nil {
 		gatewayTelemetryQueryError(c)
 		return

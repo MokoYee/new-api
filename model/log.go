@@ -467,6 +467,41 @@ func RecordTaskBillingLog(params RecordTaskBillingLogParams) {
 	}
 }
 
+func billingEventTypeFromLogType(logType int) string {
+	switch logType {
+	case LogTypeConsume:
+		return "consume"
+	case LogTypeRefund:
+		return "refund"
+	default:
+		return "adjustment"
+	}
+}
+
+func billingBusinessKind(modelName string, other map[string]interface{}) string {
+	isTask := false
+	if raw, ok := other["is_task"]; ok {
+		if value, ok := raw.(bool); ok && value {
+			isTask = true
+		}
+	}
+	if !isTask {
+		if _, ok := other["task_id"]; ok {
+			isTask = true
+		}
+	}
+	if !isTask {
+		return "relay"
+	}
+	lowerModel := strings.ToLower(modelName)
+	if strings.Contains(lowerModel, "seedance") ||
+		strings.Contains(lowerModel, "dreamina") ||
+		strings.Contains(lowerModel, "video") {
+		return "video_task"
+	}
+	return "async_task"
+}
+
 func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string) (logs []*Log, total int64, err error) {
 	var tx *gorm.DB
 	if logType == LogTypeUnknown {

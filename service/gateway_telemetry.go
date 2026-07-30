@@ -112,6 +112,7 @@ type GatewayTelemetryHealth struct {
 	Enabled        bool   `json:"enabled"`
 	OutcomeEnabled bool   `json:"outcome_enabled"`
 	TraceEnabled   bool   `json:"trace_enabled"`
+	BillingEnabled bool   `json:"billing_event_enabled"`
 	QueueCapacity  int    `json:"queue_capacity"`
 	QueueDepth     int    `json:"queue_depth"`
 	Enqueued       int64  `json:"enqueued"`
@@ -272,6 +273,11 @@ func init() {
 
 func GatewayTelemetryEnabled() bool {
 	return common.GetEnvOrDefaultBool("GATEWAY_TELEMETRY_ENABLED", false)
+}
+
+func GatewayTelemetryBillingEventsEnabled() bool {
+	return GatewayTelemetryEnabled() &&
+		common.GetEnvOrDefaultBool("GATEWAY_TELEMETRY_BILLING_EVENTS_ENABLED", false)
 }
 
 func InitializeGatewayTelemetry(c *gin.Context, relayFormat types.RelayFormat) {
@@ -849,6 +855,7 @@ func GetGatewayTelemetryHealth() GatewayTelemetryHealth {
 		Enabled:        GatewayTelemetryEnabled(),
 		OutcomeEnabled: common.GetEnvOrDefaultBool("GATEWAY_TELEMETRY_OUTCOMES_ENABLED", false),
 		TraceEnabled:   common.GetEnvOrDefaultBool("GATEWAY_TELEMETRY_TRACES_ENABLED", false),
+		BillingEnabled: GatewayTelemetryBillingEventsEnabled(),
 		QueueCapacity:  common.GetEnvOrDefault("GATEWAY_TELEMETRY_QUEUE_CAPACITY", GatewayTelemetryDefaultQueueCapacity),
 	}
 	queue := gatewayTelemetryQueuePtr.Load()
