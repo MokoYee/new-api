@@ -70,7 +70,7 @@ func VolcArkTaskContract() gin.HandlerFunc {
 
 		statusCode := capture.Status()
 		body := capture.body.Bytes()
-		if statusCode >= http.StatusBadRequest && !isStrictVolcArkTaskError(body) {
+		if statusCode >= http.StatusBadRequest && !isStrictVolcArkTaskError(statusCode, body) {
 			body = normalizeVolcArkTaskMiddlewareError(statusCode, body)
 		}
 		originalWriter.Header().Del("Content-Length")
@@ -80,7 +80,7 @@ func VolcArkTaskContract() gin.HandlerFunc {
 	}
 }
 
-func isStrictVolcArkTaskError(body []byte) bool {
+func isStrictVolcArkTaskError(statusCode int, body []byte) bool {
 	root := gjson.ParseBytes(body)
 	if !root.IsObject() || len(root.Map()) != 1 {
 		return false
@@ -95,7 +95,7 @@ func isStrictVolcArkTaskError(body []byte) bool {
 	}
 	if strings.TrimSpace(errorValue.Get("code").String()) == "" ||
 		strings.TrimSpace(errorValue.Get("message").String()) == "" ||
-		strings.TrimSpace(errorValue.Get("type").String()) == "" {
+		strings.TrimSpace(errorValue.Get("type").String()) != dto.VolcArkTaskErrorType(statusCode) {
 		return false
 	}
 	for field := range fields {
@@ -107,29 +107,20 @@ func isStrictVolcArkTaskError(body []byte) bool {
 }
 
 func normalizeVolcArkTaskMiddlewareError(statusCode int, body []byte) []byte {
-	response := dto.VolcArkTaskErrorResponse{Error: dto.VolcArkTaskError{
-		Code:    "InternalServiceError",
-		Message: "The service encountered an internal error.",
-		Type:    dto.VolcArkTaskErrorType(statusCode),
-	}}
+	response := dto.VolcArkTaskErrorResponse{Error: dto.NewVolcArkTaskFallbackError(statusCode)}
 	if statusCode < http.StatusInternalServerError {
 		parsed := gjson.ParseBytes(body)
-		response.Error.Code = firstVolcArkTaskMiddlewareField(parsed,
-			"error.code", "code", "error_code", "errorCode")
-		response.Error.Message = firstVolcArkTaskMiddlewareField(parsed,
+		message := firstVolcArkTaskMiddlewareField(parsed,
 			"error.message", "message", "msg", "error_msg", "errorMessage")
-		if response.Error.Message == "" {
+		if message == "" {
 			if errorValue := parsed.Get("error"); errorValue.Type == gjson.String {
-				response.Error.Message = strings.TrimSpace(errorValue.String())
+				message = strings.TrimSpace(errorValue.String())
 			}
 		}
+		if message != "" {
+			response.Error.Message = message
+		}
 		response.Error.Param = firstVolcArkTaskMiddlewareField(parsed, "error.param", "param", "data.param")
-		if response.Error.Code == "" {
-			response.Error.Code = "InvalidRequest"
-		}
-		if response.Error.Message == "" {
-			response.Error.Message = http.StatusText(statusCode)
-		}
 	}
 	normalized, err := common.Marshal(response)
 	if err != nil {

@@ -92,7 +92,7 @@ func TestRespondTaskErrorUsesStrictVolcArkEnvelope(t *testing.T) {
 				LocalError: true,
 			},
 			wantStatus: http.StatusBadRequest,
-			wantJSON:   `{"error":{"code":"invalid_duration","message":"duration must be between 4 and 15","type":"BadRequest"}}`,
+			wantJSON:   `{"error":{"code":"InvalidParameter","message":"duration must be between 4 and 15","type":"BadRequest"}}`,
 		},
 		{
 			name: "platform internal error",
@@ -114,7 +114,17 @@ func TestRespondTaskErrorUsesStrictVolcArkEnvelope(t *testing.T) {
 				LocalError: true,
 			},
 			wantStatus: http.StatusTooManyRequests,
-			wantJSON:   `{"error":{"code":"get_channel_failed","message":"No upstream capacity is currently available for this group. Please try again later.","type":"TooManyRequests"}}`,
+			wantJSON:   `{"error":{"code":"ServerOverloaded","message":"No upstream capacity is currently available for this group. Please try again later.","type":"TooManyRequests"}}`,
+		},
+		{
+			name: "unstructured upstream error uses official fallback code",
+			taskError: &dto.TaskError{
+				Code:       "fail_to_fetch_task",
+				Message:    "upstream gateway unavailable",
+				StatusCode: http.StatusBadGateway,
+			},
+			wantStatus: http.StatusBadGateway,
+			wantJSON:   `{"error":{"code":"InternalServiceError","message":"upstream gateway unavailable","type":"InternalServerError"}}`,
 		},
 	}
 

@@ -21,7 +21,7 @@ type VolcArkVideoTaskResponse struct {
 	Status                string                        `json:"status"`
 	Content               *VolcArkVideoTaskContent      `json:"content,omitempty"`
 	Usage                 *VolcArkVideoTaskUsage        `json:"usage,omitempty"`
-	Error                 *VolcArkVideoTaskRuntimeError `json:"error,omitempty"`
+	Error                 *VolcArkVideoTaskRuntimeError `json:"error"`
 	CreatedAt             int64                         `json:"created_at"`
 	UpdatedAt             int64                         `json:"updated_at"`
 	Seed                  *int64                        `json:"seed,omitempty"`
@@ -38,7 +38,6 @@ type VolcArkVideoTaskResponse struct {
 	GenerateAudio         bool                          `json:"generate_audio"`
 	Draft                 bool                          `json:"draft"`
 	Priority              int                           `json:"priority"`
-	OutputFormat          string                        `json:"output_format"`
 }
 
 type VolcArkVideoTaskContent struct {
@@ -75,6 +74,35 @@ type VolcArkTaskError struct {
 	Message string `json:"message"`
 	Param   string `json:"param,omitempty"`
 	Type    string `json:"type"`
+}
+
+// NewVolcArkTaskFallbackError 将平台无法直接映射的错误收敛为火山方舟通用错误语义。
+func NewVolcArkTaskFallbackError(statusCode int) VolcArkTaskError {
+	errorResponse := VolcArkTaskError{
+		Code:    "InvalidParameter",
+		Message: "One or more parameters specified in the request are not valid.",
+		Type:    VolcArkTaskErrorType(statusCode),
+	}
+	switch statusCode {
+	case http.StatusUnauthorized:
+		errorResponse.Code = "AuthenticationError"
+		errorResponse.Message = "The authentication credentials are missing or invalid."
+	case http.StatusForbidden:
+		errorResponse.Code = "AccessDenied"
+		errorResponse.Message = "You do not have access to the requested resource."
+	case http.StatusNotFound:
+		errorResponse.Code = "NotFound.Resource"
+		errorResponse.Message = "The specified resource was not found."
+	case http.StatusTooManyRequests:
+		errorResponse.Code = "ServerOverloaded"
+		errorResponse.Message = "The service is currently unable to handle additional requests. Please retry later."
+	default:
+		if statusCode >= http.StatusInternalServerError {
+			errorResponse.Code = "InternalServiceError"
+			errorResponse.Message = "The service encountered an internal error."
+		}
+	}
+	return errorResponse
 }
 
 // VolcArkTaskErrorType 将 HTTP 状态映射为火山方舟错误类型。

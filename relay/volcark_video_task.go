@@ -19,7 +19,6 @@ func TaskModel2VolcArkVideoTask(task *model.Task) *dto.VolcArkVideoTaskResponse 
 	response := &dto.VolcArkVideoTaskResponse{
 		ServiceTier:           dto.VolcArkDefaultServiceTier,
 		ExecutionExpiresAfter: dto.VolcArkDefaultExecutionExpiresAfter,
-		OutputFormat:          dto.VolcArkDefaultOutputFormat,
 	}
 	if task == nil {
 		return response
@@ -72,10 +71,12 @@ func TaskModel2VolcArkVideoTask(task *model.Task) *dto.VolcArkVideoTaskResponse 
 			response.FramesPerSecond = &framesPerSecond
 		}
 	case model.TaskStatusFailure:
-		publicError := publicVideoGenerationTaskError(task)
-		response.Error = &dto.VolcArkVideoTaskRuntimeError{
-			Code:    publicError.Code,
-			Message: publicError.Message,
+		if response.Status == "failed" {
+			publicError := publicVideoGenerationTaskError(task)
+			response.Error = &dto.VolcArkVideoTaskRuntimeError{
+				Code:    publicError.Code,
+				Message: publicError.Message,
+			}
 		}
 	}
 	return response
@@ -127,9 +128,6 @@ func applyVolcArkTaskContext(response *dto.VolcArkVideoTaskResponse, context *mo
 	response.Priority = context.Priority
 	response.SafetyIdentifier = context.SafetyIdentifier
 	response.DraftTaskID = context.DraftTaskID
-	if context.OutputFormat != "" {
-		response.OutputFormat = context.OutputFormat
-	}
 }
 
 func applyVolcArkTaskData(response *dto.VolcArkVideoTaskResponse, data []byte) {
@@ -150,9 +148,6 @@ func applyVolcArkTaskData(response *dto.VolcArkVideoTaskResponse, data []byte) {
 	}
 	if value, ok := firstVolcArkTaskDataInt(data, "priority"); ok {
 		response.Priority = int(value)
-	}
-	if value := firstVolcArkTaskDataString(data, "output_format"); value != "" {
-		response.OutputFormat = value
 	}
 	if value := firstVolcArkTaskDataString(data, "safety_identifier"); value != "" {
 		response.SafetyIdentifier = value

@@ -19,10 +19,10 @@ func TestVolcArkTaskContractNormalizesMiddlewareErrors(t *testing.T) {
 		wantJSON   string
 	}{
 		{
-			name:       "openai authentication error",
+			name:       "private authentication error type",
 			statusCode: http.StatusUnauthorized,
-			body:       `{"error":{"message":"Invalid token","type":"new_api_error","code":"invalid_token"},"request_id":"private"}`,
-			wantJSON:   `{"error":{"code":"invalid_token","message":"Invalid token","type":"Unauthorized"}}`,
+			body:       `{"error":{"message":"Invalid token","type":"new_api_error","code":"invalid_token"}}`,
+			wantJSON:   `{"error":{"code":"AuthenticationError","message":"Invalid token","type":"Unauthorized"}}`,
 		},
 		{
 			name:       "internal overload error",

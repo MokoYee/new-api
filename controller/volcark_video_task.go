@@ -83,11 +83,7 @@ func volcArkTaskErrorResponse(taskErr *dto.TaskError) (int, dto.VolcArkTaskError
 	if taskErr != nil && taskErr.StatusCode >= 100 && taskErr.StatusCode <= 599 {
 		statusCode = taskErr.StatusCode
 	}
-	response := dto.VolcArkTaskErrorResponse{Error: dto.VolcArkTaskError{
-		Code:    "InternalServiceError",
-		Message: "The service encountered an internal error.",
-		Type:    dto.VolcArkTaskErrorType(statusCode),
-	}}
+	response := dto.VolcArkTaskErrorResponse{Error: dto.NewVolcArkTaskFallbackError(statusCode)}
 	if taskErr == nil {
 		return statusCode, response
 	}
@@ -97,13 +93,14 @@ func volcArkTaskErrorResponse(taskErr *dto.TaskError) (int, dto.VolcArkTaskError
 		(taskErr.LocalError || taskErr.Code != "fail_to_fetch_task") {
 		return statusCode, response
 	}
-	response.Error.Code = strings.TrimSpace(taskErr.Code)
-	response.Error.Message = strings.TrimSpace(taskErr.Message)
-	if response.Error.Code == "" {
-		response.Error.Code = "InvalidRequest"
+	if message := strings.TrimSpace(taskErr.Message); message != "" {
+		response.Error.Message = message
 	}
-	if response.Error.Message == "" {
-		response.Error.Message = http.StatusText(statusCode)
+	if taskErr.LocalError {
+		return statusCode, response
+	}
+	if code := strings.TrimSpace(taskErr.Code); code != "" && code != "fail_to_fetch_task" {
+		response.Error.Code = code
 	}
 
 	upstreamError := gjson.Parse(strings.TrimSpace(taskErr.Message))

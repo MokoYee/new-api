@@ -37,14 +37,14 @@ func TestTaskModel2VolcArkVideoTaskMatchesRunningContract(t *testing.T) {
 		"id":"cgt-20260730175939-nbf6p",
 		"model":"doubao-seedance-2-0-260128",
 		"status":"running",
+		"error":null,
 		"created_at":1785405585,
 		"updated_at":1785405585,
 		"service_tier":"default",
 		"execution_expires_after":172800,
 		"generate_audio":true,
 		"draft":false,
-		"priority":0,
-		"output_format":"mp4"
+		"priority":0
 	}`, string(body))
 }
 
@@ -106,7 +106,9 @@ func TestTaskModel2VolcArkVideoTaskMatchesSucceededContract(t *testing.T) {
 
 	fields := gjson.ParseBytes(body).Map()
 	assert.Len(t, fields, 18)
-	for _, forbidden := range []string{"code", "message", "data", "task_id", "object", "progress", "metadata", "request_id"} {
+	assert.Contains(t, fields, "error")
+	assert.Nil(t, fields["error"].Value())
+	for _, forbidden := range []string{"code", "message", "data", "task_id", "object", "progress", "metadata", "request_id", "output_format"} {
 		assert.NotContains(t, fields, forbidden)
 	}
 	assert.NotContains(t, string(body), "internal-task-must-not-leak")
@@ -163,6 +165,24 @@ func TestVolcArkVideoTaskStatusUsesOnlyOfficialValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			task := &model.Task{Status: tt.status, Data: []byte(tt.data)}
 			assert.Equal(t, tt.want, volcArkVideoTaskStatus(task))
+		})
+	}
+}
+
+func TestVolcArkNonFailureTerminalStatusesReturnNullError(t *testing.T) {
+	for _, status := range []string{"cancelled", "expired"} {
+		t.Run(status, func(t *testing.T) {
+			task := &model.Task{
+				TaskID:    "cgt-" + status,
+				Status:    model.TaskStatusFailure,
+				CreatedAt: 1785405585,
+				UpdatedAt: 1785405600,
+				Data:      []byte(`{"status":"` + status + `"}`),
+			}
+			body, err := common.Marshal(TaskModel2VolcArkVideoTask(task))
+			require.NoError(t, err)
+			assert.Equal(t, status, gjson.GetBytes(body, "status").String())
+			assert.Contains(t, string(body), `"error":null`)
 		})
 	}
 }
