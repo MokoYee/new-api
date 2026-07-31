@@ -123,9 +123,9 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 	}
 	_ = resp.Body.Close()
 
-	upstreamTaskID := firstString(responseBody, "task_id", "id", "data.task_id", "data.id")
+	upstreamTaskID := firstString(responseBody, "id", "data.id", "task_id", "data.task_id")
 	if upstreamTaskID == "" {
-		return "", nil, service.TaskErrorWrapper(fmt.Errorf("task_id is empty"), "invalid_response", http.StatusBadGateway)
+		return "", nil, service.TaskErrorWrapper(fmt.Errorf("task identifier is empty"), "invalid_response", http.StatusBadGateway)
 	}
 	video := dto.NewOpenAIVideo()
 	video.ID = info.PublicTaskID
