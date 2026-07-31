@@ -121,10 +121,11 @@ func buildLogModelOptions(allowedModels map[string]struct{}) []string {
 	for modelName := range ratio_setting.GetAudioCompletionRatioCopy() {
 		addLogModelOption(modelNames, allowedModels, modelName)
 	}
-	for modelName := range billing_setting.GetBillingModeCopy() {
+	billingModes, billingExpressions := billing_setting.GetBillingConfigCopies()
+	for modelName := range billingModes {
 		addLogModelOption(modelNames, allowedModels, modelName)
 	}
-	for modelName := range billing_setting.GetBillingExprCopy() {
+	for modelName := range billingExpressions {
 		addLogModelOption(modelNames, allowedModels, modelName)
 	}
 	options := make([]string, 0, len(modelNames))

@@ -74,13 +74,17 @@ func HandleGroupRatio(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) types.
 }
 
 func ModelPriceHelper(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta) (types.PriceData, error) {
+	if meta == nil {
+		meta = &types.TokenCountMeta{}
+	}
 	modelPrice, usePrice := ratio_setting.GetModelPrice(info.OriginModelName, false)
 
 	groupRatioInfo := HandleGroupRatio(c, info)
 
 	// Check if this model uses tiered_expr billing
-	if billing_setting.GetBillingMode(info.OriginModelName) == billing_setting.BillingModeTieredExpr {
-		return modelPriceHelperTiered(c, info, promptTokens, meta, groupRatioInfo)
+	billingConfig := billing_setting.GetModelBillingConfig(info.OriginModelName)
+	if billingConfig.Mode == billing_setting.BillingModeTieredExpr {
+		return modelPriceHelperTiered(c, info, promptTokens, meta, groupRatioInfo, billingConfig)
 	}
 
 	var preConsumedQuota int
@@ -201,19 +205,19 @@ func ModelPriceHelperPerCall(c *gin.Context, info *relaycommon.RelayInfo) (types
 		info.PriceData = priceData
 		return priceData, nil
 	}
-	billingMode := billing_setting.GetBillingMode(info.OriginModelName)
+	billingConfig := billing_setting.GetModelBillingConfig(info.OriginModelName)
 	if requiresTieredVideoTaskBilling(c, info) {
-		if billingMode != billing_setting.BillingModeTieredExpr {
+		if billingConfig.Mode != billing_setting.BillingModeTieredExpr {
 			return types.PriceData{}, modelPriceNotConfiguredError(info.OriginModelName, info.UserId)
 		}
 		if info.BillingRequestInput == nil {
 			return types.PriceData{}, fmt.Errorf("model %s tiered billing request context is missing", info.OriginModelName)
 		}
 	}
-	if info.BillingRequestInput != nil && billingMode == billing_setting.BillingModeTieredExpr {
+	if info.BillingRequestInput != nil && billingConfig.Mode == billing_setting.BillingModeTieredExpr {
 		priceData, err := modelPriceHelperTiered(c, info, 0, &types.TokenCountMeta{
 			MaxTokens: defaultTaskTieredPreConsumeTokens,
-		}, groupRatioInfo)
+		}, groupRatioInfo, billingConfig)
 		if err != nil {
 			return types.PriceData{}, err
 		}
@@ -294,18 +298,18 @@ func HasModelBillingConfig(modelName string) bool {
 	if _, ok, _ := ratio_setting.GetModelRatio(modelName); ok {
 		return true
 	}
-	if billing_setting.GetBillingMode(modelName) != billing_setting.BillingModeTieredExpr {
+	billingConfig := billing_setting.GetModelBillingConfig(modelName)
+	if billingConfig.Mode != billing_setting.BillingModeTieredExpr {
 		return false
 	}
-	expr, ok := billing_setting.GetBillingExpr(modelName)
-	return ok && strings.TrimSpace(expr) != ""
+	return billingConfig.HasExpression && strings.TrimSpace(billingConfig.Expression) != ""
 }
 
-func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta, groupRatioInfo types.GroupRatioInfo) (types.PriceData, error) {
-	exprStr, ok := billing_setting.GetBillingExpr(info.OriginModelName)
-	if !ok {
+func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptTokens int, meta *types.TokenCountMeta, groupRatioInfo types.GroupRatioInfo, billingConfig billing_setting.ModelBillingConfig) (types.PriceData, error) {
+	if !billingConfig.HasExpression {
 		return types.PriceData{}, fmt.Errorf("model %s is configured as tiered_expr but has no billing expression", info.OriginModelName)
 	}
+	exprStr := billingConfig.Expression
 
 	estimatedCompletionTokens := meta.MaxTokens
 	if estimatedCompletionTokens == 0 && groupRatioInfo.GroupRatio != 0 {

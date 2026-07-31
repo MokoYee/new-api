@@ -1,15 +1,20 @@
 package model
 
 import (
+	"context"
 	"fmt"
+	"math"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/performance_setting"
@@ -22,6 +27,14 @@ type Option struct {
 	Key   string `json:"key" gorm:"primaryKey"`
 	Value string `json:"value"`
 }
+
+const (
+	billingModeOptionKey = "billing_setting.billing_mode"
+	billingExprOptionKey = "billing_setting.billing_expr"
+	optionSyncChannel    = "new-api:options:changed"
+)
+
+var optionReloadMutex sync.Mutex
 
 func AllOption() ([]*Option, error) {
 	var options []*Option
@@ -210,17 +223,39 @@ func InitOptionMap() {
 	}
 
 	common.OptionMapRWMutex.Unlock()
-	loadOptionsFromDatabase()
+	if err := loadOptionsFromDatabase(); err != nil {
+		common.SysLog("failed to load options from database: " + err.Error())
+	}
 }
 
-func loadOptionsFromDatabase() {
-	options, _ := AllOption()
+func loadOptionsFromDatabase() error {
+	optionReloadMutex.Lock()
+	defer optionReloadMutex.Unlock()
+
+	options, err := AllOption()
+	if err != nil {
+		return err
+	}
+	billingModeJSON := "{}"
+	billingExprJSON := "{}"
 	for _, option := range options {
+		switch option.Key {
+		case billingModeOptionKey:
+			billingModeJSON = option.Value
+			continue
+		case billingExprOptionKey:
+			billingExprJSON = option.Value
+			continue
+		}
 		err := updateOptionMap(option.Key, option.Value)
 		if err != nil {
-			common.SysLog("failed to update option map: " + err.Error())
+			common.SysLog(fmt.Sprintf("failed to update option %s: %s", option.Key, err.Error()))
 		}
 	}
+	if err := applyBillingOptions(billingModeJSON, billingExprJSON); err != nil {
+		return fmt.Errorf("update billing options: %w", err)
+	}
+	return nil
 }
 
 func parseErrorLogDetailMaxBytes(value string) (int, error) {
@@ -233,6 +268,23 @@ func parseErrorLogDetailMaxBytes(value string) (int, error) {
 
 func validateOptionValue(key string, value string) error {
 	switch key {
+	case "ModelPrice", "ModelRatio", "CompletionRatio", "CacheRatio", "CreateCacheRatio", "ImageRatio", "AudioRatio", "AudioCompletionRatio":
+		values := map[string]float64{}
+		if err := common.UnmarshalJsonStr(value, &values); err != nil {
+			return fmt.Errorf("invalid %s JSON: %w", key, err)
+		}
+		if values == nil {
+			return fmt.Errorf("%s must be a JSON object", key)
+		}
+		for modelName, ratio := range values {
+			if strings.TrimSpace(modelName) == "" {
+				return fmt.Errorf("%s contains an empty model name", key)
+			}
+			if ratio < 0 || math.IsNaN(ratio) || math.IsInf(ratio, 0) {
+				return fmt.Errorf("%s contains an invalid value for model %s", key, modelName)
+			}
+		}
+		return nil
 	case "ErrorLogDetailMaxBytes":
 		_, err := parseErrorLogDetailMaxBytes(value)
 		return err
@@ -271,7 +323,9 @@ func SyncOptions(frequency int) {
 	for {
 		time.Sleep(time.Duration(frequency) * time.Second)
 		common.SysLog("syncing options from database")
-		loadOptionsFromDatabase()
+		if err := loadOptionsFromDatabase(); err != nil {
+			common.SysLog("failed to sync options from database: " + err.Error())
+		}
 	}
 }
 
@@ -279,19 +333,37 @@ func UpdateOption(key string, value string) error {
 	if err := validateOptionValue(key, value); err != nil {
 		return err
 	}
-	// Save to database first
-	option := Option{
-		Key: key,
+	succeeded := false
+	defer func() {
+		if succeeded {
+			publishOptionChange()
+		}
+	}()
+	optionReloadMutex.Lock()
+	defer optionReloadMutex.Unlock()
+
+	var err error
+	if key == billingModeOptionKey || key == billingExprOptionKey {
+		err = updateBillingOption(key, value)
+	} else {
+		// Save to database first.
+		option := Option{Key: key}
+		// https://gorm.io/docs/update.html#Save-All-Fields
+		if err = DB.FirstOrCreate(&option, Option{Key: key}).Error; err == nil {
+			option.Value = value
+			err = DB.Save(&option).Error
+		}
+		if err == nil {
+			err = updateOptionMap(key, value)
+		}
 	}
-	// https://gorm.io/docs/update.html#Save-All-Fields
-	DB.FirstOrCreate(&option, Option{Key: key})
-	option.Value = value
-	// Save is a combination function.
-	// If save value does not contain primary key, it will execute Create,
-	// otherwise it will execute Update (with all fields).
-	DB.Save(&option)
-	// Update OptionMap
-	return updateOptionMap(key, value)
+	if err != nil {
+		return err
+	}
+
+	// 广播 defer 早于解锁 defer 注册，因此返回时会先解锁，再等待 Redis。
+	succeeded = true
+	return nil
 }
 
 // UpdateOptionsBulk persists multiple key/value pairs in a single database
@@ -308,8 +380,35 @@ func UpdateOptionsBulk(values map[string]string) error {
 			return err
 		}
 	}
+	billingModeJSON, hasBillingMode := values[billingModeOptionKey]
+	billingExprJSON, hasBillingExpr := values[billingExprOptionKey]
+	if hasBillingMode != hasBillingExpr {
+		return fmt.Errorf("billing mode and billing expression must be updated together")
+	}
+	if hasBillingMode {
+		if err := billing_setting.ValidateConfigJSON(billingModeJSON, billingExprJSON); err != nil {
+			return err
+		}
+	}
+	keys := make([]string, 0, len(values))
+	for key := range values {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	succeeded := false
+	defer func() {
+		if succeeded {
+			publishOptionChange()
+		}
+	}()
+	optionReloadMutex.Lock()
+	defer optionReloadMutex.Unlock()
+
 	err := DB.Transaction(func(tx *gorm.DB) error {
-		for k, v := range values {
+		// 固定加锁顺序，避免多个管理员并发保存时产生数据库死锁。
+		for _, k := range keys {
+			v := values[k]
 			option := Option{Key: k}
 			if err := tx.FirstOrCreate(&option, Option{Key: k}).Error; err != nil {
 				return err
@@ -324,12 +423,122 @@ func UpdateOptionsBulk(values map[string]string) error {
 	if err != nil {
 		return err
 	}
-	for k, v := range values {
+	for _, k := range keys {
+		v := values[k]
+		if k == billingModeOptionKey || k == billingExprOptionKey {
+			continue
+		}
 		if err := updateOptionMap(k, v); err != nil {
 			return err
 		}
 	}
+	if hasBillingMode {
+		if err := applyBillingOptions(billingModeJSON, billingExprJSON); err != nil {
+			return err
+		}
+	}
+
+	// 广播 defer 早于解锁 defer 注册，因此返回时会先解锁，再等待 Redis。
+	succeeded = true
 	return nil
+}
+
+func updateBillingOption(key, value string) error {
+	var billingModeJSON string
+	var billingExprJSON string
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		for _, optionKey := range []string{billingModeOptionKey, billingExprOptionKey} {
+			option := Option{Key: optionKey, Value: "{}"}
+			if err := tx.FirstOrCreate(&option, Option{Key: optionKey}).Error; err != nil {
+				return err
+			}
+		}
+
+		var options []Option
+		if err := lockForUpdate(tx).
+			Where(commonKeyCol+" IN ?", []string{billingModeOptionKey, billingExprOptionKey}).
+			Order(commonKeyCol + " ASC").
+			Find(&options).Error; err != nil {
+			return err
+		}
+		for _, option := range options {
+			switch option.Key {
+			case billingModeOptionKey:
+				billingModeJSON = option.Value
+			case billingExprOptionKey:
+				billingExprJSON = option.Value
+			}
+		}
+		if billingModeJSON == "" {
+			billingModeJSON = "{}"
+		}
+		if billingExprJSON == "" {
+			billingExprJSON = "{}"
+		}
+		if key == billingModeOptionKey {
+			billingModeJSON = value
+		} else {
+			billingExprJSON = value
+		}
+		if err := billing_setting.ValidateConfigJSON(billingModeJSON, billingExprJSON); err != nil {
+			return err
+		}
+		return tx.Model(&Option{}).Where(commonKeyCol+" = ?", key).Update("value", value).Error
+	})
+	if err != nil {
+		return err
+	}
+	if err := applyBillingOptions(billingModeJSON, billingExprJSON); err != nil {
+		return err
+	}
+	return nil
+}
+
+func applyBillingOptions(modeJSON, exprJSON string) error {
+	if err := billing_setting.ReplaceFromJSON(modeJSON, exprJSON); err != nil {
+		return err
+	}
+	common.OptionMapRWMutex.Lock()
+	common.OptionMap[billingModeOptionKey] = modeJSON
+	common.OptionMap[billingExprOptionKey] = exprJSON
+	common.OptionMapRWMutex.Unlock()
+	InvalidatePricingCache()
+	ratio_setting.InvalidateExposedDataCache()
+	return nil
+}
+
+func publishOptionChange() {
+	if !common.RedisEnabled || common.RDB == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := common.RDB.Publish(ctx, optionSyncChannel, "reload").Err(); err != nil {
+		common.SysLog("failed to publish option change: " + err.Error())
+	}
+}
+
+// StartOptionSyncSubscriber 监听配置失效通知；数据库轮询仍作为消息丢失时的兜底。
+func StartOptionSyncSubscriber() {
+	if !common.RedisEnabled || common.RDB == nil {
+		return
+	}
+	for {
+		pubsub := common.RDB.Subscribe(context.Background(), optionSyncChannel)
+		if _, err := pubsub.Receive(context.Background()); err != nil {
+			_ = pubsub.Close()
+			common.SysLog("failed to subscribe option changes: " + err.Error())
+			time.Sleep(time.Second)
+			continue
+		}
+		for range pubsub.Channel() {
+			if err := loadOptionsFromDatabase(); err != nil {
+				common.SysLog("failed to reload options after notification: " + err.Error())
+			}
+		}
+		_ = pubsub.Close()
+		time.Sleep(time.Second)
+	}
 }
 
 func updateOptionMap(key string, value string) (err error) {

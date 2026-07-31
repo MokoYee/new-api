@@ -1,15 +1,97 @@
 package model
 
 import (
+	"fmt"
 	"strconv"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+func TestUpdateOptionsBulkCommitsBillingPairTogether(t *testing.T) {
+	originalDB := DB
+	originalOptionMap := common.OptionMap
+	originalRedisEnabled := common.RedisEnabled
+	originalMainDatabaseType := common.MainDatabaseType()
+	originalLogDatabaseType := common.LogDatabaseType()
+	originalModes, originalExpressions := billing_setting.GetBillingConfigCopies()
+	t.Cleanup(func() {
+		DB = originalDB
+		common.OptionMap = originalOptionMap
+		common.RedisEnabled = originalRedisEnabled
+		common.SetDatabaseTypes(originalMainDatabaseType, originalLogDatabaseType)
+		modeJSON, err := common.Marshal(originalModes)
+		require.NoError(t, err)
+		exprJSON, err := common.Marshal(originalExpressions)
+		require.NoError(t, err)
+		require.NoError(t, billing_setting.ReplaceFromJSON(string(modeJSON), string(exprJSON)))
+	})
+
+	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	initCol()
+	common.RedisEnabled = false
+	common.OptionMap = map[string]string{}
+	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())), &gorm.Config{})
+	require.NoError(t, err)
+	DB = db
+	require.NoError(t, db.AutoMigrate(&Option{}))
+	t.Cleanup(func() {
+		sqlDB, dbErr := db.DB()
+		if dbErr == nil {
+			require.NoError(t, sqlDB.Close())
+		}
+	})
+
+	modeJSON := `{"model-a":"tiered_expr"}`
+	exprJSON := `{"model-a":"tier(\"base\", p * 2 + c * 8)"}`
+	require.NoError(t, UpdateOptionsBulk(map[string]string{
+		billingModeOptionKey: modeJSON,
+		billingExprOptionKey: exprJSON,
+	}))
+
+	config := billing_setting.GetModelBillingConfig("model-a")
+	require.Equal(t, billing_setting.BillingModeTieredExpr, config.Mode)
+	require.Equal(t, `tier("base", p * 2 + c * 8)`, config.Expression)
+	require.Equal(t, modeJSON, common.OptionMap[billingModeOptionKey])
+	require.Equal(t, exprJSON, common.OptionMap[billingExprOptionKey])
+
+	var persisted []Option
+	require.NoError(t, db.Where(commonKeyCol+" IN ?", []string{billingModeOptionKey, billingExprOptionKey}).Find(&persisted).Error)
+	require.Len(t, persisted, 2)
+
+	err = UpdateOptionsBulk(map[string]string{
+		billingModeOptionKey: `{"model-b":"tiered_expr"}`,
+		billingExprOptionKey: `{}`,
+	})
+	require.ErrorContains(t, err, "model model-b is configured as tiered_expr but has no billing expression")
+	require.Equal(t, billing_setting.BillingModeTieredExpr, billing_setting.GetBillingMode("model-a"))
+
+	var persistedMode Option
+	require.NoError(t, db.First(&persistedMode, commonKeyCol+" = ?", billingModeOptionKey).Error)
+	require.Equal(t, modeJSON, persistedMode.Value)
+
+	// 兼容缓存中的旧前端：先写不完整模式必须拒绝，先写表达式仍可安全完成两步更新。
+	err = UpdateOption(billingModeOptionKey, `{"model-b":"tiered_expr"}`)
+	require.ErrorContains(t, err, "model model-b is configured as tiered_expr but has no billing expression")
+	require.NoError(t, UpdateOption(billingExprOptionKey, `{"model-a":"tier(\"base\", p * 2 + c * 8)","model-b":"tier(\"base\", p * 3 + c * 9)"}`))
+	require.NoError(t, UpdateOption(billingModeOptionKey, `{"model-a":"tiered_expr","model-b":"tiered_expr"}`))
+	require.Equal(t, billing_setting.BillingModeTieredExpr, billing_setting.GetBillingMode("model-b"))
+
+	// 历史不完整数据必须保持显式错误状态，禁止静默退回普通倍率造成少扣费。
+	require.NoError(t, db.Model(&Option{}).Where(commonKeyCol+" = ?", billingModeOptionKey).Update("value", `{"legacy-model":"tiered_expr"}`).Error)
+	require.NoError(t, db.Model(&Option{}).Where(commonKeyCol+" = ?", billingExprOptionKey).Update("value", `{}`).Error)
+	require.NoError(t, loadOptionsFromDatabase())
+	legacyConfig := billing_setting.GetModelBillingConfig("legacy-model")
+	require.Equal(t, billing_setting.BillingModeTieredExpr, legacyConfig.Mode)
+	require.False(t, legacyConfig.HasExpression)
+}
 
 func TestUpdateOptionMapUpdatesAutomaticTaskRetryStatusCodes(t *testing.T) {
 	oldMap := common.OptionMap

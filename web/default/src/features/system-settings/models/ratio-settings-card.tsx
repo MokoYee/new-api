@@ -27,7 +27,7 @@ import * as z from 'zod'
 import { ConfirmDialog } from '@/components/confirm-dialog'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 
-import { resetModelRatios } from '../api'
+import { resetModelRatios, updateModelPricingOptions } from '../api'
 import { SettingsPageTitleStatusPortal } from '../components/settings-page-context'
 import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
@@ -160,9 +160,8 @@ export function RatioSettingsCard({
 }: RatioSettingsCardProps) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
-  const updateModelOption = useUpdateOption({
-    showSuccessToast: false,
-    invalidateQueries: false,
+  const updateModelPricing = useMutation({
+    mutationFn: updateModelPricingOptions,
   })
   const queryClient = useQueryClient()
   const [confirmOpen, setConfirmOpen] = useState(false)
@@ -329,11 +328,6 @@ export function RatioSettingsCard({
         BillingExpr: normalizeJsonString(values.BillingExpr),
       }
 
-      const apiKeyMap: Record<string, string> = {
-        BillingMode: 'billing_setting.billing_mode',
-        BillingExpr: 'billing_setting.billing_expr',
-      }
-
       const updates = (
         Object.keys(normalized) as Array<keyof ModelFormValues>
       ).filter(
@@ -345,13 +339,26 @@ export function RatioSettingsCard({
         return
       }
 
-      for (const key of updates) {
-        const apiKey = apiKeyMap[key as string] || (key as string)
-        const result = await updateModelOption.mutateAsync({
-          key: apiKey,
-          value: normalized[key],
+      let result
+      try {
+        result = await updateModelPricing.mutateAsync({
+          model_price: normalized.ModelPrice,
+          model_ratio: normalized.ModelRatio,
+          completion_ratio: normalized.CompletionRatio,
+          cache_ratio: normalized.CacheRatio,
+          create_cache_ratio: normalized.CreateCacheRatio,
+          image_ratio: normalized.ImageRatio,
+          audio_ratio: normalized.AudioRatio,
+          audio_completion_ratio: normalized.AudioCompletionRatio,
+          expose_ratio_enabled: normalized.ExposeRatioEnabled,
+          billing_mode: normalized.BillingMode,
+          billing_expr: normalized.BillingExpr,
         })
-        if (!result.success) return
+      } catch {
+        return
+      }
+      if (!result.success) {
+        return
       }
 
       modelNormalizedDefaults.current = normalized
@@ -359,7 +366,7 @@ export function RatioSettingsCard({
       await queryClient.invalidateQueries({ queryKey: ['system-options'] })
       toast.success(t('Model prices saved successfully'))
     },
-    [queryClient, t, updateModelOption]
+    [queryClient, t, updateModelPricing]
   )
 
   const saveGroupRatios = useCallback(
@@ -430,7 +437,7 @@ export function RatioSettingsCard({
           savedValues={savedModelValues}
           onSave={saveModelRatios}
           onReset={handleResetRatios}
-          isSaving={updateOption.isPending || updateModelOption.isPending}
+          isSaving={updateOption.isPending || updateModelPricing.isPending}
           isResetting={resetMutation.isPending}
           variant={tab === 'unset-models' ? 'unset' : 'default'}
         />

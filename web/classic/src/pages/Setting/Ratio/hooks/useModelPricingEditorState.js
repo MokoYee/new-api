@@ -225,7 +225,8 @@ const buildModelState = (name, sourceMaps) => {
 
 export const isBasePricingUnset = (model) =>
   model.billingMode !== 'tiered_expr' &&
-  !hasValue(model.fixedPrice) && !hasValue(model.inputPrice);
+  !hasValue(model.fixedPrice) &&
+  !hasValue(model.inputPrice);
 
 export const getModelWarnings = (model, t) => {
   if (!model) {
@@ -291,8 +292,8 @@ export const getModelWarnings = (model, t) => {
 export const buildSummaryText = (model, t) => {
   const requestRuleSuffix =
     model.billingMode === 'tiered_expr' && model.requestRuleExpr
-    ? `，${t('请求规则')}`
-    : '';
+      ? `，${t('请求规则')}`
+      : '';
   if (model.billingMode === 'tiered_expr') {
     const expr = model.billingExpr;
     if (!expr) return `${t('表达式计费')}${requestRuleSuffix}`;
@@ -646,8 +647,12 @@ export function useModelPricingEditorState({
       ImageRatio: parseOptionJSON(options.ImageRatio),
       AudioRatio: parseOptionJSON(options.AudioRatio),
       AudioCompletionRatio: parseOptionJSON(options.AudioCompletionRatio),
-      ModelBillingMode: parseOptionJSON(options['billing_setting.billing_mode']),
-      ModelBillingExpr: parseOptionJSON(options['billing_setting.billing_expr']),
+      ModelBillingMode: parseOptionJSON(
+        options['billing_setting.billing_mode'],
+      ),
+      ModelBillingExpr: parseOptionJSON(
+        options['billing_setting.billing_expr'],
+      ),
     };
 
     const names = new Set([
@@ -1046,15 +1051,14 @@ export function useModelPricingEditorState({
             model.requestRuleExpr,
           );
           if (finalBillingExpr) {
-            tieredOutput['billing_setting.billing_mode'][model.name] = 'tiered_expr';
-            tieredOutput['billing_setting.billing_expr'][model.name] = finalBillingExpr;
+            tieredOutput['billing_setting.billing_mode'][model.name] =
+              'tiered_expr';
+            tieredOutput['billing_setting.billing_expr'][model.name] =
+              finalBillingExpr;
           }
         }
 
-        // Always serialize ratio/price values for all models (including
-        // tiered_expr) so they serve as fallback during multi-instance sync
-        // delay.  ModelPriceHelper checks billing_mode first, so these values
-        // are only used when billing_setting hasn't propagated yet.
+        // 始终保留所有模型的基础价格配置；启用 tiered_expr 时，运行时优先使用表达式计费。
         try {
           const serialized = serializeModel(model, t);
           Object.entries(serialized).forEach(([key, value]) => {
@@ -1069,26 +1073,39 @@ export function useModelPricingEditorState({
         }
       }
 
-      const requestQueue = [
-        ...Object.entries(output).map(([key, value]) =>
-          API.put('/api/option/', {
-            key,
-            value: JSON.stringify(value, null, 2),
-          }),
-        ),
-        ...Object.entries(tieredOutput).map(([key, value]) =>
-          API.put('/api/option/', {
-            key,
-            value: JSON.stringify(value, null, 2),
-          }),
-        ),
-      ];
-
-      const results = await Promise.all(requestQueue);
-      for (const res of results) {
-        if (!res?.data?.success) {
-          throw new Error(res?.data?.message || t('保存失败，请重试'));
-        }
+      const result = await API.put(
+        '/api/option/model_pricing',
+        {
+          model_price: JSON.stringify(output.ModelPrice, null, 2),
+          model_ratio: JSON.stringify(output.ModelRatio, null, 2),
+          completion_ratio: JSON.stringify(output.CompletionRatio, null, 2),
+          cache_ratio: JSON.stringify(output.CacheRatio, null, 2),
+          create_cache_ratio: JSON.stringify(output.CreateCacheRatio, null, 2),
+          image_ratio: JSON.stringify(output.ImageRatio, null, 2),
+          audio_ratio: JSON.stringify(output.AudioRatio, null, 2),
+          audio_completion_ratio: JSON.stringify(
+            output.AudioCompletionRatio,
+            null,
+            2,
+          ),
+          expose_ratio_enabled:
+            options.ExposeRatioEnabled === true ||
+            options.ExposeRatioEnabled === 'true',
+          billing_mode: JSON.stringify(
+            tieredOutput['billing_setting.billing_mode'],
+            null,
+            2,
+          ),
+          billing_expr: JSON.stringify(
+            tieredOutput['billing_setting.billing_expr'],
+            null,
+            2,
+          ),
+        },
+        { skipErrorHandler: true },
+      );
+      if (!result?.data?.success) {
+        throw new Error(result?.data?.message || t('保存失败，请重试'));
       }
 
       showSuccess(t('保存成功'));
