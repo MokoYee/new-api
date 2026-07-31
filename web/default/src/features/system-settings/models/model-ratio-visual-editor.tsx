@@ -761,8 +761,16 @@ const ModelRatioVisualEditorComponent = forwardRef<
                       : getCellClassName(columnId)
                   }
                   onClick={(event) => {
-                    const target = event.target as HTMLElement
-                    if (target.closest('button, [role="checkbox"]')) return
+                    const target = event.target as Element
+                    // Portal 菜单仍在 React 事件树中，但其 DOM 节点位于表格行之外。
+                    if (
+                      !event.currentTarget.contains(target) ||
+                      target.closest(
+                        'button, [role="checkbox"], [role="menuitem"], [data-slot="dropdown-menu-item"]'
+                      )
+                    ) {
+                      return
+                    }
                     handleEdit(row.original)
                   }}
                 />
