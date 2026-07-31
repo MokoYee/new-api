@@ -471,12 +471,6 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		return fmt.Errorf("readAll failed for task %s: %w", taskId, err)
 	}
 
-	if ch.Type == constant.ChannelTypeVVDance {
-		logger.LogDebug(ctx, "updateVideoSingleTask response: channel_type=%d status_code=%d body_bytes=%d", ch.Type, resp.StatusCode, len(responseBody))
-	} else {
-		logger.LogDebug(ctx, "updateVideoSingleTask response: %s", responseBody)
-	}
-
 	snap := task.Snapshot()
 
 	taskResult := &relaycommon.TaskInfo{}
@@ -498,6 +492,30 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	} else if taskResult, err = adaptor.ParseTaskResult(responseBody); err != nil {
 		return fmt.Errorf("parseTaskResult failed for task %s: %w", taskId, err)
 	}
+	if taskResult.Status == "" {
+		errorResult := &dto.GeneralErrorResponse{}
+		if err = common.Unmarshal(responseBody, &errorResult); err == nil {
+			openaiError := errorResult.TryToOpenAIError()
+			if openaiError != nil {
+				if openaiError.Code == "429" {
+					// 429 通常是临时限流，保留任务状态等待下一轮轮询。
+					return nil
+				}
+				taskResult = relaycommon.FailTaskInfo("upstream returned error")
+			} else {
+				taskResult = relaycommon.FailTaskInfo("upstream returned unrecognized message")
+			}
+		}
+	}
+
+	redactedResponseBody := redactVideoResponseBody(responseBody)
+	task.Data = redactedResponseBody
+	var pollResponseLogBody []byte
+	nextStatus := model.TaskStatus(taskResult.Status)
+	if nextStatus != "" && (nextStatus != snap.Status || nextStatus == model.TaskStatusFailure) {
+		pollResponseLogBody = redactedResponseBody
+	}
+
 	if ch.Type == constant.ChannelTypeTurboVideo &&
 		taskResult.Status == model.TaskStatusSuccess &&
 		strings.TrimSpace(channelSetting.VideoCDNBaseURL) != "" &&
@@ -513,41 +531,12 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			} else {
 				taskResult.Url = rewrittenURL
 				responseBody = rewrittenBody
+				task.Data = redactVideoResponseBody(responseBody)
 			}
 		}
-	}
-
-	task.Data = redactVideoResponseBody(responseBody)
-
-	if ch.Type == constant.ChannelTypeVVDance {
-		logger.LogDebug(ctx, "updateVideoSingleTask taskResult: status=%s progress=%s completion_tokens=%d total_tokens=%d", taskResult.Status, taskResult.Progress, taskResult.CompletionTokens, taskResult.TotalTokens)
-	} else {
-		logger.LogDebug(ctx, "updateVideoSingleTask taskResult: %+v", taskResult)
 	}
 
 	now := time.Now().Unix()
-	if taskResult.Status == "" {
-		//taskResult = relaycommon.FailTaskInfo("upstream returned empty status")
-		errorResult := &dto.GeneralErrorResponse{}
-		if err = common.Unmarshal(responseBody, &errorResult); err == nil {
-			openaiError := errorResult.TryToOpenAIError()
-			if openaiError != nil {
-				// 返回规范的 OpenAI 错误格式，提取错误信息，判断错误是否为任务失败
-				if openaiError.Code == "429" {
-					// 429 错误通常表示请求过多或速率限制，暂时不认为是任务失败，保持原状态等待下一轮轮询
-					return nil
-				}
-
-				// 其他错误认为是任务失败，记录错误信息并更新任务状态
-				taskResult = relaycommon.FailTaskInfo("upstream returned error")
-			} else {
-				// unknown error format, log original response
-				logger.LogError(ctx, fmt.Sprintf("Task %s returned empty status with unrecognized error format, response: %s", taskId, string(responseBody)))
-				taskResult = relaycommon.FailTaskInfo("upstream returned unrecognized message")
-			}
-		}
-	}
-
 	shouldRefund := false
 	shouldSettle := false
 	quota := task.Quota
@@ -580,14 +569,12 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		}
 		shouldSettle = true
 	case model.TaskStatusFailure:
-		logger.LogJson(ctx, fmt.Sprintf("Task %s failed", taskId), task)
 		task.Status = model.TaskStatusFailure
 		task.Progress = taskcommon.ProgressComplete
 		if task.FinishTime == 0 {
 			task.FinishTime = now
 		}
 		task.FailReason = taskResult.Reason
-		logger.LogInfo(ctx, fmt.Sprintf("Task %s failed: %s", task.TaskID, task.FailReason))
 		taskResult.Progress = taskcommon.ProgressComplete
 		if quota != 0 {
 			shouldRefund = true
@@ -600,6 +587,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 
 	isDone := task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure
+	statePersisted := false
 	if isDone && snap.Status != task.Status {
 		won, err := task.UpdateWithStatus(snap.Status)
 		if err != nil {
@@ -610,14 +598,22 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			logger.LogWarn(ctx, fmt.Sprintf("Task %s already transitioned by another process, skip billing", task.TaskID))
 			shouldRefund = false
 			shouldSettle = false
+		} else {
+			statePersisted = true
 		}
 	} else if !snap.Equal(task.Snapshot()) {
-		if _, err := task.UpdateWithStatus(snap.Status); err != nil {
+		won, err := task.UpdateWithStatus(snap.Status)
+		if err != nil {
 			logger.LogError(ctx, fmt.Sprintf("Failed to update task %s: %s", task.TaskID, err.Error()))
+		} else if won {
+			statePersisted = true
 		}
 	} else {
 		// No changes, skip update
 		logger.LogDebug(ctx, "No update needed for task %s", task.TaskID)
+	}
+	if statePersisted && len(pollResponseLogBody) > 0 {
+		logVideoTaskPollResponse(ctx, ch, task, snap.Status, resp.StatusCode, pollResponseLogBody)
 	}
 
 	if shouldSettle {
@@ -628,6 +624,27 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 
 	return nil
+}
+
+// logVideoTaskPollResponse 仅记录已成功持久化的状态变化，避免轮询和多节点竞争产生重复日志。
+func logVideoTaskPollResponse(ctx context.Context, channel *model.Channel, task *model.Task, previousStatus model.TaskStatus, statusCode int, responseBody []byte) {
+	message := fmt.Sprintf(
+		"video_task_poll_response public_task_id=%q upstream_task_id=%q channel_id=%d channel_name=%q platform=%q previous_status=%q status=%q status_code=%d body=%s",
+		task.TaskID,
+		task.GetUpstreamTaskID(),
+		channel.Id,
+		channel.Name,
+		task.Platform,
+		previousStatus,
+		task.Status,
+		statusCode,
+		logger.FormatPayloadForLog(unifiedVideoUpstreamBodyPreview(responseBody)),
+	)
+	if task.Status == model.TaskStatusFailure {
+		logger.LogWarn(ctx, message)
+		return
+	}
+	logger.LogInfo(ctx, message)
 }
 
 func redactVideoResponseBody(body []byte) []byte {
