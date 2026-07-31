@@ -1,0 +1,87 @@
+package dto
+
+import "net/http"
+
+const (
+	VolcArkDefaultServiceTier           = "default"
+	VolcArkDefaultExecutionExpiresAfter = 172800
+	VolcArkDefaultOutputFormat          = "mp4"
+)
+
+// VolcArkVideoTaskCreatedResponse 是火山方舟创建视频任务的严格响应契约。
+type VolcArkVideoTaskCreatedResponse struct {
+	ID string `json:"id"`
+}
+
+// VolcArkVideoTaskResponse 是火山方舟查询视频任务的严格响应契约。
+// 可选字段使用 omitempty，避免向客户输出火山协议之外的空字段。
+type VolcArkVideoTaskResponse struct {
+	ID                    string                        `json:"id"`
+	Model                 string                        `json:"model"`
+	Status                string                        `json:"status"`
+	Content               *VolcArkVideoTaskContent      `json:"content,omitempty"`
+	Usage                 *VolcArkVideoTaskUsage        `json:"usage,omitempty"`
+	Error                 *VolcArkVideoTaskRuntimeError `json:"error,omitempty"`
+	CreatedAt             int64                         `json:"created_at"`
+	UpdatedAt             int64                         `json:"updated_at"`
+	Seed                  *int64                        `json:"seed,omitempty"`
+	Resolution            string                        `json:"resolution,omitempty"`
+	Ratio                 string                        `json:"ratio,omitempty"`
+	Duration              *int                          `json:"duration,omitempty"`
+	FramesPerSecond       *int                          `json:"framespersecond,omitempty"`
+	ServiceTier           string                        `json:"service_tier"`
+	ExecutionExpiresAfter int                           `json:"execution_expires_after"`
+	GenerateAudio         bool                          `json:"generate_audio"`
+	Draft                 bool                          `json:"draft"`
+	Priority              int                           `json:"priority"`
+	OutputFormat          string                        `json:"output_format"`
+}
+
+type VolcArkVideoTaskContent struct {
+	VideoURL string `json:"video_url"`
+}
+
+type VolcArkVideoTaskUsage struct {
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+type VolcArkVideoTaskRuntimeError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+// VolcArkTaskErrorResponse 是火山方舟任务同步请求失败时的严格错误信封。
+type VolcArkTaskErrorResponse struct {
+	Error VolcArkTaskError `json:"error"`
+}
+
+type VolcArkTaskError struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Param   string `json:"param,omitempty"`
+	Type    string `json:"type"`
+}
+
+// VolcArkTaskErrorType 将 HTTP 状态映射为火山方舟错误类型。
+func VolcArkTaskErrorType(statusCode int) string {
+	switch statusCode {
+	case http.StatusBadRequest:
+		return "BadRequest"
+	case http.StatusUnauthorized:
+		return "Unauthorized"
+	case http.StatusForbidden:
+		return "Forbidden"
+	case http.StatusNotFound:
+		return "NotFound"
+	case http.StatusConflict:
+		return "Conflict"
+	case http.StatusTooManyRequests:
+		return "TooManyRequests"
+	default:
+		if statusCode >= http.StatusInternalServerError {
+			return "InternalServerError"
+		}
+		return "BadRequest"
+	}
+}

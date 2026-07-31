@@ -181,7 +181,11 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 
 	// 3. 预生成公开 task ID（仅首次）
 	if info.PublicTaskID == "" {
-		info.PublicTaskID = model.GenerateTaskID()
+		if relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path) {
+			info.PublicTaskID = model.GenerateVolcArkTaskID()
+		} else {
+			info.PublicTaskID = model.GenerateTaskID()
+		}
 	}
 
 	// 4. 价格计算：表达式模式会在这里冻结模型价格与规范化视频计费上下文。
@@ -414,6 +418,18 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 		// 统一 Seedance 门面以 Token 为租户边界；同一用户的其他 Token 不能读取该任务。
 		if originTask.PrivateData.TokenId <= 0 || originTask.PrivateData.TokenId != c.GetInt("token_id") {
 			taskResp = service.TaskErrorWrapperLocal(errors.New("task_not_exist"), "task_not_exist", http.StatusBadRequest)
+			return
+		}
+		if relayconstant.IsVolcArkVideoTaskDetailPath(c.Request.URL.Path) {
+			// 独立兼容路由只允许查询由该路由创建的 cgt 任务，避免意外暴露旧契约任务。
+			if originTask.PrivateData.VolcArkContext == nil || !strings.HasPrefix(originTask.TaskID, "cgt-") {
+				taskResp = service.TaskErrorWrapperLocal(errors.New("task_not_exist"), "task_not_exist", http.StatusBadRequest)
+				return
+			}
+			respBody, err = common.Marshal(TaskModel2VolcArkVideoTask(originTask))
+			if err != nil {
+				taskResp = service.TaskErrorWrapper(err, "marshal_response_failed", http.StatusInternalServerError)
+			}
 			return
 		}
 		respBody, err = common.Marshal(TaskModel2VideoGenerationTask(originTask))
