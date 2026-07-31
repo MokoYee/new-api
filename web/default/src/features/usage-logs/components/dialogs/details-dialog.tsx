@@ -638,16 +638,16 @@ export function DetailsDialog(props: DetailsDialogProps) {
             />
           )}
 
+          {other?.task_id ? (
+            <DetailRow label={t('Task ID')} value={other.task_id} mono />
+          ) : null}
+
           {props.isAdmin && other?.admin_info?.upstream_task_id ? (
             <DetailRow
               label={t('Upstream Task ID')}
               value={other.admin_info.upstream_task_id}
               mono
             />
-          ) : null}
-
-          {other?.task_id ? (
-            <DetailRow label={t('Task ID')} value={other.task_id} mono />
           ) : null}
 
           {props.isAdmin && props.log.channel > 0 && (

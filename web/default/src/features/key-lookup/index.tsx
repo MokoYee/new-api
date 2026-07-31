@@ -369,13 +369,13 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
         <div className='rounded-lg border'>
           <Table className='w-full min-w-[1170px] table-fixed text-sm'>
             <colgroup>
+              <col className='w-[175px]' />
               <col className='w-[165px]' />
+              <col className='w-[80px]' />
+              <col className='w-[140px]' />
+              <col className='w-[125px]' />
               <col className='w-[160px]' />
-              <col className='w-[85px]' />
-              <col className='w-[135px]' />
-              <col className='w-[100px]' />
-              <col className='w-[135px]' />
-              <col className='w-[220px]' />
+              <col className='w-[155px]' />
               <col className='w-[170px]' />
             </colgroup>
             <TableHeader className='bg-muted/45'>
