@@ -163,11 +163,14 @@ export function generateExprFromVisualConfig(
     const body = `tier("${label}", ${buildTierBodyExpr(tier)})`
     const cond = buildConditionStr(tier.conditions)
 
-    if (i < tiers.length - 1 && cond) {
+    if (cond) {
       parts.push(`${cond} ? ${body}`)
     } else {
       parts.push(body)
     }
+  }
+  if (buildConditionStr(tiers.at(-1)?.conditions ?? [])) {
+    parts.push('p * 0 + c * 0')
   }
   return parts.join(' : ')
 }
