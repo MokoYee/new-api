@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { Refresh01Icon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import i18next from 'i18next'
 import { toast } from 'sonner'
 
@@ -135,8 +137,21 @@ async function checkForFrontendUpdate(currentSignature: string): Promise<void> {
       id: UPDATE_TOAST_ID,
       duration: Infinity,
       action: {
-        label: i18next.t('Refresh'),
+        label: (
+          <span className='inline-flex items-center gap-1.5'>
+            <HugeiconsIcon
+              icon={Refresh01Icon}
+              strokeWidth={2}
+              aria-hidden='true'
+            />
+            {i18next.t('Refresh')}
+          </span>
+        ),
         onClick: reloadLatestFrontend,
+      },
+      classNames: {
+        actionButton:
+          '!h-7 !rounded-md !border !border-info/25 !bg-background/75 !px-2.5 !text-xs !font-medium !text-info !shadow-xs hover:!bg-background focus-visible:!ring-2 focus-visible:!ring-info/30 [&_svg]:size-3.5',
       },
     })
   } finally {
