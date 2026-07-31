@@ -423,6 +423,7 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
                           label={typeMeta.label}
                           variant={typeMeta.variant}
                           size='sm'
+                          type='text'
                           copyable={false}
                           className='!text-xs [&_span]:!text-xs'
                         />
@@ -663,7 +664,7 @@ export function KeyLookup() {
         </DialogContent>
       </Dialog>
 
-      <PageTransition className='mx-auto w-full max-w-7xl px-3 pt-20 pb-8 sm:px-6 sm:pt-24 lg:px-8'>
+      <PageTransition className='mx-auto w-full max-w-[1500px] px-3 pt-20 pb-8 sm:px-6 sm:pt-24 lg:px-8'>
         <div className='mb-5 flex flex-col gap-2 sm:mb-6'>
           <div className='flex items-center gap-2'>
             <div className='bg-primary/10 text-primary flex size-9 items-center justify-center rounded-lg'>
