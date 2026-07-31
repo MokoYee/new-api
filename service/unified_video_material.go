@@ -78,7 +78,7 @@ func unifiedVideoMaterialIdempotency(c *gin.Context, operation string, payload a
 	}
 	normalizedPayload, err := common.Marshal(payload)
 	if err != nil {
-		return nil, "", unifiedVideoMaterialStorageError("idempotency_fingerprint_failed", "幂等请求处理失败，请稍后重试。", err)
+		return nil, "", unifiedVideoMaterialStorageError("idempotency_fingerprint_failed", "The idempotent request could not be processed. Please try again later.", err)
 	}
 	fingerprintInput := make([]byte, 0, len(operation)+1+len(normalizedPayload))
 	fingerprintInput = append(fingerprintInput, operation...)
@@ -94,7 +94,7 @@ func replayUnifiedVideoAssetGroup(tokenID int, idempotencyKey *string, fingerpri
 	}
 	group, found, err := model.GetVideoAssetGroupByTokenAndIdempotencyKey(tokenID, *idempotencyKey)
 	if err != nil {
-		return nil, false, unifiedVideoMaterialStorageError("asset_group_idempotency_lookup_failed", "素材组幂等状态查询失败，请稍后重试。", err)
+		return nil, false, unifiedVideoMaterialStorageError("asset_group_idempotency_lookup_failed", "The asset group idempotency state could not be queried. Please try again later.", err)
 	}
 	if !found {
 		return nil, false, nil
@@ -117,7 +117,7 @@ func replayUnifiedVideoAsset(tokenID int, idempotencyKey *string, fingerprint st
 	}
 	asset, found, err := model.GetVideoAssetByTokenAndIdempotencyKey(tokenID, *idempotencyKey)
 	if err != nil {
-		return nil, false, unifiedVideoMaterialStorageError("asset_idempotency_lookup_failed", "素材幂等状态查询失败，请稍后重试。", err)
+		return nil, false, unifiedVideoMaterialStorageError("asset_idempotency_lookup_failed", "The asset idempotency state could not be queried. Please try again later.", err)
 	}
 	if !found {
 		return nil, false, nil
@@ -130,7 +130,7 @@ func replayUnifiedVideoAsset(tokenID int, idempotencyKey *string, fingerprint st
 		expectedGroupID = group.ID
 	}
 	if asset.GroupID != expectedGroupID {
-		return nil, true, unifiedVideoMaterialStorageError("asset_idempotency_state_invalid", "素材幂等状态异常，请联系平台运营。", fmt.Errorf("idempotent asset group binding mismatch"))
+		return nil, true, unifiedVideoMaterialStorageError("asset_idempotency_state_invalid", "The asset idempotency state is invalid. Please try again later.", fmt.Errorf("idempotent asset group binding mismatch"))
 	}
 	status := strings.ToLower(strings.TrimSpace(asset.Status))
 	if asset.DeletedAt != 0 || status == "failed" || status == model.VideoAssetStatusRepairFailed || status == model.VideoAssetStatusRepairUnknown || status == model.VideoAssetStatusDeleting || status == model.VideoAssetStatusDeleted {
@@ -169,7 +169,7 @@ func selectUnifiedVideoMaterialChannel(c *gin.Context, modelName, requiredProvid
 	groups := vvdanceAssetCandidateGroups(c)
 	specificChannelID, err := unifiedVideoMaterialSpecificChannelID(c)
 	if err != nil {
-		return nil, nil, "", newUnifiedVideoMaterialError("asset_channel_unavailable", "指定的素材渠道不可用，请联系平台运营检查配置。", http.StatusServiceUnavailable, err)
+		return nil, nil, "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The specified asset channel is unavailable.", http.StatusServiceUnavailable, err)
 	}
 	allCandidates := make(map[int]*unifiedVideoMaterialChannelCandidate)
 	for _, group := range groups {
@@ -183,7 +183,7 @@ func selectUnifiedVideoMaterialChannel(c *gin.Context, modelName, requiredProvid
 			}
 			channels, err := model.GetChannelsByTypeAndGroup(registration.ChannelType, group)
 			if err != nil {
-				return nil, nil, "", newUnifiedVideoMaterialError("asset_channel_unavailable", "当前分组的素材渠道暂不可用，请联系平台运营检查配置。", http.StatusServiceUnavailable, err)
+				return nil, nil, "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel for the current group is temporarily unavailable.", http.StatusServiceUnavailable, err)
 			}
 			for _, channel := range channels {
 				if specificChannelID > 0 && channel.Id != specificChannelID {
@@ -216,11 +216,11 @@ func selectUnifiedVideoMaterialChannel(c *gin.Context, modelName, requiredProvid
 	var selectionErr *UnifiedVideoMaterialError
 	switch {
 	case len(allCandidates) == 0:
-		selectionErr = newUnifiedVideoMaterialError("asset_channel_not_configured", "当前分组未配置素材渠道，请联系平台运营检查配置。", http.StatusServiceUnavailable, nil)
+		selectionErr = newUnifiedVideoMaterialError("asset_channel_not_configured", "No asset channel is configured for the current group.", http.StatusServiceUnavailable, nil)
 	case len(available) == 0:
-		selectionErr = newUnifiedVideoMaterialError("asset_channel_unavailable", "当前分组的素材渠道暂不可用，请联系平台运营检查配置。", http.StatusServiceUnavailable, nil)
+		selectionErr = newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel for the current group is temporarily unavailable.", http.StatusServiceUnavailable, nil)
 	case len(available) > 1:
-		selectionErr = newUnifiedVideoMaterialError("asset_channel_ambiguous", "当前分组存在多个 channel，无法确定目标素材库，请联系平台运营检查分组配置。", http.StatusConflict, nil)
+		selectionErr = newUnifiedVideoMaterialError("asset_channel_ambiguous", "Multiple asset channels are available for the current group, so the target asset library cannot be determined.", http.StatusConflict, nil)
 	default:
 		candidate := available[0]
 		channel := candidate.channel
@@ -321,7 +321,7 @@ func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 		if existing, replayed, replayErr := replayUnifiedVideoAssetGroup(group.TokenID, idempotencyKey, requestFingerprint); replayed {
 			return existing, replayErr
 		}
-		return nil, newUnifiedVideoMaterialError("asset_group_create_failed", "素材组创建失败，请稍后重试。", http.StatusInternalServerError, err)
+		return nil, newUnifiedVideoMaterialError("asset_group_create_failed", "The asset group could not be created. Please try again later.", http.StatusInternalServerError, err)
 	}
 
 	upstreamGroupID, adapterErr := adapter.CreateGroup(c.Request.Context(), channel, videoMaterialGroupInput{Name: name, Description: description})
@@ -338,13 +338,13 @@ func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 			if stateErr == nil {
 				stateErr = fmt.Errorf("asset group failure state was not saved")
 			}
-			return nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", fmt.Errorf("save state after upstream create failure: %w", stateErr))
+			return nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "The asset group state could not be saved. Please try again later.", fmt.Errorf("save state after upstream create failure: %w", stateErr))
 		}
 		code := "asset_group_create_failed"
-		message := "素材组创建失败，请稍后重试。"
+		message := "The asset group could not be created. Please try again later."
 		if adapterErr.OutcomeUnknown {
 			code = "asset_group_create_result_unknown"
-			message = "素材组创建结果未知，请勿立即重复创建，请联系平台运营并提供请求 ID。"
+			message = "The asset group creation result is unknown. Please do not retry immediately."
 		}
 		return nil, unifiedVideoMaterialUpstreamError(code, message, adapterErr)
 	}
@@ -358,7 +358,7 @@ func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 		if err == nil {
 			err = fmt.Errorf("asset group create state transition was not applied")
 		}
-		return nil, newUnifiedVideoMaterialError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", http.StatusInternalServerError, err)
+		return nil, newUnifiedVideoMaterialError("asset_group_state_save_failed", "The asset group state could not be saved. Please try again later.", http.StatusInternalServerError, err)
 	}
 	group.UpstreamGroupID = upstreamGroupID
 	group.Status = model.VideoAssetGroupStatusActive
@@ -393,10 +393,10 @@ func ListUnifiedVideoAssetGroups(c *gin.Context, req dto.VolcArkListAssetGroupsR
 			Status: model.VideoAssetGroupStatusActive, Limit: len(ids),
 		})
 		if lookupErr != nil {
-			return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_group_list_failed", "素材组列表查询失败，请稍后重试。", lookupErr)
+			return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_group_list_failed", "The asset group list could not be queried. Please try again later.", lookupErr)
 		}
 		if owned != int64(len(ids)) {
-			return nil, 0, 0, 0, unifiedVideoMaterialNotFound("一个或多个素材组不存在或无权访问。")
+			return nil, 0, 0, 0, unifiedVideoMaterialNotFound("One or more asset groups do not exist or are not accessible.")
 		}
 	}
 	groupType, err := normalizeUnifiedVideoMaterialGroupType(req.Filter.GroupType, "Filter.GroupType")
@@ -416,7 +416,7 @@ func ListUnifiedVideoAssetGroups(c *gin.Context, req dto.VolcArkListAssetGroupsR
 		Limit:          pageSize,
 	})
 	if queryErr != nil {
-		return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_group_list_failed", "素材组列表查询失败，请稍后重试。", queryErr)
+		return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_group_list_failed", "The asset group list could not be queried. Please try again later.", queryErr)
 	}
 	return groups, total, page, pageSize, nil
 }
@@ -432,10 +432,10 @@ func GetUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, requestedProjectNa
 	}
 	group, found, err := model.GetVideoAssetGroupByTokenAndPublicID(c.GetInt("token_id"), publicGroupID)
 	if err != nil {
-		return nil, unifiedVideoMaterialStorageError("asset_group_get_failed", "素材组查询失败，请稍后重试。", err)
+		return nil, unifiedVideoMaterialStorageError("asset_group_get_failed", "The asset group could not be queried. Please try again later.", err)
 	}
 	if !found || group.ProjectName != projectName {
-		return nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
+		return nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
 	}
 	return group, nil
 }
@@ -449,7 +449,7 @@ func UpdateUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkUpdateAssetGrou
 		return nil, groupErr
 	}
 	if group.Status != model.VideoAssetGroupStatusActive {
-		return nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许更新。", http.StatusConflict, nil)
+		return nil, newUnifiedVideoMaterialError("asset_group_not_active", "The asset group cannot be updated in its current state.", http.StatusConflict, nil)
 	}
 	name := group.Name
 	description := group.Description
@@ -471,7 +471,7 @@ func UpdateUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkUpdateAssetGrou
 			return nil, channelErr
 		}
 		if adapterErr := adapter.UpdateGroup(c.Request.Context(), channel, group.UpstreamGroupID, videoMaterialGroupInput{Name: name, Description: description}); adapterErr != nil {
-			return nil, unifiedVideoMaterialUpstreamError("asset_group_update_failed", "素材组更新失败，请稍后重试。", adapterErr)
+			return nil, unifiedVideoMaterialUpstreamError("asset_group_update_failed", "The asset group could not be updated. Please try again later.", adapterErr)
 		}
 	}
 	updated, err := model.UpdateVideoAssetGroup(group.TokenID, group.PublicGroupID, model.VideoAssetGroupUpdate{
@@ -483,7 +483,7 @@ func UpdateUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkUpdateAssetGrou
 		if err == nil {
 			err = fmt.Errorf("asset group update was not applied")
 		}
-		return nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", err)
+		return nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "The asset group state could not be saved. Please try again later.", err)
 	}
 	group.Name = name
 	group.Description = description
@@ -499,7 +499,7 @@ func DeleteUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, projectName str
 		return groupErr
 	}
 	if group.Status == model.VideoAssetGroupStatusDeleting {
-		return newUnifiedVideoMaterialError("asset_group_delete_in_progress", "素材组删除结果正在确认，请联系平台运营并提供请求 ID。", http.StatusConflict, nil)
+		return newUnifiedVideoMaterialError("asset_group_delete_in_progress", "The asset group deletion result is still being confirmed.", http.StatusConflict, nil)
 	}
 
 	var channel *model.Channel
@@ -514,33 +514,33 @@ func DeleteUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, projectName str
 	}
 	claimedGroup, claimed, claimErr := model.ClaimVideoAssetGroupDeletion(group.TokenID, group.PublicGroupID)
 	if errors.Is(claimErr, model.ErrVideoAssetGroupNotEmpty) {
-		return newUnifiedVideoMaterialError("asset_group_not_empty", "素材组仍包含素材，请先删除组内素材。", http.StatusConflict, claimErr)
+		return newUnifiedVideoMaterialError("asset_group_not_empty", "The asset group still contains assets. Delete the assets before deleting the group.", http.StatusConflict, claimErr)
 	}
 	if claimErr != nil {
-		return unifiedVideoMaterialStorageError("asset_group_delete_failed", "素材组删除失败，请稍后重试。", claimErr)
+		return unifiedVideoMaterialStorageError("asset_group_delete_failed", "The asset group could not be deleted. Please try again later.", claimErr)
 	}
 	if !claimed {
 		if claimedGroup != nil && claimedGroup.Status == model.VideoAssetGroupStatusDeleting {
-			return newUnifiedVideoMaterialError("asset_group_delete_in_progress", "素材组删除结果正在确认，请联系平台运营并提供请求 ID。", http.StatusConflict, nil)
+			return newUnifiedVideoMaterialError("asset_group_delete_in_progress", "The asset group deletion result is still being confirmed.", http.StatusConflict, nil)
 		}
-		return newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许删除。", http.StatusConflict, nil)
+		return newUnifiedVideoMaterialError("asset_group_not_active", "The asset group cannot be deleted in its current state.", http.StatusConflict, nil)
 	}
 	if adapter != nil {
 		if adapterErr := adapter.DeleteGroup(c.Request.Context(), channel, claimedGroup.UpstreamGroupID); adapterErr != nil {
 			if adapterErr.OutcomeUnknown {
 				if stateErr := model.RecordVideoAssetGroupDeleteUnknown(group.TokenID, group.PublicGroupID, adapterErr.Error()); stateErr != nil {
-					return unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", fmt.Errorf("record unknown upstream delete result: %w", stateErr))
+					return unifiedVideoMaterialStorageError("asset_group_state_save_failed", "The asset group state could not be saved. Please try again later.", fmt.Errorf("record unknown upstream delete result: %w", stateErr))
 				}
-				return unifiedVideoMaterialUpstreamError("asset_group_delete_result_unknown", "素材组删除结果未知，请勿重复创建素材，请联系平台运营并提供请求 ID。", adapterErr)
+				return unifiedVideoMaterialUpstreamError("asset_group_delete_result_unknown", "The asset group deletion result is unknown. Please do not create assets in this group.", adapterErr)
 			}
 			restored, stateErr := model.RestoreVideoAssetGroupAfterDeleteFailure(group.TokenID, group.PublicGroupID, claimedGroup.Status, adapterErr.Error())
 			if stateErr != nil || !restored {
 				if stateErr == nil {
 					stateErr = fmt.Errorf("asset group delete state was not restored")
 				}
-				return unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", fmt.Errorf("restore state after upstream delete failure: %w", stateErr))
+				return unifiedVideoMaterialStorageError("asset_group_state_save_failed", "The asset group state could not be saved. Please try again later.", fmt.Errorf("restore state after upstream delete failure: %w", stateErr))
 			}
-			return unifiedVideoMaterialUpstreamError("asset_group_delete_failed", "素材组删除失败，请稍后重试。", adapterErr)
+			return unifiedVideoMaterialUpstreamError("asset_group_delete_failed", "The asset group could not be deleted. Please try again later.", adapterErr)
 		}
 	}
 	deleted, completeErr := model.CompleteVideoAssetGroupDeletion(group.TokenID, group.PublicGroupID)
@@ -548,7 +548,7 @@ func DeleteUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, projectName str
 		if completeErr == nil {
 			completeErr = fmt.Errorf("delete state transition was not applied")
 		}
-		return unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", completeErr)
+		return unifiedVideoMaterialStorageError("asset_group_state_save_failed", "The asset group state could not be saved. Please try again later.", completeErr)
 	}
 	return nil
 }
@@ -569,7 +569,7 @@ func RequestUnifiedVideoAssetGroupCascadeDeletion(c *gin.Context, publicGroupID,
 		c.GetString(common.RequestIdKey),
 	)
 	if err != nil {
-		return unifiedVideoMaterialStorageError("asset_group_delete_failed", "素材组删除失败，请稍后重试。", err)
+		return unifiedVideoMaterialStorageError("asset_group_delete_failed", "The asset group could not be deleted. Please try again later.", err)
 	}
 	if claimed {
 		return nil
@@ -580,7 +580,7 @@ func RequestUnifiedVideoAssetGroupCascadeDeletion(c *gin.Context, publicGroupID,
 	if claimedGroup.Status == model.VideoAssetGroupStatusDeleting && claimedGroup.CascadeDeleteAt > 0 {
 		return nil
 	}
-	return newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许删除。", http.StatusConflict, nil)
+	return newUnifiedVideoMaterialError("asset_group_not_active", "The asset group cannot be deleted in its current state.", http.StatusConflict, nil)
 }
 
 func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
@@ -606,10 +606,10 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 			return nil, groupErr
 		}
 		if group.Status != model.VideoAssetGroupStatusActive {
-			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, nil)
+			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, nil)
 		}
 		if allowCompatibleGroupRebind && !isTurboVideoCompatibleMaterialProvider(group.Provider) {
-			return nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
+			return nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
 		}
 		projectName = group.ProjectName
 	}
@@ -648,7 +648,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		channel, adapter, _, channelErr = selectUnifiedVideoMaterialChannel(c, "", requiredProvider)
 	} else {
 		if requiredProvider != "" && group.Provider != requiredProvider {
-			return nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
+			return nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
 		}
 		channel, adapter, channelErr = loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true)
 		if channelErr != nil && allowCompatibleGroupRebind {
@@ -685,10 +685,10 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		if errors.Is(insertErr, model.ErrVideoAssetGroupBindingChanged) && allowCompatibleGroupRebind {
 			latestGroup, found, lookupErr := model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
 			if lookupErr != nil {
-				return nil, unifiedVideoMaterialStorageError("asset_group_get_failed", "素材组查询失败，请稍后重试。", lookupErr)
+				return nil, unifiedVideoMaterialStorageError("asset_group_get_failed", "The asset group could not be queried. Please try again later.", lookupErr)
 			}
 			if !found || latestGroup.Status != model.VideoAssetGroupStatusActive || !isTurboVideoCompatibleMaterialProvider(latestGroup.Provider) {
-				return nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, insertErr)
+				return nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, insertErr)
 			}
 			group, channel, adapter, channelErr = loadOrRebindTurboVideoCompatibleGroupChannel(c, latestGroup)
 			if channelErr != nil {
@@ -704,12 +704,12 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 			return existing, replayErr
 		}
 		if errors.Is(insertErr, model.ErrVideoAssetGroupNotActive) {
-			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, insertErr)
+			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, insertErr)
 		}
 		if errors.Is(insertErr, model.ErrVideoAssetGroupBindingChanged) {
-			return nil, newUnifiedVideoMaterialError("asset_group_binding_changed", "素材组绑定已发生变化，请重试。", http.StatusConflict, insertErr)
+			return nil, newUnifiedVideoMaterialError("asset_group_binding_changed", "The asset group binding has changed. Please try again.", http.StatusConflict, insertErr)
 		}
-		return nil, unifiedVideoMaterialStorageError("asset_create_failed", "素材创建失败，请稍后重试。", insertErr)
+		return nil, unifiedVideoMaterialStorageError("asset_create_failed", "The asset could not be created. Please try again later.", insertErr)
 	}
 	upstreamGroupID := ""
 	if group != nil {
@@ -728,7 +728,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 				if stateErr == nil {
 					stateErr = fmt.Errorf("asset unknown create state was not saved")
 				}
-				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", fmt.Errorf("save state after unknown upstream create result: %w", stateErr))
+				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", fmt.Errorf("save state after unknown upstream create result: %w", stateErr))
 			}
 			return nil, unifiedVideoMaterialUpstreamError("asset_create_result_unknown", "The asset creation result is unknown. Please do not retry immediately.", adapterErr)
 		}
@@ -740,27 +740,27 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 			if stateErr == nil {
 				stateErr = fmt.Errorf("asset failure state was not saved")
 			}
-			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", fmt.Errorf("save state after upstream create failure: %w", stateErr))
+			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", fmt.Errorf("save state after upstream create failure: %w", stateErr))
 		}
 		deleted, deleteErr := model.MarkVideoAssetDeleted(asset.TokenID, asset.PublicAssetID)
 		if deleteErr != nil || !deleted {
 			if deleteErr == nil {
 				deleteErr = fmt.Errorf("failed asset placeholder was not deleted")
 			}
-			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", fmt.Errorf("delete placeholder after upstream create failure: %w", deleteErr))
+			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", fmt.Errorf("delete placeholder after upstream create failure: %w", deleteErr))
 		}
-		return nil, unifiedVideoMaterialUpstreamError("asset_create_failed", "素材创建失败，请检查请求参数后重试。", adapterErr)
+		return nil, unifiedVideoMaterialUpstreamError("asset_create_failed", "The asset could not be created. Check the request parameters and try again.", adapterErr)
 	}
 	if groupErr := syncUnifiedVideoMaterialGroupBinding(group, binding); groupErr != nil {
 		// 上游素材已经创建成功，先保存素材映射，保证同一幂等键可以恢复成功结果，
 		// 再向调用方报告组绑定持久化异常，避免重复调用上游 CreateAsset。
 		if applyErr := applyUnifiedVideoMaterialBinding(asset, binding); applyErr != nil {
-			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", fmt.Errorf("save asset binding after group binding failure: %w", applyErr))
+			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", fmt.Errorf("save asset binding after group binding failure: %w", applyErr))
 		}
-		return nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", groupErr)
+		return nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "The asset group state could not be saved. Please try again later.", groupErr)
 	}
 	if applyErr := applyUnifiedVideoMaterialBinding(asset, binding); applyErr != nil {
-		return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", applyErr)
+		return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", applyErr)
 	}
 	return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
 }
@@ -801,10 +801,10 @@ func ListUnifiedVideoAssets(c *gin.Context, req dto.VolcArkListAssetsRequest) ([
 			Limit:          len(publicGroupIDs),
 		})
 		if lookupErr != nil {
-			return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_list_failed", "素材列表查询失败，请稍后重试。", lookupErr)
+			return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_list_failed", "The asset list could not be queried. Please try again later.", lookupErr)
 		}
 		if groupCount != int64(len(publicGroupIDs)) {
-			return nil, 0, 0, 0, unifiedVideoMaterialNotFound("一个或多个素材组不存在或无权访问。")
+			return nil, 0, 0, 0, unifiedVideoMaterialNotFound("One or more asset groups do not exist or are not accessible.")
 		}
 		for _, group := range groups {
 			groupIDs = append(groupIDs, group.ID)
@@ -827,7 +827,7 @@ func ListUnifiedVideoAssets(c *gin.Context, req dto.VolcArkListAssetsRequest) ([
 		Limit:       pageSize,
 	})
 	if queryErr != nil {
-		return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_list_failed", "素材列表查询失败，请稍后重试。", queryErr)
+		return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_list_failed", "The asset list could not be queried. Please try again later.", queryErr)
 	}
 	pageGroupIDs := make([]int, 0, len(assets))
 	seenGroupIDs := make(map[int]struct{}, len(assets))
@@ -843,7 +843,7 @@ func ListUnifiedVideoAssets(c *gin.Context, req dto.VolcArkListAssetsRequest) ([
 	}
 	pageGroups, lookupErr := model.GetVideoAssetGroupsByTokenAndIDs(c.GetInt("token_id"), pageGroupIDs)
 	if lookupErr != nil {
-		return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_list_failed", "素材列表查询失败，请稍后重试。", lookupErr)
+		return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_list_failed", "The asset list could not be queried. Please try again later.", lookupErr)
 	}
 	groupsByID := make(map[int]*model.VideoAssetGroup, len(pageGroups))
 	for _, group := range pageGroups {
@@ -855,7 +855,7 @@ func ListUnifiedVideoAssets(c *gin.Context, req dto.VolcArkListAssetsRequest) ([
 	for _, asset := range assets {
 		group := groupsByID[asset.GroupID]
 		if asset.GroupID > 0 && group == nil {
-			return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_list_failed", "素材列表查询失败，请稍后重试。", fmt.Errorf("asset group mapping is missing"))
+			return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_list_failed", "The asset list could not be queried. Please try again later.", fmt.Errorf("asset group mapping is missing"))
 		}
 		records = append(records, UnifiedVideoAssetRecord{Asset: asset, Group: group})
 	}
@@ -873,19 +873,19 @@ func GetUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 	}
 	asset, found, err := model.GetVideoAssetByTokenAndPublicID(c.GetInt("token_id"), publicAssetID)
 	if err != nil {
-		return nil, unifiedVideoMaterialStorageError("asset_get_failed", "素材查询失败，请稍后重试。", err)
+		return nil, unifiedVideoMaterialStorageError("asset_get_failed", "The asset could not be queried. Please try again later.", err)
 	}
 	if !found || asset.ProjectName != projectName {
-		return nil, unifiedVideoMaterialNotFound("素材不存在或无权访问。")
+		return nil, unifiedVideoMaterialNotFound("The asset does not exist or is not accessible.")
 	}
 	var group *model.VideoAssetGroup
 	if asset.GroupID > 0 {
 		group, found, err = model.GetVideoAssetGroupByTokenAndID(asset.TokenID, asset.GroupID)
 		if err != nil {
-			return nil, unifiedVideoMaterialStorageError("asset_get_failed", "素材查询失败，请稍后重试。", err)
+			return nil, unifiedVideoMaterialStorageError("asset_get_failed", "The asset could not be queried. Please try again later.", err)
 		}
 		if !found || group.ProjectName != projectName {
-			return nil, unifiedVideoMaterialNotFound("素材不存在或无权访问。")
+			return nil, unifiedVideoMaterialNotFound("The asset does not exist or is not accessible.")
 		}
 	}
 
@@ -901,7 +901,7 @@ func GetUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 				RequireStatus: common.GetPointer(asset.Status),
 			})
 			if updateErr != nil {
-				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", updateErr)
+				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", updateErr)
 			}
 			if updated {
 				asset.Status = "stale"
@@ -911,7 +911,7 @@ func GetUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 			logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed trace_id=%s token_id=%d asset_id=%s err=%v", c.GetString(common.RequestIdKey), asset.TokenID, asset.PublicAssetID, adapterErr))
 		} else if binding != nil {
 			if applyErr := applyUnifiedVideoMaterialBinding(asset, binding); applyErr != nil {
-				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", applyErr)
+				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", applyErr)
 			}
 		}
 	}
@@ -927,7 +927,7 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 		return nil, assetErr
 	}
 	if record.Asset.Status == model.VideoAssetStatusRepairing {
-		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在恢复，暂时无法更新。", http.StatusConflict, nil)
+		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored and cannot be updated at this time.", http.StatusConflict, nil)
 	}
 	name := strings.TrimSpace(*req.Name)
 	if err := validateUnifiedVideoMaterialName(name); err != nil {
@@ -939,7 +939,7 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 			return nil, channelErr
 		}
 		if adapterErr := adapter.UpdateAsset(c.Request.Context(), channel, record.Asset.UpstreamAssetID, name); adapterErr != nil {
-			return nil, unifiedVideoMaterialUpstreamError("asset_update_failed", "素材更新失败，请稍后重试。", adapterErr)
+			return nil, unifiedVideoMaterialUpstreamError("asset_update_failed", "The asset could not be updated. Please try again later.", adapterErr)
 		}
 	}
 	updated, err := model.UpdateVideoAssetByTokenAndPublicID(record.Asset.TokenID, record.Asset.PublicAssetID, model.VideoAssetUpdate{
@@ -950,7 +950,7 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 		if err == nil {
 			err = fmt.Errorf("asset update was not applied")
 		}
-		return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", err)
+		return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", err)
 	}
 	record.Asset.DisplayName = name
 	return record, nil
@@ -966,10 +966,10 @@ func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) 
 	}
 	asset := record.Asset
 	if asset.Status == model.VideoAssetStatusRepairing {
-		return newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在恢复，暂时无法删除。", http.StatusConflict, nil)
+		return newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored and cannot be deleted at this time.", http.StatusConflict, nil)
 	}
 	if asset.Status == model.VideoAssetStatusDeleting {
-		return newUnifiedVideoMaterialError("asset_delete_in_progress", "素材删除结果正在确认，请联系平台运营并提供请求 ID。", http.StatusConflict, nil)
+		return newUnifiedVideoMaterialError("asset_delete_in_progress", "The asset deletion result is still being confirmed.", http.StatusConflict, nil)
 	}
 
 	var channel *model.Channel
@@ -983,14 +983,14 @@ func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) 
 	}
 	claimedAsset, claimed, claimErr := model.ClaimVideoAssetDeletion(asset.TokenID, asset.PublicAssetID)
 	if errors.Is(claimErr, model.ErrVideoAssetNotReady) {
-		return newUnifiedVideoMaterialError("asset_not_ready", "素材仍在处理中，暂时无法删除。", http.StatusConflict, claimErr)
+		return newUnifiedVideoMaterialError("asset_not_ready", "The asset is still being processed and cannot be deleted at this time.", http.StatusConflict, claimErr)
 	}
 	if claimErr != nil {
-		return unifiedVideoMaterialStorageError("asset_delete_failed", "素材删除失败，请稍后重试。", claimErr)
+		return unifiedVideoMaterialStorageError("asset_delete_failed", "The asset could not be deleted. Please try again later.", claimErr)
 	}
 	if !claimed {
 		if claimedAsset != nil && claimedAsset.Status == model.VideoAssetStatusDeleting {
-			return newUnifiedVideoMaterialError("asset_delete_in_progress", "素材删除结果正在确认，请联系平台运营并提供请求 ID。", http.StatusConflict, nil)
+			return newUnifiedVideoMaterialError("asset_delete_in_progress", "The asset deletion result is still being confirmed.", http.StatusConflict, nil)
 		}
 		return nil
 	}
@@ -998,18 +998,18 @@ func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) 
 		if adapterErr := adapter.DeleteAsset(c.Request.Context(), channel, claimedAsset); adapterErr != nil {
 			if adapterErr.OutcomeUnknown {
 				if stateErr := model.RecordVideoAssetDeleteUnknown(asset.TokenID, asset.PublicAssetID, adapterErr.Error()); stateErr != nil {
-					return unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", fmt.Errorf("record unknown upstream delete result: %w", stateErr))
+					return unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", fmt.Errorf("record unknown upstream delete result: %w", stateErr))
 				}
-				return unifiedVideoMaterialUpstreamError("asset_delete_result_unknown", "素材删除结果未知，请勿重复上传，请联系平台运营并提供请求 ID。", adapterErr)
+				return unifiedVideoMaterialUpstreamError("asset_delete_result_unknown", "The asset deletion result is unknown. Please do not upload it again.", adapterErr)
 			}
 			restored, stateErr := model.RestoreVideoAssetAfterDeleteFailure(asset.TokenID, asset.PublicAssetID, claimedAsset.Status, adapterErr.Error())
 			if stateErr != nil || !restored {
 				if stateErr == nil {
 					stateErr = fmt.Errorf("asset delete state was not restored")
 				}
-				return unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", fmt.Errorf("restore state after upstream delete failure: %w", stateErr))
+				return unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", fmt.Errorf("restore state after upstream delete failure: %w", stateErr))
 			}
-			return unifiedVideoMaterialUpstreamError("asset_delete_failed", "素材删除失败，请稍后重试。", adapterErr)
+			return unifiedVideoMaterialUpstreamError("asset_delete_failed", "The asset could not be deleted. Please try again later.", adapterErr)
 		}
 	}
 	deleted, deleteErr := model.CompleteVideoAssetDeletion(asset.TokenID, asset.PublicAssetID)
@@ -1017,7 +1017,7 @@ func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) 
 		if deleteErr == nil {
 			deleteErr = fmt.Errorf("asset delete state transition was not applied")
 		}
-		return unifiedVideoMaterialStorageError("asset_state_save_failed", "素材状态保存失败，请联系平台运营。", deleteErr)
+		return unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", deleteErr)
 	}
 	return nil
 }
@@ -1030,10 +1030,10 @@ func isTurboVideoCompatibleMaterialProvider(provider string) bool {
 // 仅在原绑定已退出当前 Token 路由时切换到唯一可用的统一素材渠道。
 func loadOrRebindTurboVideoCompatibleGroupChannel(c *gin.Context, group *model.VideoAssetGroup) (*model.VideoAssetGroup, *model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {
 	if group == nil || group.TokenID != c.GetInt("token_id") || !isTurboVideoCompatibleMaterialProvider(group.Provider) {
-		return nil, nil, nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
+		return nil, nil, nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
 	}
 	if group.Status != model.VideoAssetGroupStatusActive {
-		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, nil)
+		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, nil)
 	}
 	if channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true); channelErr == nil {
 		return group, channel, adapter, nil
@@ -1051,7 +1051,7 @@ func loadOrRebindTurboVideoCompatibleGroupChannel(c *gin.Context, group *model.V
 		Name: group.Name, Description: group.Description,
 	})
 	if adapterErr != nil {
-		return nil, nil, nil, unifiedVideoMaterialUpstreamError("asset_group_rebind_failed", "素材组渠道切换失败，请稍后重试。", adapterErr)
+		return nil, nil, nil, unifiedVideoMaterialUpstreamError("asset_group_rebind_failed", "The asset group channel could not be switched. Please try again later.", adapterErr)
 	}
 	replacement := model.VideoAssetGroupBinding{
 		ChannelID: targetChannel.Id, Provider: targetAdapter.Provider(), UpstreamGroupID: upstreamGroupID,
@@ -1074,19 +1074,19 @@ func loadOrRebindTurboVideoCompatibleGroupChannel(c *gin.Context, group *model.V
 				c.GetString(common.RequestIdKey), group.TokenID, group.PublicGroupID, lookupErr,
 			))
 		}
-		return nil, nil, nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "素材组状态保存失败，请联系平台运营。", err)
+		return nil, nil, nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "The asset group state could not be saved. Please try again later.", err)
 	}
 	if current == nil {
 		discardUnboundVideoMaterialGroup(c, targetChannel, targetAdapter, upstreamGroupID)
-		return nil, nil, nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
+		return nil, nil, nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
 	}
 	if current.Status != model.VideoAssetGroupStatusActive {
 		discardUnboundVideoMaterialGroup(c, targetChannel, targetAdapter, upstreamGroupID)
-		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_not_active", "素材组当前状态不允许创建素材。", http.StatusConflict, nil)
+		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, nil)
 	}
 	if current.ChannelID != replacement.ChannelID || current.Provider != replacement.Provider {
 		discardUnboundVideoMaterialGroup(c, targetChannel, targetAdapter, upstreamGroupID)
-		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_binding_changed", "素材组绑定已发生变化，请重试。", http.StatusConflict, nil)
+		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_binding_changed", "The asset group binding has changed. Please try again.", http.StatusConflict, nil)
 	}
 	if !rebound && strings.TrimSpace(upstreamGroupID) != "" && strings.TrimSpace(current.UpstreamGroupID) != strings.TrimSpace(upstreamGroupID) {
 		discardUnboundVideoMaterialGroup(c, targetChannel, targetAdapter, upstreamGroupID)
@@ -1115,17 +1115,17 @@ func discardUnboundVideoMaterialGroup(c *gin.Context, channel *model.Channel, ad
 func loadUnifiedVideoMaterialChannel(c *gin.Context, channelID int, provider string, requireCurrentGroup bool) (*model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {
 	channel, err := model.GetChannelById(channelID, true)
 	if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled || channel.ChannelInfo.IsMultiKey {
-		return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "素材渠道暂不可用，请联系平台运营检查配置。", http.StatusServiceUnavailable, err)
+		return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, err)
 	}
 	adapter := videoMaterialAdapterForChannel(channel)
 	if adapter == nil || adapter.Provider() != provider || adapter.ValidateChannel(channel) != nil {
-		return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "素材渠道暂不可用，请联系平台运营检查配置。", http.StatusServiceUnavailable, nil)
+		return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, nil)
 	}
 	if requireCurrentGroup {
 		specificChannelID, specificChannelErr := unifiedVideoMaterialSpecificChannelID(c)
 		specificChannelChanged := specificChannelErr != nil || (specificChannelID > 0 && specificChannelID != channel.Id)
 		if specificChannelChanged || !unifiedVideoMaterialChannelInCurrentGroup(c, channel) {
-			return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "素材组绑定的渠道已发生变化，请重新创建素材组和素材。", http.StatusConflict, specificChannelErr)
+			return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The channel bound to the asset group has changed. Please create the asset group and assets again.", http.StatusConflict, specificChannelErr)
 		}
 	}
 	c.Set("channel_id", channel.Id)

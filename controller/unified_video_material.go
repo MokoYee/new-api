@@ -238,7 +238,7 @@ func writeUnifiedVideoMaterialResult[T any](c *gin.Context, action, version stri
 
 func writeUnifiedVideoMaterialError(c *gin.Context, action, version string, materialErr *service.UnifiedVideoMaterialError) {
 	if materialErr == nil {
-		materialErr = &service.UnifiedVideoMaterialError{Code: "internal_error", Message: "素材请求失败，请稍后重试。", StatusCode: http.StatusInternalServerError}
+		materialErr = &service.UnifiedVideoMaterialError{Code: "internal_error", Message: "The asset request failed. Please try again later.", StatusCode: http.StatusInternalServerError}
 	}
 	if internalCause := materialErr.InternalCause(); internalCause != nil {
 		logger.LogWarn(c, fmt.Sprintf(
@@ -403,16 +403,16 @@ func unifiedVideoMaterialAssetToDTO(record service.UnifiedVideoAssetRecord) dto.
 	switch strings.ToLower(strings.TrimSpace(record.Asset.Status)) {
 	case "stale":
 		processingError.Code = "asset_unavailable"
-		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "素材不可用，请重新上传。")
+		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "The asset is unavailable. Please upload it again.")
 	case model.VideoAssetStatusRepairFailed:
 		processingError.Code = "asset_reupload_required"
-		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "素材恢复失败，请重新上传。")
+		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "The asset could not be restored. Please upload it again.")
 	case model.VideoAssetStatusRepairUnknown:
 		processingError.Code = "asset_reupload_required"
-		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "素材恢复结果未知，请重新上传。")
+		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "The asset restoration result is unknown. Please upload it again.")
 	case "failed":
 		processingError.Code = "asset_processing_failed"
-		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "素材处理失败，请重新上传。")
+		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "The asset could not be processed. Please upload it again.")
 	}
 	return dto.VolcArkAssetItem{
 		ID:          record.Asset.PublicAssetID,

@@ -792,7 +792,7 @@ func TestCreateUnifiedVideoAssetRejectsChannelOutsideCurrentGroup(t *testing.T) 
 	require.NotNil(t, materialErr)
 	assert.Equal(t, "asset_channel_unavailable", materialErr.Code)
 	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
-	assert.Contains(t, materialErr.Message, "重新创建素材组和素材")
+	assert.Contains(t, materialErr.Message, "create the asset group and assets again")
 	assert.Zero(t, upstreamCalls.Load())
 }
 
@@ -830,7 +830,7 @@ func TestCreateUnifiedVideoAssetRejectsDifferentSpecificChannel(t *testing.T) {
 	require.NotNil(t, materialErr)
 	assert.Equal(t, "asset_channel_unavailable", materialErr.Code)
 	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
-	assert.Contains(t, materialErr.Message, "重新创建素材组和素材")
+	assert.Contains(t, materialErr.Message, "create the asset group and assets again")
 	assert.NotContains(t, materialErr.Message, "61")
 	assert.NotContains(t, materialErr.Message, "62")
 	assert.Zero(t, upstreamCalls.Load())

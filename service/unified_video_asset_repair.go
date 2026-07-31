@@ -54,18 +54,18 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 	}
 	targetChannel, err := model.GetChannelById(targetChannelID, true)
 	if err != nil || targetChannel.Status != common.ChannelStatusEnabled || targetChannel.ChannelInfo.IsMultiKey {
-		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "目标素材渠道当前不可用，请联系平台运营。", http.StatusConflict, err)
+		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel is currently unavailable.", http.StatusConflict, err)
 	}
 	targetAdapter := videoMaterialAdapterForChannel(targetChannel)
 	if targetAdapter == nil {
-		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "目标素材渠道当前不可用，请联系平台运营。", http.StatusConflict, nil)
+		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel is currently unavailable.", http.StatusConflict, nil)
 	}
 	if err := targetAdapter.ValidateChannel(targetChannel); err != nil {
-		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "目标素材渠道当前不可用，请联系平台运营。", http.StatusConflict, err)
+		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel is currently unavailable.", http.StatusConflict, err)
 	}
 	targetProvider := targetAdapter.Provider()
 	if targetProvider != expectedTargetProvider {
-		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "目标素材渠道配置已发生变化，请联系平台运营。", http.StatusConflict, nil)
+		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel configuration has changed.", http.StatusConflict, nil)
 	}
 
 	publicAssetIDs := make([]string, 0, len(expectedBindings))
@@ -95,10 +95,10 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 
 	assets, err := model.GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs(tokenID, publicAssetIDs, registeredVideoMaterialProviders())
 	if err != nil {
-		return false, unifiedVideoMaterialStorageError("asset_repair_lookup_failed", "素材恢复失败，请稍后重试。", err)
+		return false, unifiedVideoMaterialStorageError("asset_repair_lookup_failed", "The asset could not be restored. Please try again later.", err)
 	}
 	if len(assets) != len(publicAssetIDs) {
-		return false, unifiedVideoMaterialNotFound("一个或多个素材不存在或无权访问。")
+		return false, unifiedVideoMaterialNotFound("One or more assets do not exist or are not accessible.")
 	}
 	assetsByID := make(map[string]*model.VideoAsset, len(assets))
 	repairAssetIDs := make([]string, 0, len(assets))
@@ -125,7 +125,7 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 
 	groups, err := model.GetVideoAssetGroupsByTokenAndIDs(tokenID, groupIDs)
 	if err != nil {
-		return false, unifiedVideoMaterialStorageError("asset_repair_group_lookup_failed", "素材恢复失败，请稍后重试。", err)
+		return false, unifiedVideoMaterialStorageError("asset_repair_group_lookup_failed", "The asset could not be restored. Please try again later.", err)
 	}
 	groupsByID := make(map[int]*model.VideoAssetGroup, len(groups))
 	for _, group := range groups {
@@ -149,13 +149,13 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 				repaired = true
 				continue
 			}
-			return false, newUnifiedVideoMaterialError("asset_repair_state_changed", "素材状态已发生变化，请重试视频任务。", http.StatusConflict, nil)
+			return false, newUnifiedVideoMaterialError("asset_repair_state_changed", "The asset state has changed. Please retry the video task.", http.StatusConflict, nil)
 		}
 		legacyGroupRecoveryRetry := false
 		if asset.Status == model.VideoAssetStatusRepairFailed && strings.TrimSpace(asset.Error) == legacyTurboGroupRepairFailure {
 			requeued, requeueErr := model.RequeueFailedVideoAssetRepair(asset.TokenID, asset.PublicAssetID, asset.ChannelID, asset.Provider, expectedUpstreamAssetID, asset.BindingVersion, legacyTurboGroupRepairFailure)
 			if requeueErr != nil {
-				return false, unifiedVideoMaterialStorageError("asset_repair_claim_failed", "素材恢复失败，请稍后重试。", requeueErr)
+				return false, unifiedVideoMaterialStorageError("asset_repair_claim_failed", "The asset could not be restored. Please try again later.", requeueErr)
 			}
 			if requeued {
 				asset.Status = model.VideoAssetStatusStale
@@ -163,10 +163,10 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 			} else {
 				latest, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
 				if lookupErr != nil {
-					return false, unifiedVideoMaterialStorageError("asset_repair_lookup_failed", "素材恢复失败，请稍后重试。", lookupErr)
+					return false, unifiedVideoMaterialStorageError("asset_repair_lookup_failed", "The asset could not be restored. Please try again later.", lookupErr)
 				}
 				if !found {
-					return false, unifiedVideoMaterialNotFound("素材不存在或无权访问。")
+					return false, unifiedVideoMaterialNotFound("The asset does not exist or is not accessible.")
 				}
 				latestUpstreamAssetID := model.NormalizeVideoAssetID(latest.UpstreamAssetID)
 				if latestUpstreamAssetID != expectedUpstreamAssetID {
@@ -174,7 +174,7 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 						repaired = true
 						continue
 					}
-					return false, newUnifiedVideoMaterialError("asset_repair_state_changed", "素材状态已发生变化，请重试视频任务。", http.StatusConflict, nil)
+					return false, newUnifiedVideoMaterialError("asset_repair_state_changed", "The asset state has changed. Please retry the video task.", http.StatusConflict, nil)
 				}
 				asset = latest
 				assetsByID[publicAssetID] = latest
@@ -182,15 +182,15 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 			legacyGroupRecoveryRetry = true
 		}
 		if asset.Status == model.VideoAssetStatusRepairFailed || asset.Status == model.VideoAssetStatusRepairUnknown {
-			return false, newUnifiedVideoMaterialError("asset_reupload_required", "素材恢复失败，请重新上传素材。", http.StatusConflict, nil)
+			return false, newUnifiedVideoMaterialError("asset_reupload_required", "The asset could not be restored. Please upload it again.", http.StatusConflict, nil)
 		}
 		if asset.Status != model.VideoAssetStatusRepairing && targetProvider == model.VideoAssetProviderTurboVideo {
 			binding, adapterErr := targetAdapter.RefreshAsset(ctx, targetChannel, asset)
 			if adapterErr != nil && !adapterErr.NotFound {
-				return false, newUnifiedVideoMaterialError("asset_repair_check_failed", "素材状态确认失败，请稍后重试。", http.StatusBadGateway, adapterErr)
+				return false, newUnifiedVideoMaterialError("asset_repair_check_failed", "The asset state could not be confirmed. Please try again later.", http.StatusBadGateway, adapterErr)
 			}
 			if adapterErr == nil && binding == nil {
-				return false, newUnifiedVideoMaterialError("asset_repair_check_failed", "素材状态确认失败，请稍后重试。", http.StatusBadGateway, fmt.Errorf("upstream asset lookup returned an empty binding"))
+				return false, newUnifiedVideoMaterialError("asset_repair_check_failed", "The asset state could not be confirmed. Please try again later.", http.StatusBadGateway, fmt.Errorf("upstream asset lookup returned an empty binding"))
 			}
 		}
 
@@ -217,7 +217,7 @@ func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapte
 		expectedUpstreamAssetID, snapshot.BindingVersion, channel.Id, adapter.Provider(), leaseOwner, leaseUntil,
 	)
 	if err != nil {
-		return false, unifiedVideoMaterialStorageError("asset_repair_claim_failed", "素材恢复失败，请稍后重试。", err)
+		return false, unifiedVideoMaterialStorageError("asset_repair_claim_failed", "The asset could not be restored. Please try again later.", err)
 	}
 	if !claimed {
 		latest, waitErr := waitForUnifiedVideoAssetRepair(ctx, snapshot.TokenID, snapshot.PublicAssetID, snapshot.BindingVersion)
@@ -229,15 +229,15 @@ func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapte
 			return true, nil
 		}
 		if latest != nil && latest.Status == model.VideoAssetStatusRepairUnknown {
-			return false, newUnifiedVideoMaterialError("asset_reupload_required", "素材恢复结果未知，请重新上传素材。", http.StatusConflict, nil)
+			return false, newUnifiedVideoMaterialError("asset_reupload_required", "The asset restoration result is unknown. Please upload it again.", http.StatusConflict, nil)
 		}
 		if latest != nil && latest.Status == model.VideoAssetStatusRepairFailed {
-			return false, newUnifiedVideoMaterialError("asset_reupload_required", "素材恢复失败，请重新上传素材。", http.StatusConflict, nil)
+			return false, newUnifiedVideoMaterialError("asset_reupload_required", "The asset could not be restored. Please upload it again.", http.StatusConflict, nil)
 		}
-		return false, newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在恢复，请稍后重试视频任务。", http.StatusConflict, nil)
+		return false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored. Please retry the video task later.", http.StatusConflict, nil)
 	}
 	if asset.RepairTargetChannelID != channel.Id || asset.RepairTargetProvider != adapter.Provider() {
-		return false, newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在切换渠道，请稍后重试视频任务。", http.StatusConflict, nil)
+		return false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset channel is being switched. Please retry the video task later.", http.StatusConflict, nil)
 	}
 
 	logUnifiedVideoAssetRepair(ctx, unifiedVideoAssetRepairLog{
@@ -278,18 +278,18 @@ func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapte
 		Error:            binding.Error,
 	})
 	if err != nil {
-		return false, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", err)
+		return false, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", err)
 	}
 	if !completed {
 		latest, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(snapshot.TokenID, snapshot.PublicAssetID)
 		if lookupErr != nil {
-			return false, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", lookupErr)
+			return false, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", lookupErr)
 		}
 		if found && latest.BindingVersion > snapshot.BindingVersion && latest.Status == model.VideoAssetStatusCompleted &&
 			latest.ChannelID == channel.Id && latest.Provider == adapter.Provider() {
 			return true, nil
 		}
-		return false, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", fmt.Errorf("asset repair binding CAS was not applied"))
+		return false, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", fmt.Errorf("asset repair binding CAS was not applied"))
 	}
 
 	logUnifiedVideoAssetRepair(ctx, unifiedVideoAssetRepairLog{
@@ -339,7 +339,7 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 					if saveErr == nil {
 						saveErr = fmt.Errorf("repair candidate refresh CAS was not applied")
 					}
-					return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", saveErr)
+					return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", saveErr)
 				}
 			}
 		}
@@ -354,14 +354,14 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairFailed, "source URL is unavailable", true); stateErr != nil {
 				return nil, stateErr
 			}
-			return nil, newUnifiedVideoMaterialError("asset_reupload_required", "素材源地址已失效，请重新上传素材。", http.StatusConflict, err)
+			return nil, newUnifiedVideoMaterialError("asset_reupload_required", "The asset source URL is no longer valid. Please upload the asset again.", http.StatusConflict, err)
 		}
 		createMarked, markErr := model.MarkVideoAssetRepairCreateStarted(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion)
 		if markErr != nil || !createMarked {
 			if markErr == nil {
 				markErr = fmt.Errorf("repair create stage CAS was not applied")
 			}
-			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", markErr)
+			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", markErr)
 		}
 		var adapterErr *videoMaterialAdapterError
 		upstreamGroupID := ""
@@ -394,27 +394,27 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 				return nil, stateErr
 			}
 			if adapterErr.CapacityExhausted {
-				return nil, newUnifiedVideoMaterialError("asset_capacity_unavailable", "素材库容量暂时不可用，请稍后重试。", http.StatusServiceUnavailable, adapterErr)
+				return nil, newUnifiedVideoMaterialError("asset_capacity_unavailable", "Asset library capacity is temporarily unavailable. Please try again later.", http.StatusServiceUnavailable, adapterErr)
 			}
 			if adapterErr.OutcomeUnknown {
-				return nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "素材恢复结果未知，请重新上传素材。", http.StatusBadGateway, adapterErr)
+				return nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The asset restoration result is unknown. Please upload it again.", http.StatusBadGateway, adapterErr)
 			}
 			if adapterErr.StatusCode == http.StatusBadRequest || adapterErr.StatusCode == http.StatusNotFound || adapterErr.StatusCode == http.StatusUnprocessableEntity {
-				return nil, newUnifiedVideoMaterialError("asset_reupload_required", "素材源地址已失效，请重新上传素材。", http.StatusConflict, adapterErr)
+				return nil, newUnifiedVideoMaterialError("asset_reupload_required", "The asset source URL is no longer valid. Please upload the asset again.", http.StatusConflict, adapterErr)
 			}
-			return nil, newUnifiedVideoMaterialError("asset_repair_failed", "素材恢复失败，请稍后重试。", http.StatusBadGateway, adapterErr)
+			return nil, newUnifiedVideoMaterialError("asset_repair_failed", "The asset could not be restored. Please try again later.", http.StatusBadGateway, adapterErr)
 		}
 		if binding == nil || (strings.TrimSpace(binding.UpstreamRecordID) == "" && model.NormalizeVideoAssetID(binding.UpstreamAssetID) == "") {
 			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "upstream asset identity is missing", false); stateErr != nil {
 				return nil, stateErr
 			}
-			return nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "素材恢复结果未知，请重新上传素材。", http.StatusBadGateway, nil)
+			return nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The asset restoration result is unknown. Please upload it again.", http.StatusBadGateway, nil)
 		}
 		if groupErr := syncUnifiedVideoMaterialGroupBinding(group, binding); groupErr != nil {
 			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "replacement upstream group binding could not be saved", false); stateErr != nil {
 				return nil, stateErr
 			}
-			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", groupErr)
+			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", groupErr)
 		}
 		saved, saveErr := saveUnifiedVideoAssetRepairCandidate(asset, leaseOwner, binding)
 		if saveErr != nil || !saved {
@@ -424,7 +424,7 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 			if saveErr == nil {
 				saveErr = fmt.Errorf("repair candidate CAS was not applied")
 			}
-			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", saveErr)
+			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", saveErr)
 		}
 	}
 
@@ -450,7 +450,7 @@ func pollUnifiedVideoAssetRepair(ctx context.Context, channel *model.Channel, ad
 			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "upstream replacement asset identity is missing", false); stateErr != nil {
 				return nil, stateErr
 			}
-			return nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "素材恢复结果未知，请重新上传素材。", http.StatusBadGateway, nil)
+			return nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The asset restoration result is unknown. Please upload it again.", http.StatusBadGateway, nil)
 		}
 		candidate := *asset
 		candidate.UpstreamRecordID = binding.UpstreamRecordID
@@ -475,7 +475,7 @@ func pollUnifiedVideoAssetRepair(ctx context.Context, channel *model.Channel, ad
 					if saveErr == nil {
 						saveErr = fmt.Errorf("repair candidate refresh CAS was not applied")
 					}
-					return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", saveErr)
+					return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", saveErr)
 				}
 			}
 		}
@@ -517,35 +517,35 @@ func saveUnifiedVideoAssetRepairCandidate(asset *model.VideoAsset, leaseOwner st
 
 func pauseUnifiedVideoAssetRepair(asset *model.VideoAsset, leaseOwner string, cause error) *UnifiedVideoMaterialError {
 	if asset == nil {
-		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", fmt.Errorf("asset repair state is missing"))
+		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", fmt.Errorf("asset repair state is missing"))
 	}
 	expired, err := model.ExpireVideoAssetRepairLease(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion)
 	if err != nil || !expired {
 		if err == nil {
 			err = fmt.Errorf("asset repair lease expiration CAS was not applied")
 		}
-		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", err)
+		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", err)
 	}
-	return newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在恢复，请稍后重试视频任务。", http.StatusConflict, cause)
+	return newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored. Please retry the video task later.", http.StatusConflict, cause)
 }
 
 func failUnifiedVideoAssetRepair(asset *model.VideoAsset, leaseOwner, message string, cause error) *UnifiedVideoMaterialError {
 	if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairFailed, message, true); stateErr != nil {
 		return stateErr
 	}
-	return newUnifiedVideoMaterialError("asset_reupload_required", "素材恢复失败，请重新上传素材。", http.StatusConflict, cause)
+	return newUnifiedVideoMaterialError("asset_reupload_required", "The asset could not be restored. Please upload it again.", http.StatusConflict, cause)
 }
 
 func saveUnifiedVideoAssetRepairFailure(asset *model.VideoAsset, leaseOwner, status, message string, clearCandidate bool) *UnifiedVideoMaterialError {
 	if asset == nil {
-		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", fmt.Errorf("asset repair state is missing"))
+		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", fmt.Errorf("asset repair state is missing"))
 	}
 	saved, err := model.FailVideoAssetRepair(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion, status, message, clearCandidate)
 	if err != nil || !saved {
 		if err == nil {
 			err = fmt.Errorf("asset repair failure CAS was not applied")
 		}
-		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "素材恢复状态保存失败，请联系平台运营。", err)
+		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", err)
 	}
 	return nil
 }
@@ -555,10 +555,10 @@ func waitForUnifiedVideoAssetRepair(ctx context.Context, tokenID int, publicAsse
 	for {
 		asset, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, publicAssetID)
 		if err != nil {
-			return nil, unifiedVideoMaterialStorageError("asset_repair_lookup_failed", "素材恢复失败，请稍后重试。", err)
+			return nil, unifiedVideoMaterialStorageError("asset_repair_lookup_failed", "The asset could not be restored. Please try again later.", err)
 		}
 		if !found {
-			return nil, unifiedVideoMaterialNotFound("素材不存在或无权访问。")
+			return nil, unifiedVideoMaterialNotFound("The asset does not exist or is not accessible.")
 		}
 		if asset.BindingVersion > bindingVersion || asset.Status != model.VideoAssetStatusRepairing || asset.RepairLeaseUntil <= common.GetTimestamp() {
 			return asset, nil
@@ -572,7 +572,7 @@ func waitForUnifiedVideoAssetRepair(ctx context.Context, tokenID int, publicAsse
 			if !timer.Stop() {
 				<-timer.C
 			}
-			return asset, newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在恢复，请稍后重试视频任务。", http.StatusConflict, ctx.Err())
+			return asset, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored. Please retry the video task later.", http.StatusConflict, ctx.Err())
 		case <-timer.C:
 		}
 	}

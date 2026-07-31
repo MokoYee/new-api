@@ -287,19 +287,26 @@ func TestUnifiedVideoMaterialAssetResponseHidesStoredSourceAndUpstreamIDs(t *tes
 }
 
 func TestUnifiedVideoMaterialAssetResponseMarksRepairTerminalStatesAsFailed(t *testing.T) {
-	for _, status := range []string{model.VideoAssetStatusRepairFailed, model.VideoAssetStatusRepairUnknown} {
-		t.Run(status, func(t *testing.T) {
+	tests := []struct {
+		status  string
+		message string
+	}{
+		{status: model.VideoAssetStatusRepairFailed, message: "The asset could not be restored. Please upload it again."},
+		{status: model.VideoAssetStatusRepairUnknown, message: "The asset restoration result is unknown. Please upload it again."},
+	}
+	for _, test := range tests {
+		t.Run(test.status, func(t *testing.T) {
 			item := unifiedVideoMaterialAssetToDTO(service.UnifiedVideoAssetRecord{
 				Asset: &model.VideoAsset{
 					PublicAssetID: "asset-repair-terminal",
-					Status:        status,
+					Status:        test.status,
 				},
 				Group: &model.VideoAssetGroup{PublicGroupID: "group-public"},
 			})
 
 			assert.Equal(t, "Failed", item.Status)
 			assert.Equal(t, "asset_reupload_required", item.Error.Code)
-			assert.NotEmpty(t, item.Error.Message)
+			assert.Equal(t, test.message, item.Error.Message)
 		})
 	}
 }
