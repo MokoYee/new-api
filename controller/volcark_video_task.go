@@ -12,6 +12,12 @@ import (
 )
 
 type volcArkTaskRequestContext struct {
+	Content []struct {
+		Type      string `json:"type"`
+		DraftTask *struct {
+			ID string `json:"id"`
+		} `json:"draft_task"`
+	} `json:"content"`
 	ServiceTier           string `json:"service_tier"`
 	ExecutionExpiresAfter *int   `json:"execution_expires_after"`
 	GenerateAudio         *bool  `json:"generate_audio"`
@@ -21,12 +27,15 @@ type volcArkTaskRequestContext struct {
 	Resolution            string `json:"resolution"`
 	Ratio                 string `json:"ratio"`
 	Duration              *int   `json:"duration"`
+	Frames                *int   `json:"frames"`
+	SafetyIdentifier      string `json:"safety_identifier"`
 }
 
 func buildVolcArkTaskContext(c *gin.Context) *model.VolcArkTaskContext {
 	context := &model.VolcArkTaskContext{
 		ServiceTier:           dto.VolcArkDefaultServiceTier,
 		ExecutionExpiresAfter: dto.VolcArkDefaultExecutionExpiresAfter,
+		GenerateAudio:         true,
 		OutputFormat:          dto.VolcArkDefaultOutputFormat,
 	}
 	var request volcArkTaskRequestContext
@@ -55,6 +64,16 @@ func buildVolcArkTaskContext(c *gin.Context) *model.VolcArkTaskContext {
 	context.Ratio = strings.TrimSpace(request.Ratio)
 	if request.Duration != nil {
 		context.Duration = *request.Duration
+	}
+	if request.Frames != nil {
+		context.Frames = *request.Frames
+	}
+	context.SafetyIdentifier = request.SafetyIdentifier
+	for _, item := range request.Content {
+		if item.Type == "draft_task" && item.DraftTask != nil {
+			context.DraftTaskID = strings.TrimSpace(item.DraftTask.ID)
+			break
+		}
 	}
 	return context
 }

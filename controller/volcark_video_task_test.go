@@ -19,11 +19,15 @@ func TestBuildVolcArkTaskContextKeepsOnlyQueryFields(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/ark/api/v3/contents/generations/tasks", strings.NewReader(`{
 		"model":"doubao-seedance-2-0-260128",
-		"content":[{"type":"text","text":"private prompt"}],
+		"content":[
+			{"type":"text","text":"private prompt"},
+			{"type":"draft_task","draft_task":{"id":"cgt-draft-1"}}
+		],
 		"generate_audio":true,
 		"resolution":"720p",
 		"ratio":"16:9",
-		"duration":4,
+		"frames":121,
+		"safety_identifier":"user-ark-1",
 		"watermark":false
 	}`))
 	c.Request.Header.Set("Content-Type", "application/json")
@@ -35,10 +39,31 @@ func TestBuildVolcArkTaskContextKeepsOnlyQueryFields(t *testing.T) {
 	assert.True(t, context.GenerateAudio)
 	assert.Equal(t, "720p", context.Resolution)
 	assert.Equal(t, "16:9", context.Ratio)
-	assert.Equal(t, 4, context.Duration)
+	assert.Equal(t, 121, context.Frames)
+	assert.Equal(t, "user-ark-1", context.SafetyIdentifier)
+	assert.Equal(t, "cgt-draft-1", context.DraftTaskID)
 	serialized, err := common.Marshal(context)
 	require.NoError(t, err)
 	assert.NotContains(t, string(serialized), "private prompt")
+}
+
+func TestBuildVolcArkTaskContextUsesOfficialDefaults(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/ark/api/v3/contents/generations/tasks", strings.NewReader(`{
+		"model":"doubao-seedance-2-0-260128",
+		"content":[{"type":"text","text":"prompt"}]
+	}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	context := buildVolcArkTaskContext(c)
+	require.NotNil(t, context)
+	assert.Equal(t, "default", context.ServiceTier)
+	assert.Equal(t, 172800, context.ExecutionExpiresAfter)
+	assert.True(t, context.GenerateAudio)
+	assert.False(t, context.Draft)
+	assert.Zero(t, context.Priority)
+	assert.Equal(t, "mp4", context.OutputFormat)
 }
 
 func TestRespondTaskErrorUsesStrictVolcArkEnvelope(t *testing.T) {

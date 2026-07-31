@@ -141,3 +141,63 @@ func TestTaskModel2VolcArkVideoTaskMatchesFailedContract(t *testing.T) {
 	assert.False(t, gjson.GetBytes(body, "resolution").Exists())
 	assert.False(t, gjson.GetBytes(body, "duration").Exists())
 }
+
+func TestVolcArkVideoTaskStatusUsesOnlyOfficialValues(t *testing.T) {
+	tests := []struct {
+		name   string
+		status model.TaskStatus
+		data   string
+		want   string
+	}{
+		{name: "queued", status: model.TaskStatusQueued, data: `{"status":"provider_pending"}`, want: "queued"},
+		{name: "running", status: model.TaskStatusInProgress, data: `{"status":"provider_processing"}`, want: "running"},
+		{name: "cancelled", status: model.TaskStatusFailure, data: `{"data":{"task":{"status":"cancelled"}}}`, want: "cancelled"},
+		{name: "american spelling normalized", status: model.TaskStatusFailure, data: `{"status":"canceled"}`, want: "cancelled"},
+		{name: "succeeded", status: model.TaskStatusSuccess, data: `{"status":"provider_completed"}`, want: "succeeded"},
+		{name: "failed", status: model.TaskStatusFailure, data: `{"status":"provider_rejected"}`, want: "failed"},
+		{name: "expired", status: model.TaskStatusFailure, data: `{"response":{"data":{"status":"expired"}}}`, want: "expired"},
+		{name: "unknown internal status", status: model.TaskStatusUnknown, data: `{"status":"provider_waiting"}`, want: "queued"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			task := &model.Task{Status: tt.status, Data: []byte(tt.data)}
+			assert.Equal(t, tt.want, volcArkVideoTaskStatus(task))
+		})
+	}
+}
+
+func TestTaskModel2VolcArkVideoTaskIncludesOfficialOptionalFields(t *testing.T) {
+	task := &model.Task{
+		TaskID:    "cgt-optional-fields",
+		Status:    model.TaskStatusSuccess,
+		CreatedAt: 1785405585,
+		UpdatedAt: 1785405821,
+		Properties: model.Properties{
+			OriginModelName: "doubao-seedance-2-0-260128",
+		},
+		PrivateData: model.TaskPrivateData{
+			ResultURL: "https://example.com/video.mp4",
+			VolcArkContext: &model.VolcArkTaskContext{
+				Frames:           121,
+				SafetyIdentifier: "user-ark-1",
+				DraftTaskID:      "cgt-draft-1",
+			},
+		},
+		Data: []byte(`{
+			"content":{"last_frame_url":"https://example.com/last-frame.png"},
+			"usage":{"completion_tokens":195300,"total_tokens":195300,"tool_usage":{"web_search":2}},
+			"tools":[{"type":"web_search"}]
+		}`),
+	}
+
+	body, err := common.Marshal(TaskModel2VolcArkVideoTask(task))
+	require.NoError(t, err)
+	assert.Equal(t, "https://example.com/last-frame.png", gjson.GetBytes(body, "content.last_frame_url").String())
+	assert.Equal(t, int64(121), gjson.GetBytes(body, "frames").Int())
+	assert.False(t, gjson.GetBytes(body, "duration").Exists())
+	assert.Equal(t, "web_search", gjson.GetBytes(body, "tools.0.type").String())
+	assert.Equal(t, int64(2), gjson.GetBytes(body, "usage.tool_usage.web_search").Int())
+	assert.Equal(t, "user-ark-1", gjson.GetBytes(body, "safety_identifier").String())
+	assert.Equal(t, "cgt-draft-1", gjson.GetBytes(body, "draft_task_id").String())
+}

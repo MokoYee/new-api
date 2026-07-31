@@ -28,7 +28,11 @@ type VolcArkVideoTaskResponse struct {
 	Resolution            string                        `json:"resolution,omitempty"`
 	Ratio                 string                        `json:"ratio,omitempty"`
 	Duration              *int                          `json:"duration,omitempty"`
+	Frames                *int                          `json:"frames,omitempty"`
 	FramesPerSecond       *int                          `json:"framespersecond,omitempty"`
+	Tools                 []VolcArkVideoTaskTool        `json:"tools,omitempty"`
+	SafetyIdentifier      string                        `json:"safety_identifier,omitempty"`
+	DraftTaskID           string                        `json:"draft_task_id,omitempty"`
 	ServiceTier           string                        `json:"service_tier"`
 	ExecutionExpiresAfter int                           `json:"execution_expires_after"`
 	GenerateAudio         bool                          `json:"generate_audio"`
@@ -38,12 +42,22 @@ type VolcArkVideoTaskResponse struct {
 }
 
 type VolcArkVideoTaskContent struct {
-	VideoURL string `json:"video_url"`
+	VideoURL     string `json:"video_url"`
+	LastFrameURL string `json:"last_frame_url,omitempty"`
 }
 
 type VolcArkVideoTaskUsage struct {
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	CompletionTokens int                        `json:"completion_tokens"`
+	TotalTokens      int                        `json:"total_tokens"`
+	ToolUsage        *VolcArkVideoTaskToolUsage `json:"tool_usage,omitempty"`
+}
+
+type VolcArkVideoTaskToolUsage struct {
+	WebSearch int `json:"web_search"`
+}
+
+type VolcArkVideoTaskTool struct {
+	Type string `json:"type"`
 }
 
 type VolcArkVideoTaskRuntimeError struct {

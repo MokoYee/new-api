@@ -110,10 +110,10 @@ type TaskPrivateData struct {
 	TokenId        int                 `json:"token_id,omitempty"`         // 令牌 ID，用于令牌额度退款
 	NodeName       string              `json:"node_name,omitempty"`        // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
 	BillingContext *TaskBillingContext `json:"billing_context,omitempty"`  // 计费参数快照（用于轮询阶段重新计算）
-	VolcArkContext *VolcArkTaskContext `json:"volc_ark_context,omitempty"` // 火山方舟兼容查询所需的非敏感请求快照
+	VolcArkContext *VolcArkTaskContext `json:"volc_ark_context,omitempty"` // 火山方舟兼容查询所需的请求快照
 }
 
-// VolcArkTaskContext 仅保存官方查询响应需要的参数，不保存提示词和素材地址。
+// VolcArkTaskContext 仅保存官方查询响应需要的请求快照，不保存提示词和素材地址。
 type VolcArkTaskContext struct {
 	ServiceTier           string `json:"service_tier,omitempty"`
 	ExecutionExpiresAfter int    `json:"execution_expires_after,omitempty"`
@@ -124,6 +124,9 @@ type VolcArkTaskContext struct {
 	Resolution            string `json:"resolution,omitempty"`
 	Ratio                 string `json:"ratio,omitempty"`
 	Duration              int    `json:"duration,omitempty"`
+	Frames                int    `json:"frames,omitempty"`
+	SafetyIdentifier      string `json:"safety_identifier,omitempty"`
+	DraftTaskID           string `json:"draft_task_id,omitempty"`
 }
 
 // TaskBillingContext 记录任务提交时的计费参数，以便轮询阶段可以重新计算额度。
