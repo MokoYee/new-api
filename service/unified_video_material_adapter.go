@@ -21,6 +21,7 @@ import (
 type videoMaterialGroupInput struct {
 	Name        string
 	Description string
+	GroupType   string
 }
 
 type videoMaterialAssetInput struct {
@@ -90,12 +91,20 @@ type videoMaterialAdapter interface {
 	Provider() string
 	ValidateChannel(channel *model.Channel) error
 	CreateGroup(ctx context.Context, channel *model.Channel, input videoMaterialGroupInput) (string, *videoMaterialAdapterError)
-	UpdateGroup(ctx context.Context, channel *model.Channel, upstreamGroupID string, input videoMaterialGroupInput) *videoMaterialAdapterError
 	DeleteGroup(ctx context.Context, channel *model.Channel, upstreamGroupID string) *videoMaterialAdapterError
 	CreateAsset(ctx context.Context, channel *model.Channel, input videoMaterialAssetInput) (*videoMaterialAssetBinding, *videoMaterialAdapterError)
 	RefreshAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) (*videoMaterialAssetBinding, *videoMaterialAdapterError)
-	UpdateAsset(ctx context.Context, channel *model.Channel, upstreamAssetID, name string) *videoMaterialAdapterError
 	DeleteAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError
+}
+
+// 上游并非都支持素材名称更新。统一层只对实现该能力的适配器发起远端更新，
+// 其余渠道继续保持平台本地更新语义。
+type videoMaterialGroupUpdater interface {
+	UpdateGroup(ctx context.Context, channel *model.Channel, upstreamGroupID string, input videoMaterialGroupInput) *videoMaterialAdapterError
+}
+
+type videoMaterialAssetUpdater interface {
+	UpdateAsset(ctx context.Context, channel *model.Channel, upstreamAssetID, name string) *videoMaterialAdapterError
 }
 
 // videoMaterialCapacityReclaimer 是上游容量回收的可选协议能力。
@@ -115,24 +124,12 @@ var videoMaterialAdapterRegistry = []videoMaterialAdapterRegistration{
 	{ChannelType: constant.ChannelTypeTurboVideo, Factory: func() videoMaterialAdapter { return turboVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeVVDance, Factory: func() videoMaterialAdapter { return vvdanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeECloudDance, Factory: func() videoMaterialAdapter { return ecloudDanceVideoMaterialAdapter{} }},
+	{ChannelType: constant.ChannelTypeBytePlusDance, Factory: func() videoMaterialAdapter { return bytePlusDanceVideoMaterialAdapter{} }},
 }
 
 // IsUnifiedVideoMaterialProvider 判断素材记录是否属于已注册的统一素材适配器。
 func IsUnifiedVideoMaterialProvider(provider string) bool {
-	provider = strings.TrimSpace(provider)
-	if provider == "" {
-		return false
-	}
-	for _, registration := range videoMaterialAdapterRegistry {
-		if registration.Factory == nil {
-			continue
-		}
-		adapter := registration.Factory()
-		if adapter != nil && adapter.Provider() == provider {
-			return true
-		}
-	}
-	return false
+	return videoMaterialAdapterForProvider(provider) != nil
 }
 
 // UnifiedVideoMaterialProviderForChannel 返回渠道当前注册的素材 Provider。
@@ -204,6 +201,23 @@ func videoMaterialAdapterForChannel(channel *model.Channel) videoMaterialAdapter
 	for _, registration := range videoMaterialAdapterRegistry {
 		if registration.ChannelType == channel.Type && registration.Factory != nil {
 			return registration.Factory()
+		}
+	}
+	return nil
+}
+
+func videoMaterialAdapterForProvider(provider string) videoMaterialAdapter {
+	provider = strings.TrimSpace(provider)
+	if provider == "" {
+		return nil
+	}
+	for _, registration := range videoMaterialAdapterRegistry {
+		if registration.Factory == nil {
+			continue
+		}
+		adapter := registration.Factory()
+		if adapter != nil && adapter.Provider() == provider {
+			return adapter
 		}
 	}
 	return nil
@@ -293,7 +307,8 @@ func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *mod
 		// 新旧 Turbo 素材库对 group_id 的要求不同。只有上游明确报告缺组时才创建内部兜底组，
 		// 避免把普通的 URL 或素材参数错误误判为组失效并产生无意义的上游资源。
 		fallbackGroupID, groupErr := a.CreateGroup(ctx, channel, videoMaterialGroupInput{
-			Name: "material-" + strings.ToLower(common.GetRandomString(12)),
+			Name:      "material-" + strings.ToLower(common.GetRandomString(12)),
+			GroupType: model.VideoAssetGroupTypeAIGC,
 		})
 		if groupErr != nil {
 			return nil, groupErr
@@ -478,10 +493,6 @@ func (vvdanceVideoMaterialAdapter) CreateGroup(context.Context, *model.Channel, 
 	return "", nil
 }
 
-func (vvdanceVideoMaterialAdapter) UpdateGroup(context.Context, *model.Channel, string, videoMaterialGroupInput) *videoMaterialAdapterError {
-	return nil
-}
-
 func (vvdanceVideoMaterialAdapter) DeleteGroup(context.Context, *model.Channel, string) *videoMaterialAdapterError {
 	return nil
 }
@@ -629,10 +640,6 @@ func (a vvdanceVideoMaterialAdapter) RefreshAsset(ctx context.Context, channel *
 		return nil, nil
 	}
 	return vvdanceAssetBinding(*upstreamAsset, raw), nil
-}
-
-func (vvdanceVideoMaterialAdapter) UpdateAsset(context.Context, *model.Channel, string, string) *videoMaterialAdapterError {
-	return nil
 }
 
 func (vvdanceVideoMaterialAdapter) DeleteAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError {

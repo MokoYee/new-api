@@ -324,7 +324,9 @@ func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 		return nil, newUnifiedVideoMaterialError("asset_group_create_failed", "The asset group could not be created. Please try again later.", http.StatusInternalServerError, err)
 	}
 
-	upstreamGroupID, adapterErr := adapter.CreateGroup(c.Request.Context(), channel, videoMaterialGroupInput{Name: name, Description: description})
+	upstreamGroupID, adapterErr := adapter.CreateGroup(c.Request.Context(), channel, videoMaterialGroupInput{
+		Name: name, Description: description, GroupType: groupType,
+	})
 	if adapterErr != nil {
 		status := model.VideoAssetGroupStatusFailed
 		if adapterErr.OutcomeUnknown {
@@ -465,12 +467,18 @@ func UpdateUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkUpdateAssetGrou
 			return nil, invalidUnifiedVideoMaterialRequest(fmt.Errorf("Description cannot exceed 300 characters"))
 		}
 	}
-	if group.Provider == model.VideoAssetProviderTurboVideo && strings.TrimSpace(group.UpstreamGroupID) != "" {
+	if _, supportsUpstreamUpdate := videoMaterialAdapterForProvider(group.Provider).(videoMaterialGroupUpdater); supportsUpstreamUpdate && strings.TrimSpace(group.UpstreamGroupID) != "" {
 		channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, false)
 		if channelErr != nil {
 			return nil, channelErr
 		}
-		if adapterErr := adapter.UpdateGroup(c.Request.Context(), channel, group.UpstreamGroupID, videoMaterialGroupInput{Name: name, Description: description}); adapterErr != nil {
+		updater, ok := adapter.(videoMaterialGroupUpdater)
+		if !ok {
+			return nil, newUnifiedVideoMaterialError("asset_adapter_invalid", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, nil)
+		}
+		if adapterErr := updater.UpdateGroup(c.Request.Context(), channel, group.UpstreamGroupID, videoMaterialGroupInput{
+			Name: name, Description: description, GroupType: group.GroupType,
+		}); adapterErr != nil {
 			return nil, unifiedVideoMaterialUpstreamError("asset_group_update_failed", "The asset group could not be updated. Please try again later.", adapterErr)
 		}
 	}
@@ -504,8 +512,7 @@ func DeleteUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, projectName str
 
 	var channel *model.Channel
 	var adapter videoMaterialAdapter
-	if (group.Provider == model.VideoAssetProviderTurboVideo || group.Provider == model.VideoAssetProviderECloudDance) &&
-		strings.TrimSpace(group.UpstreamGroupID) != "" {
+	if strings.TrimSpace(group.UpstreamGroupID) != "" {
 		var channelErr *UnifiedVideoMaterialError
 		channel, adapter, channelErr = loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, false)
 		if channelErr != nil {
@@ -933,12 +940,16 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 	if err := validateUnifiedVideoMaterialName(name); err != nil {
 		return nil, invalidUnifiedVideoMaterialRequest(err)
 	}
-	if record.Asset.Provider == model.VideoAssetProviderTurboVideo && strings.TrimSpace(record.Asset.UpstreamAssetID) != "" {
+	if _, supportsUpstreamUpdate := videoMaterialAdapterForProvider(record.Asset.Provider).(videoMaterialAssetUpdater); supportsUpstreamUpdate && strings.TrimSpace(record.Asset.UpstreamAssetID) != "" {
 		channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, record.Asset.ChannelID, record.Asset.Provider, false)
 		if channelErr != nil {
 			return nil, channelErr
 		}
-		if adapterErr := adapter.UpdateAsset(c.Request.Context(), channel, record.Asset.UpstreamAssetID, name); adapterErr != nil {
+		updater, ok := adapter.(videoMaterialAssetUpdater)
+		if !ok {
+			return nil, newUnifiedVideoMaterialError("asset_adapter_invalid", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, nil)
+		}
+		if adapterErr := updater.UpdateAsset(c.Request.Context(), channel, record.Asset.UpstreamAssetID, name); adapterErr != nil {
 			return nil, unifiedVideoMaterialUpstreamError("asset_update_failed", "The asset could not be updated. Please try again later.", adapterErr)
 		}
 	}
@@ -1048,7 +1059,7 @@ func loadOrRebindTurboVideoCompatibleGroupChannel(c *gin.Context, group *model.V
 	}
 
 	upstreamGroupID, adapterErr := targetAdapter.CreateGroup(c.Request.Context(), targetChannel, videoMaterialGroupInput{
-		Name: group.Name, Description: group.Description,
+		Name: group.Name, Description: group.Description, GroupType: group.GroupType,
 	})
 	if adapterErr != nil {
 		return nil, nil, nil, unifiedVideoMaterialUpstreamError("asset_group_rebind_failed", "The asset group channel could not be switched. Please try again later.", adapterErr)

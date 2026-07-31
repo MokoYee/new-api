@@ -19,6 +19,8 @@ type ChannelSettings struct {
 	SystemPromptOverride   bool   `json:"system_prompt_override,omitempty"`
 	AssetAdapter           string `json:"asset_adapter,omitempty"`
 	AssetBaseURL           string `json:"asset_base_url,omitempty"`
+	AssetRegion            string `json:"asset_region,omitempty"`
+	AssetProjectName       string `json:"asset_project_name,omitempty"` // BytePlus 上游素材命名空间，只允许由渠道配置决定。
 	AssetPoolID            string `json:"asset_pool_id,omitempty"`
 	AssetGroupID           string `json:"asset_group_id,omitempty"`
 	AssetPollInterval      int    `json:"asset_poll_interval_seconds,omitempty"`

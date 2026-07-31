@@ -575,6 +575,26 @@ func TestResolveVideoAssetsForTaskUsesRepairedTurboUpstreamIDWithoutSourceURL(t 
 	require.NotNil(t, info.TaskRelayInfo)
 }
 
+func TestShouldRepairStaleVideoAssetUsesUnifiedProviderRegistry(t *testing.T) {
+	tests := []struct {
+		name              string
+		officialVideoTask bool
+		provider          string
+		want              bool
+	}{
+		{name: "BytePlus unified task", officialVideoTask: true, provider: model.VideoAssetProviderBytePlusDance, want: true},
+		{name: "Turbo unified task", officialVideoTask: true, provider: model.VideoAssetProviderTurboVideo, want: true},
+		{name: "unregistered provider", officialVideoTask: true, provider: "unregistered", want: false},
+		{name: "dedicated compatibility task", officialVideoTask: false, provider: model.VideoAssetProviderBytePlusDance, want: false},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require.Equal(t, test.want, shouldRepairStaleVideoAsset(test.officialVideoTask, test.provider))
+		})
+	}
+}
+
 func TestOfficialVideoTaskRepairsVVDanceAssetEvictedForCapacity(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 

@@ -736,6 +736,8 @@ export function ChannelMutateDrawer({
   const currentStatus = form.watch('status')
   const currentBaseUrl = form.watch('base_url')
   const currentAssetBaseUrl = form.watch('asset_base_url')
+  const currentAssetRegion = form.watch('asset_region')
+  const currentAssetProjectName = form.watch('asset_project_name')
   const currentAssetPoolId = form.watch('asset_pool_id')
   const currentKey = form.watch('key')
   const currentApiSecret = form.watch('api_secret')
@@ -983,6 +985,8 @@ export function ChannelMutateDrawer({
     formErrors.material_secret_key ||
     formErrors.base_url ||
     formErrors.asset_base_url ||
+    formErrors.asset_region ||
+    formErrors.asset_project_name ||
     formErrors.asset_pool_id ||
     formErrors.video_cdn_base_url ||
     formErrors.other ||
@@ -1018,6 +1022,10 @@ export function ChannelMutateDrawer({
     (!providerRequiresBaseUrl || currentBaseUrl?.trim()) &&
     (!seedanceEditorConfig?.requiresAssetBaseUrl ||
       currentAssetBaseUrl?.trim()) &&
+    (!seedanceEditorConfig?.requiresAssetRegion ||
+      currentAssetRegion?.trim()) &&
+    (!seedanceEditorConfig?.requiresAssetProjectName ||
+      currentAssetProjectName?.trim()) &&
     (!seedanceEditorConfig?.requiresAssetPoolId ||
       currentAssetPoolId?.trim()) &&
     (!providerRequiresOther || currentOther?.trim())
@@ -1335,6 +1343,24 @@ export function ChannelMutateDrawer({
       }
       if (!form.getValues('asset_pool_id')) {
         form.setValue('asset_pool_id', 'CIDC-CORE-00')
+      }
+    }
+
+    if (currentType === SEEDANCE_CHANNEL_TYPES.bytePlusDance) {
+      if (!form.getValues('base_url')) {
+        form.setValue(
+          'base_url',
+          'https://ark.ap-southeast.bytepluses.com/api/v3'
+        )
+      }
+      if (!form.getValues('asset_base_url')) {
+        form.setValue(
+          'asset_base_url',
+          'https://ark.ap-southeast-1.byteplusapi.com'
+        )
+      }
+      if (!form.getValues('asset_region')) {
+        form.setValue('asset_region', 'ap-southeast-1')
       }
     }
 
@@ -1730,11 +1756,13 @@ export function ChannelMutateDrawer({
         return
       }
 
-      const requiresECloudDanceCredential =
-        data.type === SEEDANCE_CHANNEL_TYPES.eCloudDance &&
-        (!isEditing || currentRow?.type !== SEEDANCE_CHANNEL_TYPES.eCloudDance)
+      const requiresMaterialBackedCredential =
+        Boolean(
+          getSeedanceChannelEditorConfig(data.type)?.requiresMaterialCredential
+        ) &&
+        (!isEditing || currentRow?.type !== data.type)
       if (
-        requiresECloudDanceCredential &&
+        requiresMaterialBackedCredential &&
         (!data.key?.trim() ||
           !data.material_access_key?.trim() ||
           !data.material_secret_key?.trim())

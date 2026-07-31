@@ -1,0 +1,473 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
+	bytepluspkg "github.com/QuantumNous/new-api/pkg/byteplusdance"
+)
+
+const (
+	bytePlusMaterialService = "ark"
+	bytePlusMaterialVersion = "2024-01-01"
+)
+
+type bytePlusDanceVideoMaterialAdapter struct{}
+
+type bytePlusMaterialResponse struct {
+	RawBody []byte
+	Result  json.RawMessage
+}
+
+type bytePlusMaterialEnvelope struct {
+	ResponseMetadata struct {
+		RequestID string `json:"RequestId"`
+		Error     *struct {
+			Code    string `json:"Code"`
+			Message string `json:"Message"`
+		} `json:"Error,omitempty"`
+	} `json:"ResponseMetadata"`
+	Result json.RawMessage `json:"Result"`
+}
+
+type bytePlusMaterialIDResult struct {
+	ID string `json:"Id"`
+}
+
+type bytePlusMaterialAsset struct {
+	ID          string `json:"Id"`
+	GroupID     string `json:"GroupId"`
+	Name        string `json:"Name"`
+	URL         string `json:"URL"`
+	AssetType   string `json:"AssetType"`
+	Status      string `json:"Status"`
+	ProjectName string `json:"ProjectName"`
+	Error       struct {
+		Code    string `json:"Code"`
+		Message string `json:"Message"`
+	} `json:"Error"`
+}
+
+type bytePlusCreateGroupRequest struct {
+	Name        string `json:"Name"`
+	Description string `json:"Description,omitempty"`
+	GroupType   string `json:"GroupType"`
+	ProjectName string `json:"ProjectName"`
+}
+
+type bytePlusUpdateGroupRequest struct {
+	ID          string `json:"Id"`
+	Name        string `json:"Name"`
+	Description string `json:"Description,omitempty"`
+	ProjectName string `json:"ProjectName"`
+}
+
+type bytePlusCreateAssetRequest struct {
+	GroupID     string `json:"GroupId"`
+	Name        string `json:"Name,omitempty"`
+	URL         string `json:"URL"`
+	AssetType   string `json:"AssetType"`
+	ProjectName string `json:"ProjectName"`
+}
+
+func (bytePlusDanceVideoMaterialAdapter) Provider() string {
+	return model.VideoAssetProviderBytePlusDance
+}
+
+func (bytePlusDanceVideoMaterialAdapter) ValidateChannel(channel *model.Channel) error {
+	if channel == nil || channel.Type != constant.ChannelTypeBytePlusDance || channel.ChannelInfo.IsMultiKey {
+		return fmt.Errorf("invalid stateful material channel")
+	}
+	if _, err := bytepluspkg.ParseCredentials(channel.Key); err != nil {
+		return err
+	}
+	if _, err := bytepluspkg.NormalizeHTTPSOrigin(bytePlusMaterialBaseURL(channel)); err != nil {
+		return err
+	}
+	if _, err := bytepluspkg.NormalizeRegion(bytePlusMaterialRegion(channel)); err != nil {
+		return err
+	}
+	_, err := bytePlusMaterialProjectName(channel)
+	return err
+}
+
+func (a bytePlusDanceVideoMaterialAdapter) CreateGroup(ctx context.Context, channel *model.Channel, input videoMaterialGroupInput) (string, *videoMaterialAdapterError) {
+	projectName, err := bytePlusMaterialProjectName(channel)
+	if err != nil {
+		return "", &videoMaterialAdapterError{Cause: err}
+	}
+	groupType := strings.TrimSpace(input.GroupType)
+	if groupType == "" {
+		groupType = model.VideoAssetGroupTypeAIGC
+	}
+	body, err := common.Marshal(bytePlusCreateGroupRequest{
+		Name: input.Name, Description: input.Description, GroupType: groupType, ProjectName: projectName,
+	})
+	if err != nil {
+		return "", &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "CreateAssetGroup", body)
+	if requestErr != nil {
+		return "", requestErr
+	}
+	var result bytePlusMaterialIDResult
+	if err := common.Unmarshal(response.Result, &result); err != nil || strings.TrimSpace(result.ID) == "" {
+		if err == nil {
+			err = fmt.Errorf("upstream response is missing group id")
+		}
+		return "", &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	return strings.TrimSpace(result.ID), nil
+}
+
+func (a bytePlusDanceVideoMaterialAdapter) UpdateGroup(ctx context.Context, channel *model.Channel, upstreamGroupID string, input videoMaterialGroupInput) *videoMaterialAdapterError {
+	if strings.TrimSpace(upstreamGroupID) == "" {
+		return nil
+	}
+	projectName, err := bytePlusMaterialProjectName(channel)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	body, err := common.Marshal(bytePlusUpdateGroupRequest{
+		ID: upstreamGroupID, Name: input.Name, Description: input.Description, ProjectName: projectName,
+	})
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	_, requestErr := a.do(ctx, channel, "UpdateAssetGroup", body)
+	return requestErr
+}
+
+func (a bytePlusDanceVideoMaterialAdapter) DeleteGroup(ctx context.Context, channel *model.Channel, upstreamGroupID string) *videoMaterialAdapterError {
+	if strings.TrimSpace(upstreamGroupID) == "" {
+		return nil
+	}
+	projectName, err := bytePlusMaterialProjectName(channel)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	body, err := bytePlusMaterialIDBody(upstreamGroupID, projectName)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	_, requestErr := a.do(ctx, channel, "DeleteAssetGroup", body)
+	if requestErr != nil && requestErr.NotFound {
+		return nil
+	}
+	return requestErr
+}
+
+func (a bytePlusDanceVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *model.Channel, input videoMaterialAssetInput) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
+	projectName, err := bytePlusMaterialProjectName(channel)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	upstreamGroupID := strings.TrimSpace(input.UpstreamGroupID)
+	fallbackGroupCreated := false
+	if upstreamGroupID == "" {
+		fallbackGroupID, groupErr := a.CreateGroup(ctx, channel, videoMaterialGroupInput{
+			Name:      "material-" + strings.ToLower(common.GetRandomString(12)),
+			GroupType: model.VideoAssetGroupTypeAIGC,
+		})
+		if groupErr != nil {
+			return nil, groupErr
+		}
+		upstreamGroupID = fallbackGroupID
+		fallbackGroupCreated = true
+	}
+	body, err := common.Marshal(bytePlusCreateAssetRequest{
+		GroupID:     upstreamGroupID,
+		Name:        input.Name,
+		URL:         input.URL,
+		AssetType:   input.AssetType,
+		ProjectName: projectName,
+	})
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "CreateAsset", body)
+	if requestErr != nil {
+		if fallbackGroupCreated && !requestErr.OutcomeUnknown {
+			if cleanupErr := a.DeleteGroup(ctx, channel, upstreamGroupID); cleanupErr != nil {
+				logger.LogWarn(ctx, fmt.Sprintf(
+					"failed to clean up BytePlus fallback material group channel_id=%d error=%q",
+					channel.Id, cleanupErr.Error(),
+				))
+			}
+		}
+		return nil, requestErr
+	}
+	var result bytePlusMaterialIDResult
+	if err := common.Unmarshal(response.Result, &result); err != nil || strings.TrimSpace(result.ID) == "" {
+		if err == nil {
+			err = fmt.Errorf("upstream response is missing asset id")
+		}
+		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	assetID := strings.TrimSpace(result.ID)
+	binding := &videoMaterialAssetBinding{
+		UpstreamGroupID:  upstreamGroupID,
+		UpstreamAssetID:  assetID,
+		UpstreamAssetURL: model.VideoAssetURLPrefix + assetID,
+		Status:           "pending",
+		RawResponse:      string(response.RawBody),
+		NextPollAt:       common.GetTimestamp() + 5,
+	}
+	if fallbackGroupCreated {
+		// 未归组素材由内部兜底组承载；保留组 ID，以便删除素材后回收上游孤儿组。
+		binding.UpstreamRecordID = upstreamGroupID
+	}
+	return binding, nil
+}
+
+func (a bytePlusDanceVideoMaterialAdapter) RefreshAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
+	if asset == nil || strings.TrimSpace(asset.UpstreamAssetID) == "" {
+		return nil, nil
+	}
+	projectName, err := bytePlusMaterialProjectName(channel)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	body, err := bytePlusMaterialIDBody(asset.UpstreamAssetID, projectName)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "GetAsset", body)
+	if requestErr != nil {
+		return nil, requestErr
+	}
+	var upstreamAsset bytePlusMaterialAsset
+	if err := common.Unmarshal(response.Result, &upstreamAsset); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	assetID := strings.TrimSpace(upstreamAsset.ID)
+	if assetID == "" {
+		assetID = strings.TrimSpace(asset.UpstreamAssetID)
+	}
+	status := normalizeBytePlusAssetStatus(upstreamAsset.Status)
+	binding := &videoMaterialAssetBinding{
+		UpstreamRecordID: asset.UpstreamRecordID,
+		UpstreamGroupID:  strings.TrimSpace(upstreamAsset.GroupID),
+		UpstreamAssetID:  assetID,
+		UpstreamAssetURL: model.VideoAssetURLPrefix + assetID,
+		Status:           status,
+		RawResponse:      string(response.RawBody),
+		Error:            bytePlusAssetError(upstreamAsset),
+	}
+	if status == "pending" {
+		binding.NextPollAt = common.GetTimestamp() + 5
+	}
+	return binding, nil
+}
+
+func (a bytePlusDanceVideoMaterialAdapter) UpdateAsset(ctx context.Context, channel *model.Channel, upstreamAssetID, name string) *videoMaterialAdapterError {
+	if strings.TrimSpace(upstreamAssetID) == "" {
+		return nil
+	}
+	projectName, err := bytePlusMaterialProjectName(channel)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	body, err := common.Marshal(struct {
+		ID          string `json:"Id"`
+		Name        string `json:"Name"`
+		ProjectName string `json:"ProjectName"`
+	}{ID: upstreamAssetID, Name: name, ProjectName: projectName})
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	_, requestErr := a.do(ctx, channel, "UpdateAsset", body)
+	return requestErr
+}
+
+func (a bytePlusDanceVideoMaterialAdapter) DeleteAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError {
+	if asset == nil || strings.TrimSpace(asset.UpstreamAssetID) == "" {
+		return nil
+	}
+	projectName, err := bytePlusMaterialProjectName(channel)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	body, err := bytePlusMaterialIDBody(asset.UpstreamAssetID, projectName)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	_, requestErr := a.do(ctx, channel, "DeleteAsset", body)
+	if requestErr != nil && !requestErr.NotFound {
+		return requestErr
+	}
+	fallbackGroupID := strings.TrimSpace(asset.UpstreamRecordID)
+	if fallbackGroupID == "" {
+		return nil
+	}
+	return a.DeleteGroup(ctx, channel, fallbackGroupID)
+}
+
+func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *model.Channel, action string, body []byte) (*bytePlusMaterialResponse, *videoMaterialAdapterError) {
+	if err := a.ValidateChannel(channel); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	credentials, err := bytepluspkg.ParseCredentials(channel.Key)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	baseURL := bytePlusMaterialBaseURL(channel)
+	target, err := url.Parse(baseURL + "/?Action=" + url.QueryEscape(action) + "&Version=" + url.QueryEscape(bytePlusMaterialVersion))
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	signedHeaders, err := bytepluspkg.SignMaterialRequest(
+		http.MethodPost,
+		target,
+		body,
+		credentials,
+		bytePlusMaterialRegion(channel),
+		bytePlusMaterialService,
+		time.Now(),
+	)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	client, err := GetHttpClientWithProxy(strings.TrimSpace(channel.GetSetting().Proxy))
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	client = videoMaterialScopedHTTPClient(client, true)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	req.Header.Set("Accept", "application/json")
+	bytepluspkg.ApplyMaterialHeaders(req, signedHeaders)
+	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(ctx, channel, a.Provider(), http.MethodPost, target.String(), body)
+	response, err := executeVideoMaterialRequest(client, req)
+	if err != nil {
+		upstreamCall.finish(ctx, 0, nil, err)
+		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	upstreamCall.finish(ctx, response.StatusCode, response.Body, nil)
+	var envelope bytePlusMaterialEnvelope
+	if err := common.Unmarshal(response.Body, &envelope); err != nil {
+		return nil, &videoMaterialAdapterError{
+			Cause:           fmt.Errorf("decode upstream material response: %w", err),
+			StatusCode:      response.StatusCode,
+			ResponseBody:    append([]byte(nil), response.Body...),
+			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError || response.StatusCode < http.StatusBadRequest,
+			UpstreamMessage: "",
+		}
+	}
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices || envelope.ResponseMetadata.Error != nil {
+		statusCode := response.StatusCode
+		if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices {
+			statusCode = http.StatusBadGateway
+		}
+		code, message := bytePlusMaterialError(envelope, response.Body)
+		return nil, &videoMaterialAdapterError{
+			Cause:           fmt.Errorf("upstream material request failed: %s", firstNonEmptyString(message, code, http.StatusText(statusCode))),
+			StatusCode:      statusCode,
+			ResponseBody:    append([]byte(nil), response.Body...),
+			UpstreamMessage: joinUpstreamError(code, message),
+			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError || (response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest),
+			NotFound:        bytePlusMaterialNotFound(response.StatusCode, code, message),
+		}
+	}
+	return &bytePlusMaterialResponse{RawBody: append([]byte(nil), response.Body...), Result: envelope.Result}, nil
+}
+
+func bytePlusMaterialIDBody(id, projectName string) ([]byte, error) {
+	projectName, err := bytepluspkg.NormalizeProjectName(projectName)
+	if err != nil {
+		return nil, err
+	}
+	return common.Marshal(struct {
+		ID          string `json:"Id"`
+		ProjectName string `json:"ProjectName"`
+	}{ID: strings.TrimSpace(id), ProjectName: projectName})
+}
+
+func bytePlusMaterialError(envelope bytePlusMaterialEnvelope, body []byte) (string, string) {
+	if envelope.ResponseMetadata.Error != nil {
+		return strings.TrimSpace(envelope.ResponseMetadata.Error.Code), strings.TrimSpace(envelope.ResponseMetadata.Error.Message)
+	}
+	return "", strings.TrimSpace(videoMaterialResponseError(body))
+}
+
+func bytePlusMaterialNotFound(statusCode int, code, message string) bool {
+	if statusCode == http.StatusNotFound {
+		return true
+	}
+	code = strings.ToLower(strings.TrimSpace(code))
+	message = strings.ToLower(strings.TrimSpace(message))
+	return (strings.Contains(code, "notfound") || strings.HasPrefix(code, "invalidparameter")) &&
+		(strings.Contains(message, "not found") || strings.Contains(message, "does not exist"))
+}
+
+func bytePlusAssetError(asset bytePlusMaterialAsset) string {
+	return joinUpstreamError(strings.TrimSpace(asset.Error.Code), strings.TrimSpace(asset.Error.Message))
+}
+
+func joinUpstreamError(code, message string) string {
+	if code == "" {
+		return message
+	}
+	if message == "" || message == code {
+		return code
+	}
+	return code + ": " + message
+}
+
+func firstNonEmptyString(values ...string) string {
+	for _, value := range values {
+		if value = strings.TrimSpace(value); value != "" {
+			return value
+		}
+	}
+	return "upstream request failed"
+}
+
+func normalizeBytePlusAssetStatus(status string) string {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "ACTIVE", "SUCCESS", "SUCCEEDED", "COMPLETED":
+		return model.VideoAssetStatusCompleted
+	case "FAILED", "FAILURE", "ERROR":
+		return "failed"
+	default:
+		return "pending"
+	}
+}
+
+func bytePlusMaterialBaseURL(channel *model.Channel) string {
+	if channel == nil {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(channel.GetSetting().AssetBaseURL), "/")
+}
+
+func bytePlusMaterialRegion(channel *model.Channel) string {
+	if channel != nil {
+		if region := strings.TrimSpace(channel.GetSetting().AssetRegion); region != "" {
+			return region
+		}
+	}
+	return bytepluspkg.DefaultMaterialRegion
+}
+
+func bytePlusMaterialProjectName(channel *model.Channel) (string, error) {
+	if channel == nil {
+		return "", fmt.Errorf("material project name is required")
+	}
+	return bytepluspkg.NormalizeProjectName(channel.GetSetting().AssetProjectName)
+}

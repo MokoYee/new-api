@@ -21,6 +21,7 @@ export const SEEDANCE_CHANNEL_TYPES = {
   turboVideo: 10020,
   vvDance: 10021,
   eCloudDance: 10022,
+  bytePlusDance: 10023,
 } as const
 
 type SeedanceChannelEditorConfig = {
@@ -29,6 +30,8 @@ type SeedanceChannelEditorConfig = {
   requiresApiSecret: boolean
   requiresMaterialCredential: boolean
   requiresAssetBaseUrl: boolean
+  requiresAssetRegion: boolean
+  requiresAssetProjectName: boolean
   requiresAssetPoolId: boolean
   usesCustomEndpointFields: boolean
   usesCustomCredentialFields: boolean
@@ -46,6 +49,8 @@ const SEEDANCE_CHANNEL_EDITOR_CONFIGS: Record<
     requiresApiSecret: false,
     requiresMaterialCredential: false,
     requiresAssetBaseUrl: true,
+    requiresAssetRegion: false,
+    requiresAssetProjectName: false,
     requiresAssetPoolId: false,
     usesCustomEndpointFields: true,
     usesCustomCredentialFields: false,
@@ -58,6 +63,8 @@ const SEEDANCE_CHANNEL_EDITOR_CONFIGS: Record<
     requiresApiSecret: true,
     requiresMaterialCredential: false,
     requiresAssetBaseUrl: false,
+    requiresAssetRegion: false,
+    requiresAssetProjectName: false,
     requiresAssetPoolId: false,
     usesCustomEndpointFields: false,
     usesCustomCredentialFields: true,
@@ -70,11 +77,27 @@ const SEEDANCE_CHANNEL_EDITOR_CONFIGS: Record<
     requiresApiSecret: false,
     requiresMaterialCredential: true,
     requiresAssetBaseUrl: true,
+    requiresAssetRegion: false,
+    requiresAssetProjectName: false,
     requiresAssetPoolId: true,
     usesCustomEndpointFields: true,
     usesCustomCredentialFields: true,
     keepsAssetFieldsEditableWhenSensitiveLocked: false,
     hidesAddMode: false,
+  },
+  [SEEDANCE_CHANNEL_TYPES.bytePlusDance]: {
+    supportsMultiKeyAddMode: false,
+    usesCompositeCredential: true,
+    requiresApiSecret: false,
+    requiresMaterialCredential: true,
+    requiresAssetBaseUrl: true,
+    requiresAssetRegion: true,
+    requiresAssetProjectName: true,
+    requiresAssetPoolId: false,
+    usesCustomEndpointFields: true,
+    usesCustomCredentialFields: true,
+    keepsAssetFieldsEditableWhenSensitiveLocked: false,
+    hidesAddMode: true,
   },
 }
 

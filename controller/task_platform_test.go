@@ -21,6 +21,7 @@ func TestPublicTaskPlatformHidesSeedanceAdapterType(t *testing.T) {
 		{name: "compatible", channelType: constant.ChannelTypeTurboVideo},
 		{name: "domestic adapter", channelType: constant.ChannelTypeVVDance},
 		{name: "cloud adapter", channelType: constant.ChannelTypeECloudDance},
+		{name: "byteplus adapter", channelType: constant.ChannelTypeBytePlusDance},
 	}
 
 	for _, testCase := range tests {

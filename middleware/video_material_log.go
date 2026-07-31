@@ -105,6 +105,8 @@ func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 					provider = model.VideoAssetProviderTurboVideo
 				case constant.ChannelTypeVVDance:
 					provider = model.VideoAssetProviderVVDance
+				case constant.ChannelTypeBytePlusDance:
+					provider = model.VideoAssetProviderBytePlusDance
 				}
 			}
 		}

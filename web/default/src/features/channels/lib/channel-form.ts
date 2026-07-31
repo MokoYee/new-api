@@ -337,6 +337,8 @@ export const channelFormSchema = z
     system_prompt: z.string().optional(),
     system_prompt_override: z.boolean().optional(),
     asset_base_url: z.string().optional(),
+    asset_region: z.string().optional(),
+    asset_project_name: z.string().optional(),
     asset_pool_id: z.string().optional(),
     video_cdn_base_url: z.string().optional(),
     // Type-specific settings (stored in settings JSON)
@@ -374,7 +376,7 @@ export const channelFormSchema = z
   })
   .superRefine((data, ctx) => {
     if (
-      [3, 8, 36, 45, 10020, 10021, 10022].includes(data.type) &&
+      [3, 8, 36, 45, 10020, 10021, 10022, 10023].includes(data.type) &&
       !normalizeBaseUrl(data.base_url)
     ) {
       addRequiredIssue(
@@ -490,6 +492,91 @@ export const channelFormSchema = z
           ctx,
           'asset_pool_id',
           'Material Pool ID must contain 1 to 128 letters, numbers, dots, underscores, or hyphens'
+        )
+      }
+    }
+
+    if (data.type === 10023) {
+      const credentialFields = [
+        data.key?.trim(),
+        data.material_access_key?.trim(),
+        data.material_secret_key?.trim(),
+      ]
+      const providedCount = credentialFields.filter(Boolean).length
+      if (providedCount > 0 && providedCount < credentialFields.length) {
+        if (!credentialFields[0]) {
+          addRequiredIssue(ctx, 'key', 'Video API Key is required')
+        }
+        if (!credentialFields[1]) {
+          addRequiredIssue(
+            ctx,
+            'material_access_key',
+            'Material AccessKey is required'
+          )
+        }
+        if (!credentialFields[2]) {
+          addRequiredIssue(
+            ctx,
+            'material_secret_key',
+            'Material SecretKey is required'
+          )
+        }
+      }
+      if (data.multi_key_mode && data.multi_key_mode !== 'single') {
+        addRequiredIssue(
+          ctx,
+          'multi_key_mode',
+          'BytePlus Seedance channels only support single credential mode'
+        )
+      }
+      if (
+        /[|\r\n]/.test(data.key || '') ||
+        /[|\r\n]/.test(data.material_access_key || '') ||
+        /[|\r\n]/.test(data.material_secret_key || '')
+      ) {
+        addRequiredIssue(
+          ctx,
+          'key',
+          'BytePlus credentials cannot contain separators or line breaks'
+        )
+      }
+      if (!isOptionalHTTPSBaseURL(data.base_url)) {
+        addRequiredIssue(
+          ctx,
+          'base_url',
+          'Video API Base URL must be a valid HTTPS URL'
+        )
+      }
+      if (!normalizeBaseUrl(data.asset_base_url)) {
+        addRequiredIssue(
+          ctx,
+          'asset_base_url',
+          'Material Base URL is required for BytePlus Seedance'
+        )
+      } else if (!isOptionalHTTPSOrigin(data.asset_base_url)) {
+        addRequiredIssue(
+          ctx,
+          'asset_base_url',
+          'Material Base URL must be an HTTPS origin without a path'
+        )
+      }
+      if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(data.asset_region?.trim() || '')) {
+        addRequiredIssue(
+          ctx,
+          'asset_region',
+          'Material Region must contain 1 to 63 lowercase letters, numbers, or hyphens'
+        )
+      }
+      const projectName = data.asset_project_name?.trim() || ''
+      if (
+        !projectName ||
+        [...projectName].length > 255 ||
+        /[\r\n]/.test(projectName)
+      ) {
+        addRequiredIssue(
+          ctx,
+          'asset_project_name',
+          'Material ProjectName must contain 1 to 255 characters without line breaks'
         )
       }
     }
@@ -621,6 +708,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   system_prompt: '',
   system_prompt_override: false,
   asset_base_url: '',
+  asset_region: '',
+  asset_project_name: '',
   asset_pool_id: '',
   video_cdn_base_url: '',
   // Type-specific settings
@@ -664,6 +753,8 @@ export function transformChannelToFormDefaults(
     system_prompt: '',
     system_prompt_override: false,
     asset_base_url: '',
+    asset_region: '',
+    asset_project_name: '',
     asset_pool_id: '',
     video_cdn_base_url: '',
   }
@@ -679,6 +770,8 @@ export function transformChannelToFormDefaults(
         system_prompt: parsed.system_prompt || '',
         system_prompt_override: parsed.system_prompt_override || false,
         asset_base_url: parsed.asset_base_url || '',
+        asset_region: parsed.asset_region || '',
+        asset_project_name: parsed.asset_project_name || '',
         asset_pool_id: parsed.asset_pool_id || '',
         video_cdn_base_url: parsed.video_cdn_base_url || '',
       }
@@ -830,6 +923,11 @@ function buildSettingJSON(formData: ChannelFormValues): string {
   if (formData.type === 10022) {
     settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)
     settingObj.asset_pool_id = formData.asset_pool_id?.trim() || ''
+  }
+  if (formData.type === 10023) {
+    settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)
+    settingObj.asset_region = formData.asset_region?.trim() || 'ap-southeast-1'
+    settingObj.asset_project_name = formData.asset_project_name?.trim() || ''
   }
   return JSON.stringify(settingObj)
 }
@@ -998,7 +1096,7 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
   let key = formData.key
   if (formData.type === 10021) {
     key = `${formData.key.trim()}|${formData.api_secret?.trim() || ''}`
-  } else if (formData.type === 10022) {
+  } else if (formData.type === 10022 || formData.type === 10023) {
     key = `${formData.key.trim()}|${formData.material_access_key?.trim() || ''}|${formData.material_secret_key?.trim() || ''}`
   }
 
@@ -1082,7 +1180,7 @@ export function transformFormDataToUpdatePayload(
     if (formData.key?.trim() && formData.api_secret?.trim()) {
       payload.key = `${formData.key.trim()}|${formData.api_secret.trim()}`
     }
-  } else if (formData.type === 10022) {
+  } else if (formData.type === 10022 || formData.type === 10023) {
     if (
       formData.key?.trim() &&
       formData.material_access_key?.trim() &&

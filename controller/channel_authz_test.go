@@ -187,6 +187,29 @@ func TestECloudDanceMaterialSettingsKeepSensitiveFieldsProtected(t *testing.T) {
 	assert.True(t, videoMaterialSettingHasSensitiveChanges(&sensitiveUpdate, origin))
 }
 
+func TestBytePlusDanceMaterialSettingsKeepSensitiveFieldsProtected(t *testing.T) {
+	origin := &model.Channel{
+		Type: constant.ChannelTypeBytePlusDance,
+		Setting: common.GetPointer(
+			`{"proxy":"https://proxy.example.com","asset_base_url":"https://material-old.example.com","asset_region":"ap-southeast-1","asset_project_name":"production"}`,
+		),
+	}
+
+	operationalUpdate := PatchChannel{Channel: model.Channel{
+		Type: constant.ChannelTypeBytePlusDance,
+		Setting: common.GetPointer(
+			`{"proxy":"https://proxy.example.com","asset_base_url":"https://material-new.example.com","asset_region":"ap-southeast-2","asset_project_name":"production"}`,
+		),
+	}}
+	assert.False(t, videoMaterialSettingHasSensitiveChanges(&operationalUpdate, origin))
+
+	sensitiveUpdate := operationalUpdate
+	sensitiveUpdate.Setting = common.GetPointer(
+		`{"proxy":"https://proxy.example.com","asset_base_url":"https://material-new.example.com","asset_region":"ap-southeast-2","asset_project_name":"another-project"}`,
+	)
+	assert.True(t, videoMaterialSettingHasSensitiveChanges(&sensitiveUpdate, origin))
+}
+
 func TestClearChannelReadOnlyFields(t *testing.T) {
 	channel := PatchChannel{Channel: model.Channel{
 		CreatedTime:        11,

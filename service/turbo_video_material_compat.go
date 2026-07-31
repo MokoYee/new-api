@@ -379,11 +379,16 @@ func updateTurboVideoCompatibleAsset(c *gin.Context, asset *model.VideoAsset, na
 		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "素材正在恢复，暂时无法更新。", http.StatusConflict, nil)
 	}
 
-	updateUpstream := strings.TrimSpace(asset.UpstreamAssetID) != ""
+	_, supportsUpstreamUpdate := videoMaterialAdapterForProvider(asset.Provider).(videoMaterialAssetUpdater)
+	updateUpstream := supportsUpstreamUpdate && strings.TrimSpace(asset.UpstreamAssetID) != ""
 	if updateUpstream {
 		channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider, true)
 		if channelErr == nil {
-			if adapterErr := adapter.UpdateAsset(c.Request.Context(), channel, asset.UpstreamAssetID, name); adapterErr != nil {
+			updater, ok := adapter.(videoMaterialAssetUpdater)
+			if !ok {
+				return nil, unifiedVideoMaterialUpstreamError("asset_update_failed", "素材更新失败，请稍后重试。", &videoMaterialAdapterError{Cause: fmt.Errorf("material adapter update capability changed")})
+			}
+			if adapterErr := updater.UpdateAsset(c.Request.Context(), channel, asset.UpstreamAssetID, name); adapterErr != nil {
 				return nil, unifiedVideoMaterialUpstreamError("asset_update_failed", "素材更新失败，请稍后重试。", adapterErr)
 			}
 		}
