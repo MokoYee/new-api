@@ -144,6 +144,19 @@ func RebuildUsageStatsForDates(dates []time.Time, owner string) error {
 }
 
 func StartUsageStatsRebuildForDates(dates []time.Time, owner string) error {
+	return startUsageStatsMaintenanceForDates(dates, owner, "rebuild", rebuildUsageStatsDatesWithLock)
+}
+
+func StartUsageStatsRepriceForDates(dates []time.Time, owner string) error {
+	return startUsageStatsMaintenanceForDates(dates, owner, "cost refresh", repriceUsageStatsDatesWithLock)
+}
+
+func startUsageStatsMaintenanceForDates(
+	dates []time.Time,
+	owner string,
+	operation string,
+	run func(context.Context, []time.Time, string) error,
+) error {
 	if len(dates) == 0 {
 		return nil
 	}
@@ -163,22 +176,37 @@ func StartUsageStatsRebuildForDates(dates []time.Time, owner string) error {
 	gopool.Go(func() {
 		defer usageStatsTaskRunning.Store(false)
 		started := time.Now()
-		if err := rebuildUsageStatsDatesWithLock(lease.Context(), dates, owner); err != nil {
+		if err := run(lease.Context(), dates, owner); err != nil {
 			_ = lease.Close()
-			logger.LogError(ctx, fmt.Sprintf("manual usage stats rebuild failed: %v", err))
+			logger.LogError(ctx, fmt.Sprintf("manual usage stats %s failed: %v", operation, err))
 			return
 		}
 		if err := lease.Close(); err != nil {
-			logger.LogError(ctx, fmt.Sprintf("manual usage stats rebuild lock failed: %v", err))
+			logger.LogError(ctx, fmt.Sprintf("manual usage stats %s lock failed: %v", operation, err))
 			return
 		}
-		logger.LogInfo(ctx, fmt.Sprintf("manual usage stats rebuild completed: dates=%d elapsed=%s", len(dates), time.Since(started)))
+		logger.LogInfo(ctx, fmt.Sprintf("manual usage stats %s completed: dates=%d elapsed=%s", operation, len(dates), time.Since(started)))
 	})
 	return nil
 }
 
 func rebuildUsageStatsDatesWithLock(ctx context.Context, dates []time.Time, owner string) error {
-	interval := usageStatsDateInterval()
+	return processUsageStatsDatesWithLock(ctx, dates, owner, usageStatsDateInterval(), func(ctx context.Context, date time.Time) error {
+		return model.RebuildUsageDailyStatsForDateWithContext(ctx, date, owner)
+	})
+}
+
+func repriceUsageStatsDatesWithLock(ctx context.Context, dates []time.Time, owner string) error {
+	return processUsageStatsDatesWithLock(ctx, dates, owner, 0, model.RepriceUsageDailyStatsForDateWithContext)
+}
+
+func processUsageStatsDatesWithLock(
+	ctx context.Context,
+	dates []time.Time,
+	owner string,
+	interval time.Duration,
+	processDate func(context.Context, time.Time) error,
+) error {
 	for i, date := range dates {
 		locked, err := refreshUsageStatsLock(ctx, owner)
 		if err != nil {
@@ -186,7 +214,7 @@ func rebuildUsageStatsDatesWithLock(ctx context.Context, dates []time.Time, owne
 		} else if !locked {
 			return fmt.Errorf("usage stats task lock lost")
 		}
-		if err := model.RebuildUsageDailyStatsForDateWithContext(ctx, date, owner); err != nil {
+		if err := processDate(ctx, date); err != nil {
 			return err
 		}
 		if i < len(dates)-1 && interval > 0 {

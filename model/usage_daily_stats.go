@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -949,6 +950,61 @@ func RebuildUsageDailyStatsForDate(date time.Time, instanceId string) error {
 	return RebuildUsageDailyStatsForDateWithContext(context.Background(), date, instanceId)
 }
 
+// RepriceUsageDailyStatsForDateWithContext 使用当前渠道成本规则刷新指定日期的成本与毛利快照。
+// 该操作只读取汇总表，不回扫日志，也不会改变请求、Token 或用量字段。
+func RepriceUsageDailyStatsForDateWithContext(ctx context.Context, date time.Time) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	statDate := date.Format("2006-01-02")
+	var channelIdValues []int
+	if err := DB.WithContext(ctx).Model(&UsageDailyStats{}).
+		Distinct("channel_id").
+		Where("stat_date = ?", statDate).
+		Pluck("channel_id", &channelIdValues).Error; err != nil {
+		return err
+	}
+	channelIds := make(map[int]struct{}, len(channelIdValues))
+	for _, channelId := range channelIdValues {
+		if channelId > 0 {
+			channelIds[channelId] = struct{}{}
+		}
+	}
+	channelSnapshots, err := getUsageDailyStatsChannelSnapshotsWithContext(ctx, channelIds)
+	if err != nil {
+		return err
+	}
+
+	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		rows := make([]UsageDailyStats, 0, 500)
+		return tx.Model(&UsageDailyStats{}).
+			Where("stat_date = ?", statDate).
+			Order("id asc").
+			FindInBatches(&rows, 500, func(_ *gorm.DB, _ int) error {
+				now := common.GetTimestamp()
+				for i := range rows {
+					channelSnapshot, ok := channelSnapshots[rows[i].ChannelId]
+					if !ok && rows[i].ChannelId > 0 {
+						markUsageDailyStatsDeletedChannelCost(&rows[i])
+					} else {
+						applyUsageDailyStatsCost(&rows[i], channelSnapshot.CostRules)
+					}
+					rows[i].UpdatedAt = now
+				}
+				return tx.Clauses(clause.OnConflict{
+					Columns: []clause.Column{{Name: "id"}},
+					DoUpdates: clause.AssignmentColumns([]string{
+						"cost_ratio_snapshot",
+						"cost_quota",
+						"gross_profit_quota",
+						"cost_rule_snapshot",
+						"updated_at",
+					}),
+				}).CreateInBatches(&rows, 500).Error
+			}).Error
+	})
+}
+
 // RebuildUsageDailyStatsForDateWithContext 在调用方上下文有效期间重建指定日期的用量汇总。
 func RebuildUsageDailyStatsForDateWithContext(ctx context.Context, date time.Time, instanceId string) error {
 	if ctx == nil {
@@ -1005,6 +1061,10 @@ func rebuildUsageDailyStatsForDateWithContext(ctx context.Context, date time.Tim
 }
 
 func accumulateUsageLogsForDailyStatsWithContext(ctx context.Context, statDate string, startUnix, endUnix int64) (accumulator *usageDailyStatsAccumulator, err error) {
+	order := "created_at asc, id asc"
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		order = "created_at asc, request_id asc"
+	}
 	rows, err := LOG_DB.WithContext(ctx).Model(&Log{}).
 		Select([]string{
 			"id",
@@ -1026,7 +1086,7 @@ func accumulateUsageLogsForDailyStatsWithContext(ctx context.Context, statDate s
 		}).
 		Where("created_at >= ? AND created_at < ?", startUnix, endUnix).
 		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
-		Order("id asc").
+		Order(order).
 		Rows()
 	if err != nil {
 		return nil, err

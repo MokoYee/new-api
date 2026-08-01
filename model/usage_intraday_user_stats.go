@@ -111,6 +111,10 @@ func aggregateUsageIntradayUserBucket(ctx context.Context, bucketStart time.Time
 			groupColumn = "`group`"
 		}
 	}
+	order := "created_at asc, id asc"
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		order = "created_at asc, request_id asc"
+	}
 	dbRows, err := LOG_DB.WithContext(ctx).Model(&Log{}).
 		Select([]string{
 			"user_id", "username", "type", "prompt_tokens", "completion_tokens", "quota", "use_time",
@@ -118,6 +122,7 @@ func aggregateUsageIntradayUserBucket(ctx context.Context, bucketStart time.Time
 		}).
 		Where("created_at >= ? AND created_at < ?", bucketStart.Unix(), bucketEnd.Unix()).
 		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
+		Order(order).
 		Rows()
 	if err != nil {
 		return nil, err

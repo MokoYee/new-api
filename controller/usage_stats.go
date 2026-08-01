@@ -489,40 +489,12 @@ func ExportUsageProfitStats(c *gin.Context) {
 }
 
 func RebuildUsageStats(c *gin.Context) {
-	var req usageStatsRebuildRequest
-	if err := common.UnmarshalBodyReusable(c, &req); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	query, err := model.ValidateUsageStatsQuery(model.UsageStatsQuery{
-		StartDate: req.StartDate,
-		EndDate:   req.EndDate,
-	})
+	query, dates, dateStrings, err := parseUsageStatsMaintenanceRequest(c)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	if query.NoCompletedDays {
-		common.ApiErrorMsg(c, "no completed dates to rebuild")
-		return
-	}
-	start, err := time.ParseInLocation("2006-01-02", query.StartDate, time.Local)
-	if err != nil {
-		common.ApiError(c, fmt.Errorf("invalid start_date"))
-		return
-	}
-	end, err := time.ParseInLocation("2006-01-02", query.EndDate, time.Local)
-	if err != nil {
-		common.ApiError(c, fmt.Errorf("invalid end_date"))
-		return
-	}
-	dates := make([]time.Time, 0)
-	dateStrings := make([]string, 0)
-	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
-		dates = append(dates, d)
-		dateStrings = append(dateStrings, d.Format("2006-01-02"))
-	}
-	if err := service.StartUsageStatsRebuildForDates(dates, fmt.Sprintf("manual:%d:%d", c.GetInt("id"), time.Now().UnixNano())); err != nil {
+	if err := service.StartUsageStatsRebuildForDates(dates, fmt.Sprintf("manual-rebuild:%d:%d", c.GetInt("id"), time.Now().UnixNano())); err != nil {
 		common.ApiError(c, err)
 		return
 	}
@@ -536,6 +508,60 @@ func RebuildUsageStats(c *gin.Context) {
 		Dates:     dateStrings,
 		Status:    model.UsageSummaryStatusRunning,
 	})
+}
+
+func RepriceUsageStats(c *gin.Context) {
+	query, dates, dateStrings, err := parseUsageStatsMaintenanceRequest(c)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if err := service.StartUsageStatsRepriceForDates(dates, fmt.Sprintf("manual-reprice:%d:%d", c.GetInt("id"), time.Now().UnixNano())); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	recordUsageStatsAudit(c, "usage_stats.reprice", query, map[string]interface{}{
+		"count": len(dateStrings),
+	})
+	common.ApiSuccess(c, usageStatsRebuildResponse{
+		Count:     len(dateStrings),
+		StartDate: query.StartDate,
+		EndDate:   query.EndDate,
+		Dates:     dateStrings,
+		Status:    model.UsageSummaryStatusRunning,
+	})
+}
+
+func parseUsageStatsMaintenanceRequest(c *gin.Context) (model.UsageStatsQuery, []time.Time, []string, error) {
+	var req usageStatsRebuildRequest
+	if err := common.UnmarshalBodyReusable(c, &req); err != nil {
+		return model.UsageStatsQuery{}, nil, nil, err
+	}
+	query, err := model.ValidateUsageStatsQuery(model.UsageStatsQuery{
+		StartDate: req.StartDate,
+		EndDate:   req.EndDate,
+	})
+	if err != nil {
+		return model.UsageStatsQuery{}, nil, nil, err
+	}
+	if query.NoCompletedDays {
+		return model.UsageStatsQuery{}, nil, nil, fmt.Errorf("no completed dates in selected range")
+	}
+	start, err := time.ParseInLocation("2006-01-02", query.StartDate, time.Local)
+	if err != nil {
+		return model.UsageStatsQuery{}, nil, nil, fmt.Errorf("invalid start_date")
+	}
+	end, err := time.ParseInLocation("2006-01-02", query.EndDate, time.Local)
+	if err != nil {
+		return model.UsageStatsQuery{}, nil, nil, fmt.Errorf("invalid end_date")
+	}
+	dates := make([]time.Time, 0)
+	dateStrings := make([]string, 0)
+	for d := start; !d.After(end); d = d.AddDate(0, 0, 1) {
+		dates = append(dates, d)
+		dateStrings = append(dateStrings, d.Format("2006-01-02"))
+	}
+	return query, dates, dateStrings, nil
 }
 
 func recordUsageStatsAudit(c *gin.Context, action string, query model.UsageStatsQuery, extra map[string]interface{}) {

@@ -462,6 +462,126 @@ func TestRebuildUsageDailyStatsForDateStreamsLogsBeforeWritingSameSQLiteDatabase
 	assert.Equal(t, "channel_default", row.CostRuleSnapshot)
 }
 
+func TestRepriceUsageDailyStatsForDateOnlyUpdatesCostSnapshots(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	date := time.Date(2026, time.January, 18, 0, 0, 0, 0, time.Local)
+	statDate := date.Format("2006-01-02")
+	channelId := 910018
+	deletedChannelId := 910019
+
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error)
+	require.NoError(t, DB.Where("id IN ?", []int{channelId, deletedChannelId}).Delete(&Channel{}).Error)
+	t.Cleanup(func() {
+		_ = DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error
+		_ = DB.Where("id IN ?", []int{channelId, deletedChannelId}).Delete(&Channel{}).Error
+	})
+
+	costRatio := 0.25
+	settings, err := common.Marshal(dto.ChannelOtherSettings{
+		CostRules: &dto.ChannelCostRules{DefaultRatio: &costRatio},
+	})
+	require.NoError(t, err)
+	require.NoError(t, DB.Create(&Channel{
+		Id:            channelId,
+		Name:          "active-channel",
+		Key:           "test-key",
+		OtherSettings: string(settings),
+	}).Error)
+
+	original := []UsageDailyStats{
+		{
+			StatDate:             statDate,
+			UserId:               101,
+			UsernameSnapshot:     "alice",
+			TokenId:              201,
+			TokenNameSnapshot:    "main",
+			ChannelId:            channelId,
+			ChannelNameSnapshot:  "historical-name",
+			ModelName:            "gpt-4.1",
+			UpstreamModelName:    "gpt-4.1-2025-04-14",
+			GroupName:            "vip",
+			BillingSource:        "wallet",
+			IsStream:             true,
+			RequestCount:         3,
+			StreamCount:          2,
+			PromptTokens:         100,
+			CompletionTokens:     50,
+			TotalTokens:          150,
+			GrossQuota:           1200,
+			RefundQuota:          200,
+			NetQuota:             1000,
+			CostBaseQuota:        1600,
+			CostRatioSnapshot:    900000,
+			CostQuota:            1440,
+			GrossProfitQuota:     -440,
+			CostRuleSnapshot:     "old-rule",
+			UseTimeSum:           9,
+			FirstResponseTimeSum: 300,
+			CreatedAt:            100,
+			UpdatedAt:            100,
+		},
+		{
+			StatDate:          statDate,
+			UserId:            102,
+			TokenId:           202,
+			ChannelId:         deletedChannelId,
+			ModelName:         "legacy-model",
+			RequestCount:      1,
+			NetQuota:          500,
+			CostBaseQuota:     500,
+			CostRatioSnapshot: 500000,
+			CostQuota:         250,
+			GrossProfitQuota:  250,
+			CostRuleSnapshot:  "old-rule",
+			CreatedAt:         100,
+			UpdatedAt:         100,
+		},
+	}
+	require.NoError(t, DB.Create(&original).Error)
+
+	require.NoError(t, RepriceUsageDailyStatsForDateWithContext(context.Background(), date))
+
+	var active UsageDailyStats
+	require.NoError(t, DB.Where("stat_date = ? AND channel_id = ?", statDate, channelId).Take(&active).Error)
+	assert.Equal(t, "alice", active.UsernameSnapshot)
+	assert.Equal(t, "historical-name", active.ChannelNameSnapshot)
+	assert.Equal(t, "vip", active.GroupName)
+	assert.Equal(t, "wallet", active.BillingSource)
+	assert.True(t, active.IsStream)
+	assert.EqualValues(t, 3, active.RequestCount)
+	assert.EqualValues(t, 2, active.StreamCount)
+	assert.EqualValues(t, 100, active.PromptTokens)
+	assert.EqualValues(t, 50, active.CompletionTokens)
+	assert.EqualValues(t, 150, active.TotalTokens)
+	assert.EqualValues(t, 1200, active.GrossQuota)
+	assert.EqualValues(t, 200, active.RefundQuota)
+	assert.EqualValues(t, 1000, active.NetQuota)
+	assert.EqualValues(t, 1600, active.CostBaseQuota)
+	assert.EqualValues(t, 250000, active.CostRatioSnapshot)
+	assert.EqualValues(t, 400, active.CostQuota)
+	assert.EqualValues(t, 600, active.GrossProfitQuota)
+	assert.Equal(t, "channel_default", active.CostRuleSnapshot)
+	assert.EqualValues(t, 9, active.UseTimeSum)
+	assert.EqualValues(t, 300, active.FirstResponseTimeSum)
+	assert.EqualValues(t, 100, active.CreatedAt)
+	assert.Greater(t, active.UpdatedAt, int64(100))
+
+	var deleted UsageDailyStats
+	require.NoError(t, DB.Where("stat_date = ? AND channel_id = ?", statDate, deletedChannelId).Take(&deleted).Error)
+	assert.EqualValues(t, usageCostDeletedChannel, deleted.CostRatioSnapshot)
+	assert.Zero(t, deleted.CostQuota)
+	assert.Zero(t, deleted.GrossProfitQuota)
+	assert.Equal(t, "deleted_channel", deleted.CostRuleSnapshot)
+}
+
+func TestRepriceUsageDailyStatsForDateAllowsEmptyDate(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	require.NoError(t, RepriceUsageDailyStatsForDateWithContext(
+		context.Background(),
+		time.Date(2040, time.January, 1, 0, 0, 0, 0, time.Local),
+	))
+}
+
 func TestRebuildUsageDailyStatsForDateKeepsPreviousSnapshotWhenStreamingFails(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
 	date := time.Date(2026, time.January, 16, 0, 0, 0, 0, time.Local)

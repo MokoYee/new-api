@@ -539,6 +539,7 @@ export const STATIC_I18N_KEYS = [
   'Exported summary usage statistics ({{startDate}} to {{endDate}})',
   'Exported user usage statistics ({{startDate}} to {{endDate}})',
   'Started usage statistics rebuild ({{startDate}} to {{endDate}})',
+  'Started cost and profit refresh ({{startDate}} to {{endDate}})',
 
   // Dashboard flow stages (labels/descriptions passed to t at runtime)
   'User',

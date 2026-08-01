@@ -34,6 +34,7 @@ var auditContentTemplates = map[string]string{
 	"usage_stats.export.summary": "Exported summary usage statistics (${startDate} to ${endDate})",
 	"usage_stats.export.user":    "Exported user usage statistics (${startDate} to ${endDate})",
 	"usage_stats.rebuild":        "Started usage statistics rebuild (${startDate} to ${endDate})",
+	"usage_stats.reprice":        "Started cost and profit refresh (${startDate} to ${endDate})",
 
 	"channel.create":             "Created channel ${name} (type ${type}, count ${count})",
 	"channel.update":             "Updated channel ${name} (ID: ${id})",

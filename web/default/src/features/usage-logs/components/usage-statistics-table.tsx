@@ -9,12 +9,12 @@ import {
 } from '@tanstack/react-table'
 import type { TFunction } from 'i18next'
 import {
+  ChevronDown,
   Download,
   Eye,
   EyeOff,
   HelpCircle,
   KeyRound,
-  RefreshCw,
 } from 'lucide-react'
 /*
 Copyright (C) 2023-2026 QuantumNous
@@ -50,6 +50,12 @@ import { StatusBadge } from '@/components/status-badge'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import {
   Select,
   SelectContent,
   SelectGroup,
@@ -69,7 +75,12 @@ import { formatLogQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { downloadUsageStatsCsv, getUsageStats, rebuildUsageStats } from '../api'
+import {
+  downloadUsageStatsCsv,
+  getUsageStats,
+  rebuildUsageStats,
+  repriceUsageStats,
+} from '../api'
 import type {
   UsageStatsGroupBy,
   UsageStatsBaseRow,
@@ -194,6 +205,8 @@ export function UsageStatisticsTable() {
     getDefaultUsageStatsSorting('summary', usageStatsGroupByDetail, false)
   )
   const [exporting, setExporting] = useState(false)
+  const [repriceOpen, setRepriceOpen] = useState(false)
+  const [repricing, setRepricing] = useState(false)
   const [rebuildOpen, setRebuildOpen] = useState(false)
   const [rebuilding, setRebuilding] = useState(false)
 
@@ -427,6 +440,31 @@ export function UsageStatisticsTable() {
       )
     } finally {
       setExporting(false)
+    }
+  }
+  const handleReprice = async () => {
+    const { start_date, end_date } = rebuildDateRange
+    if (!start_date || !end_date) {
+      toast.error(t('Please select a date range'))
+      return
+    }
+    setRepricing(true)
+    try {
+      const result = await repriceUsageStats({ start_date, end_date })
+      if (!result.success) {
+        toast.error(result.message || t('Failed to refresh costs and profit'))
+        return
+      }
+      toast.success(t('Cost and profit refresh started'))
+      setRepriceOpen(false)
+    } catch (error) {
+      toast.error(
+        error instanceof Error && error.message
+          ? error.message
+          : t('Failed to refresh costs and profit')
+      )
+    } finally {
+      setRepricing(false)
     }
   }
   const handleRebuild = async () => {
@@ -794,15 +832,29 @@ export function UsageStatisticsTable() {
         showProfit={effectiveReportType === 'profit'}
       />
       {isAdmin && effectiveReportType === 'profit' && (
-        <Button
-          size='sm'
-          variant='outline'
-          onClick={() => setRebuildOpen(true)}
-          disabled={isFetching || rebuilding}
-        >
-          <RefreshCw className={cn('size-4', rebuilding && 'animate-spin')} />
-          {t('Rebuild Stats')}
-        </Button>
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger
+            render={
+              <Button
+                size='sm'
+                variant='outline'
+                className='min-w-28 justify-between'
+                disabled={isFetching || repricing || rebuilding}
+              />
+            }
+          >
+            {t('Statistics Maintenance')}
+            <ChevronDown className='size-4' />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align='end' className='w-56'>
+            <DropdownMenuItem onClick={() => setRepriceOpen(true)}>
+              {t('Refresh Costs and Profit')}
+            </DropdownMenuItem>
+            <DropdownMenuItem onClick={() => setRebuildOpen(true)}>
+              {t('Rebuild Statistics from Logs')}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
       )}
       <Button
         size='sm'
@@ -900,32 +952,60 @@ export function UsageStatisticsTable() {
         applyHeaderSize
       />
       {isAdmin && effectiveReportType === 'profit' && (
-        <ConfirmDialog
-          open={rebuildOpen}
-          onOpenChange={setRebuildOpen}
-          title={t('Rebuild Usage Statistics')}
-          desc={
-            <div className='space-y-2 text-sm'>
-              <p>
-                {t(
-                  'This will rebuild usage statistics for {{start}} to {{end}} using current channel cost rules.',
-                  {
-                    start: rebuildDateRange.start_date || '-',
-                    end: rebuildDateRange.end_date || '-',
-                  }
-                )}
-              </p>
-              <p>
-                {t(
-                  'Existing cost and profit snapshots in this date range will be overwritten.'
-                )}
-              </p>
-            </div>
-          }
-          confirmText={t('Start')}
-          isLoading={rebuilding}
-          handleConfirm={handleRebuild}
-        />
+        <>
+          <ConfirmDialog
+            open={repriceOpen}
+            onOpenChange={setRepriceOpen}
+            title={t('Refresh Costs and Profit?')}
+            desc={
+              <div className='space-y-2 text-sm'>
+                <p>
+                  {t(
+                    'This will refresh channel costs and profit for {{start}} to {{end}} using current channel cost rules.',
+                    {
+                      start: rebuildDateRange.start_date || '-',
+                      end: rebuildDateRange.end_date || '-',
+                    }
+                  )}
+                </p>
+                <p>
+                  {t(
+                    'Usage, request counts, and token statistics will not change.'
+                  )}
+                </p>
+              </div>
+            }
+            confirmText={t('Start Refresh')}
+            isLoading={repricing}
+            handleConfirm={handleReprice}
+          />
+          <ConfirmDialog
+            open={rebuildOpen}
+            onOpenChange={setRebuildOpen}
+            title={t('Rebuild Usage Statistics from Logs?')}
+            desc={
+              <div className='space-y-2 text-sm'>
+                <p>
+                  {t(
+                    'This will rescan consumption and refund logs from {{start}} to {{end}} and overwrite all usage statistics in this date range.',
+                    {
+                      start: rebuildDateRange.start_date || '-',
+                      end: rebuildDateRange.end_date || '-',
+                    }
+                  )}
+                </p>
+                <p>
+                  {t(
+                    'This operation may cause high database load. Run it during off-peak hours.'
+                  )}
+                </p>
+              </div>
+            }
+            confirmText={t('Start Rebuild')}
+            isLoading={rebuilding}
+            handleConfirm={handleRebuild}
+          />
+        </>
       )}
     </div>
   )

@@ -341,6 +341,8 @@ const AUDIT_TEMPLATES: Record<string, string> = {
     'Exported user usage statistics ({{startDate}} to {{endDate}})',
   'usage_stats.rebuild':
     'Started usage statistics rebuild ({{startDate}} to {{endDate}})',
+  'usage_stats.reprice':
+    'Started cost and profit refresh ({{startDate}} to {{endDate}})',
   // Custom OAuth
   'custom_oauth.create': 'Created a custom OAuth provider',
   'custom_oauth.update': 'Updated a custom OAuth provider',

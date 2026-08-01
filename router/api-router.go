@@ -356,6 +356,7 @@ func SetApiRouter(router *gin.Engine) {
 		usageStatsRoute := apiRouter.Group("/usage-stats")
 		{
 			usageStatsRoute.POST("/rebuild", middleware.AdminAuth(), controller.RebuildUsageStats)
+			usageStatsRoute.POST("/reprice", middleware.AdminAuth(), controller.RepriceUsageStats)
 			usageStatsRoute.GET("/channel", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.GetUsageChannelStats)
 			usageStatsRoute.GET("/channel/export", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.ExportUsageChannelStats)
 			usageStatsRoute.GET("/user", middleware.UserAuth(), middleware.AnalyticsScopeAuth(), controller.GetUsageUserStats)
