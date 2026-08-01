@@ -74,6 +74,7 @@ const UPSTREAM_TEMPLATE = [
     priority: 100,
     channel_ids: [1],
     model_regex: ['^kimi-k3$'],
+    stream: false,
     min_input_tokens: 8192,
     min_request_bytes: 32768,
     mode: 'per_request',

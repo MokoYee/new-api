@@ -47,6 +47,7 @@ type UpstreamCacheControlRule struct {
 	ModelRegex         []string `json:"model_regex"`
 	UpstreamModelRegex []string `json:"upstream_model_regex,omitempty"`
 	PathRegex          []string `json:"path_regex,omitempty"`
+	Stream             *bool    `json:"stream,omitempty"`
 	MinInputTokens     int      `json:"min_input_tokens"`
 	MinRequestBytes    int      `json:"min_request_bytes"`
 	Mode               string   `json:"mode"`

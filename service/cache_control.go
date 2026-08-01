@@ -44,6 +44,7 @@ type UpstreamCacheControlMatchInput struct {
 	Model           string
 	UpstreamModel   string
 	Path            string
+	Stream          bool
 	RequestBytes    int
 	EstimatedTokens int
 }
@@ -172,6 +173,9 @@ func MatchUpstreamCacheControlRule(input UpstreamCacheControlMatchInput) (operat
 			continue
 		}
 		if !matchesAnyRegex(rule.ModelRegex, input.Model) || !matchesAnyRegex(rule.UpstreamModelRegex, input.UpstreamModel) || !matchesAnyRegex(rule.PathRegex, input.Path) {
+			continue
+		}
+		if rule.Stream != nil && *rule.Stream != input.Stream {
 			continue
 		}
 		if rule.MinInputTokens > 0 && input.EstimatedTokens < rule.MinInputTokens {

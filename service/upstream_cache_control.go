@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -79,11 +80,15 @@ func ApplyUpstreamCacheControlJSON(c *gin.Context, info *relaycommon.RelayInfo, 
 	if setting == nil || !setting.Enabled || c == nil || info == nil || info.ChannelMeta == nil {
 		return body
 	}
+	isStream := info.IsStream
+	if _, exists := c.Get(string(constant.ContextKeyIsStream)); exists {
+		isStream = common.GetContextKeyBool(c, constant.ContextKeyIsStream)
+	}
 	rule, ok := MatchUpstreamCacheControlRule(UpstreamCacheControlMatchInput{
 		UserId: info.UserId, TokenId: info.TokenId, Group: info.UsingGroup,
 		ChannelId: info.ChannelId, ChannelType: info.ChannelType,
 		Model: info.OriginModelName, UpstreamModel: info.UpstreamModelName, Path: c.Request.URL.Path,
-		RequestBytes: len(body), EstimatedTokens: info.GetEstimatePromptTokens(),
+		Stream: isStream, RequestBytes: len(body), EstimatedTokens: info.GetEstimatePromptTokens(),
 	})
 	if !ok {
 		return body

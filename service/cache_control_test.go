@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -346,6 +347,51 @@ func TestApplyUpstreamCacheControlJSONUsesConfiguredUsageOffset(t *testing.T) {
 	assert.Equal(t, 91, usage.TotalTokens)
 }
 
+func TestApplyUpstreamCacheControlJSONUsesOriginalRequestStreamOnRetry(t *testing.T) {
+	setting := operation_setting.GetUpstreamCacheControlSetting()
+	originalSetting := *setting
+	originalSecret := common.SessionSecret
+	t.Cleanup(func() {
+		*setting = originalSetting
+		common.SessionSecret = originalSecret
+	})
+	nonStreaming := false
+	*setting = operation_setting.UpstreamCacheControlSetting{
+		Enabled: true,
+		Rules: []operation_setting.UpstreamCacheControlRule{{
+			Name: "kimi-k3", Enabled: true, ChannelIds: []int{7}, ModelRegex: []string{"^kimi-k3$"},
+			Stream: &nonStreaming, MinRequestBytes: 1, Mode: "per_request", SamplePercent: 100,
+		}},
+	}
+	common.SessionSecret = "test-prompt-fingerprint-secret"
+
+	gin.SetMode(gin.TestMode)
+	body := []byte(`{"model":"kimi-k3","messages":[{"role":"user","content":"hello"}]}`)
+	info := &relaycommon.RelayInfo{
+		UserId: 12, RequestId: "req-1", OriginModelName: "kimi-k3", RelayFormat: types.RelayFormatOpenAI,
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelId: 7, UpstreamModelName: "kimi-k3"},
+	}
+
+	nonStreamContext, _ := gin.CreateTestContext(httptest.NewRecorder())
+	nonStreamContext.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	assert.NotEqual(t, body, ApplyUpstreamCacheControlJSON(nonStreamContext, info, body))
+
+	streamContext, _ := gin.CreateTestContext(httptest.NewRecorder())
+	streamContext.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	streamInfo := *info
+	streamInfo.IsStream = true
+	assert.Equal(t, body, ApplyUpstreamCacheControlJSON(streamContext, &streamInfo, body))
+	_, ok := getUpstreamCacheControlMeta(streamContext)
+	assert.False(t, ok)
+
+	retryContext, _ := gin.CreateTestContext(httptest.NewRecorder())
+	retryContext.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	retryContext.Set(string(constant.ContextKeyIsStream), false)
+	retryInfo := *info
+	retryInfo.IsStream = true
+	assert.NotEqual(t, body, ApplyUpstreamCacheControlJSON(retryContext, &retryInfo, body))
+}
+
 func TestMatchUpstreamCacheControlRuleUsesLargeRequestFloor(t *testing.T) {
 	setting := operation_setting.GetUpstreamCacheControlSetting()
 	original := *setting
@@ -381,6 +427,64 @@ func TestMatchUpstreamCacheControlRuleUsesLargeRequestFloor(t *testing.T) {
 	})
 	require.True(t, ok)
 	assert.Equal(t, "k3-large", rule.Name)
+}
+
+func TestMatchUpstreamCacheControlRuleFiltersByStream(t *testing.T) {
+	setting := operation_setting.GetUpstreamCacheControlSetting()
+	original := *setting
+	t.Cleanup(func() { *setting = original })
+
+	streaming := true
+	nonStreaming := false
+	tests := []struct {
+		name          string
+		ruleStream    *bool
+		requestStream bool
+		wantMatch     bool
+	}{
+		{name: "omitted matches streaming", requestStream: true, wantMatch: true},
+		{name: "omitted matches non-streaming", requestStream: false, wantMatch: true},
+		{name: "streaming only matches streaming", ruleStream: &streaming, requestStream: true, wantMatch: true},
+		{name: "streaming only rejects non-streaming", ruleStream: &streaming, requestStream: false, wantMatch: false},
+		{name: "non-streaming only matches non-streaming", ruleStream: &nonStreaming, requestStream: false, wantMatch: true},
+		{name: "non-streaming only rejects streaming", ruleStream: &nonStreaming, requestStream: true, wantMatch: false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			*setting = operation_setting.UpstreamCacheControlSetting{
+				Enabled: true,
+				Rules: []operation_setting.UpstreamCacheControlRule{{
+					Name: "k3-large", Enabled: true, ChannelIds: []int{7}, ModelRegex: []string{"^kimi-k3$"},
+					Stream: tt.ruleStream, MinInputTokens: 2_000, Mode: "per_request", SamplePercent: 100,
+				}},
+			}
+
+			_, ok := MatchUpstreamCacheControlRule(UpstreamCacheControlMatchInput{
+				ChannelId: 7, Model: "kimi-k3", Stream: tt.requestStream, EstimatedTokens: 4_000,
+			})
+			assert.Equal(t, tt.wantMatch, ok)
+		})
+	}
+}
+
+func TestUpstreamCacheControlRuleWithoutStreamRemainsCompatible(t *testing.T) {
+	var rules []operation_setting.UpstreamCacheControlRule
+	require.NoError(t, common.UnmarshalJsonStr(`[{"name":"legacy","enabled":true,"channel_ids":[7],"model_regex":["^kimi-k3$"],"min_input_tokens":2000,"mode":"per_request","sample_percent":100}]`, &rules))
+	require.Len(t, rules, 1)
+	assert.Nil(t, rules[0].Stream)
+
+	setting := operation_setting.GetUpstreamCacheControlSetting()
+	original := *setting
+	t.Cleanup(func() { *setting = original })
+	*setting = operation_setting.UpstreamCacheControlSetting{Enabled: true, Rules: rules}
+
+	for _, stream := range []bool{false, true} {
+		_, ok := MatchUpstreamCacheControlRule(UpstreamCacheControlMatchInput{
+			ChannelId: 7, Model: "kimi-k3", Stream: stream, EstimatedTokens: 4_000,
+		})
+		assert.True(t, ok)
+	}
 }
 
 func TestResponseCacheRejectsNestedMedia(t *testing.T) {
