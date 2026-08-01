@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/bytedance/gopkg/util/gopool"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -478,6 +480,117 @@ func TestUpdateVideoSingleTaskPersistsTurboVideoCDNResult(t *testing.T) {
 	assert.Equal(t, "https://cdn.example.com/videos/result.mp4?signature=abc", saved.GetResultURL())
 	assert.Equal(t, "https://cdn.example.com/videos/result.mp4?signature=abc", gjson.GetBytes(saved.Data, "data.data.content.video_url").String())
 	assert.Equal(t, "https://new-video-storage.example.net/assets/source.png", gjson.GetBytes(saved.Data, "data.data.input.asset_url").String())
+}
+
+func TestUpdateVideoSingleTaskLogsPersistedStatusTransition(t *testing.T) {
+	truncate(t)
+
+	const channelID = 402
+	task := seedPollingTask(t, channelID, "task_public_log", "task_upstream_log")
+	channel := &model.Channel{
+		Id:     channelID,
+		Type:   constant.ChannelTypeKling,
+		Name:   "polling_log_channel",
+		Key:    "sk-test",
+		Status: common.ChannelStatusEnabled,
+	}
+	responseBody := []byte(`{"code":"success","data":{"task_id":"task_upstream_log","status":"FAILURE","fail_reason":"copyright restriction","data":{"error":{"code":"copyright_restricted","message":"output rejected"}}}}`)
+	adaptor := &taskPollingFetchAdaptor{responseBody: responseBody}
+	logBuffer := captureTaskPollingLogs(t)
+
+	err := updateVideoSingleTask(
+		context.Background(),
+		adaptor,
+		channel,
+		task.GetUpstreamTaskID(),
+		map[string]*model.Task{task.GetUpstreamTaskID(): task},
+	)
+	require.NoError(t, err)
+
+	output := logBuffer.String()
+	assert.Equal(t, 1, strings.Count(output, "video_task_poll_response "))
+	assert.Contains(t, output, `public_task_id="task_public_log"`)
+	assert.Contains(t, output, `upstream_task_id="task_upstream_log"`)
+	assert.Contains(t, output, `channel_id=402 channel_name="polling_log_channel"`)
+	assert.Contains(t, output, `previous_status="IN_PROGRESS" status="FAILURE" status_code=200`)
+	assert.Contains(t, output, `body={"code":"success"`)
+	assert.NotContains(t, output, "Task task_public_log failed:")
+}
+
+func TestUpdateVideoSingleTaskDoesNotLogUnchangedStatus(t *testing.T) {
+	truncate(t)
+
+	const channelID = 403
+	task := seedPollingTask(t, channelID, "task_public_unchanged", "task_upstream_unchanged")
+	channel := &model.Channel{
+		Id:     channelID,
+		Type:   constant.ChannelTypeKling,
+		Name:   "polling_log_channel",
+		Key:    "sk-test",
+		Status: common.ChannelStatusEnabled,
+	}
+	adaptor := &taskPollingFetchAdaptor{}
+	logBuffer := captureTaskPollingLogs(t)
+
+	err := updateVideoSingleTask(
+		context.Background(),
+		adaptor,
+		channel,
+		task.GetUpstreamTaskID(),
+		map[string]*model.Task{task.GetUpstreamTaskID(): task},
+	)
+	require.NoError(t, err)
+
+	assert.NotContains(t, logBuffer.String(), "video_task_poll_response ")
+}
+
+func TestUpdateVideoSingleTaskDoesNotLogLostStatusRace(t *testing.T) {
+	truncate(t)
+
+	const channelID = 404
+	task := seedPollingTask(t, channelID, "task_public_race", "task_upstream_race")
+	require.NoError(t, model.DB.Model(&model.Task{}).
+		Where("id = ?", task.ID).
+		Update("status", model.TaskStatusFailure).Error)
+	channel := &model.Channel{
+		Id:     channelID,
+		Type:   constant.ChannelTypeKling,
+		Name:   "polling_log_channel",
+		Key:    "sk-test",
+		Status: common.ChannelStatusEnabled,
+	}
+	adaptor := &taskPollingFetchAdaptor{responseBody: []byte(`{"code":"success","data":{"task_id":"task_upstream_race","status":"FAILURE","fail_reason":"failed"}}`)}
+	logBuffer := captureTaskPollingLogs(t)
+
+	err := updateVideoSingleTask(
+		context.Background(),
+		adaptor,
+		channel,
+		task.GetUpstreamTaskID(),
+		map[string]*model.Task{task.GetUpstreamTaskID(): task},
+	)
+	require.NoError(t, err)
+
+	assert.NotContains(t, logBuffer.String(), "video_task_poll_response ")
+}
+
+func captureTaskPollingLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+
+	logBuffer := &bytes.Buffer{}
+	common.LogWriterMu.Lock()
+	originalWriter := gin.DefaultWriter
+	originalErrorWriter := gin.DefaultErrorWriter
+	gin.DefaultWriter = logBuffer
+	gin.DefaultErrorWriter = logBuffer
+	common.LogWriterMu.Unlock()
+	t.Cleanup(func() {
+		common.LogWriterMu.Lock()
+		gin.DefaultWriter = originalWriter
+		gin.DefaultErrorWriter = originalErrorWriter
+		common.LogWriterMu.Unlock()
+	})
+	return logBuffer
 }
 
 func TestTaskBillingTokenCountUsesVVDanceCompletionTokens(t *testing.T) {

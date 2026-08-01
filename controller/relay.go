@@ -866,6 +866,11 @@ func RelayTask(c *gin.Context) {
 	var result *relay.TaskSubmitResult
 	var taskErr *dto.TaskError
 	isOfficialVideoTask := relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
+	isVolcArkVideoTask := relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path)
+	var volcArkContext *model.VolcArkTaskContext
+	if isVolcArkVideoTask {
+		volcArkContext = buildVolcArkTaskContext(c)
+	}
 	defer func() {
 		if taskErr != nil && relayInfo.Billing != nil {
 			relayInfo.Billing.Refund(c)
@@ -1037,10 +1042,12 @@ func RelayTask(c *gin.Context) {
 	if taskErr == nil {
 		task := model.InitTask(result.Platform, relayInfo)
 		task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
+		relayInfo.UpstreamTaskID = result.UpstreamTaskID
 		task.PrivateData.BillingSource = relayInfo.BillingSource
 		task.PrivateData.SubscriptionId = relayInfo.SubscriptionId
 		task.PrivateData.TokenId = relayInfo.TokenId
 		task.PrivateData.NodeName = common.NodeName
+		task.PrivateData.VolcArkContext = volcArkContext
 		billingContext := &model.TaskBillingContext{
 			ModelPrice:            relayInfo.PriceData.ModelPrice,
 			GroupRatio:            relayInfo.PriceData.GroupRatioInfo.GroupRatio,
@@ -1068,6 +1075,11 @@ func RelayTask(c *gin.Context) {
 					http.StatusInternalServerError,
 				)
 			}
+		} else {
+			logger.LogInfo(c, fmt.Sprintf(
+				"task_submit_success channel_id=%d platform=%q public_task_id=%q upstream_task_id=%q",
+				task.ChannelId, task.Platform, task.TaskID, task.PrivateData.UpstreamTaskID,
+			))
 		}
 		if taskErr == nil {
 			if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {
@@ -1075,7 +1087,11 @@ func RelayTask(c *gin.Context) {
 			}
 			service.LogTaskConsumption(c, relayInfo)
 			if isOfficialVideoTask {
-				c.JSON(http.StatusOK, officialVideoTaskCreatedResponse(task))
+				if isVolcArkVideoTask {
+					c.JSON(http.StatusOK, dto.VolcArkVideoTaskCreatedResponse{ID: task.TaskID})
+				} else {
+					c.JSON(http.StatusOK, officialVideoTaskCreatedResponse(task))
+				}
 			}
 		}
 	}
@@ -1234,26 +1250,33 @@ func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 	sanitizedMessage := ""
 	if sanitizeOfficialError && relayconstant.IsOfficialVideoTaskCollectionPath(path) {
 		sanitizedCode = "video_task_submit_failed"
-		sanitizedMessage = "视频任务提交失败，请稍后重试。"
+		sanitizedMessage = "The video task could not be submitted. Please try again later."
 	} else if sanitizeOfficialError && relayconstant.IsOfficialVideoTaskDetailPath(path) {
 		sanitizedCode = "video_task_query_failed"
-		sanitizedMessage = "视频任务查询失败，请稍后重试。"
+		sanitizedMessage = "The video task could not be queried. Please try again later."
 	}
 	if (!taskErr.LocalError || sanitizeOfficialError) && !upstreamResponseLogged {
-		logger.LogError(c.Request.Context(), fmt.Sprintf(
-			"video_task_error request_id=%q method=%q path=%q status_code=%d internal_code=%q local_error=%t user_id=%d token_id=%d channel_id=%d channel_name=%q reason=%s",
-			requestID,
+		logger.LogError(c, fmt.Sprintf(
+			"video_task_error user_id=%d token_id=%d channel_id=%d channel_name=%q method=%q path=%q status_code=%d internal_code=%q local_error=%t reason=%s",
+			c.GetInt("id"),
+			c.GetInt("token_id"),
+			c.GetInt("channel_id"),
+			c.GetString("channel_name"),
 			c.Request.Method,
 			path,
 			taskErr.StatusCode,
 			taskErr.Code,
 			taskErr.LocalError,
-			c.GetInt("id"),
-			c.GetInt("token_id"),
-			c.GetInt("channel_id"),
-			c.GetString("channel_name"),
 			logger.FormatPayloadForLog(common.LocalLogPreview(taskErr.Message)),
 		))
+	}
+	if taskErr.StatusCode == http.StatusTooManyRequests && relayconstant.IsOfficialVideoTaskCollectionPath(path) {
+		taskErr.Message = "No upstream capacity is currently available for this group. Please try again later."
+	}
+	if relayconstant.IsVolcArkVideoTaskCollectionPath(path) || relayconstant.IsVolcArkVideoTaskDetailPath(path) {
+		statusCode, response := volcArkTaskErrorResponse(taskErr)
+		c.JSON(statusCode, response)
+		return
 	}
 
 	// 上游 HTTP 错误只提取稳定字段，状态码保持不变，避免渠道切换改变公开错误结构。
@@ -1271,9 +1294,6 @@ func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 			StatusCode: taskErr.StatusCode,
 		})
 		return
-	}
-	if taskErr.StatusCode == http.StatusTooManyRequests {
-		taskErr.Message = "当前分组上游负载已饱和，请稍后再试"
 	}
 	taskErr.RequestID = requestID
 	c.JSON(taskErr.StatusCode, taskErr)

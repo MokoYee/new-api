@@ -16,6 +16,12 @@ type ConfigManager struct {
 	mutex   sync.RWMutex
 }
 
+// MapCodec 允许有并发一致性要求的配置模块自行完成编解码，避免共享对象被逐字段修改。
+type MapCodec interface {
+	LoadConfigMap(values map[string]string) error
+	ExportConfigMap() (map[string]string, error)
+}
+
 var GlobalConfig = NewConfigManager()
 
 func NewConfigManager() *ConfigManager {
@@ -91,6 +97,10 @@ func (cm *ConfigManager) SaveToDB(updateFunc func(key, value string) error) erro
 
 // 辅助函数：将配置对象转换为map
 func configToMap(config interface{}) (map[string]string, error) {
+	if codec, ok := config.(MapCodec); ok {
+		return codec.ExportConfigMap()
+	}
+
 	result := make(map[string]string)
 
 	val := reflect.ValueOf(config)
@@ -163,6 +173,10 @@ func configToMap(config interface{}) (map[string]string, error) {
 
 // 辅助函数：从map更新配置对象
 func updateConfigFromMap(config interface{}, configMap map[string]string) error {
+	if codec, ok := config.(MapCodec); ok {
+		return codec.LoadConfigMap(configMap)
+	}
+
 	val := reflect.ValueOf(config)
 	if val.Kind() != reflect.Ptr {
 		return nil

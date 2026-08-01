@@ -394,6 +394,58 @@ func TestVideoAssetGroupCreateDeleteStateMachine(t *testing.T) {
 	assert.ErrorIs(t, InsertVideoAssetForActiveGroup(group, lateAsset), ErrVideoAssetGroupNotActive)
 }
 
+func TestVideoAssetGroupCascadeDeletionFreezesStableAssetsAndPreservesInflightBindings(t *testing.T) {
+	resetVideoAssetGroupTestTables(t)
+
+	group := &VideoAssetGroup{
+		PublicGroupID: "group-cascade-delete", UserID: 7, TokenID: 707, ChannelID: 7001,
+		Provider: VideoAssetProviderTurboVideo, Name: "cascade", Status: VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, InsertVideoAssetGroup(group))
+	completed := &VideoAsset{
+		PublicAssetID: "asset-cascade-completed", UserID: group.UserID, TokenID: group.TokenID,
+		GroupID: group.ID, ChannelID: group.ChannelID, Provider: group.Provider,
+		Status: VideoAssetStatusCompleted, UpstreamAssetID: "upstream-completed",
+	}
+	pending := &VideoAsset{
+		PublicAssetID: "asset-cascade-pending", UserID: group.UserID, TokenID: group.TokenID,
+		GroupID: group.ID, ChannelID: group.ChannelID, Provider: group.Provider, Status: "pending",
+	}
+	require.NoError(t, InsertVideoAssetForActiveGroup(group, completed))
+	require.NoError(t, InsertVideoAssetForActiveGroup(group, pending))
+
+	claimedGroup, claimed, err := ClaimVideoAssetGroupCascadeDeletion(group.TokenID, group.PublicGroupID, "request-cascade-delete")
+	require.NoError(t, err)
+	require.True(t, claimed)
+	require.Equal(t, VideoAssetGroupStatusActive, claimedGroup.Status)
+
+	storedGroup, found, err := GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, VideoAssetGroupStatusDeleting, storedGroup.Status)
+	assert.Positive(t, storedGroup.CascadeDeleteAt)
+	assert.Equal(t, "request-cascade-delete", storedGroup.DeleteRequestID)
+	assert.True(t, HasDueVideoAssetGroupCascadeDeletions(common.GetTimestamp()))
+
+	storedCompleted, found, err := GetVideoAssetByTokenAndPublicID(group.TokenID, completed.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, VideoAssetStatusDeleting, storedCompleted.Status)
+	storedPending, found, err := GetVideoAssetByTokenAndPublicID(group.TokenID, pending.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "pending", storedPending.Status, "在途创建必须能够继续保存上游素材 ID")
+
+	_, claimed, err = ClaimVideoAssetGroupCascadeDeletion(group.TokenID, group.PublicGroupID, "request-repeat")
+	require.NoError(t, err)
+	assert.False(t, claimed, "重复删除不能重置后台清理状态")
+	lateAsset := &VideoAsset{
+		PublicAssetID: "asset-cascade-too-late", UserID: group.UserID, TokenID: group.TokenID,
+		GroupID: group.ID, ChannelID: group.ChannelID, Provider: group.Provider, Status: "pending",
+	}
+	assert.ErrorIs(t, InsertVideoAssetForActiveGroup(group, lateAsset), ErrVideoAssetGroupNotActive)
+}
+
 func TestVideoAssetGroupDeleteFailureRestoresPreviousStatus(t *testing.T) {
 	resetVideoAssetGroupTestTables(t)
 

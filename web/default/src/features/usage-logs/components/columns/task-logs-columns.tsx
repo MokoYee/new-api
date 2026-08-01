@@ -164,6 +164,26 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
 
   columns.push(
     {
+      accessorKey: 'request_id',
+      header: t('Request ID'),
+      cell: ({ row }) => {
+        const requestId = row.getValue('request_id') as string
+        if (!requestId) {
+          return <span className='text-muted-foreground/60 text-xs'>-</span>
+        }
+        return (
+          <StatusBadge
+            label={requestId}
+            copyText={requestId}
+            variant='neutral'
+            size='sm'
+            className='border-border/60 bg-muted/30 !text-foreground max-w-[190px] truncate rounded-md border px-1.5 py-0.5 font-mono'
+          />
+        )
+      },
+      size: 210,
+    },
+    {
       accessorKey: 'task_id',
       header: t('Task ID'),
       cell: ({ row }) => {
@@ -189,7 +209,10 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
         )
       },
       meta: { mobileTitle: true },
-    },
+    }
+  )
+
+  columns.push(
     createDurationColumn<TaskLog>({
       submitTimeKey: 'submit_time',
       finishTimeKey: 'finish_time',

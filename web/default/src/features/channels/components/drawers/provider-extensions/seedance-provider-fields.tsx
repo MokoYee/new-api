@@ -250,6 +250,92 @@ function ECloudDanceEndpointFields() {
   )
 }
 
+function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
+  const { t } = useTranslation()
+  const form = useFormContext<ChannelFormValues>()
+
+  return (
+    <>
+      <FormField
+        control={form.control}
+        name='base_url'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Video API Base URL *')}</FormLabel>
+            <FormControl>
+              <Input
+                placeholder='https://ark.ap-southeast.bytepluses.com/api/v3'
+                {...field}
+              />
+            </FormControl>
+            <FormDescription>
+              {t('Base URL for BytePlus ModelArk video task requests.')}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={form.control}
+        name='asset_base_url'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Material Base URL *')}</FormLabel>
+            <FormControl>
+              <Input
+                placeholder='https://ark.ap-southeast-1.byteplusapi.com'
+                {...field}
+              />
+            </FormControl>
+            <FormDescription>
+              {t('Base URL for BytePlus material group and asset requests.')}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={form.control}
+        name='asset_region'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Material Region *')}</FormLabel>
+            <FormControl>
+              <Input placeholder='ap-southeast-1' {...field} />
+            </FormControl>
+            <FormDescription>
+              {t('Region used to sign BytePlus material requests.')}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={form.control}
+        name='asset_project_name'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Material ProjectName *')}</FormLabel>
+            <FormControl>
+              <Input
+                placeholder='binbin-JC'
+                disabled={props.sensitiveLocked}
+                {...field}
+              />
+            </FormControl>
+            <FormDescription>
+              {t(
+                'ProjectName used for all BytePlus material requests. It is managed by the channel and never read from client requests.'
+              )}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+    </>
+  )
+}
+
 function VVDanceCredentialFields(props: SeedanceCredentialFieldsProps) {
   const { t } = useTranslation()
   const form = useFormContext<ChannelFormValues>()
@@ -328,9 +414,10 @@ function VVDanceCredentialFields(props: SeedanceCredentialFieldsProps) {
   )
 }
 
-function ECloudDanceCredentialFields(props: SeedanceCredentialFieldsProps) {
+function MaterialBackedCredentialFields(props: SeedanceCredentialFieldsProps) {
   const { t } = useTranslation()
   const form = useFormContext<ChannelFormValues>()
+  const isBytePlus = props.channelType === SEEDANCE_CHANNEL_TYPES.bytePlusDance
   const keepCredentialPlaceholder = t(
     'Leave all credential fields empty to keep the existing credential'
   )
@@ -401,15 +488,17 @@ function ECloudDanceCredentialFields(props: SeedanceCredentialFieldsProps) {
                 placeholder={
                   props.isEditing
                     ? keepCredentialPlaceholder
-                    : t(getKeyPromptForType(SEEDANCE_CHANNEL_TYPES.eCloudDance))
+                    : t(getKeyPromptForType(props.channelType))
                 }
                 {...field}
               />
             </FormControl>
             <FormDescription>
-              {t(
-                'Bearer credential used only for encrypted video task requests.'
-              )}
+              {isBytePlus
+                ? t('Bearer credential used for BytePlus video task requests.')
+                : t(
+                    'Bearer credential used only for encrypted video task requests.'
+                  )}
             </FormDescription>
             {props.isEditing && props.canRevealChannelKey && (
               <SavedCredentialReveal
@@ -442,6 +531,11 @@ export function SeedanceEndpointFields(props: SeedanceEndpointFieldsProps) {
   if (props.channelType === SEEDANCE_CHANNEL_TYPES.eCloudDance) {
     return <ECloudDanceEndpointFields />
   }
+  if (props.channelType === SEEDANCE_CHANNEL_TYPES.bytePlusDance) {
+    return (
+      <BytePlusDanceEndpointFields sensitiveLocked={props.sensitiveLocked} />
+    )
+  }
   return null
 }
 
@@ -452,8 +546,11 @@ export function SeedanceCredentialFields(props: SeedanceCredentialFieldsProps) {
   if (props.channelType === SEEDANCE_CHANNEL_TYPES.vvDance) {
     return <VVDanceCredentialFields {...props} />
   }
-  if (props.channelType === SEEDANCE_CHANNEL_TYPES.eCloudDance) {
-    return <ECloudDanceCredentialFields {...props} />
+  if (
+    props.channelType === SEEDANCE_CHANNEL_TYPES.eCloudDance ||
+    props.channelType === SEEDANCE_CHANNEL_TYPES.bytePlusDance
+  ) {
+    return <MaterialBackedCredentialFields {...props} />
   }
   return null
 }

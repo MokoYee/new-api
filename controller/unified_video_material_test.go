@@ -86,22 +86,21 @@ func TestUnifiedVideoMaterialLogsJSONRequestAndResponse(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	logOutput := logBuffer.String()
-	contextIndex := strings.Index(logOutput, "video_material_proxy_context ")
-	requestIndex := strings.Index(logOutput, "video_material_proxy_request ")
-	responseIndex := strings.Index(logOutput, "video_material_proxy_response ")
-	require.GreaterOrEqual(t, contextIndex, 0)
-	require.Greater(t, requestIndex, contextIndex)
+	requestIndex := strings.Index(logOutput, "material_client_request ")
+	responseIndex := strings.Index(logOutput, "material_client_response ")
+	require.GreaterOrEqual(t, requestIndex, 0)
 	require.Greater(t, responseIndex, requestIndex)
-	assert.Contains(t, logOutput[contextIndex:requestIndex], `request_id="req-unified-material-log"`)
-	assert.Contains(t, logOutput[contextIndex:requestIndex], `mode="unified"`)
-	assert.Contains(t, logOutput[contextIndex:requestIndex], `uri="/api/v3/?Action=DeleteAsset&Version=2024-01-01"`)
-	assert.Contains(t, logOutput[contextIndex:requestIndex], `action="DeleteAsset"`)
+	assert.Contains(t, logOutput, `| req-unified-material-log | material_client_request`)
+	assert.Contains(t, logOutput[requestIndex:responseIndex], `mode="unified"`)
+	assert.Contains(t, logOutput[requestIndex:responseIndex], `path="/api/v3/"`)
+	assert.NotContains(t, logOutput[requestIndex:responseIndex], `uri=`)
+	assert.Contains(t, logOutput[requestIndex:responseIndex], `action="DeleteAsset"`)
 	assert.Contains(t, logOutput[requestIndex:responseIndex], "body="+requestBody)
 	assert.Contains(t, logOutput[responseIndex:], "body="+strings.TrimSpace(recorder.Body.String()))
 	assert.NotContains(t, logOutput[requestIndex:responseIndex], `\"Id\"`)
-	assert.Equal(t, 1, strings.Count(logOutput, "video_material_proxy_context "))
-	assert.Equal(t, 1, strings.Count(logOutput, "video_material_proxy_request "))
-	assert.Equal(t, 1, strings.Count(logOutput, "video_material_proxy_response "))
+	assert.Contains(t, logOutput[responseIndex:], `status_code=200 body=`+strings.TrimSpace(recorder.Body.String()))
+	assert.Equal(t, 1, strings.Count(logOutput, "material_client_request "))
+	assert.Equal(t, 1, strings.Count(logOutput, "material_client_response "))
 	assert.NotContains(t, logOutput, "sk-client-secret")
 }
 
@@ -288,19 +287,26 @@ func TestUnifiedVideoMaterialAssetResponseHidesStoredSourceAndUpstreamIDs(t *tes
 }
 
 func TestUnifiedVideoMaterialAssetResponseMarksRepairTerminalStatesAsFailed(t *testing.T) {
-	for _, status := range []string{model.VideoAssetStatusRepairFailed, model.VideoAssetStatusRepairUnknown} {
-		t.Run(status, func(t *testing.T) {
+	tests := []struct {
+		status  string
+		message string
+	}{
+		{status: model.VideoAssetStatusRepairFailed, message: "The asset could not be restored. Please upload it again."},
+		{status: model.VideoAssetStatusRepairUnknown, message: "The asset restoration result is unknown. Please upload it again."},
+	}
+	for _, test := range tests {
+		t.Run(test.status, func(t *testing.T) {
 			item := unifiedVideoMaterialAssetToDTO(service.UnifiedVideoAssetRecord{
 				Asset: &model.VideoAsset{
 					PublicAssetID: "asset-repair-terminal",
-					Status:        status,
+					Status:        test.status,
 				},
 				Group: &model.VideoAssetGroup{PublicGroupID: "group-public"},
 			})
 
 			assert.Equal(t, "Failed", item.Status)
 			assert.Equal(t, "asset_reupload_required", item.Error.Code)
-			assert.NotEmpty(t, item.Error.Message)
+			assert.Equal(t, test.message, item.Error.Message)
 		})
 	}
 }

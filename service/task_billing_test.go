@@ -375,6 +375,7 @@ func TestLogTaskConsumptionIncludesUpstreamRequestID(t *testing.T) {
 			Action:            "video_generation",
 			PublicTaskID:      "task-public",
 			UpstreamRequestID: "a9922866-075d-9797-8eb0-7b72d5cbd528",
+			UpstreamTaskID:    "cms-upstream-task",
 		},
 	}
 
@@ -389,6 +390,17 @@ func TestLogTaskConsumptionIncludesUpstreamRequestID(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(log.Other), &other))
 	assert.Equal(t, "task-public", other["task_id"])
 	assert.Equal(t, "a9922866-075d-9797-8eb0-7b72d5cbd528", other["upstream_request_id"])
+	adminInfo, ok := other["admin_info"].(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, "cms-upstream-task", adminInfo["upstream_task_id"])
+
+	userLogs, total, err := model.GetUserLogs(userID, model.LogTypeConsume, 0, 0, "", "", 0, 10, "", "req-task-submit", "")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, userLogs, 1)
+	var userOther map[string]interface{}
+	require.NoError(t, common.Unmarshal([]byte(userLogs[0].Other), &userOther))
+	assert.NotContains(t, userOther, "admin_info")
 }
 
 func TestTaskConsumeAndRefundLogsShareCorrelationIDs(t *testing.T) {
@@ -425,7 +437,7 @@ func TestTaskConsumeAndRefundLogsShareCorrelationIDs(t *testing.T) {
 	}
 	task := makeTask(userID, channelID, quota, tokenID, BillingSourceWallet, 0)
 	task.TaskID = taskID
-	task.PrivateData.RequestId = requestID
+	task.RequestId = requestID
 
 	LogTaskConsumption(c, info)
 	RefundTaskQuota(context.Background(), task, "task failed")
@@ -660,7 +672,7 @@ func TestRecalculate_PositiveDelta(t *testing.T) {
 	seedChannel(t, channelID)
 
 	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
-	task.PrivateData.RequestId = "req-task-recalculate"
+	task.RequestId = "req-task-recalculate"
 
 	RecalculateTaskQuota(ctx, task, actualQuota, "adaptor adjustment")
 

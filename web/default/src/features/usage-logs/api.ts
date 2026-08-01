@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 
-import { buildQueryParams } from './lib/utils'
+import { buildQueryParams } from './lib/query-params'
 import type {
   GetLogsParams,
   GetLogsResponse,
@@ -246,7 +246,7 @@ function getDownloadFilename(contentDisposition?: string): string {
   if (!contentDisposition) return ''
   const utf8Match = contentDisposition.match(/filename\*=UTF-8''([^;]+)/i)
   if (utf8Match?.[1]) {
-    return decodeURIComponent(utf8Match[1].replace(/"/g, ''))
+    return decodeURIComponent(utf8Match[1].replaceAll('"', ''))
   }
   const match = contentDisposition.match(/filename="?([^";]+)"?/i)
   return match?.[1] || ''

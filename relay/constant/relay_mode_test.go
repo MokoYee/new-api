@@ -15,6 +15,9 @@ func TestPath2RelayModeRecognizesOfficialVideoTaskRoutes(t *testing.T) {
 		{name: "submit", path: "/api/v3/contents/generations/tasks", want: RelayModeVideoSubmit},
 		{name: "submit trailing slash", path: "/api/v3/contents/generations/tasks/", want: RelayModeVideoSubmit},
 		{name: "fetch", path: "/api/v3/contents/generations/tasks/task_123", want: RelayModeVideoFetchByID},
+		{name: "ark submit", path: "/ark/api/v3/contents/generations/tasks", want: RelayModeVideoSubmit},
+		{name: "ark submit trailing slash", path: "/ark/api/v3/contents/generations/tasks/", want: RelayModeVideoSubmit},
+		{name: "ark fetch", path: "/ark/api/v3/contents/generations/tasks/cgt-20260730175939-nbf6p", want: RelayModeVideoFetchByID},
 	}
 
 	for _, tt := range tests {

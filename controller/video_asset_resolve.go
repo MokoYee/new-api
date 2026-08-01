@@ -64,12 +64,15 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 				(strings.EqualFold(status, model.VideoAssetStatusRepairFailed) || strings.EqualFold(status, model.VideoAssetStatusRepairUnknown)) {
 				return service.TaskErrorWrapperLocal(fmt.Errorf("asset must be uploaded again"), "asset_reupload_required", http.StatusConflict)
 			}
-			if officialVideoTask && rewrite.Asset.Provider == model.VideoAssetProviderVVDance && strings.EqualFold(status, model.VideoAssetStatusStale) {
-				repairBindings[rewrite.Asset.PublicAssetID] = rewrite.Asset.UpstreamAssetID
-				continue
-			}
-			if rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo && strings.EqualFold(status, model.VideoAssetStatusStale) {
-				continue
+			if strings.EqualFold(status, model.VideoAssetStatusStale) {
+				if shouldRepairStaleVideoAsset(officialVideoTask, rewrite.Asset.Provider) {
+					repairBindings[rewrite.Asset.PublicAssetID] = rewrite.Asset.UpstreamAssetID
+					continue
+				}
+				// Turbo 专属兼容接口保留既有延迟确认语义；统一接口一律进入注册表驱动的修复编排。
+				if rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo {
+					continue
+				}
 			}
 			if officialVideoTask &&
 				strings.EqualFold(status, model.VideoAssetStatusRepairing) &&
@@ -175,7 +178,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		}
 		for _, rewrite := range refreshedRewrites {
 			status := strings.TrimSpace(rewrite.Asset.Status)
-			if !strings.EqualFold(status, model.VideoAssetStatusCompleted) && !(rewrite.Asset.Provider == model.VideoAssetProviderTurboVideo && strings.EqualFold(status, model.VideoAssetStatusStale)) {
+			if !strings.EqualFold(status, model.VideoAssetStatusCompleted) {
 				return service.TaskErrorWrapperLocal(fmt.Errorf("asset %s is not completed", rewrite.Asset.PublicAssetID), "asset_not_ready", http.StatusConflict)
 			}
 			_, repairedBinding := repairBindings[rewrite.Asset.PublicAssetID]
@@ -211,6 +214,10 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		info.TaskRelayInfo.VideoAssetRepairTargetProvider = ""
 	}
 	return lockUnifiedVideoTaskChannel(c, info, channel, allowedGroup)
+}
+
+func shouldRepairStaleVideoAsset(officialVideoTask bool, provider string) bool {
+	return officialVideoTask && service.IsUnifiedVideoMaterialProvider(provider)
 }
 
 func lockUnifiedVideoTaskChannel(c *gin.Context, info *relaycommon.RelayInfo, channel *model.Channel, allowedGroup string) *dto.TaskError {

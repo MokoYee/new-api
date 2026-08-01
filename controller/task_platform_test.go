@@ -5,7 +5,11 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestPublicTaskPlatformHidesSeedanceAdapterType(t *testing.T) {
@@ -17,6 +21,7 @@ func TestPublicTaskPlatformHidesSeedanceAdapterType(t *testing.T) {
 		{name: "compatible", channelType: constant.ChannelTypeTurboVideo},
 		{name: "domestic adapter", channelType: constant.ChannelTypeVVDance},
 		{name: "cloud adapter", channelType: constant.ChannelTypeECloudDance},
+		{name: "byteplus adapter", channelType: constant.ChannelTypeBytePlusDance},
 	}
 
 	for _, testCase := range tests {
@@ -30,4 +35,32 @@ func TestPublicTaskPlatformHidesSeedanceAdapterType(t *testing.T) {
 func TestPublicTaskPlatformPreservesOtherPlatforms(t *testing.T) {
 	assert.Equal(t, "suno", publicTaskPlatform(constant.TaskPlatformSuno))
 	assert.Equal(t, "50", publicTaskPlatform(constant.TaskPlatform("50")))
+}
+
+func TestTaskLogDTOOnlyExposesUpstreamTaskIDToAdmin(t *testing.T) {
+	task := &model.Task{
+		TaskID:    "task-public",
+		RequestId: "req-submit",
+		UserId:    987654,
+		PrivateData: model.TaskPrivateData{
+			UpstreamTaskID: "cms-upstream",
+		},
+	}
+
+	userItems := tasksToDto([]*model.Task{task}, false)
+	require.Len(t, userItems, 1)
+	assert.Equal(t, "req-submit", userItems[0].RequestID)
+	assert.Empty(t, userItems[0].UpstreamTaskID)
+
+	originalDB := model.DB
+	db, err := gorm.Open(sqlite.Open("file:task-admin-dto?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}))
+	model.DB = db
+	t.Cleanup(func() { model.DB = originalDB })
+
+	adminItems := tasksToDto([]*model.Task{task}, true)
+	require.Len(t, adminItems, 1)
+	assert.Equal(t, "req-submit", adminItems[0].RequestID)
+	assert.Equal(t, "cms-upstream", adminItems[0].UpstreamTaskID)
 }

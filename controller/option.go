@@ -117,6 +117,62 @@ type OptionUpdateRequest struct {
 	Value any    `json:"value"`
 }
 
+type ModelPricingOptionsUpdateRequest struct {
+	ModelPrice           string `json:"model_price"`
+	ModelRatio           string `json:"model_ratio"`
+	CompletionRatio      string `json:"completion_ratio"`
+	CacheRatio           string `json:"cache_ratio"`
+	CreateCacheRatio     string `json:"create_cache_ratio"`
+	ImageRatio           string `json:"image_ratio"`
+	AudioRatio           string `json:"audio_ratio"`
+	AudioCompletionRatio string `json:"audio_completion_ratio"`
+	ExposeRatioEnabled   *bool  `json:"expose_ratio_enabled"`
+	BillingMode          string `json:"billing_mode"`
+	BillingExpr          string `json:"billing_expr"`
+}
+
+func UpdateModelPricingOptions(c *gin.Context) {
+	var request ModelPricingOptionsUpdateRequest
+	if err := common.DecodeJson(c.Request.Body, &request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"message": "无效的模型价格配置",
+		})
+		return
+	}
+	if request.ExposeRatioEnabled == nil {
+		c.JSON(http.StatusBadRequest, gin.H{
+			"success": false,
+			"message": "缺少公开倍率配置",
+		})
+		return
+	}
+
+	values := map[string]string{
+		"ModelPrice":                   request.ModelPrice,
+		"ModelRatio":                   request.ModelRatio,
+		"CompletionRatio":              request.CompletionRatio,
+		"CacheRatio":                   request.CacheRatio,
+		"CreateCacheRatio":             request.CreateCacheRatio,
+		"ImageRatio":                   request.ImageRatio,
+		"AudioRatio":                   request.AudioRatio,
+		"AudioCompletionRatio":         request.AudioCompletionRatio,
+		"ExposeRatioEnabled":           strconv.FormatBool(*request.ExposeRatioEnabled),
+		"billing_setting.billing_mode": request.BillingMode,
+		"billing_setting.billing_expr": request.BillingExpr,
+	}
+	if err := model.UpdateOptionsBulk(values); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+
+	recordManageAudit(c, "model_pricing.update", nil)
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+	})
+}
+
 func UpdateOption(c *gin.Context) {
 	var option OptionUpdateRequest
 	err := common.DecodeJson(c.Request.Body, &option)

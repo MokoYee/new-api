@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	common2 "github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -38,7 +37,6 @@ type videoUpstreamCapturedBody struct {
 // 典型场景是线上发送密文，但排障日志必须保留加密前请求和解密后响应。
 type TaskUpstreamCall struct {
 	enabled     bool
-	requestID   string
 	stage       string
 	attempt     int
 	method      string
@@ -61,7 +59,6 @@ func BeginTaskUpstreamCall(c *gin.Context, info *relaycommon.RelayInfo, provider
 	c.Set(attemptKey, attempt)
 	call := TaskUpstreamCall{
 		enabled:   true,
-		requestID: c.GetString(common2.RequestIdKey),
 		stage:     stage,
 		attempt:   attempt,
 		method:    method,
@@ -73,9 +70,9 @@ func BeginTaskUpstreamCall(c *gin.Context, info *relaycommon.RelayInfo, provider
 		call.channelID = info.ChannelId
 	}
 	call.channelName = c.GetString("channel_name")
-	logger.LogInfo(c.Request.Context(), fmt.Sprintf(
-		"video_upstream_request request_id=%q stage=%q attempt=%d method=%q target=%q channel_id=%d channel_name=%q provider=%q body=%s",
-		call.requestID, call.stage, call.attempt, call.method, call.target, call.channelID, call.channelName, call.provider,
+	logger.LogInfo(c, fmt.Sprintf(
+		"video_upstream_request stage=%q attempt=%d channel_id=%d channel_name=%q provider=%q method=%q target=%q body=%s",
+		call.stage, call.attempt, call.channelID, call.channelName, call.provider, call.method, call.target,
 		logger.FormatPayloadForLog(videoUpstreamBodyPreview(body, int64(len(body)), true)),
 	))
 	return call
@@ -87,18 +84,18 @@ func (call TaskUpstreamCall) Finish(c *gin.Context, statusCode int, body []byte,
 		return
 	}
 	message := fmt.Sprintf(
-		"video_upstream_response request_id=%q stage=%q attempt=%d method=%q target=%q status_code=%d duration_ms=%d channel_id=%d channel_name=%q provider=%q body=%s",
-		call.requestID, call.stage, call.attempt, call.method, call.target, statusCode, time.Since(call.startedAt).Milliseconds(),
-		call.channelID, call.channelName, call.provider, logger.FormatPayloadForLog(videoUpstreamBodyPreview(body, int64(len(body)), true)),
+		"video_upstream_response stage=%q attempt=%d duration_ms=%d channel_id=%d channel_name=%q provider=%q method=%q target=%q status_code=%d body=%s",
+		call.stage, call.attempt, time.Since(call.startedAt).Milliseconds(), call.channelID, call.channelName, call.provider,
+		call.method, call.target, statusCode, logger.FormatPayloadForLog(videoUpstreamBodyPreview(body, int64(len(body)), true)),
 	)
 	if requestErr != nil {
 		message += fmt.Sprintf(" error=%q", requestErr.Error())
 	}
 	if statusCode >= http.StatusBadRequest || requestErr != nil {
-		logger.LogWarn(c.Request.Context(), message)
+		logger.LogWarn(c, message)
 		return
 	}
-	logger.LogInfo(c.Request.Context(), message)
+	logger.LogInfo(c, message)
 }
 
 func (b *videoUpstreamCapturedBody) Read(data []byte) (int, error) {
@@ -153,32 +150,32 @@ func (b *videoUpstreamCapturedBody) finishOnce(readErr error) {
 
 func logVideoUpstreamRequest(c *gin.Context, info *relaycommon.RelayInfo, provider string, attempt int, target string, preview []byte, total int64, complete bool, readErr error) {
 	message := fmt.Sprintf(
-		"video_upstream_request request_id=%q stage=%q attempt=%d method=%q target=%q channel_id=%d channel_name=%q provider=%q body=%s",
-		c.GetString(common2.RequestIdKey), "submit", attempt, c.Request.Method, relaycommon.SanitizeURLForLog(target), info.ChannelId,
-		c.GetString("channel_name"), provider, logger.FormatPayloadForLog(videoUpstreamBodyPreview(preview, total, complete)),
+		"video_upstream_request stage=%q attempt=%d channel_id=%d channel_name=%q provider=%q method=%q target=%q body=%s",
+		"submit", attempt, info.ChannelId, c.GetString("channel_name"), provider,
+		c.Request.Method, relaycommon.SanitizeURLForLog(target), logger.FormatPayloadForLog(videoUpstreamBodyPreview(preview, total, complete)),
 	)
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		message += fmt.Sprintf(" read_error=%q", readErr.Error())
-		logger.LogWarn(c.Request.Context(), message)
+		logger.LogWarn(c, message)
 		return
 	}
-	logger.LogInfo(c.Request.Context(), message)
+	logger.LogInfo(c, message)
 }
 
 func logVideoUpstreamResponse(c *gin.Context, info *relaycommon.RelayInfo, provider string, attempt int, target string, startedAt time.Time, statusCode int, preview []byte, total int64, complete bool, readErr error) {
 	message := fmt.Sprintf(
-		"video_upstream_response request_id=%q stage=%q attempt=%d method=%q target=%q status_code=%d duration_ms=%d channel_id=%d channel_name=%q provider=%q body=%s",
-		c.GetString(common2.RequestIdKey), "submit", attempt, c.Request.Method, relaycommon.SanitizeURLForLog(target), statusCode, time.Since(startedAt).Milliseconds(), info.ChannelId,
-		c.GetString("channel_name"), provider, logger.FormatPayloadForLog(videoUpstreamBodyPreview(preview, total, complete)),
+		"video_upstream_response stage=%q attempt=%d duration_ms=%d channel_id=%d channel_name=%q provider=%q method=%q target=%q status_code=%d body=%s",
+		"submit", attempt, time.Since(startedAt).Milliseconds(), info.ChannelId, c.GetString("channel_name"), provider,
+		c.Request.Method, relaycommon.SanitizeURLForLog(target), statusCode, logger.FormatPayloadForLog(videoUpstreamBodyPreview(preview, total, complete)),
 	)
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		message += fmt.Sprintf(" read_error=%q", readErr.Error())
 	}
 	if statusCode >= http.StatusBadRequest || (readErr != nil && !errors.Is(readErr, io.EOF)) {
-		logger.LogWarn(c.Request.Context(), message)
+		logger.LogWarn(c, message)
 		return
 	}
-	logger.LogInfo(c.Request.Context(), message)
+	logger.LogInfo(c, message)
 }
 
 func videoUpstreamBodyPreview(preview []byte, total int64, complete bool) string {

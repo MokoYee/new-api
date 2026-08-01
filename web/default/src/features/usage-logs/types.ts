@@ -67,6 +67,7 @@ export interface DrawingLogFilters extends CommonFilters {
  */
 export interface TaskLogFilters extends CommonFilters {
   taskId?: string
+  requestId?: string
 }
 
 /**
@@ -150,6 +151,7 @@ export interface LogOtherData {
       original: number
       clamped: number
     }
+    upstream_task_id?: string
   }
   // Language-independent operation descriptor (audit/login logs).
   // Frontend renders localized content from action + params via i18n templates.
@@ -297,6 +299,8 @@ export interface TaskLog {
   username?: string
   platform: string // Public task platform such as seedance, suno, or kling.
   task_id: string
+  request_id?: string
+  upstream_task_id?: string
   action: string // MUSIC, LYRICS, GENERATE, TEXT_GENERATE, etc.
   channel_id: number
   submit_time: number // seconds
@@ -420,6 +424,7 @@ export interface GetTaskLogsParams {
   page_size?: number
   channel_id?: string
   task_id?: string
+  request_id?: string
   start_timestamp?: number
   end_timestamp?: number
 }

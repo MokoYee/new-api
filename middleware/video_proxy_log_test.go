@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestVideoProxyLogRecordsGetURIAndResponseWithoutRequestBody(t *testing.T) {
+func TestVideoProxyLogRecordsGetPathAndResponseWithoutRequestBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logBuffer := captureVideoProxyLogs(t)
 
@@ -38,17 +38,16 @@ func TestVideoProxyLogRecordsGetURIAndResponseWithoutRequestBody(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, recorder.Code)
 	logOutput := logBuffer.String()
-	contextLine := videoProxyLogLine(t, logOutput, "video_proxy_context")
-	requestLine := videoProxyLogLine(t, logOutput, "video_proxy_request")
-	responseLine := videoProxyLogLine(t, logOutput, "video_proxy_response")
-	assert.Contains(t, contextLine, `request_id="req-video-get"`)
-	assert.Contains(t, contextLine, `mode="task"`)
-	assert.Contains(t, contextLine, `method="GET"`)
-	assert.Contains(t, contextLine, `path="/api/v3/contents/generations/tasks/:task_id"`)
-	assert.Contains(t, contextLine, `uri="/api/v3/contents/generations/tasks/task-public-1?verbose=true"`)
+	requestLine := videoProxyLogLine(t, logOutput, "video_client_request")
+	responseLine := videoProxyLogLine(t, logOutput, "video_client_response")
+	assert.Contains(t, logOutput, `| req-video-get | video_client_request`)
+	assert.Contains(t, requestLine, `mode="task"`)
+	assert.Contains(t, requestLine, `method="GET"`)
+	assert.Contains(t, requestLine, `path="/api/v3/contents/generations/tasks/task-public-1"`)
+	assert.NotContains(t, requestLine, `uri=`)
+	assert.NotContains(t, requestLine, `request_id=`)
 	assert.Contains(t, requestLine, "body=<empty>")
-	assert.Contains(t, responseLine, "status_code=200")
-	assert.Contains(t, responseLine, `body={"id":"task-public-1","status":"running"}`)
+	assert.Contains(t, responseLine, `status_code=200 body={"id":"task-public-1","status":"running"}`)
 	assertVideoProxyLogOrder(t, logOutput)
 }
 
@@ -75,10 +74,10 @@ func TestVideoProxyLogPreservesAndRecordsJSONRequestBody(t *testing.T) {
 	require.Equal(t, http.StatusCreated, recorder.Code)
 	assert.JSONEq(t, requestBody, handlerBody)
 	logOutput := logBuffer.String()
-	requestLine := videoProxyLogLine(t, logOutput, "video_proxy_request")
-	responseLine := videoProxyLogLine(t, logOutput, "video_proxy_response")
-	assert.Contains(t, requestLine, "body="+requestBody)
-	assert.Contains(t, responseLine, `body={"id":"task-public-2"}`)
+	requestLine := videoProxyLogLine(t, logOutput, "video_client_request")
+	responseLine := videoProxyLogLine(t, logOutput, "video_client_response")
+	assert.Contains(t, requestLine, `mode="task" method="POST" path="/api/v3/contents/generations/tasks" body=`+requestBody)
+	assert.Contains(t, responseLine, `status_code=201 body={"id":"task-public-2"}`)
 	assert.NotContains(t, requestLine, `\"model\"`)
 	assert.NotContains(t, responseLine, `\"id\"`)
 	assertVideoProxyLogOrder(t, logOutput)
@@ -116,13 +115,10 @@ func videoProxyLogLine(t *testing.T, output, event string) string {
 
 func assertVideoProxyLogOrder(t *testing.T, output string) {
 	t.Helper()
-	contextIndex := strings.Index(output, "video_proxy_context ")
-	requestIndex := strings.Index(output, "video_proxy_request ")
-	responseIndex := strings.Index(output, "video_proxy_response ")
-	require.GreaterOrEqual(t, contextIndex, 0)
-	require.Greater(t, requestIndex, contextIndex)
+	requestIndex := strings.Index(output, "video_client_request ")
+	responseIndex := strings.Index(output, "video_client_response ")
+	require.GreaterOrEqual(t, requestIndex, 0)
 	require.Greater(t, responseIndex, requestIndex)
-	assert.Equal(t, 1, strings.Count(output, "video_proxy_context "))
-	assert.Equal(t, 1, strings.Count(output, "video_proxy_request "))
-	assert.Equal(t, 1, strings.Count(output, "video_proxy_response "))
+	assert.Equal(t, 1, strings.Count(output, "video_client_request "))
+	assert.Equal(t, 1, strings.Count(output, "video_client_response "))
 }

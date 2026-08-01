@@ -40,36 +40,27 @@ func (w *videoProxyLogResponseWriter) WriteString(data string) (int, error) {
 }
 
 // VideoProxyLog 记录视频任务和本地素材门面的客户端请求、最终响应。
-// 中间件放在鉴权之前，确保鉴权失败和无请求体的查询请求也有完整 URI 与状态码。
+// 中间件放在鉴权之前，确保鉴权失败和无请求体的查询请求也有完整路径与状态码。
 func VideoProxyLog(mode string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		startedAt := time.Now()
 		requestBody, requestBodyErr := readVideoProxyJSONRequestBody(c)
-		path := strings.TrimSpace(c.FullPath())
-		uri := ""
+		path := ""
 		method := ""
 		if c.Request != nil {
 			method = c.Request.Method
 			if c.Request.URL != nil {
-				uri = c.Request.URL.RequestURI()
-				if path == "" {
-					path = c.Request.URL.Path
-				}
+				path = c.Request.URL.Path
 			}
 		}
-		requestID := c.GetString(common.RequestIdKey)
-		logger.LogInfo(c.Request.Context(), fmt.Sprintf(
-			"video_proxy_context request_id=%q mode=%q method=%q path=%q uri=%q",
-			requestID, mode, method, path, uri,
-		))
 		requestMessage := fmt.Sprintf(
-			"video_proxy_request request_id=%q body=%s",
-			requestID, logger.FormatPayloadForLog(requestBody),
+			"video_client_request mode=%q method=%q path=%q body=%s",
+			mode, method, path, logger.FormatPayloadForLog(requestBody),
 		)
 		if requestBodyErr != "" {
 			requestMessage += fmt.Sprintf(" body_error=%q", requestBodyErr)
 		}
-		logger.LogInfo(c.Request.Context(), requestMessage)
+		logger.LogInfo(c, requestMessage)
 
 		originalWriter := c.Writer
 		responseWriter := &videoProxyLogResponseWriter{ResponseWriter: originalWriter}
@@ -79,22 +70,21 @@ func VideoProxyLog(mode string) gin.HandlerFunc {
 
 		statusCode := responseWriter.Status()
 		message := fmt.Sprintf(
-			"video_proxy_response request_id=%q status_code=%d duration_ms=%d model=%q user_id=%d token_id=%d channel_id=%d channel_name=%q body=%s",
-			requestID,
-			statusCode,
+			"video_client_response duration_ms=%d model=%q user_id=%d token_id=%d channel_id=%d channel_name=%q status_code=%d body=%s",
 			time.Since(startedAt).Milliseconds(),
 			c.GetString("original_model"),
 			c.GetInt("id"),
 			c.GetInt("token_id"),
 			c.GetInt("channel_id"),
 			c.GetString("channel_name"),
+			statusCode,
 			logger.FormatPayloadForLog(videoProxyResponseLogBody(responseWriter)),
 		)
 		if statusCode >= http.StatusBadRequest {
-			logger.LogWarn(c.Request.Context(), message)
+			logger.LogWarn(c, message)
 			return
 		}
-		logger.LogInfo(c.Request.Context(), message)
+		logger.LogInfo(c, message)
 	}
 }
 

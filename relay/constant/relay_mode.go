@@ -5,8 +5,12 @@ import (
 	"strings"
 )
 
-// OfficialVideoTaskPath 是统一视频任务协议对外公开的集合路由。
-const OfficialVideoTaskPath = "/api/v3/contents/generations/tasks"
+const (
+	// OfficialVideoTaskPath 是现有统一视频任务协议对外公开的集合路由。
+	OfficialVideoTaskPath = "/api/v3/contents/generations/tasks"
+	// VolcArkVideoTaskPath 是严格遵循火山方舟任务响应契约的独立集合路由。
+	VolcArkVideoTaskPath = "/ark/api/v3/contents/generations/tasks"
+)
 
 const (
 	RelayModeUnknown = iota
@@ -103,12 +107,32 @@ func Path2RelayMode(path string) int {
 
 // IsOfficialVideoTaskCollectionPath 判断请求是否命中统一视频任务创建路由。
 func IsOfficialVideoTaskCollectionPath(path string) bool {
-	return path == OfficialVideoTaskPath || path == OfficialVideoTaskPath+"/"
+	return isVideoTaskCollectionPath(path, OfficialVideoTaskPath) ||
+		isVideoTaskCollectionPath(path, VolcArkVideoTaskPath)
 }
 
 // IsOfficialVideoTaskDetailPath 判断请求是否命中统一视频任务详情路由。
 func IsOfficialVideoTaskDetailPath(path string) bool {
-	return strings.HasPrefix(path, OfficialVideoTaskPath+"/") && !IsOfficialVideoTaskCollectionPath(path)
+	return isVideoTaskDetailPath(path, OfficialVideoTaskPath) ||
+		isVideoTaskDetailPath(path, VolcArkVideoTaskPath)
+}
+
+// IsVolcArkVideoTaskCollectionPath 判断请求是否命中火山方舟兼容任务创建路由。
+func IsVolcArkVideoTaskCollectionPath(path string) bool {
+	return isVideoTaskCollectionPath(path, VolcArkVideoTaskPath)
+}
+
+// IsVolcArkVideoTaskDetailPath 判断请求是否命中火山方舟兼容任务查询路由。
+func IsVolcArkVideoTaskDetailPath(path string) bool {
+	return isVideoTaskDetailPath(path, VolcArkVideoTaskPath)
+}
+
+func isVideoTaskCollectionPath(path string, collectionPath string) bool {
+	return path == collectionPath || path == collectionPath+"/"
+}
+
+func isVideoTaskDetailPath(path string, collectionPath string) bool {
+	return strings.HasPrefix(path, collectionPath+"/") && !isVideoTaskCollectionPath(path, collectionPath)
 }
 
 func Path2RelayModeMidjourney(path string) int {

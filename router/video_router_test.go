@@ -24,6 +24,25 @@ func TestOfficialVideoTaskFetchRouteIsRegistered(t *testing.T) {
 	t.Fatal("official video task fetch route is not registered")
 }
 
+func TestVolcArkVideoTaskRoutesAreRegistered(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	SetVideoRouter(engine)
+
+	wanted := map[string]string{
+		http.MethodPost + " /ark/api/v3/contents/generations/tasks":         "controller.RelayTask",
+		http.MethodGet + " /ark/api/v3/contents/generations/tasks/:task_id": "controller.RelayTaskFetch",
+	}
+	for _, route := range engine.Routes() {
+		key := route.Method + " " + route.Path
+		if handler, ok := wanted[key]; ok {
+			assert.Contains(t, route.Handler, handler)
+			delete(wanted, key)
+		}
+	}
+	assert.Empty(t, wanted)
+}
+
 func TestVVDancePrivateAssetRouteIsNotRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv("FRONTEND_BASE_URL", "https://frontend.example.com")

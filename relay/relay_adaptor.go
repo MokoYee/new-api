@@ -32,6 +32,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/siliconflow"
 	"github.com/QuantumNous/new-api/relay/channel/submodel"
 	taskali "github.com/QuantumNous/new-api/relay/channel/task/ali"
+	taskbyteplusdance "github.com/QuantumNous/new-api/relay/channel/task/byteplusdance"
 	taskdoubao "github.com/QuantumNous/new-api/relay/channel/task/doubao"
 	taskeclouddance "github.com/QuantumNous/new-api/relay/channel/task/eclouddance"
 	taskGemini "github.com/QuantumNous/new-api/relay/channel/task/gemini"
@@ -174,6 +175,8 @@ func GetTaskAdaptor(platform constant.TaskPlatform) channel.TaskAdaptor {
 			return &taskvvdance.TaskAdaptor{}
 		case constant.ChannelTypeECloudDance:
 			return &taskeclouddance.TaskAdaptor{}
+		case constant.ChannelTypeBytePlusDance:
+			return &taskbyteplusdance.TaskAdaptor{}
 		}
 	}
 	return nil

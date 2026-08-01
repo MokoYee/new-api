@@ -12,16 +12,17 @@ import (
 const VideoAssetURLPrefix = "asset://"
 
 const (
-	VideoAssetProviderVVDance     = "vvdance"
-	VideoAssetProviderTurboVideo  = "turbo_video"
-	VideoAssetProviderECloudDance = "ecloud_dance"
-	VideoAssetStatusCompleted     = "completed"
-	VideoAssetStatusStale         = "stale"
-	VideoAssetStatusRepairing     = "repairing"
-	VideoAssetStatusRepairFailed  = "repair_failed"
-	VideoAssetStatusRepairUnknown = "repair_unknown"
-	VideoAssetStatusDeleting      = "deleting"
-	VideoAssetStatusDeleted       = "deleted"
+	VideoAssetProviderVVDance       = "vvdance"
+	VideoAssetProviderTurboVideo    = "turbo_video"
+	VideoAssetProviderECloudDance   = "ecloud_dance"
+	VideoAssetProviderBytePlusDance = "byteplus_dance"
+	VideoAssetStatusCompleted       = "completed"
+	VideoAssetStatusStale           = "stale"
+	VideoAssetStatusRepairing       = "repairing"
+	VideoAssetStatusRepairFailed    = "repair_failed"
+	VideoAssetStatusRepairUnknown   = "repair_unknown"
+	VideoAssetStatusDeleting        = "deleting"
+	VideoAssetStatusDeleted         = "deleted"
 )
 
 var ErrVideoAssetNotReady = errors.New("video asset is not ready")
@@ -812,6 +813,96 @@ func ClaimVideoAssetDeletion(tokenID int, publicAssetID string) (*VideoAsset, bo
 		return nil
 	})
 	return claimedAsset, claimed, err
+}
+
+// ListVideoAssetsForGroupCleanup 返回当前批次可安全接管删除的子素材。
+// 没有最终素材 ID 的 pending 记录继续交给原轮询完成；有效修复租约也不能被抢占。
+func ListVideoAssetsForGroupCleanup(tokenID, groupID int, now int64, limit int) ([]*VideoAsset, error) {
+	if tokenID <= 0 || groupID <= 0 {
+		return nil, gorm.ErrInvalidData
+	}
+	if limit <= 0 {
+		limit = 1
+	}
+	var assets []*VideoAsset
+	err := DB.Where(
+		"token_id = ? and group_id = ? and deleted_at = ? and (status NOT IN ? OR (status = ? and upstream_asset_id <> ?) OR (status = ? and repair_lease_until <= ?))",
+		tokenID,
+		groupID,
+		0,
+		[]string{"pending", VideoAssetStatusRepairing},
+		"pending",
+		"",
+		VideoAssetStatusRepairing,
+		now,
+	).
+		Order("id asc").
+		Limit(limit).
+		Find(&assets).Error
+	return assets, err
+}
+
+// CountVideoAssetsPendingGroupCleanup 统计素材组仍未完成软删除的记录。
+func CountVideoAssetsPendingGroupCleanup(tokenID, groupID int) (int64, error) {
+	if tokenID <= 0 || groupID <= 0 {
+		return 0, gorm.ErrInvalidData
+	}
+	var count int64
+	err := DB.Model(&VideoAsset{}).
+		Where("token_id = ? and group_id = ? and deleted_at = ?", tokenID, groupID, 0).
+		Count(&count).Error
+	return count, err
+}
+
+// ClaimVideoAssetDeletionForGroupCleanup 将级联删除中的可处理素材切换到 deleting。
+// 已处于 deleting 的记录由后台任务继续执行幂等上游 DELETE。
+func ClaimVideoAssetDeletionForGroupCleanup(tokenID int, publicAssetID string, now int64) (*VideoAsset, bool, error) {
+	publicAssetID = NormalizeVideoAssetID(publicAssetID)
+	if tokenID <= 0 || publicAssetID == "" {
+		return nil, false, nil
+	}
+	var claimedAsset *VideoAsset
+	ready := false
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var asset VideoAsset
+		result := lockForUpdate(tx).
+			Where("token_id = ? and public_asset_id = ? and deleted_at = ?", tokenID, publicAssetID, 0).
+			Limit(1).Find(&asset)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return nil
+		}
+		claimedAsset = &asset
+		if asset.Status == VideoAssetStatusDeleting {
+			ready = true
+			return nil
+		}
+		if asset.Status == VideoAssetStatusDeleted {
+			return nil
+		}
+		if asset.Status == "pending" && NormalizeVideoAssetID(asset.UpstreamAssetID) == "" {
+			return nil
+		}
+		if asset.Status == VideoAssetStatusRepairing && asset.RepairLeaseUntil > now {
+			return nil
+		}
+		updated := tx.Model(&VideoAsset{}).
+			Where("id = ? and token_id = ? and status = ? and deleted_at = ?", asset.ID, tokenID, asset.Status, 0).
+			Updates(map[string]any{
+				"status":       VideoAssetStatusDeleting,
+				"error":        "",
+				"next_poll_at": 0,
+				"updated_at":   now,
+			})
+		if updated.Error != nil {
+			return updated.Error
+		}
+		ready = updated.RowsAffected == 1
+		return nil
+	})
+	return claimedAsset, ready, err
 }
 
 // CompleteVideoAssetDeletion 只完成已经声明的删除，并停止后台轮询。

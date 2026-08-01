@@ -97,6 +97,26 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 			Status:     model.TaskStatusInProgress,
 			Properties: model.Properties{OriginModelName: "doubao-seedance-2-0-mini-260615"},
 		},
+		{
+			TaskID:    "cgt-20260730175939-nbf6p",
+			UserId:    202,
+			Platform:  platform,
+			Status:    model.TaskStatusInProgress,
+			CreatedAt: 410,
+			UpdatedAt: 420,
+			Properties: model.Properties{
+				OriginModelName: "doubao-seedance-2-0-260128",
+			},
+			PrivateData: model.TaskPrivateData{
+				TokenId: 2002,
+				VolcArkContext: &model.VolcArkTaskContext{
+					ServiceTier:           "default",
+					ExecutionExpiresAfter: 172800,
+					GenerateAudio:         true,
+					OutputFormat:          "mp4",
+				},
+			},
+		},
 	}
 	for i := range tasks {
 		require.NoError(t, db.Create(&tasks[i]).Error)
@@ -204,6 +224,38 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 
 	unknownContext := newVideoTaskFetchContext("task_unknown", 202, 2002, "/api/v3/contents/generations/tasks/task_unknown")
 	_, taskErr = videoFetchByIDRespBodyBuilder(unknownContext)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "task_not_exist", taskErr.Code)
+
+	arkContext := newVideoTaskFetchContext(
+		"cgt-20260730175939-nbf6p",
+		202,
+		2002,
+		"/ark/api/v3/contents/generations/tasks/cgt-20260730175939-nbf6p",
+	)
+	arkBody, taskErr := videoFetchByIDRespBodyBuilder(arkContext)
+	require.Nil(t, taskErr)
+	assert.Equal(t, "cgt-20260730175939-nbf6p", gjson.GetBytes(arkBody, "id").String())
+	assert.Equal(t, "running", gjson.GetBytes(arkBody, "status").String())
+	assert.False(t, gjson.GetBytes(arkBody, "task_id").Exists())
+
+	arkOtherTokenContext := newVideoTaskFetchContext(
+		"cgt-20260730175939-nbf6p",
+		202,
+		2003,
+		"/ark/api/v3/contents/generations/tasks/cgt-20260730175939-nbf6p",
+	)
+	_, taskErr = videoFetchByIDRespBodyBuilder(arkOtherTokenContext)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "task_not_exist", taskErr.Code)
+
+	legacyTaskOnArkContext := newVideoTaskFetchContext(
+		"task_succeeded",
+		202,
+		2002,
+		"/ark/api/v3/contents/generations/tasks/task_succeeded",
+	)
+	_, taskErr = videoFetchByIDRespBodyBuilder(legacyTaskOnArkContext)
 	require.NotNil(t, taskErr)
 	assert.Equal(t, "task_not_exist", taskErr.Code)
 }

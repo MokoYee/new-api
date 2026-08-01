@@ -58,10 +58,11 @@ const (
 	ChannelTypeAdvancedCustom = 58
 	ChannelTypeDummy          // this one is only for count, do not add any channel after this
 
-	ChannelTypeGenericVideo = 10001
-	ChannelTypeTurboVideo   = 10020
-	ChannelTypeVVDance      = 10021
-	ChannelTypeECloudDance  = 10022
+	ChannelTypeGenericVideo  = 10001
+	ChannelTypeTurboVideo    = 10020
+	ChannelTypeVVDance       = 10021
+	ChannelTypeECloudDance   = 10022
+	ChannelTypeBytePlusDance = 10023
 )
 
 var ChannelBaseURLs = map[int]string{
@@ -123,6 +124,7 @@ var ChannelBaseURLs = map[int]string{
 	ChannelTypeTurboVideo:     "https://turbo-api.com",
 	ChannelTypeVVDance:        "",
 	ChannelTypeECloudDance:    "",
+	ChannelTypeBytePlusDance:  "https://ark.ap-southeast.bytepluses.com/api/v3",
 }
 
 var ChannelTypeNames = map[int]string{
@@ -185,6 +187,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeTurboVideo:     "TurboVideo",
 	ChannelTypeVVDance:        "VVDance",
 	ChannelTypeECloudDance:    "ECloudDance",
+	ChannelTypeBytePlusDance:  "BytePlus Seedance",
 }
 
 func GetChannelTypeName(channelType int) string {

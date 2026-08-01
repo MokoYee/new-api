@@ -102,15 +102,26 @@ func TestParseTaskResultUsesCompletionTokens(t *testing.T) {
 	assert.Equal(t, 120000, result.TotalTokens)
 }
 
-func TestDoResponsePrefersTaskID(t *testing.T) {
+func TestDoResponsePrefersVVDanceID(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
-	resp := &http.Response{Body: io.NopCloser(strings.NewReader(`{"id":"internal-id","task_id":"task-real"}`))}
+	resp := &http.Response{Body: io.NopCloser(strings.NewReader(`{"id":"cms-real","task_id":"task_cms-real"}`))}
 
 	taskID, _, taskErr := (&TaskAdaptor{}).DoResponse(ctx, resp, &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "task-public"}})
 	require.Nil(t, taskErr)
-	assert.Equal(t, "task-real", taskID)
+	assert.Equal(t, "cms-real", taskID)
+}
+
+func TestDoResponseFallsBackToTaskID(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	resp := &http.Response{Body: io.NopCloser(strings.NewReader(`{"task_id":"legacy-task-id"}`))}
+
+	taskID, _, taskErr := (&TaskAdaptor{}).DoResponse(ctx, resp, &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "task-public"}})
+	require.Nil(t, taskErr)
+	assert.Equal(t, "legacy-task-id", taskID)
 }
 
 func TestConfirmedMissingVideoAssetBindingsUsesVVDanceContracts(t *testing.T) {

@@ -184,6 +184,17 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       models: 'Seedance model IDs exposed by this channel',
     },
   },
+  10023: {
+    id: 10023,
+    name: CHANNEL_TYPES[10023],
+    icon: 'openai',
+    defaultBaseUrl: 'https://ark.ap-southeast.bytepluses.com/api/v3',
+    hints: {
+      baseUrl: 'BytePlus ModelArk video API base URL',
+      key: 'BytePlus video API key and material credentials',
+      models: 'Seedance model IDs mapped to BytePlus ep- endpoint IDs',
+    },
+  },
 }
 
 /**

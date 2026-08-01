@@ -39,6 +39,20 @@ export type UpdateOptionResponse = {
   message: string
 }
 
+export type UpdateModelPricingOptionsRequest = {
+  model_price: string
+  model_ratio: string
+  completion_ratio: string
+  cache_ratio: string
+  create_cache_ratio: string
+  image_ratio: string
+  audio_ratio: string
+  audio_completion_ratio: string
+  expose_ratio_enabled: boolean
+  billing_mode: string
+  billing_expr: string
+}
+
 export type ConfirmPaymentComplianceResponse = {
   success: boolean
   message: string

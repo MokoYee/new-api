@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 
 import {
   evalExprLocally,
+  generateExprFromVisualConfig,
   generateExprFromVideoPricingConfig,
   tryParseVideoPricingConfig,
   tryParseVisualConfig,
@@ -81,5 +82,29 @@ describe('video parameter pricing expressions', () => {
 
     assert.equal(tryParseVideoPricingConfig(expression), null)
     assert.ok(tryParseVisualConfig(expression))
+  })
+})
+
+describe('token tier pricing expressions', () => {
+  test('round-trips an explicit condition on the final tier', () => {
+    const expression =
+      'len <= 272000 ? tier("standard", p * 3 + c * 15) : len > 272000 ? tier("long_context", p * 6 + c * 22.5) : p * 0 + c * 0'
+    const config = tryParseVisualConfig(expression)
+
+    assert.ok(config)
+    assert.deepEqual(config.tiers[1].conditions, [
+      { var: 'len', op: '>', value: 272000 },
+    ])
+    assert.equal(generateExprFromVisualConfig(config), expression)
+  })
+
+  test('keeps an unconditional final tier as the fallback', () => {
+    const expression =
+      'len <= 272000 ? tier("standard", p * 3 + c * 15) : tier("long_context", p * 6 + c * 22.5)'
+    const config = tryParseVisualConfig(expression)
+
+    assert.ok(config)
+    assert.deepEqual(config.tiers[1].conditions, [])
+    assert.equal(generateExprFromVisualConfig(config), expression)
   })
 })

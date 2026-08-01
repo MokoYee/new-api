@@ -96,11 +96,6 @@ func (a ecloudDanceVideoMaterialAdapter) CreateGroup(ctx context.Context, channe
 	return strings.TrimSpace(group.GroupID), nil
 }
 
-// 移动云当前公开协议未提供已验证的素材组更新端点，名称更新保持平台本地语义。
-func (ecloudDanceVideoMaterialAdapter) UpdateGroup(context.Context, *model.Channel, string, videoMaterialGroupInput) *videoMaterialAdapterError {
-	return nil
-}
-
 func (a ecloudDanceVideoMaterialAdapter) DeleteGroup(ctx context.Context, channel *model.Channel, upstreamGroupID string) *videoMaterialAdapterError {
 	if strings.TrimSpace(upstreamGroupID) == "" {
 		return nil
@@ -192,11 +187,6 @@ func (a ecloudDanceVideoMaterialAdapter) RefreshAsset(ctx context.Context, chann
 		binding.NextPollAt = common.GetTimestamp() + 5
 	}
 	return binding, nil
-}
-
-// 移动云当前公开协议未提供已验证的素材更新端点，名称更新保持平台本地语义。
-func (ecloudDanceVideoMaterialAdapter) UpdateAsset(context.Context, *model.Channel, string, string) *videoMaterialAdapterError {
-	return nil
 }
 
 func (a ecloudDanceVideoMaterialAdapter) DeleteAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError {

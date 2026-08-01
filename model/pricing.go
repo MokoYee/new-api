@@ -400,10 +400,11 @@ func updatePricing() {
 			audioCompletionRatio := ratio_setting.GetAudioCompletionRatio(model)
 			pricing.AudioCompletionRatio = &audioCompletionRatio
 		}
-		if billingMode := billing_setting.GetBillingMode(model); billingMode == "tiered_expr" {
-			if expr, ok := billing_setting.GetBillingExpr(model); ok && strings.TrimSpace(expr) != "" {
-				pricing.BillingMode = billingMode
-				pricing.BillingExpr = expr
+		billingConfig := billing_setting.GetModelBillingConfig(model)
+		if billingConfig.Mode == "tiered_expr" {
+			if billingConfig.HasExpression && strings.TrimSpace(billingConfig.Expression) != "" {
+				pricing.BillingMode = billingConfig.Mode
+				pricing.BillingExpr = billingConfig.Expression
 			}
 		}
 		pricingMap = append(pricingMap, pricing)

@@ -369,13 +369,13 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
         <div className='rounded-lg border'>
           <Table className='w-full min-w-[1170px] table-fixed text-sm'>
             <colgroup>
+              <col className='w-[175px]' />
               <col className='w-[165px]' />
+              <col className='w-[80px]' />
+              <col className='w-[140px]' />
+              <col className='w-[125px]' />
               <col className='w-[160px]' />
-              <col className='w-[85px]' />
-              <col className='w-[135px]' />
-              <col className='w-[100px]' />
-              <col className='w-[135px]' />
-              <col className='w-[220px]' />
+              <col className='w-[155px]' />
               <col className='w-[170px]' />
             </colgroup>
             <TableHeader className='bg-muted/45'>
@@ -423,6 +423,7 @@ function LogsTable({ logs }: { logs: KeyLookupLog[] }) {
                           label={typeMeta.label}
                           variant={typeMeta.variant}
                           size='sm'
+                          type='text'
                           copyable={false}
                           className='!text-xs [&_span]:!text-xs'
                         />
@@ -663,7 +664,7 @@ export function KeyLookup() {
         </DialogContent>
       </Dialog>
 
-      <PageTransition className='mx-auto w-full max-w-7xl px-3 pt-20 pb-8 sm:px-6 sm:pt-24 lg:px-8'>
+      <PageTransition className='mx-auto w-full max-w-[1500px] px-3 pt-20 pb-8 sm:px-6 sm:pt-24 lg:px-8'>
         <div className='mb-5 flex flex-col gap-2 sm:mb-6'>
           <div className='flex items-center gap-2'>
             <div className='bg-primary/10 text-primary flex size-9 items-center justify-center rounded-lg'>

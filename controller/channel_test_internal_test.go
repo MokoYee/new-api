@@ -134,6 +134,49 @@ func TestValidateVVDanceChannel(t *testing.T) {
 	require.ErrorContains(t, validateChannel(&multiKey, true), "不支持多密钥")
 }
 
+func TestValidateBytePlusDanceChannel(t *testing.T) {
+	baseURL := "https://ark.ap-southeast.bytepluses.com/api/v3"
+	valid := &model.Channel{
+		Type:    constant.ChannelTypeBytePlusDance,
+		BaseURL: &baseURL,
+		Key:     "video-key|material-access|material-secret",
+		Group:   "default",
+	}
+	valid.SetSetting(dto.ChannelSettings{
+		AssetBaseURL:     "https://ark.ap-southeast-1.byteplusapi.com",
+		AssetRegion:      "ap-southeast-1",
+		AssetProjectName: "production",
+	})
+	require.NoError(t, validateChannel(valid, true))
+
+	missingMaterialURL := *valid
+	missingMaterialURL.SetSetting(dto.ChannelSettings{AssetRegion: "ap-southeast-1", AssetProjectName: "production"})
+	require.ErrorContains(t, validateChannel(&missingMaterialURL, true), "素材库地址不能为空")
+
+	invalidRegion := *valid
+	invalidRegion.SetSetting(dto.ChannelSettings{
+		AssetBaseURL:     "https://ark.ap-southeast-1.byteplusapi.com",
+		AssetRegion:      "invalid_region",
+		AssetProjectName: "production",
+	})
+	require.ErrorContains(t, validateChannel(&invalidRegion, true), "素材 Region 格式错误")
+
+	missingProjectName := *valid
+	missingProjectName.SetSetting(dto.ChannelSettings{
+		AssetBaseURL: "https://ark.ap-southeast-1.byteplusapi.com",
+		AssetRegion:  "ap-southeast-1",
+	})
+	require.ErrorContains(t, validateChannel(&missingProjectName, true), "素材 ProjectName 格式错误")
+
+	invalidCredentials := *valid
+	invalidCredentials.Key = "video-key|material-access"
+	require.ErrorContains(t, validateChannel(&invalidCredentials, true), "凭证格式错误")
+
+	multiKey := *valid
+	multiKey.ChannelInfo.IsMultiKey = true
+	require.ErrorContains(t, validateChannel(&multiKey, true), "不支持多密钥")
+}
+
 func TestSeedanceEndpointChannelTestIsRejectedBeforeRelay(t *testing.T) {
 	result := testChannel(context.Background(), &model.Channel{}, 0, "seedance-test", string(constant.EndpointTypeSeedance), false)
 

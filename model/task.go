@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"database/sql/driver"
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -47,6 +48,7 @@ type Task struct {
 	CreatedAt  int64                 `json:"created_at" gorm:"index"`
 	UpdatedAt  int64                 `json:"updated_at"`
 	TaskID     string                `json:"task_id" gorm:"type:varchar(191);index"` // 第三方id，不一定有/ song id\ Task id
+	RequestId  string                `json:"-" gorm:"type:varchar(64);index"`        // 创建请求 ID，用于任务日志精确检索
 	Platform   constant.TaskPlatform `json:"platform" gorm:"type:varchar(30);index"` // 平台
 	UserId     int                   `json:"user_id" gorm:"index"`
 	Group      string                `json:"group" gorm:"type:varchar(50)"` // 修正计费用
@@ -103,11 +105,28 @@ type TaskPrivateData struct {
 	ResultURL      string `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
 	RequestId      string `json:"request_id,omitempty"`       // 任务创建请求 ID，用于关联异步计费日志
 	// 计费上下文：用于异步退款/差额结算（轮询阶段读取）
-	BillingSource  string              `json:"billing_source,omitempty"`  // "wallet" 或 "subscription"
-	SubscriptionId int                 `json:"subscription_id,omitempty"` // 订阅 ID，用于订阅退款
-	TokenId        int                 `json:"token_id,omitempty"`        // 令牌 ID，用于令牌额度退款
-	NodeName       string              `json:"node_name,omitempty"`       // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
-	BillingContext *TaskBillingContext `json:"billing_context,omitempty"` // 计费参数快照（用于轮询阶段重新计算）
+	BillingSource  string              `json:"billing_source,omitempty"`   // "wallet" 或 "subscription"
+	SubscriptionId int                 `json:"subscription_id,omitempty"`  // 订阅 ID，用于订阅退款
+	TokenId        int                 `json:"token_id,omitempty"`         // 令牌 ID，用于令牌额度退款
+	NodeName       string              `json:"node_name,omitempty"`        // 发起任务的节点名，轮询结算阶段据此归属日志而非最后查询节点
+	BillingContext *TaskBillingContext `json:"billing_context,omitempty"`  // 计费参数快照（用于轮询阶段重新计算）
+	VolcArkContext *VolcArkTaskContext `json:"volc_ark_context,omitempty"` // 火山方舟兼容查询所需的请求快照
+}
+
+// VolcArkTaskContext 仅保存官方查询响应需要的请求快照，不保存提示词和素材地址。
+type VolcArkTaskContext struct {
+	ServiceTier           string `json:"service_tier,omitempty"`
+	ExecutionExpiresAfter int    `json:"execution_expires_after,omitempty"`
+	GenerateAudio         bool   `json:"generate_audio"`
+	Draft                 bool   `json:"draft"`
+	Priority              int    `json:"priority"`
+	OutputFormat          string `json:"output_format,omitempty"`
+	Resolution            string `json:"resolution,omitempty"`
+	Ratio                 string `json:"ratio,omitempty"`
+	Duration              int    `json:"duration,omitempty"`
+	Frames                int    `json:"frames,omitempty"`
+	SafetyIdentifier      string `json:"safety_identifier,omitempty"`
+	DraftTaskID           string `json:"draft_task_id,omitempty"`
 }
 
 // TaskBillingContext 记录任务提交时的计费参数，以便轮询阶段可以重新计算额度。
@@ -133,6 +152,14 @@ func (t *Task) GetUpstreamTaskID() string {
 	return t.TaskID
 }
 
+// GetRequestID 兼容读取新增独立列之前保存在 private_data 中的请求 ID。
+func (t *Task) GetRequestID() string {
+	if t.RequestId != "" {
+		return t.RequestId
+	}
+	return t.PrivateData.RequestId
+}
+
 // GetResultURL 获取任务结果 URL（视频地址等）
 // 新数据存在 PrivateData.ResultURL 中；旧数据回退到 FailReason（历史兼容）
 func (t *Task) GetResultURL() string {
@@ -146,6 +173,15 @@ func (t *Task) GetResultURL() string {
 func GenerateTaskID() string {
 	key, _ := common.GenerateRandomCharsKey(32)
 	return "task_" + key
+}
+
+// GenerateVolcArkTaskID 生成与火山方舟公开格式一致的平台任务 ID。
+func GenerateVolcArkTaskID() string {
+	key, err := common.GenerateRandomCharsKey(5)
+	if err != nil {
+		key = common.GetUUID()[:5]
+	}
+	return "cgt-" + time.Now().Format("20060102150405") + "-" + strings.ToLower(key)
 }
 
 func (p *TaskPrivateData) Scan(val interface{}) error {
@@ -168,6 +204,7 @@ type SyncTaskQueryParams struct {
 	Platform       constant.TaskPlatform
 	ChannelID      string
 	TaskID         string
+	RequestID      string
 	UserID         string
 	Action         string
 	Status         string
@@ -204,6 +241,7 @@ func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) 
 
 	t := &Task{
 		TaskID:      taskID,
+		RequestId:   relayInfo.RequestId,
 		UserId:      relayInfo.UserId,
 		Group:       relayInfo.UsingGroup,
 		SubmitTime:  time.Now().Unix(),
@@ -226,6 +264,9 @@ func TaskGetAllUserTask(userId int, startIdx int, num int, queryParams SyncTaskQ
 
 	if queryParams.TaskID != "" {
 		query = query.Where("task_id = ?", queryParams.TaskID)
+	}
+	if queryParams.RequestID != "" {
+		query = query.Where("request_id = ?", queryParams.RequestID)
 	}
 	if queryParams.Action != "" {
 		query = query.Where("action = ?", queryParams.Action)
@@ -275,6 +316,9 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 	}
 	if queryParams.TaskID != "" {
 		query = query.Where("task_id = ?", queryParams.TaskID)
+	}
+	if queryParams.RequestID != "" {
+		query = query.Where("request_id = ?", queryParams.RequestID)
 	}
 	if queryParams.Action != "" {
 		query = query.Where("action = ?", queryParams.Action)
@@ -493,6 +537,9 @@ func TaskCountAllTasks(queryParams SyncTaskQueryParams) int64 {
 	if queryParams.TaskID != "" {
 		query = query.Where("task_id = ?", queryParams.TaskID)
 	}
+	if queryParams.RequestID != "" {
+		query = query.Where("request_id = ?", queryParams.RequestID)
+	}
 	if queryParams.Action != "" {
 		query = query.Where("action = ?", queryParams.Action)
 	}
@@ -515,6 +562,9 @@ func TaskCountAllUserTask(userId int, queryParams SyncTaskQueryParams) int64 {
 	query := DB.Model(&Task{}).Where("user_id = ?", userId)
 	if queryParams.TaskID != "" {
 		query = query.Where("task_id = ?", queryParams.TaskID)
+	}
+	if queryParams.RequestID != "" {
+		query = query.Where("request_id = ?", queryParams.RequestID)
 	}
 	if queryParams.Action != "" {
 		query = query.Where("action = ?", queryParams.Action)

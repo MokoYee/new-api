@@ -151,7 +151,7 @@ func TestRespondTaskErrorNormalizesProviderErrors(t *testing.T) {
 			localError:  true,
 			statusCode:  http.StatusInternalServerError,
 			wantCode:    "video_task_submit_failed",
-			wantMessage: "视频任务提交失败，请稍后重试。",
+			wantMessage: "The video task could not be submitted. Please try again later.",
 			wantLog:     true,
 		},
 		{
@@ -162,8 +162,42 @@ func TestRespondTaskErrorNormalizesProviderErrors(t *testing.T) {
 			message:     "database connection failed with internal details",
 			statusCode:  http.StatusInternalServerError,
 			wantCode:    "video_task_submit_failed",
-			wantMessage: "视频任务提交失败，请稍后重试。",
+			wantMessage: "The video task could not be submitted. Please try again later.",
 			wantLog:     true,
+		},
+		{
+			name:        "official local query internal error",
+			method:      http.MethodGet,
+			path:        "/api/v3/contents/generations/tasks/task-public",
+			code:        "get_task_failed",
+			message:     "database connection failed",
+			localError:  true,
+			statusCode:  http.StatusInternalServerError,
+			wantCode:    "video_task_query_failed",
+			wantMessage: "The video task could not be queried. Please try again later.",
+			wantLog:     true,
+		},
+		{
+			name:        "official upstream capacity exhausted",
+			method:      http.MethodPost,
+			path:        "/api/v3/contents/generations/tasks",
+			code:        "get_channel_failed",
+			message:     "no available channel",
+			localError:  true,
+			statusCode:  http.StatusTooManyRequests,
+			wantCode:    "get_channel_failed",
+			wantMessage: "No upstream capacity is currently available for this group. Please try again later.",
+		},
+		{
+			name:        "legacy task capacity message remains unchanged",
+			method:      http.MethodPost,
+			path:        "/v1/video/generations",
+			code:        "get_channel_failed",
+			message:     "legacy capacity message",
+			localError:  true,
+			statusCode:  http.StatusTooManyRequests,
+			wantCode:    "get_channel_failed",
+			wantMessage: "legacy capacity message",
 		},
 	}
 
@@ -213,7 +247,7 @@ func TestRespondTaskErrorNormalizesProviderErrors(t *testing.T) {
 			assert.NotContains(t, recorder.Body.String(), "internal-task-id")
 			assert.NotContains(t, recorder.Body.String(), "upstream_response")
 			if tt.wantLog {
-				assert.Contains(t, logBuffer.String(), `video_task_error request_id="req-video-task-error"`)
+				assert.Contains(t, logBuffer.String(), `| req-video-task-error | video_task_error`)
 				assert.Contains(t, logBuffer.String(), `status_code=`)
 				assert.Contains(t, logBuffer.String(), `internal_code="`+tt.code+`"`)
 				assert.Contains(t, logBuffer.String(), `channel_id=90`)

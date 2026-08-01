@@ -41,6 +41,11 @@ func TestChannelOwnerNameUsesAdaptorChannelName(t *testing.T) {
 			channelType: constant.ChannelTypeECloudDance,
 			expected:    string(constant.EndpointTypeSeedance),
 		},
+		{
+			name:        "byteplus provider uses public protocol owner",
+			channelType: constant.ChannelTypeBytePlusDance,
+			expected:    string(constant.EndpointTypeSeedance),
+		},
 	}
 
 	for _, tt := range tests {

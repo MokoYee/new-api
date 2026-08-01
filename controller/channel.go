@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	byteplusdancepkg "github.com/QuantumNous/new-api/pkg/byteplusdance"
 	eclouddancepkg "github.com/QuantumNous/new-api/pkg/eclouddance"
 	vvdancepkg "github.com/QuantumNous/new-api/pkg/vvdance"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
@@ -521,6 +522,25 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 			return fmt.Errorf("ECloudDance 不支持多密钥模式")
 		}
 	}
+	if channel.Type == constant.ChannelTypeBytePlusDance {
+		if channel.BaseURL == nil || strings.TrimRight(strings.TrimSpace(*channel.BaseURL), "/") == "" {
+			return fmt.Errorf("BytePlus Seedance 视频 API 地址不能为空")
+		}
+		if _, err := byteplusdancepkg.NormalizeHTTPSBaseURL(*channel.BaseURL); err != nil {
+			return fmt.Errorf("BytePlus Seedance 视频 API 地址格式错误：%s", err.Error())
+		}
+		if err := validateBytePlusDanceMaterialSettings(channel); err != nil {
+			return err
+		}
+		if isAdd || strings.TrimSpace(channel.Key) != "" {
+			if _, err := byteplusdancepkg.ParseCredentials(channel.Key); err != nil {
+				return fmt.Errorf("BytePlus Seedance 凭证格式错误：%s", err.Error())
+			}
+		}
+		if channel.ChannelInfo.IsMultiKey {
+			return fmt.Errorf("BytePlus Seedance 不支持多密钥模式")
+		}
+	}
 
 	// 如果是添加操作，检查 channel 和 key 是否为空
 	if isAdd {
@@ -589,6 +609,27 @@ func validateECloudDanceMaterialSettings(channel *model.Channel) error {
 	}
 	if err := eclouddancepkg.ValidateMaterialPoolID(setting.AssetPoolID); err != nil {
 		return fmt.Errorf("ECloudDance 素材池 ID 格式错误：%s", err.Error())
+	}
+	return nil
+}
+
+func validateBytePlusDanceMaterialSettings(channel *model.Channel) error {
+	setting := channel.GetSetting()
+	if strings.TrimSpace(setting.AssetBaseURL) == "" {
+		return fmt.Errorf("BytePlus Seedance 素材库地址不能为空")
+	}
+	if _, err := byteplusdancepkg.NormalizeHTTPSOrigin(setting.AssetBaseURL); err != nil {
+		return fmt.Errorf("BytePlus Seedance 素材库地址格式错误：%s", err.Error())
+	}
+	region := strings.TrimSpace(setting.AssetRegion)
+	if region == "" {
+		region = byteplusdancepkg.DefaultMaterialRegion
+	}
+	if _, err := byteplusdancepkg.NormalizeRegion(region); err != nil {
+		return fmt.Errorf("BytePlus Seedance 素材 Region 格式错误：%s", err.Error())
+	}
+	if _, err := byteplusdancepkg.NormalizeProjectName(setting.AssetProjectName); err != nil {
+		return fmt.Errorf("BytePlus Seedance 素材 ProjectName 格式错误：%s", err.Error())
 	}
 	return nil
 }
@@ -696,7 +737,9 @@ func AddChannel(c *gin.Context) {
 		})
 		return
 	}
-	if (addChannelRequest.Channel.Type == constant.ChannelTypeVVDance || addChannelRequest.Channel.Type == constant.ChannelTypeECloudDance) && addChannelRequest.Mode != "single" {
+	if (addChannelRequest.Channel.Type == constant.ChannelTypeVVDance ||
+		addChannelRequest.Channel.Type == constant.ChannelTypeECloudDance ||
+		addChannelRequest.Channel.Type == constant.ChannelTypeBytePlusDance) && addChannelRequest.Mode != "single" {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": constant.GetChannelTypeName(addChannelRequest.Channel.Type) + " 只支持单凭证创建模式",
@@ -1062,9 +1105,10 @@ func UpdateChannel(c *gin.Context) {
 		channel.Type = originChannel.Type
 	}
 	if _, settingProvided := requestData["setting"]; settingProvided &&
-		(channel.Type == constant.ChannelTypeTurboVideo || channel.Type == constant.ChannelTypeECloudDance) && !typeProvided {
+		(channel.Type == constant.ChannelTypeTurboVideo || channel.Type == constant.ChannelTypeECloudDance ||
+			channel.Type == constant.ChannelTypeBytePlusDance) && !typeProvided {
 		// 普通管理员只提交 setting 时，首次通用校验尚未继承渠道类型，
-		// 这里补做 Turbo 专属校验，防止绕过 CDN 地址格式和素材库必填约束。
+		// 这里按实际渠道补做素材配置校验，防止局部更新绕过地址格式和必填约束。
 		if err := channel.ValidateSettings(); err != nil {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
@@ -1085,11 +1129,18 @@ func UpdateChannel(c *gin.Context) {
 				return
 			}
 		}
+		if channel.Type == constant.ChannelTypeBytePlusDance {
+			if err := validateBytePlusDanceMaterialSettings(&channel.Channel); err != nil {
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
+				return
+			}
+		}
 	}
 
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
-	if (originChannel.Type == constant.ChannelTypeVVDance || originChannel.Type == constant.ChannelTypeECloudDance) &&
+	if (originChannel.Type == constant.ChannelTypeVVDance || originChannel.Type == constant.ChannelTypeECloudDance ||
+		originChannel.Type == constant.ChannelTypeBytePlusDance) &&
 		typeProvided &&
 		channel.Type != originChannel.Type &&
 		strings.TrimSpace(channel.Key) == "" {
@@ -1143,6 +1194,25 @@ func UpdateChannel(c *gin.Context) {
 		}
 		if _, err := eclouddancepkg.ParseCredentials(channel.Key); err != nil {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": "ECloudDance 凭证格式错误：" + err.Error()})
+			return
+		}
+	}
+	if channel.Type == constant.ChannelTypeBytePlusDance {
+		hasKeyMode := channel.KeyMode != nil && strings.TrimSpace(*channel.KeyMode) != ""
+		hasMultiKeyMode := channel.MultiKeyMode != nil && strings.TrimSpace(*channel.MultiKeyMode) != "" && *channel.MultiKeyMode != "single"
+		if channel.ChannelInfo.IsMultiKey || hasKeyMode || hasMultiKeyMode {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "BytePlus Seedance 不支持多密钥或密钥追加模式"})
+			return
+		}
+		if strings.TrimSpace(channel.Key) == "" {
+			if originChannel.Type != constant.ChannelTypeBytePlusDance {
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "切换为 BytePlus Seedance 渠道时必须同时填写视频 API Key、素材 AccessKey 和素材 SecretKey"})
+				return
+			}
+			channel.Key = originChannel.Key
+		}
+		if _, err := byteplusdancepkg.ParseCredentials(channel.Key); err != nil {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "BytePlus Seedance 凭证格式错误：" + err.Error()})
 			return
 		}
 	}
