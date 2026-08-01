@@ -101,6 +101,16 @@ func sendStreamData(c *gin.Context, info *relaycommon.RelayInfo, data string, fo
 	return helper.ObjectData(c, lastStreamResponse)
 }
 
+func shouldTreatStreamEOFZeroOutputAsError(info *relaycommon.RelayInfo, containStreamUsage bool, responseText string) bool {
+	return info != nil &&
+		info.IsStream &&
+		info.StreamStatus != nil &&
+		info.StreamStatus.EndReason == relaycommon.StreamEndReasonEOF &&
+		!containStreamUsage &&
+		!info.HasPayloadStarted() &&
+		strings.TrimSpace(responseText) == ""
+}
+
 func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Response) (*dto.Usage, *types.NewAPIError) {
 	if resp == nil || resp.Body == nil {
 		logger.LogError(c, "invalid response or response body")
@@ -167,6 +177,18 @@ func OaiStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.Re
 	if err := handleLastResponse(lastStreamData, &responseId, &createAt, &systemFingerprint, &model, &usage,
 		&containStreamUsage, info, &shouldSendLastResp); err != nil {
 		logger.LogError(c, fmt.Sprintf("error handling last response: %s, lastStreamData: [%s]", err.Error(), lastStreamData))
+	}
+
+	if shouldTreatStreamEOFZeroOutputAsError(info, containStreamUsage, responseTextBuilder.String()) {
+		statusCode := http.StatusFailedDependency
+		info.SetUpstreamStatusCode(statusCode)
+		newAPIError := types.NewOpenAIError(
+			fmt.Errorf("upstream stream ended by EOF without [DONE], usage, or output"),
+			types.ErrorCodeStreamEOFZeroOutput,
+			statusCode,
+		)
+		newAPIError.SetUpstreamStatusCode(statusCode)
+		return nil, newAPIError
 	}
 
 	if info.RelayFormat == types.RelayFormatOpenAI {
