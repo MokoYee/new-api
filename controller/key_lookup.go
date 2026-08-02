@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/base64"
 	"errors"
 	"math"
 	"net/http"
@@ -10,13 +11,17 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
-const keyLookupLogLimit = 100
+const (
+	keyLookupLogLimit               = 100
+	keyLookupMaxBillingExprByteSize = 64 << 10
+)
 
 var turnstileVerifyURL = "https://challenges.cloudflare.com/turnstile/v0/siteverify"
 var turnstileHTTPClient = &http.Client{Timeout: 10 * time.Second}
@@ -68,6 +73,8 @@ type keyLookupPricingDTO struct {
 	ModelRatio      *float64 `json:"model_ratio,omitempty"`
 	CompletionRatio *float64 `json:"completion_ratio,omitempty"`
 	ModelPrice      *float64 `json:"model_price,omitempty"`
+	InputPrice      *float64 `json:"input_price,omitempty"`
+	OutputPrice     *float64 `json:"output_price,omitempty"`
 }
 
 type keyLookupSummaryDTO struct {
@@ -205,12 +212,36 @@ func numberFromLogOther(other map[string]interface{}, key string) *float64 {
 }
 
 func buildKeyLookupPricing(other map[string]interface{}) *keyLookupPricingDTO {
+	if stringFromLogOther(other, "billing_mode") == "tiered_expr" {
+		exprBase64 := strings.TrimSpace(stringFromLogOther(other, "expr_b64"))
+		matchedTier := stringFromLogOther(other, "matched_tier")
+		if exprBase64 != "" && base64.StdEncoding.DecodedLen(len(exprBase64)) <= keyLookupMaxBillingExprByteSize {
+			exprBytes, err := base64.StdEncoding.DecodeString(exprBase64)
+			if err == nil {
+				prices, extractErr := billingexpr.ExtractMatchedTierTokenPrices(string(exprBytes), matchedTier)
+				if extractErr == nil {
+					pricing := keyLookupPricingDTO{}
+					if prices.HasInputPrice {
+						pricing.InputPrice = &prices.InputPrice
+					}
+					if prices.HasOutputPrice {
+						pricing.OutputPrice = &prices.OutputPrice
+					}
+					return &pricing
+				}
+			}
+		}
+	}
+
 	pricing := keyLookupPricingDTO{
 		ModelRatio:      numberFromLogOther(other, "model_ratio"),
 		CompletionRatio: numberFromLogOther(other, "completion_ratio"),
 		ModelPrice:      numberFromLogOther(other, "model_price"),
 	}
 	if pricing == (keyLookupPricingDTO{}) {
+		return nil
+	}
+	if pricing.ModelPrice == nil && (pricing.ModelRatio == nil || *pricing.ModelRatio <= 0) {
 		return nil
 	}
 	return &pricing

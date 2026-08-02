@@ -43,7 +43,18 @@ export function PricingCell({ log }: { log: KeyLookupLog }) {
     )
   }
 
-  if (pricing.model_ratio == null) {
+  if (pricing.input_price != null || pricing.output_price != null) {
+    const prices: string[] = []
+    if (pricing.input_price != null) {
+      prices.push(formatPrice(pricing.input_price))
+    }
+    if (pricing.output_price != null) {
+      prices.push(formatPrice(pricing.output_price))
+    }
+    return <span className='text-xs tabular-nums'>{prices.join(' / ')}/M</span>
+  }
+
+  if (pricing.model_ratio == null || pricing.model_ratio <= 0) {
     return <span className='text-muted-foreground/40 text-xs'>—</span>
   }
 

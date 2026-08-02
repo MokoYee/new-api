@@ -57,6 +57,8 @@ export type KeyLookupPricing = {
   model_ratio?: number
   completion_ratio?: number
   model_price?: number
+  input_price?: number
+  output_price?: number
 }
 
 export type KeyLookupSummary = {
