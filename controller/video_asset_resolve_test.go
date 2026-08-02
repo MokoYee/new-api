@@ -14,8 +14,10 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -175,7 +177,7 @@ func TestOfficialVideoTaskUsesUniqueCurrentChannelForStaleBinding(t *testing.T) 
 	const modelName = "seedance-video"
 	insertVideoAssetResolveChannel(t, 10, "legacy", modelName)
 	insertVideoAssetResolveChannel(t, 11, "default", modelName)
-	settings, err := common.Marshal(dto.ChannelSettings{AssetBaseURL: "https://assets.example.com"})
+	settings, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: "https://assets.example.com"})
 	require.NoError(t, err)
 	for _, channelID := range []int{10, 11} {
 		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelID).Updates(map[string]any{
@@ -231,7 +233,7 @@ func TestOfficialVideoTaskResumesExpiredTurboAssetRepairBeforeRelay(t *testing.T
 	}))
 	defer server.Close()
 	insertVideoAssetResolveChannel(t, 11, "default", modelName)
-	settings, err := common.Marshal(dto.ChannelSettings{AssetBaseURL: server.URL})
+	settings, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: server.URL})
 	require.NoError(t, err)
 	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 11).Updates(map[string]any{
 		"type":    constant.ChannelTypeTurboVideo,
@@ -838,11 +840,14 @@ func TestResolveVideoAssetsForTaskSetsMatchedAutoGroup(t *testing.T) {
 
 	originalAutoGroups := setting.AutoGroups2JsonString()
 	originalUsableGroups := setting.UserUsableGroups2JSONString()
-	require.NoError(t, setting.UpdateAutoGroupsByJsonString(`["default","vip"]`))
+	originalGroupRatios := ratio_setting.GroupRatio2JSONString()
+	require.NoError(t, setting.UpdateAutoGroupsByJsonString(`[]`))
 	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"default","vip":"vip"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":1}`))
 	t.Cleanup(func() {
 		require.NoError(t, setting.UpdateAutoGroupsByJsonString(originalAutoGroups))
 		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalUsableGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalGroupRatios))
 	})
 
 	ctx := newVideoAssetResolveContext(t, `{
@@ -850,6 +855,7 @@ func TestResolveVideoAssetsForTaskSetsMatchedAutoGroup(t *testing.T) {
 		"content":[{"type":"image_url","image_url":{"url":"asset://asset-public-1"}}]
 	}`)
 	common.SetContextKey(ctx, constant.ContextKeyUsingGroup, "auto")
+	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip"})
 	info := &relaycommon.RelayInfo{OriginModelName: modelName}
 
 	taskErr := resolveVideoAssetsForTask(ctx, info)

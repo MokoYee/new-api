@@ -388,7 +388,7 @@ func requireVVDanceAssetMapping(c *gin.Context, modelName string) (bool, error) 
 		groups[0] = common.GetContextKeyString(c, constant.ContextKeyUserGroup)
 	}
 	if groups[0] == "auto" {
-		groups = service.GetUserAutoGroup(common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+		groups = service.GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
 	}
 	for _, group := range groups {
 		required, err := model.HasEnabledChannelTypeForGroupModel(group, modelName, constant.ChannelTypeVVDance)
@@ -409,7 +409,7 @@ func videoAssetAllowedGroup(c *gin.Context, modelName string, channelID int) str
 	}
 	if usingGroup == "auto" {
 		userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-		for _, group := range service.GetUserAutoGroup(userGroup) {
+		for _, group := range service.GetRequestAutoGroups(c, userGroup) {
 			if model.IsChannelEnabledForGroupModel(group, modelName, channelID) {
 				return group
 			}

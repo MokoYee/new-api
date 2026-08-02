@@ -3,7 +3,7 @@ name: Publish Docker image
 on:
   push:
     branches:
-      - "botapi-custom-v*"
+      - "botapi-v*"
     tags:
       - "v*"
   workflow_dispatch:

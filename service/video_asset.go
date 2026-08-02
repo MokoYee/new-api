@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -134,7 +135,7 @@ func SelectVideoAssetChannel(c *gin.Context, modelName string) (*model.Channel, 
 	}
 	if usingGroup == "auto" {
 		userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-		for _, group := range GetUserAutoGroup(userGroup) {
+		for _, group := range GetRequestAutoGroups(c, userGroup) {
 			channel, err := randomAssetChannelForGroup(group, modelName)
 			if err != nil {
 				return nil, group, err
@@ -200,7 +201,7 @@ func randomAssetChannelForGroup(group, modelName string) (*model.Channel, error)
 	return weighted[0], nil
 }
 
-func NewVideoAssetAdapter(name string, channel *model.Channel, setting dto.ChannelSettings) (VideoAssetAdapter, error) {
+func NewVideoAssetAdapter(name string, channel *model.Channel, setting relaydto.ChannelSettings) (VideoAssetAdapter, error) {
 	switch strings.TrimSpace(name) {
 	case VideoAssetAdapterXingyunTC:
 		baseURL := strings.TrimSpace(setting.AssetBaseURL)

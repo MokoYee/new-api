@@ -7,8 +7,9 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -227,7 +228,7 @@ func TestRespondTaskErrorNormalizesProviderErrors(t *testing.T) {
 			c.Set("channel_id", 90)
 			c.Set("channel_name", "video-upstream")
 
-			respondTaskError(c, &dto.TaskError{
+			respondTaskError(c, &taskdto.TaskError{
 				Code:       tt.code,
 				Message:    tt.message,
 				Data:       tt.data,

@@ -14,6 +14,9 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -54,7 +57,7 @@ func newUnifiedVideoMaterialTestContext(t *testing.T, tokenID int, group string)
 
 func insertUnifiedTurboChannel(t *testing.T, id int, baseURL, group string, multiKey bool) {
 	t.Helper()
-	setting, err := common.Marshal(dto.ChannelSettings{AssetBaseURL: baseURL})
+	setting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: baseURL})
 	require.NoError(t, err)
 	require.NoError(t, model.DB.Create(&model.Channel{
 		Id:      id,
@@ -758,6 +761,37 @@ func TestSelectUnifiedVideoMaterialChannelRejectsAmbiguousAndMultiKey(t *testing
 	require.Nil(t, channel)
 	require.NotNil(t, materialErr)
 	assert.Equal(t, "asset_channel_unavailable", materialErr.Code)
+}
+
+func TestSelectUnifiedVideoMaterialChannelUsesTokenAutoGroups(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 3, server.URL, "vip", false)
+
+	originalAutoGroups := setting.AutoGroups2JsonString()
+	originalUsableGroups := setting.UserUsableGroups2JSONString()
+	originalGroupRatios := ratio_setting.GroupRatio2JSONString()
+	require.NoError(t, setting.UpdateAutoGroupsByJsonString(`[]`))
+	require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(`{"default":"default","vip":"vip"}`))
+	require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"vip":1}`))
+	t.Cleanup(func() {
+		require.NoError(t, setting.UpdateAutoGroupsByJsonString(originalAutoGroups))
+		require.NoError(t, setting.UpdateUserUsableGroupsByJSONString(originalUsableGroups))
+		require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(originalGroupRatios))
+	})
+
+	ctx := newUnifiedVideoMaterialTestContext(t, 8, "default")
+	common.SetContextKey(ctx, constant.ContextKeyUsingGroup, "auto")
+	common.SetContextKey(ctx, constant.ContextKeyTokenAutoGroups, []string{"vip"})
+
+	channel, _, materialErr := SelectUnifiedVideoMaterialChannel(ctx)
+
+	require.Nil(t, materialErr)
+	require.NotNil(t, channel)
+	assert.Equal(t, 3, channel.Id)
 }
 
 func TestCreateUnifiedVideoAssetRejectsChannelOutsideCurrentGroup(t *testing.T) {

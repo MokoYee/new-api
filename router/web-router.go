@@ -13,27 +13,23 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// ThemeAssets holds the embedded frontend assets for both themes.
-type ThemeAssets struct {
-	DefaultBuildFS   embed.FS
-	DefaultIndexPage []byte
-	ClassicBuildFS   embed.FS
-	ClassicIndexPage []byte
+// WebAssets holds the embedded dashboard frontend assets.
+type WebAssets struct {
+	BuildFS   embed.FS
+	IndexPage []byte
 }
 
-func SetWebRouter(router *gin.Engine, assets ThemeAssets) {
-	defaultFS := common.EmbedFolder(assets.DefaultBuildFS, "web/default/dist")
-	classicFS := common.EmbedFolder(assets.ClassicBuildFS, "web/classic/dist")
-	themeFS := common.NewThemeAwareFS(defaultFS, classicFS)
+func SetWebRouter(router *gin.Engine, assets WebAssets) {
+	frontendFS := common.EmbedFolder(assets.BuildFS, "web/dist")
 
 	router.Use(gzip.Gzip(gzip.DefaultCompression))
 	router.Use(middleware.GlobalWebRateLimit())
 	router.Use(middleware.Cache())
-	router.Use(static.Serve("/", themeFS))
+	router.Use(static.Serve("/", frontendFS))
 	router.NoRoute(webNoRouteHandler(assets))
 }
 
-func webNoRouteHandler(assets ThemeAssets) gin.HandlerFunc {
+func webNoRouteHandler(assets WebAssets) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Set(middleware.RouteTagKey, "web")
 		path := c.Request.URL.Path
@@ -47,10 +43,6 @@ func webNoRouteHandler(assets ThemeAssets) gin.HandlerFunc {
 			return
 		}
 		c.Header("Cache-Control", "no-cache, must-revalidate")
-		if common.GetTheme() == "classic" {
-			c.Data(http.StatusOK, "text/html; charset=utf-8", assets.ClassicIndexPage)
-		} else {
-			c.Data(http.StatusOK, "text/html; charset=utf-8", assets.DefaultIndexPage)
-		}
+		c.Data(http.StatusOK, "text/html; charset=utf-8", assets.IndexPage)
 	}
 }

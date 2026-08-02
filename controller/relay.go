@@ -12,7 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/dto"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
@@ -22,9 +22,10 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
-	"github.com/QuantumNous/new-api/types"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/samber/lo"
@@ -51,6 +52,8 @@ func relayHandler(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIErro
 		err = relay.EmbeddingHelper(c, info)
 	case relayconstant.RelayModeResponses, relayconstant.RelayModeResponsesCompact:
 		err = relay.ResponsesHelper(c, info)
+	case relayconstant.RelayModeAlphaSearch:
+		err = relay.AlphaSearchHelper(c, info)
 	default:
 		err = relay.TextHelper(c, info)
 	}
@@ -268,6 +271,11 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 				}
 				break
 			}
+		}
+		addUsedChannel(c, channel.Id)
+		if billingErr := service.PrepareTieredBillingForSelectedGroup(c, relayInfo); billingErr != nil {
+			newAPIError = billingErr
+			break
 		}
 
 		bodyStorage, bodyErr := common.GetBodyStorage(c)
@@ -546,15 +554,14 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 		}, nil
 	}
 	channel, selectGroup, err := service.CacheGetRandomSatisfiedChannel(retryParam)
-
-	info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
-
 	if err != nil {
 		return nil, types.NewError(fmt.Errorf("获取分组 %s 下模型 %s 的可用渠道失败（retry）: %s", selectGroup, info.OriginModelName, err.Error()), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
 	if channel == nil {
 		return nil, types.NewError(fmt.Errorf("分组 %s 下模型 %s 的可用渠道不存在（retry）", selectGroup, info.OriginModelName), types.ErrorCodeGetChannelFailed, types.ErrOptionWithSkipRetry())
 	}
+
+	info.PriceData.GroupRatioInfo = helper.HandleGroupRatio(c, info)
 
 	newAPIError := middleware.SetupContextForSelectedChannel(c, channel, info.OriginModelName)
 	if newAPIError != nil {
@@ -752,7 +759,7 @@ func RelayMidjourney(c *gin.Context) {
 		return
 	}
 
-	var mjErr *dto.MidjourneyResponse
+	var mjErr *taskdto.MidjourneyResponse
 	switch relayInfo.RelayMode {
 	case relayconstant.RelayModeMidjourneyNotify:
 		mjErr = relay.RelayMidjourneyNotify(c)
@@ -811,7 +818,7 @@ func RelayTaskFetch(c *gin.Context) {
 	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatTask, nil, nil)
 	if err != nil {
 		if relayconstant.IsOfficialVideoTaskDetailPath(c.Request.URL.Path) {
-			respondTaskError(c, &dto.TaskError{
+			respondTaskError(c, &taskdto.TaskError{
 				Code:       "gen_relay_info_failed",
 				Message:    err.Error(),
 				StatusCode: http.StatusInternalServerError,
@@ -819,7 +826,7 @@ func RelayTaskFetch(c *gin.Context) {
 			})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, &dto.TaskError{
+		c.JSON(http.StatusInternalServerError, &taskdto.TaskError{
 			Code:       "gen_relay_info_failed",
 			Message:    err.Error(),
 			StatusCode: http.StatusInternalServerError,
@@ -835,7 +842,7 @@ func RelayTask(c *gin.Context) {
 	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatTask, nil, nil)
 	if err != nil {
 		if relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) {
-			respondTaskError(c, &dto.TaskError{
+			respondTaskError(c, &taskdto.TaskError{
 				Code:       "gen_relay_info_failed",
 				Message:    err.Error(),
 				StatusCode: http.StatusInternalServerError,
@@ -843,7 +850,7 @@ func RelayTask(c *gin.Context) {
 			})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, &dto.TaskError{
+		c.JSON(http.StatusInternalServerError, &taskdto.TaskError{
 			Code:       "gen_relay_info_failed",
 			Message:    err.Error(),
 			StatusCode: http.StatusInternalServerError,
@@ -864,7 +871,7 @@ func RelayTask(c *gin.Context) {
 	}
 
 	var result *relay.TaskSubmitResult
-	var taskErr *dto.TaskError
+	var taskErr *taskdto.TaskError
 	isOfficialVideoTask := relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
 	isVolcArkVideoTask := relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path)
 	var volcArkContext *model.VolcArkTaskContext
@@ -1088,7 +1095,7 @@ func RelayTask(c *gin.Context) {
 			service.LogTaskConsumption(c, relayInfo)
 			if isOfficialVideoTask {
 				if isVolcArkVideoTask {
-					c.JSON(http.StatusOK, dto.VolcArkVideoTaskCreatedResponse{ID: task.TaskID})
+					c.JSON(http.StatusOK, taskdto.VolcArkVideoTaskCreatedResponse{ID: task.TaskID})
 				} else {
 					c.JSON(http.StatusOK, officialVideoTaskCreatedResponse(task))
 				}
@@ -1101,7 +1108,7 @@ func RelayTask(c *gin.Context) {
 	}
 }
 
-func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr *dto.TaskError) (bool, *dto.TaskError) {
+func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr *taskdto.TaskError) (bool, *taskdto.TaskError) {
 	if taskErr == nil || info == nil || info.TaskRelayInfo == nil {
 		return false, nil
 	}
@@ -1229,7 +1236,7 @@ func (w *suppressedTaskResponseWriter) Flush() {
 	w.WriteHeaderNow()
 }
 
-func normalizeTaskSubmitOutcome(c *gin.Context, result *relay.TaskSubmitResult, taskErr *dto.TaskError) *dto.TaskError {
+func normalizeTaskSubmitOutcome(c *gin.Context, result *relay.TaskSubmitResult, taskErr *taskdto.TaskError) *taskdto.TaskError {
 	if result != nil && taskErr == nil {
 		return nil
 	}
@@ -1240,7 +1247,7 @@ func normalizeTaskSubmitOutcome(c *gin.Context, result *relay.TaskSubmitResult, 
 }
 
 // respondTaskError writes the public Task error response.
-func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
+func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
 	path := c.Request.URL.Path
 	requestID := c.GetString(common.RequestIdKey)
 	upstreamHTTPError := !taskErr.LocalError && taskErr.Code == "fail_to_fetch_task"
@@ -1286,7 +1293,7 @@ func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 	}
 
 	if sanitizedCode != "" {
-		c.JSON(taskErr.StatusCode, &dto.TaskError{
+		c.JSON(taskErr.StatusCode, &taskdto.TaskError{
 			Code:       sanitizedCode,
 			Message:    sanitizedMessage,
 			Data:       nil,
@@ -1300,8 +1307,8 @@ func respondTaskError(c *gin.Context, taskErr *dto.TaskError) {
 }
 
 // normalizeUpstreamTaskError 将不同供应商的错误字段映射到平台固定的 Task 错误协议。
-func normalizeUpstreamTaskError(taskErr *dto.TaskError, requestID string) *dto.TaskError {
-	response := &dto.TaskError{
+func normalizeUpstreamTaskError(taskErr *taskdto.TaskError, requestID string) *taskdto.TaskError {
+	response := &taskdto.TaskError{
 		Code:       taskErr.Code,
 		Message:    taskErr.Message,
 		Data:       nil,
@@ -1353,7 +1360,7 @@ func normalizeUpstreamTaskError(taskErr *dto.TaskError, requestID string) *dto.T
 	return response
 }
 
-func decideTaskRetry(c *gin.Context, info *relaycommon.RelayInfo, taskErr *dto.TaskError, retryTimes int) RetryDecision {
+func decideTaskRetry(c *gin.Context, info *relaycommon.RelayInfo, taskErr *taskdto.TaskError, retryTimes int) RetryDecision {
 	safetyEnabled, payloadStarted, elapsed, maxElapsed := retryPolicySafetyInput(c, info)
 	statusCode := 0
 	if info != nil {

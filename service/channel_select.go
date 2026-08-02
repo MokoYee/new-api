@@ -7,7 +7,6 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 )
@@ -114,10 +113,10 @@ func cacheGetRandomSatisfiedChannelByRound(param *RetryParam) (*model.Channel, s
 	userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
 	groups := []string{param.TokenGroup}
 	if param.TokenGroup == "auto" {
-		if len(setting.GetAutoGroups()) == 0 {
+		groups = GetRequestAutoGroups(param.Ctx, userGroup)
+		if len(groups) == 0 {
 			return nil, param.TokenGroup, errors.New("auto groups is not enabled")
 		}
-		groups = GetUserAutoGroup(userGroup)
 		crossGroupRetry := common.GetContextKeyBool(param.Ctx, constant.ContextKeyTokenCrossGroupRetry)
 		currentGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyAutoGroup)
 		if currentGroup != "" {
@@ -142,10 +141,13 @@ func cacheGetRandomSatisfiedChannelLegacy(param *RetryParam) (*model.Channel, st
 	userGroup := common.GetContextKeyString(param.Ctx, constant.ContextKeyUserGroup)
 
 	if param.TokenGroup == "auto" {
-		if len(setting.GetAutoGroups()) == 0 {
+		autoGroups := GetRequestAutoGroups(param.Ctx, userGroup)
+		if len(autoGroups) == 0 {
 			return nil, selectGroup, errors.New("auto groups is not enabled")
 		}
-		autoGroups := GetUserAutoGroup(userGroup)
+
+		// startGroupIndex: the group index to start searching from
+		// startGroupIndex: 开始搜索的分组索引
 		startGroupIndex := 0
 		crossGroupRetry := common.GetContextKeyBool(param.Ctx, constant.ContextKeyTokenCrossGroupRetry)
 

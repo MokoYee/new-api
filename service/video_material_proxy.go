@@ -685,7 +685,7 @@ func selectVideoMaterialChannel(c *gin.Context, modelName string) (*model.Channe
 	}
 	if usingGroup == "auto" {
 		userGroup := common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-		for _, group := range GetUserAutoGroup(userGroup) {
+		for _, group := range GetRequestAutoGroups(c, userGroup) {
 			channel, err := selectVideoMaterialChannelForGroup(group, modelName)
 			if err != nil {
 				return nil, group, err

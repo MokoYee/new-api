@@ -13,8 +13,8 @@ import (
 func TestMissingStaticAssetDoesNotFallBackToIndexPage(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.NoRoute(webNoRouteHandler(ThemeAssets{
-		DefaultIndexPage: []byte("<html>latest frontend</html>"),
+	engine.NoRoute(webNoRouteHandler(WebAssets{
+		IndexPage: []byte("<html>latest frontend</html>"),
 	}))
 
 	recorder := httptest.NewRecorder()

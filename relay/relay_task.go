@@ -12,13 +12,14 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/dto"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
@@ -39,7 +40,7 @@ var upstreamVideoAssetIDPattern = regexp.MustCompile(`(?i)\b(?:asset|material|dl
 // （通过 info.LockedChannel，重试时复用同一渠道并轮换 key），
 // 以及提取 OtherRatios（时长、分辨率）。
 // 该函数在控制器的重试循环之前调用一次，其结果通过 info 字段和上下文持久化。
-func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError {
+func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *taskdto.TaskError {
 	// 检测 remix action
 	path := c.Request.URL.Path
 	if strings.Contains(path, "/v1/videos/") && strings.HasSuffix(path, "/remix") {
@@ -146,7 +147,7 @@ func ResolveOriginTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskErr
 // 估算计费(EstimateBilling) → 计算价格 → 预扣费（仅首次）→
 // 构建/发送/解析上游请求 → 提交后计费调整(AdjustBillingOnSubmit)。
 // 控制器负责 defer Refund 和成功后 Settle。
-func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitResult, *dto.TaskError) {
+func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitResult, *taskdto.TaskError) {
 	info.InitChannelMeta(c)
 
 	// 1. 确定 platform → 创建适配器 → 验证请求
@@ -305,13 +306,13 @@ func noteTaskQuotaClamp(info *relaycommon.RelayInfo, clamp *common.QuotaClamp) {
 	}
 }
 
-var fetchRespBuilders = map[int]func(c *gin.Context) (respBody []byte, taskResp *dto.TaskError){
+var fetchRespBuilders = map[int]func(c *gin.Context) (respBody []byte, taskResp *taskdto.TaskError){
 	relayconstant.RelayModeSunoFetchByID:  sunoFetchByIDRespBodyBuilder,
 	relayconstant.RelayModeSunoFetch:      sunoFetchRespBodyBuilder,
 	relayconstant.RelayModeVideoFetchByID: videoFetchByIDRespBodyBuilder,
 }
 
-func RelayTaskFetch(c *gin.Context, relayMode int) (taskResp *dto.TaskError) {
+func RelayTaskFetch(c *gin.Context, relayMode int) (taskResp *taskdto.TaskError) {
 	respBuilder, ok := fetchRespBuilders[relayMode]
 	if !ok {
 		taskResp = service.TaskErrorWrapperLocal(errors.New("invalid_relay_mode"), "invalid_relay_mode", http.StatusBadRequest)
@@ -334,7 +335,7 @@ func RelayTaskFetch(c *gin.Context, relayMode int) (taskResp *dto.TaskError) {
 	return
 }
 
-func sunoFetchRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *dto.TaskError) {
+func sunoFetchRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *taskdto.TaskError) {
 	userId := c.GetInt("id")
 	var condition = struct {
 		IDs    []any  `json:"ids"`
@@ -358,14 +359,14 @@ func sunoFetchRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *dto.Ta
 	} else {
 		tasks = make([]any, 0)
 	}
-	respBody, err = common.Marshal(dto.TaskResponse[[]any]{
+	respBody, err = common.Marshal(taskdto.TaskResponse[[]any]{
 		Code: "success",
 		Data: tasks,
 	})
 	return
 }
 
-func sunoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *dto.TaskError) {
+func sunoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *taskdto.TaskError) {
 	taskId := c.Param("id")
 	userId := c.GetInt("id")
 
@@ -379,14 +380,14 @@ func sunoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *dt
 		return
 	}
 
-	respBody, err = common.Marshal(dto.TaskResponse[any]{
+	respBody, err = common.Marshal(taskdto.TaskResponse[any]{
 		Code: "success",
 		Data: TaskModel2Dto(originTask),
 	})
 	return
 }
 
-func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *dto.TaskError) {
+func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *taskdto.TaskError) {
 	taskId := c.Param("task_id")
 	if taskId == "" {
 		taskId = c.GetString("task_id")
@@ -466,7 +467,7 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 	}
 
 	// 通用 TaskDto 格式
-	respBody, err = common.Marshal(dto.TaskResponse[any]{
+	respBody, err = common.Marshal(taskdto.TaskResponse[any]{
 		Code: "success",
 		Data: TaskModel2Dto(originTask),
 	})
@@ -553,7 +554,7 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 		"task_id":  task.TaskID,
 		"url":      task.GetResultURL(),
 	}
-	respBody, _ := common.Marshal(dto.TaskResponse[any]{
+	respBody, _ := common.Marshal(taskdto.TaskResponse[any]{
 		Code: "success",
 		Data: out,
 	})
@@ -599,8 +600,8 @@ func mapTaskStatusToSimple(status model.TaskStatus) string {
 	}
 }
 
-func TaskModel2Dto(task *model.Task) *dto.TaskDto {
-	return &dto.TaskDto{
+func TaskModel2Dto(task *model.Task) *taskdto.TaskDto {
+	return &taskdto.TaskDto{
 		ID:         task.ID,
 		CreatedAt:  task.CreatedAt,
 		UpdatedAt:  task.UpdatedAt,
@@ -630,7 +631,7 @@ func TaskModel2LegacyVideoGenerationTask(task *model.Task) *dto.LegacyVideoGener
 	response := &dto.LegacyVideoGenerationTaskResponse{
 		Object:  "video",
 		Status:  dto.VideoStatusUnknown,
-		Code:    dto.TaskSuccessCode,
+		Code:    taskdto.TaskSuccessCode,
 		Message: "",
 	}
 	if task == nil {
@@ -690,7 +691,7 @@ func TaskModel2LegacyVideoGenerationTask(task *model.Task) *dto.LegacyVideoGener
 }
 
 // TaskModel2VideoGenerationTask 将内部任务转换为统一视频任务公开契约。
-func TaskModel2VideoGenerationTask(task *model.Task) *dto.VideoGenerationTaskResponse {
+func TaskModel2VideoGenerationTask(task *model.Task) *taskdto.VideoGenerationTaskResponse {
 	createdAt := task.CreatedAt
 	if createdAt == 0 {
 		createdAt = task.SubmitTime
@@ -704,7 +705,7 @@ func TaskModel2VideoGenerationTask(task *model.Task) *dto.VideoGenerationTaskRes
 		modelName = task.Properties.UpstreamModelName
 	}
 
-	response := &dto.VideoGenerationTaskResponse{
+	response := &taskdto.VideoGenerationTaskResponse{
 		ID:        task.TaskID,
 		Model:     modelName,
 		Status:    videoGenerationTaskStatus(task.Status),
@@ -721,11 +722,11 @@ func TaskModel2VideoGenerationTask(task *model.Task) *dto.VideoGenerationTaskRes
 			)
 		}
 		if videoURL != "" {
-			response.Content = &dto.VideoGenerationTaskContent{VideoURL: videoURL}
+			response.Content = &taskdto.VideoGenerationTaskContent{VideoURL: videoURL}
 		}
 		completionTokens, totalTokens := relaycommon.ExtractTaskUsageTokens(task.Data)
 		if completionTokens > 0 || totalTokens > 0 {
-			response.Usage = &dto.VideoGenerationTaskUsage{
+			response.Usage = &taskdto.VideoGenerationTaskUsage{
 				CompletionTokens: completionTokens,
 				TotalTokens:      totalTokens,
 			}
@@ -737,12 +738,12 @@ func TaskModel2VideoGenerationTask(task *model.Task) *dto.VideoGenerationTaskRes
 	return response
 }
 
-func publicVideoGenerationTaskError(task *model.Task) *dto.VideoGenerationTaskError {
+func publicVideoGenerationTaskError(task *model.Task) *taskdto.VideoGenerationTaskError {
 	const fallbackMessage = "The video generation task failed."
 
 	reason := strings.TrimSpace(task.FailReason)
 	if reason == "" {
-		return &dto.VideoGenerationTaskError{Code: "task_failed", Message: fallbackMessage}
+		return &taskdto.VideoGenerationTaskError{Code: "task_failed", Message: fallbackMessage}
 	}
 
 	// 内部任务日志保留完整 FailReason；对外响应仅移除会暴露路由实现的上游标识。
@@ -776,7 +777,7 @@ func publicVideoGenerationTaskError(task *model.Task) *dto.VideoGenerationTaskEr
 	if message == "" {
 		message = fallbackMessage
 	}
-	return &dto.VideoGenerationTaskError{Code: code, Message: message}
+	return &taskdto.VideoGenerationTaskError{Code: code, Message: message}
 }
 
 func isVideoTaskErrorCode(value string) bool {

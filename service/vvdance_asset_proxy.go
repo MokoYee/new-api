@@ -601,7 +601,7 @@ func vvdanceAssetCandidateGroups(c *gin.Context) []string {
 		}
 		return []string{usingGroup}
 	}
-	return GetUserAutoGroup(common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+	return GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
 }
 
 func normalizeVVDanceAssetStatus(status string) string {

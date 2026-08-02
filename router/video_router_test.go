@@ -51,7 +51,7 @@ func TestVVDancePrivateAssetRouteIsNotRegistered(t *testing.T) {
 	t.Cleanup(func() { common.IsMasterNode = previousIsMasterNode })
 
 	engine := gin.New()
-	SetRouter(engine, ThemeAssets{})
+	SetRouter(engine, WebAssets{})
 	for _, route := range engine.Routes() {
 		require.NotEqual(t, "/api/open/v1/local-assets", route.Path, "VVDance 私有素材公网路由必须保持下线")
 	}

@@ -8,10 +8,8 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/gin-contrib/sessions"
-	"github.com/gin-contrib/sessions/cookie"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
@@ -21,7 +19,6 @@ import (
 func newSecurityTestAPIRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.Use(sessions.Sessions("session", cookie.NewStore([]byte("user-groups-route-test"))))
 	SetApiRouter(engine)
 	return engine
 }
@@ -81,7 +78,11 @@ func TestIntradayUsageRouteMatchesAnalyticsScopePermission(t *testing.T) {
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	common.RedisEnabled = false
 	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UsageIntradayUserStats{}, &model.UsageIntradayUserState{}))
-	user := model.User{Id: 901, Username: "intraday-scope-user", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default"}
+	accessToken := "intraday-route-scope-test-token"
+	user := model.User{
+		Id: 901, Username: "intraday-scope-user", Role: common.RoleCommonUser,
+		Status: common.UserStatusEnabled, Group: "default", AccessToken: &accessToken, AuthVersion: 1,
+	}
 	user.SetSetting(dto.UserSetting{})
 	require.NoError(t, db.Create(&user).Error)
 	t.Cleanup(func() {
@@ -97,29 +98,12 @@ func TestIntradayUsageRouteMatchesAnalyticsScopePermission(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
-	engine.Use(sessions.Sessions("session", cookie.NewStore([]byte("intraday-route-scope-test"))))
-	engine.GET("/__test_login", func(c *gin.Context) {
-		session := sessions.Default(c)
-		session.Set("username", user.Username)
-		session.Set("role", user.Role)
-		session.Set("id", user.Id)
-		session.Set("status", user.Status)
-		session.Set("group", user.Group)
-		require.NoError(t, session.Save())
-		c.Status(http.StatusNoContent)
-	})
 	SetApiRouter(engine)
 
-	loginRecorder := httptest.NewRecorder()
-	engine.ServeHTTP(loginRecorder, httptest.NewRequest(http.MethodGet, "/__test_login", nil))
-	require.NotEmpty(t, loginRecorder.Result().Cookies())
 	perform := func(path string) *httptest.ResponseRecorder {
 		recorder := httptest.NewRecorder()
 		request := httptest.NewRequest(http.MethodGet, path, nil)
-		request.Header.Set("New-Api-User", "901")
-		for _, authCookie := range loginRecorder.Result().Cookies() {
-			request.AddCookie(authCookie)
-		}
+		request.Header.Set("Authorization", "Bearer "+accessToken)
 		engine.ServeHTTP(recorder, request)
 		return recorder
 	}

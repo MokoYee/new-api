@@ -56,6 +56,8 @@ const (
 	ChannelTypeReplicate      = 56
 	ChannelTypeCodex          = 57
 	ChannelTypeAdvancedCustom = 58
+	ChannelTypeSub2API        = 59
+	ChannelTypeNewAPI         = 60
 	ChannelTypeDummy          // this one is only for count, do not add any channel after this
 
 	ChannelTypeGenericVideo  = 10001
@@ -120,6 +122,8 @@ var ChannelBaseURLs = map[int]string{
 	ChannelTypeReplicate:      "https://api.replicate.com",
 	ChannelTypeCodex:          "https://chatgpt.com",
 	ChannelTypeAdvancedCustom: "",
+	ChannelTypeSub2API:        "",
+	ChannelTypeNewAPI:         "",
 	ChannelTypeGenericVideo:   "",
 	ChannelTypeTurboVideo:     "https://turbo-api.com",
 	ChannelTypeVVDance:        "",
@@ -183,6 +187,8 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeReplicate:      "Replicate",
 	ChannelTypeCodex:          "ChatGPT Subscription (Codex)",
 	ChannelTypeAdvancedCustom: "Advanced Custom",
+	ChannelTypeSub2API:        "Sub2API",
+	ChannelTypeNewAPI:         "New API",
 	ChannelTypeGenericVideo:   "GenericVideo",
 	ChannelTypeTurboVideo:     "TurboVideo",
 	ChannelTypeVVDance:        "VVDance",

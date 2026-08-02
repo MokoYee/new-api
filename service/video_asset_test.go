@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -72,7 +73,7 @@ func TestSelectVideoAssetChannelSkipsNonAssetChannels(t *testing.T) {
 	const modelName = "dreamina-seedance-2-0-260128"
 	highPriority := int64(20)
 	lowPriority := int64(10)
-	assetSetting, err := common.Marshal(dto.ChannelSettings{AssetAdapter: VideoAssetAdapterXingyunTC})
+	assetSetting, err := common.Marshal(relaydto.ChannelSettings{AssetAdapter: VideoAssetAdapterXingyunTC})
 	require.NoError(t, err)
 
 	insertVideoAssetServiceChannel(t, model.Channel{
@@ -110,7 +111,7 @@ func TestSelectVideoAssetChannelRespectsAutoGroupPermissions(t *testing.T) {
 
 	const modelName = "dreamina-seedance-2-0-260128"
 	priority := int64(1)
-	assetSetting, err := common.Marshal(dto.ChannelSettings{AssetAdapter: VideoAssetAdapterXingyunTC})
+	assetSetting, err := common.Marshal(relaydto.ChannelSettings{AssetAdapter: VideoAssetAdapterXingyunTC})
 	require.NoError(t, err)
 	insertVideoAssetServiceChannel(t, model.Channel{
 		Id:       10,

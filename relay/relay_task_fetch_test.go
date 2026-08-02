@@ -10,8 +10,9 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/dto"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -164,7 +165,7 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 			responseBody, taskErr := videoFetchByIDRespBodyBuilder(c)
 			require.Nil(t, taskErr)
 
-			var response dto.VideoGenerationTaskResponse
+			var response taskdto.VideoGenerationTaskResponse
 			require.NoError(t, common.Unmarshal(responseBody, &response))
 			assert.Equal(t, tt.taskID, response.ID)
 			assert.Equal(t, tt.wantModel, response.Model)
@@ -360,7 +361,7 @@ func TestLegacyVideoTaskFetchReturnsCompatibleSanitizedResponse(t *testing.T) {
 	assert.Equal(t, 35, response.Progress)
 	assert.Nil(t, response.Metadata)
 	assert.Nil(t, response.Error)
-	assert.Equal(t, dto.TaskSuccessCode, response.Code)
+	assert.Equal(t, taskdto.TaskSuccessCode, response.Code)
 	assert.Equal(t, task.TaskID, response.Data.TaskID)
 	assert.Equal(t, string(model.TaskStatusInProgress), response.Data.Status)
 	assert.Equal(t, "35%", response.Data.Progress)

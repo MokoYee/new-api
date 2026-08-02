@@ -10,9 +10,10 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/dto"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -145,14 +146,14 @@ func TestParseTaskResultUsesBytePlusOfficialContract(t *testing.T) {
 
 func TestConfirmedMissingVideoAssetBindingsRequiresExactBytePlusAsset(t *testing.T) {
 	bindings := map[string]string{"asset-public": "asset-upstream"}
-	confirmed := (&TaskAdaptor{}).ConfirmedMissingVideoAssetBindings(&dto.TaskError{
+	confirmed := (&TaskAdaptor{}).ConfirmedMissingVideoAssetBindings(&taskdto.TaskError{
 		Code:       "fail_to_fetch_task",
 		StatusCode: http.StatusBadRequest,
 		Message:    `{"error":{"code":"InvalidParameter","message":"The specified asset asset-upstream is not found"}}`,
 	}, bindings)
 	assert.Equal(t, bindings, confirmed)
 
-	assert.Nil(t, (&TaskAdaptor{}).ConfirmedMissingVideoAssetBindings(&dto.TaskError{
+	assert.Nil(t, (&TaskAdaptor{}).ConfirmedMissingVideoAssetBindings(&taskdto.TaskError{
 		Code:       "fail_to_fetch_task",
 		StatusCode: http.StatusBadRequest,
 		Message:    `{"error":{"code":"InvalidParameter","message":"The specified asset asset-other is not found"}}`,

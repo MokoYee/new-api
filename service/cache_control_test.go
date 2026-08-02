@@ -14,10 +14,10 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/dto"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
-	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
@@ -378,18 +378,15 @@ func TestApplyUpstreamCacheControlJSONUsesOriginalRequestStreamOnRetry(t *testin
 
 	streamContext, _ := gin.CreateTestContext(httptest.NewRecorder())
 	streamContext.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
-	streamInfo := *info
-	streamInfo.IsStream = true
-	assert.Equal(t, body, ApplyUpstreamCacheControlJSON(streamContext, &streamInfo, body))
+	info.IsStream = true
+	assert.Equal(t, body, ApplyUpstreamCacheControlJSON(streamContext, info, body))
 	_, ok := getUpstreamCacheControlMeta(streamContext)
 	assert.False(t, ok)
 
 	retryContext, _ := gin.CreateTestContext(httptest.NewRecorder())
 	retryContext.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	retryContext.Set(string(constant.ContextKeyIsStream), false)
-	retryInfo := *info
-	retryInfo.IsStream = true
-	assert.NotEqual(t, body, ApplyUpstreamCacheControlJSON(retryContext, &retryInfo, body))
+	assert.NotEqual(t, body, ApplyUpstreamCacheControlJSON(retryContext, info, body))
 }
 
 func TestMatchUpstreamCacheControlRuleUsesLargeRequestFloor(t *testing.T) {
