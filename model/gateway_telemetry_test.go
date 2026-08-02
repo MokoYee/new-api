@@ -143,10 +143,14 @@ func TestGetBillingEventsAfterContextReadsExistingConsumeLogs(t *testing.T) {
 	assert.Equal(t, fmt.Sprintf("log-%d", consume.Id), rows[0].EventId)
 	assert.Equal(t, int64(1000), rows[0].RecordedAt)
 	assert.Equal(t, "video_task", rows[0].BusinessKind)
+	assert.Equal(t, "task_submit", rows[0].BillingStage)
+	assert.Equal(t, 1, rows[0].BusinessRequestCount)
 	assert.Equal(t, int64(770000), rows[0].QuotaUnits)
 	assert.Equal(t, int64(10), rows[0].PromptTokens)
 	assert.Equal(t, int64(20), rows[0].CompletionTokens)
 	assert.Equal(t, "refund", rows[1].BillingEventType)
+	assert.Equal(t, "task_refund", rows[1].BillingStage)
+	assert.Zero(t, rows[1].BusinessRequestCount)
 
 	afterConsume, err := GetBillingEventsAfterContext(
 		context.Background(), GatewayTelemetryCursor{Id: int64(consume.Id)}, 10,
@@ -154,6 +158,55 @@ func TestGetBillingEventsAfterContextReadsExistingConsumeLogs(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, afterConsume, 1)
 	assert.Equal(t, "req-refund", afterConsume[0].RequestId)
+}
+
+func TestBillingEventSemanticsCountOnlyBusinessSubmissions(t *testing.T) {
+	tests := []struct {
+		name         string
+		logType      int
+		businessKind string
+		other        map[string]interface{}
+		wantStage    string
+		wantRequests int
+	}{
+		{
+			name: "relay consume", logType: LogTypeConsume, businessKind: "relay",
+			wantStage: "relay_consume", wantRequests: 1,
+		},
+		{
+			name: "task submit", logType: LogTypeConsume, businessKind: "video_task",
+			other:     map[string]interface{}{"is_task": true, "task_id": "task-1"},
+			wantStage: "task_submit", wantRequests: 1,
+		},
+		{
+			name: "task supplement", logType: LogTypeConsume, businessKind: "video_task",
+			other:     map[string]interface{}{"task_id": "task-1", "pre_consumed_quota": 100, "actual_quota": 120},
+			wantStage: "task_settlement", wantRequests: 0,
+		},
+		{
+			name: "task settlement refund", logType: LogTypeRefund, businessKind: "video_task",
+			other:     map[string]interface{}{"task_id": "task-1", "pre_consumed_quota": 100, "actual_quota": 80},
+			wantStage: "task_settlement", wantRequests: 0,
+		},
+		{
+			name: "task failure refund", logType: LogTypeRefund, businessKind: "video_task",
+			other:     map[string]interface{}{"task_id": "task-1", "reason": "failed"},
+			wantStage: "task_refund", wantRequests: 0,
+		},
+		{
+			name: "task adjustment", logType: LogTypeManage, businessKind: "async_task",
+			other:     map[string]interface{}{"task_id": "task-1"},
+			wantStage: "task_adjustment", wantRequests: 0,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			stage, requests := billingEventSemantics(test.logType, test.businessKind, test.other)
+			assert.Equal(t, test.wantStage, stage)
+			assert.Equal(t, test.wantRequests, requests)
+		})
+	}
 }
 
 func TestGetLatestBillingEventCursorIgnoresNonBillingLogs(t *testing.T) {
