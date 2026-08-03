@@ -6,9 +6,23 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+type legacyVideoMaterialLogSchema struct {
+	VideoMaterialLog  `gorm:"embedded"`
+	RequestBody       string `gorm:"column:request_body;type:text"`
+	ResponseBody      string `gorm:"column:response_body;type:text"`
+	RequestTruncated  bool   `gorm:"column:request_truncated;not null"`
+	ResponseTruncated bool   `gorm:"column:response_truncated;not null"`
+}
+
+func (legacyVideoMaterialLogSchema) TableName() string {
+	return "video_material_logs"
+}
 
 func setupVideoMaterialLogModelTest(t *testing.T) {
 	t.Helper()
@@ -19,20 +33,18 @@ func setupVideoMaterialLogModelTest(t *testing.T) {
 	})
 }
 
-func TestVideoMaterialLogListOmitsBodiesAndDetailReturnsBodies(t *testing.T) {
+func TestVideoMaterialLogListAndDetailReturnResultSummary(t *testing.T) {
 	setupVideoMaterialLogModelTest(t)
 	entries := []*VideoMaterialLog{
 		{
 			RequestID: "req-material-1", CreatedAt: 100, Username: "alice", ChannelID: 90,
 			Mode: VideoMaterialLogModeUnified, Action: "CreateAsset", Method: "POST", Path: "/api/v3/",
 			PublicAssetID: "asset-public-1", StatusCode: 200, Outcome: VideoMaterialLogOutcomeSuccess,
-			RequestBody: `{"URL":"https://example.com/1.png"}`, ResponseBody: `{"Result":{"Id":"asset-public-1"}}`,
 		},
 		{
 			RequestID: "req-material-2", CreatedAt: 200, Username: "bob", ChannelID: 91,
 			Mode: VideoMaterialLogModeTurboCompatible, Action: "CreateAsset", Method: "POST", Path: "/api/v1/assets",
 			StatusCode: 400, Outcome: VideoMaterialLogOutcomeFailure, ErrorCode: "InvalidParameter", ErrorMessage: "invalid source URL",
-			RequestBody: `{"url":"https://example.com/2.png"}`, ResponseBody: `{"error":{"code":"InvalidParameter"}}`,
 		},
 	}
 	for _, entry := range entries {
@@ -54,14 +66,38 @@ func TestVideoMaterialLogListOmitsBodiesAndDetailReturnsBodies(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "req-material-2", rows[0].RequestID)
 	assert.Equal(t, "invalid source URL", rows[0].ErrorMessage)
-	assert.Empty(t, rows[0].RequestBody)
-	assert.Empty(t, rows[0].ResponseBody)
 
 	detail, err := GetVideoMaterialLogByRequestID(context.Background(), "req-material-2")
 	require.NoError(t, err)
-	assert.JSONEq(t, entries[1].RequestBody, detail.RequestBody)
-	assert.JSONEq(t, entries[1].ResponseBody, detail.ResponseBody)
+	assert.Equal(t, "InvalidParameter", detail.ErrorCode)
 	assert.Equal(t, "invalid source URL", detail.ErrorMessage)
+}
+
+func TestInsertVideoMaterialLogSupportsLegacyPayloadColumnsUntilDropped(t *testing.T) {
+	originalLogDB := LOG_DB
+	db, err := gorm.Open(sqlite.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	LOG_DB = db
+	t.Cleanup(func() { LOG_DB = originalLogDB })
+	require.NoError(t, db.AutoMigrate(&legacyVideoMaterialLogSchema{}))
+
+	require.NoError(t, InsertVideoMaterialLog(context.Background(), &VideoMaterialLog{
+		RequestID: "req-material-legacy-schema", CreatedAt: 100,
+		Mode: VideoMaterialLogModeUnified, Action: "CreateAsset", Method: "POST", Path: "/api/v3/",
+		StatusCode: 200, Outcome: VideoMaterialLogOutcomeSuccess,
+	}))
+
+	var count int64
+	require.NoError(t, db.Table("video_material_logs").Where("request_id = ?", "req-material-legacy-schema").Count(&count).Error)
+	assert.Equal(t, int64(1), count)
+}
+
+func TestVideoMaterialLogSchemaOmitsPayloadColumns(t *testing.T) {
+	setupVideoMaterialLogModelTest(t)
+	assert.False(t, LOG_DB.Migrator().HasColumn(&VideoMaterialLog{}, "request_body"))
+	assert.False(t, LOG_DB.Migrator().HasColumn(&VideoMaterialLog{}, "response_body"))
+	assert.False(t, LOG_DB.Migrator().HasColumn(&VideoMaterialLog{}, "request_truncated"))
+	assert.False(t, LOG_DB.Migrator().HasColumn(&VideoMaterialLog{}, "response_truncated"))
 }
 
 func TestVideoMaterialLogParticipatesInLogRetention(t *testing.T) {
@@ -119,8 +155,6 @@ func TestInsertVideoMaterialLogNormalizesUTF8AndColumnLengths(t *testing.T) {
 		PublicAssetID: strings.Repeat("a", 140), ErrorCode: strings.Repeat("e", 140),
 		ErrorMessage: invalidUTF8 + strings.Repeat("错", 400),
 		StatusCode:   200, Outcome: VideoMaterialLogOutcomeSuccess,
-		RequestBody:  invalidUTF8 + strings.Repeat("界", VideoMaterialLogBodyLimit),
-		ResponseBody: invalidUTF8,
 	}
 	require.NoError(t, InsertVideoMaterialLog(context.Background(), entry))
 
@@ -130,10 +164,5 @@ func TestInsertVideoMaterialLogNormalizesUTF8AndColumnLengths(t *testing.T) {
 	assert.LessOrEqual(t, len(entry.PublicAssetID), 128)
 	assert.LessOrEqual(t, len(entry.ErrorCode), 128)
 	assert.LessOrEqual(t, len(entry.ErrorMessage), 1024)
-	assert.LessOrEqual(t, len(entry.RequestBody), VideoMaterialLogBodyLimit)
 	assert.True(t, utf8.ValidString(entry.ErrorMessage))
-	assert.True(t, utf8.ValidString(entry.RequestBody))
-	assert.True(t, utf8.ValidString(entry.ResponseBody))
-	assert.True(t, entry.RequestTruncated)
-	assert.True(t, entry.ResponseTruncated)
 }

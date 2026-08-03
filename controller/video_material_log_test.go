@@ -27,14 +27,13 @@ func setupVideoMaterialLogControllerTest(t *testing.T) {
 	t.Cleanup(func() { model.LOG_DB = originalLogDB })
 }
 
-func TestGetVideoMaterialLogsFiltersAndKeepsBodiesInDetailOnly(t *testing.T) {
+func TestGetVideoMaterialLogsFiltersAndReturnsResultSummary(t *testing.T) {
 	setupVideoMaterialLogControllerTest(t)
 	for _, entry := range []*model.VideoMaterialLog{
 		{
 			RequestID: "req-controller-1", CreatedAt: 100, Username: "alice", ChannelID: 90,
 			Mode: model.VideoMaterialLogModeUnified, Action: "CreateAsset", Method: "POST", Path: "/api/v3/",
 			PublicAssetID: "asset-controller-1", StatusCode: 200, Outcome: model.VideoMaterialLogOutcomeSuccess,
-			RequestBody: `{"URL":"https://example.com/a.png"}`, ResponseBody: `{"Result":{"Id":"asset-controller-1"}}`,
 		},
 		{
 			RequestID: "req-controller-2", CreatedAt: 200, Username: "bob", ChannelID: 91,
@@ -65,7 +64,6 @@ func TestGetVideoMaterialLogsFiltersAndKeepsBodiesInDetailOnly(t *testing.T) {
 	require.Equal(t, http.StatusOK, recorder.Code)
 	body = recorder.Body.String()
 	assert.Equal(t, "invalid source URL", gjson.Get(body, "data.items.0.error_message").String())
-	assert.False(t, gjson.Get(body, "data.items.0.response_body").Exists())
 
 	recorder = httptest.NewRecorder()
 	c, _ = gin.CreateTestContext(recorder)
@@ -73,8 +71,9 @@ func TestGetVideoMaterialLogsFiltersAndKeepsBodiesInDetailOnly(t *testing.T) {
 	c.Params = gin.Params{{Key: "request_id", Value: "req-controller-1"}}
 	GetVideoMaterialLog(c)
 	require.Equal(t, http.StatusOK, recorder.Code)
-	requestBody := gjson.Get(recorder.Body.String(), "data.request_body").String()
-	assert.Equal(t, "https://example.com/a.png", gjson.Get(requestBody, "URL").String())
+	assert.Equal(t, "asset-controller-1", gjson.Get(recorder.Body.String(), "data.public_asset_id").String())
+	assert.False(t, gjson.Get(recorder.Body.String(), "data.request_body").Exists())
+	assert.False(t, gjson.Get(recorder.Body.String(), "data.response_body").Exists())
 }
 
 func TestGetVideoMaterialLogsRejectsInvalidFilters(t *testing.T) {

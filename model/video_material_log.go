@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
@@ -10,40 +11,35 @@ import (
 )
 
 const (
-	VideoMaterialLogBodyLimit           = 16 * 1024
 	VideoMaterialLogModeUnified         = "unified"
 	VideoMaterialLogModeTurboCompatible = "turbo_compatible"
 	VideoMaterialLogOutcomeSuccess      = "success"
 	VideoMaterialLogOutcomeFailure      = "failure"
 )
 
-// VideoMaterialLog 记录一组客户可见的素材写请求和响应，
-// 不保存上游凭证及内部转换报文。
+// VideoMaterialLog 记录素材写请求的检索字段与结果摘要。
+// 完整客户及上游报文仅写入带请求 ID 的服务日志，不在数据库重复持久化。
 type VideoMaterialLog struct {
-	RequestID         string `json:"request_id" gorm:"column:request_id;type:varchar(128);primaryKey;index:idx_vml_created_request,priority:2;index:idx_vml_channel_created_request,priority:3;index:idx_vml_username_created_request,priority:3;index:idx_vml_outcome_created_request,priority:3"`
-	CreatedAt         int64  `json:"created_at" gorm:"column:created_at;bigint;index:idx_vml_created_request,priority:1;index:idx_vml_channel_created_request,priority:2;index:idx_vml_username_created_request,priority:2;index:idx_vml_outcome_created_request,priority:2"`
-	DurationMs        int64  `json:"duration_ms" gorm:"column:duration_ms;bigint;not null;default:0"`
-	UserID            int    `json:"user_id" gorm:"column:user_id"`
-	Username          string `json:"username" gorm:"column:username;type:varchar(128);index:idx_vml_username_created_request,priority:1;default:''"`
-	TokenID           int    `json:"token_id" gorm:"column:token_id;default:0"`
-	TokenName         string `json:"token_name" gorm:"column:token_name;type:varchar(128);default:''"`
-	GroupName         string `json:"group_name" gorm:"column:group_name;type:varchar(128);default:''"`
-	ChannelID         int    `json:"channel_id" gorm:"column:channel_id;index:idx_vml_channel_created_request,priority:1;default:0"`
-	ChannelName       string `json:"channel_name" gorm:"column:channel_name;type:varchar(255);default:''"`
-	Provider          string `json:"provider" gorm:"column:provider;type:varchar(64);default:''"`
-	Mode              string `json:"mode" gorm:"column:mode;type:varchar(32);not null"`
-	Action            string `json:"action" gorm:"column:action;type:varchar(64);not null"`
-	Method            string `json:"method" gorm:"column:method;type:varchar(16);not null"`
-	Path              string `json:"path" gorm:"column:path;type:varchar(255);not null"`
-	PublicAssetID     string `json:"public_asset_id" gorm:"column:public_asset_id;type:varchar(128);index;default:''"`
-	StatusCode        int    `json:"status_code" gorm:"column:status_code;not null;default:0"`
-	Outcome           string `json:"outcome" gorm:"column:outcome;type:varchar(16);index:idx_vml_outcome_created_request,priority:1;not null"`
-	ErrorCode         string `json:"error_code" gorm:"column:error_code;type:varchar(128);default:''"`
-	ErrorMessage      string `json:"error_message,omitempty" gorm:"column:error_message;type:varchar(1024);default:''"`
-	RequestBody       string `json:"request_body,omitempty" gorm:"column:request_body;type:text"`
-	ResponseBody      string `json:"response_body,omitempty" gorm:"column:response_body;type:text"`
-	RequestTruncated  bool   `json:"request_truncated,omitempty" gorm:"column:request_truncated;not null"`
-	ResponseTruncated bool   `json:"response_truncated,omitempty" gorm:"column:response_truncated;not null"`
+	RequestID     string `json:"request_id" gorm:"column:request_id;type:varchar(128);primaryKey;index:idx_vml_created_request,priority:2;index:idx_vml_channel_created_request,priority:3;index:idx_vml_username_created_request,priority:3;index:idx_vml_outcome_created_request,priority:3"`
+	CreatedAt     int64  `json:"created_at" gorm:"column:created_at;bigint;index:idx_vml_created_request,priority:1;index:idx_vml_channel_created_request,priority:2;index:idx_vml_username_created_request,priority:2;index:idx_vml_outcome_created_request,priority:2"`
+	DurationMs    int64  `json:"duration_ms" gorm:"column:duration_ms;bigint;not null;default:0"`
+	UserID        int    `json:"user_id" gorm:"column:user_id"`
+	Username      string `json:"username" gorm:"column:username;type:varchar(128);index:idx_vml_username_created_request,priority:1;default:''"`
+	TokenID       int    `json:"token_id" gorm:"column:token_id;default:0"`
+	TokenName     string `json:"token_name" gorm:"column:token_name;type:varchar(128);default:''"`
+	GroupName     string `json:"group_name" gorm:"column:group_name;type:varchar(128);default:''"`
+	ChannelID     int    `json:"channel_id" gorm:"column:channel_id;index:idx_vml_channel_created_request,priority:1;default:0"`
+	ChannelName   string `json:"channel_name" gorm:"column:channel_name;type:varchar(255);default:''"`
+	Provider      string `json:"provider" gorm:"column:provider;type:varchar(64);default:''"`
+	Mode          string `json:"mode" gorm:"column:mode;type:varchar(32);not null"`
+	Action        string `json:"action" gorm:"column:action;type:varchar(64);not null"`
+	Method        string `json:"method" gorm:"column:method;type:varchar(16);not null"`
+	Path          string `json:"path" gorm:"column:path;type:varchar(255);not null"`
+	PublicAssetID string `json:"public_asset_id" gorm:"column:public_asset_id;type:varchar(128);index;default:''"`
+	StatusCode    int    `json:"status_code" gorm:"column:status_code;not null;default:0"`
+	Outcome       string `json:"outcome" gorm:"column:outcome;type:varchar(16);index:idx_vml_outcome_created_request,priority:1;not null"`
+	ErrorCode     string `json:"error_code" gorm:"column:error_code;type:varchar(128);default:''"`
+	ErrorMessage  string `json:"error_message,omitempty" gorm:"column:error_message;type:varchar(1024);default:''"`
 }
 
 type VideoMaterialLogQuery struct {
@@ -61,7 +57,18 @@ type VideoMaterialLogQuery struct {
 
 const videoMaterialLogListColumns = "request_id, created_at, duration_ms, user_id, username, token_id, token_name, group_name, channel_id, channel_name, provider, mode, action, method, path, public_asset_id, status_code, outcome, error_code, error_message"
 
-const videoMaterialLogDetailColumns = videoMaterialLogListColumns + ", request_body, response_body, request_truncated, response_truncated"
+type videoMaterialLogLegacyColumns struct {
+	requestTruncated  bool
+	responseTruncated bool
+}
+
+type videoMaterialLogLegacyInsert struct {
+	VideoMaterialLog  `gorm:"embedded"`
+	RequestTruncated  bool `gorm:"column:request_truncated"`
+	ResponseTruncated bool `gorm:"column:response_truncated"`
+}
+
+var videoMaterialLogLegacyColumnCache sync.Map
 
 func InsertVideoMaterialLog(ctx context.Context, entry *VideoMaterialLog) error {
 	if entry == nil {
@@ -76,7 +83,35 @@ func InsertVideoMaterialLog(ctx context.Context, entry *VideoMaterialLog) error 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return LOG_DB.WithContext(ctx).Create(entry).Error
+	db := LOG_DB.WithContext(ctx)
+	legacyColumns := detectVideoMaterialLogLegacyColumns(LOG_DB)
+	if !legacyColumns.requestTruncated && !legacyColumns.responseTruncated {
+		return db.Create(entry).Error
+	}
+	legacyEntry := &videoMaterialLogLegacyInsert{VideoMaterialLog: *entry}
+	insert := db.Table("video_material_logs")
+	if !legacyColumns.requestTruncated {
+		insert = insert.Omit("RequestTruncated")
+	}
+	if !legacyColumns.responseTruncated {
+		insert = insert.Omit("ResponseTruncated")
+	}
+	return insert.Create(legacyEntry).Error
+}
+
+func detectVideoMaterialLogLegacyColumns(db *gorm.DB) videoMaterialLogLegacyColumns {
+	if db == nil || common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return videoMaterialLogLegacyColumns{}
+	}
+	if cached, ok := videoMaterialLogLegacyColumnCache.Load(db); ok {
+		return cached.(videoMaterialLogLegacyColumns)
+	}
+	columns := videoMaterialLogLegacyColumns{
+		requestTruncated:  db.Migrator().HasColumn(&VideoMaterialLog{}, "request_truncated"),
+		responseTruncated: db.Migrator().HasColumn(&VideoMaterialLog{}, "response_truncated"),
+	}
+	videoMaterialLogLegacyColumnCache.Store(db, columns)
+	return columns
 }
 
 func normalizeVideoMaterialLog(entry *VideoMaterialLog) {
@@ -93,11 +128,6 @@ func normalizeVideoMaterialLog(entry *VideoMaterialLog) {
 	entry.PublicAssetID, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.PublicAssetID), 128)
 	entry.ErrorCode, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.ErrorCode), 128)
 	entry.ErrorMessage, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(entry.ErrorMessage), 1024)
-	var changed bool
-	entry.RequestBody, changed = truncateVideoMaterialLogUTF8(entry.RequestBody, VideoMaterialLogBodyLimit)
-	entry.RequestTruncated = entry.RequestTruncated || changed
-	entry.ResponseBody, changed = truncateVideoMaterialLogUTF8(entry.ResponseBody, VideoMaterialLogBodyLimit)
-	entry.ResponseTruncated = entry.ResponseTruncated || changed
 }
 
 // truncateVideoMaterialLogUTF8 按字节限制日志字段，同时保证不会把 UTF-8 字符切成非法序列。
@@ -153,7 +183,7 @@ func GetVideoMaterialLogByRequestID(ctx context.Context, requestID string) (*Vid
 	}
 	var entry VideoMaterialLog
 	err := LOG_DB.WithContext(ctx).
-		Select(videoMaterialLogDetailColumns).
+		Select(videoMaterialLogListColumns).
 		Where("request_id = ?", requestID).
 		Limit(1).
 		First(&entry).Error
