@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import type { ColumnDef } from '@tanstack/react-table'
+import type { ColumnDef, VisibilityState } from '@tanstack/react-table'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
@@ -56,6 +56,8 @@ const logTypeRowTint: Record<number, string> = {
 // Warning tint for logs where a quota conversion saturated (admin-only marker).
 // Takes precedence over the per-type tint since it flags a billing anomaly.
 const quotaSaturationRowTint = 'bg-amber-50/60 dark:bg-amber-950/25'
+const defaultColumnVisibility: VisibilityState = {}
+const materialColumnVisibility: VisibilityState = { mode: false }
 
 function getColumnVisibilityStorageKey(
   logCategory: LogCategory,
@@ -167,6 +169,10 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     data: logs as Record<string, unknown>[],
     columns: columns as ColumnDef<Record<string, unknown>>[],
     columnFilters,
+    initialColumnVisibility:
+      logCategory === 'material'
+        ? materialColumnVisibility
+        : defaultColumnVisibility,
     columnVisibilityStorageKey: getColumnVisibilityStorageKey(
       logCategory,
       isAdmin

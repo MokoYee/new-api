@@ -19,9 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
+import { Eye, EyeOff } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import {
   Select,
   SelectContent,
@@ -30,20 +32,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 
 import { buildSearchParams } from '../lib/filter'
 import { getDefaultTimeRange } from '../lib/utils'
-import type {
-  MaterialLogFilters,
-  MaterialLogMode,
-  MaterialLogOutcome,
-} from '../types'
+import type { MaterialLogFilters, MaterialLogOutcome } from '../types'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
 import {
   LogsFilterField,
   LogsFilterInput,
   LogsFilterToolbar,
 } from './logs-filter-toolbar'
+import { useUsageLogsContext } from './usage-logs-provider'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
 const ALL_FILTER_VALUE = 'all'
@@ -59,6 +63,7 @@ export function MaterialLogsFilterBar<TData>(
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
+  const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
   const fetchingLogs = useIsFetching({ queryKey: ['logs', 'material'] })
 
   const [filters, setFilters] = useState<MaterialLogFilters>(() => {
@@ -77,7 +82,6 @@ export function MaterialLogsFilterBar<TData>(
       requestId: searchParams.requestId || undefined,
       publicAssetId: searchParams.publicAssetId || undefined,
       username: searchParams.username || undefined,
-      mode: searchParams.mode,
       outcome: searchParams.outcome,
     })
   }, [
@@ -87,7 +91,6 @@ export function MaterialLogsFilterBar<TData>(
     searchParams.requestId,
     searchParams.publicAssetId,
     searchParams.username,
-    searchParams.mode,
     searchParams.outcome,
   ])
 
@@ -109,7 +112,6 @@ export function MaterialLogsFilterBar<TData>(
       (searchParams.publicAssetId || undefined) !==
         filterParams.publicAssetId ||
       (searchParams.username || undefined) !== filterParams.username ||
-      searchParams.mode !== filterParams.mode ||
       searchParams.outcome !== filterParams.outcome
 
     if (!searchChanged) {
@@ -148,37 +150,44 @@ export function MaterialLogsFilterBar<TData>(
     [handleApply]
   )
 
-  const modeItems = useMemo(
-    () => [
-      { value: ALL_FILTER_VALUE, label: t('All Modes') },
-      { value: 'unified', label: t('Unified API') },
-      { value: 'turbo_compatible', label: t('Turbo-compatible API') },
-    ],
-    [t]
-  )
   const outcomeItems = useMemo(
     () => [
-      { value: ALL_FILTER_VALUE, label: t('All Outcomes') },
+      { value: ALL_FILTER_VALUE, label: t('All') },
       { value: 'success', label: t('Success') },
       { value: 'failure', label: t('Failed') },
     ],
     [t]
   )
 
-  const modeValue = filters.mode ?? ALL_FILTER_VALUE
   const outcomeValue = filters.outcome ?? ALL_FILTER_VALUE
-  const modeLabel =
-    modeItems.find((item) => item.value === modeValue)?.label ?? t('All Modes')
   const outcomeLabel =
-    outcomeItems.find((item) => item.value === outcomeValue)?.label ??
-    t('All Outcomes')
+    outcomeItems.find((item) => item.value === outcomeValue)?.label ?? t('All')
   const hasActiveFilters = Boolean(
     filters.requestId ||
     filters.publicAssetId ||
     filters.username ||
     filters.channel ||
-    filters.mode ||
     filters.outcome
+  )
+  const sensitiveToggle = (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Button
+            variant='ghost'
+            size='icon'
+            onClick={() => setSensitiveVisible(!sensitiveVisible)}
+            aria-label={sensitiveVisible ? t('Hide') : t('Show')}
+            className='text-muted-foreground hover:text-foreground size-7'
+          />
+        }
+      >
+        {sensitiveVisible ? <Eye /> : <EyeOff />}
+      </TooltipTrigger>
+      <TooltipContent>
+        {sensitiveVisible ? t('Hide') : t('Show')}
+      </TooltipContent>
+    </Tooltip>
   )
 
   const dateRangeFilter = (
@@ -233,35 +242,6 @@ export function MaterialLogsFilterBar<TData>(
       />
     </LogsFilterField>
   )
-  const modeFilter = (
-    <LogsFilterField>
-      <Select
-        items={modeItems}
-        value={modeValue}
-        onValueChange={(value) =>
-          handleChange(
-            'mode',
-            value == null || value === ALL_FILTER_VALUE
-              ? undefined
-              : (value as MaterialLogMode)
-          )
-        }
-      >
-        <SelectTrigger aria-label={t('Mode')}>
-          <SelectValue>{modeLabel}</SelectValue>
-        </SelectTrigger>
-        <SelectContent alignItemWithTrigger={false}>
-          <SelectGroup>
-            {modeItems.map((item) => (
-              <SelectItem key={item.value} value={item.value}>
-                {item.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
-    </LogsFilterField>
-  )
   const outcomeFilter = (
     <LogsFilterField>
       <Select
@@ -298,7 +278,6 @@ export function MaterialLogsFilterBar<TData>(
       {assetIdFilter}
       {usernameFilter}
       {channelFilter}
-      {modeFilter}
       {outcomeFilter}
     </>
   )
@@ -306,6 +285,7 @@ export function MaterialLogsFilterBar<TData>(
   return (
     <LogsFilterToolbar
       table={props.table}
+      actionStart={sensitiveToggle}
       primaryFilters={
         <>
           {dateRangeFilter}
@@ -320,7 +300,6 @@ export function MaterialLogsFilterBar<TData>(
           filters.publicAssetId,
           filters.username,
           filters.channel,
-          filters.mode,
           filters.outcome,
         ].filter(Boolean).length
       }

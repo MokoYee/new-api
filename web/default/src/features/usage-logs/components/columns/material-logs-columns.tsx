@@ -61,7 +61,12 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('Channel')} />
       ),
-      cell: ({ row }) => {
+      cell: function ChannelCell({ row }) {
+        const { sensitiveVisible } = useUsageLogsContext()
+
+        if (!sensitiveVisible) {
+          return <span className='text-muted-foreground text-sm'>••••</span>
+        }
         if (row.original.channel_id <= 0) {
           return <span className='text-muted-foreground/60 text-xs'>-</span>
         }
@@ -117,9 +122,7 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
                   sensitiveVisible ? getUserAvatarStyle(displayName) : undefined
                 }
               >
-                {sensitiveVisible
-                  ? getUserAvatarFallback(displayName)
-                  : '•'}
+                {sensitiveVisible ? getUserAvatarFallback(displayName) : '•'}
               </AvatarFallback>
             </Avatar>
             <span className='text-muted-foreground max-w-32 truncate text-sm hover:underline'>
@@ -135,7 +138,12 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('Mode')} />
       ),
-      cell: ({ row }) => {
+      cell: function ModeCell({ row }) {
+        const { sensitiveVisible } = useUsageLogsContext()
+
+        if (!sensitiveVisible) {
+          return <span className='text-muted-foreground text-sm'>••••</span>
+        }
         const isUnified = row.original.mode === 'unified'
         return (
           <div className='flex max-w-44 min-w-0 flex-col gap-0.5'>
