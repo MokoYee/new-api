@@ -68,24 +68,26 @@ type RelayRequestTrace struct {
 }
 
 type BillingEvent struct {
-	Id               int64  `json:"-"`
-	EventId          string `json:"event_id"`
-	RequestId        string `json:"request_id"`
-	RecordedAt       int64  `json:"recorded_at"`
-	SourceInstance   string `json:"source_instance"`
-	BillingEventType string `json:"billing_event_type"`
-	BusinessKind     string `json:"business_kind"`
-	UserId           int    `json:"user_id"`
-	Username         string `json:"username"`
-	TokenId          int    `json:"token_id"`
-	TokenName        string `json:"token_name"`
-	GroupName        string `json:"group_name"`
-	ChannelId        int    `json:"channel_id"`
-	ModelName        string `json:"model_name"`
-	QuotaUnits       int64  `json:"quota_units"`
-	PromptTokens     int64  `json:"prompt_tokens"`
-	CompletionTokens int64  `json:"completion_tokens"`
-	CacheTokens      int64  `json:"cache_tokens"`
+	Id                   int64  `json:"-"`
+	EventId              string `json:"event_id"`
+	RequestId            string `json:"request_id"`
+	RecordedAt           int64  `json:"recorded_at"`
+	SourceInstance       string `json:"source_instance"`
+	BillingEventType     string `json:"billing_event_type"`
+	BusinessKind         string `json:"business_kind"`
+	BillingStage         string `json:"billing_stage"`
+	BusinessRequestCount int    `json:"business_request_count"`
+	UserId               int    `json:"user_id"`
+	Username             string `json:"username"`
+	TokenId              int    `json:"token_id"`
+	TokenName            string `json:"token_name"`
+	GroupName            string `json:"group_name"`
+	ChannelId            int    `json:"channel_id"`
+	ModelName            string `json:"model_name"`
+	QuotaUnits           int64  `json:"quota_units"`
+	PromptTokens         int64  `json:"prompt_tokens"`
+	CompletionTokens     int64  `json:"completion_tokens"`
+	CacheTokens          int64  `json:"cache_tokens"`
 }
 
 type RelayTelemetryWriterHealth struct {
@@ -330,23 +332,27 @@ func billingEventsFromLogs(logs []Log) []BillingEvent {
 	rows := make([]BillingEvent, 0, len(logs))
 	for _, log := range logs {
 		other, _ := common.StrToMap(log.Other)
+		businessKind := billingBusinessKind(log.ModelName, other)
+		billingStage, businessRequestCount := billingEventSemantics(log.Type, businessKind, other)
 		rows = append(rows, BillingEvent{
-			Id:               int64(log.Id),
-			EventId:          fmt.Sprintf("log-%d", log.Id),
-			RequestId:        log.RequestId,
-			RecordedAt:       log.CreatedAt * 1000,
-			BillingEventType: billingEventTypeFromLogType(log.Type),
-			BusinessKind:     billingBusinessKind(log.ModelName, other),
-			UserId:           log.UserId,
-			Username:         log.Username,
-			TokenId:          log.TokenId,
-			TokenName:        log.TokenName,
-			GroupName:        log.Group,
-			ChannelId:        log.ChannelId,
-			ModelName:        log.ModelName,
-			QuotaUnits:       int64(log.Quota),
-			PromptTokens:     int64(log.PromptTokens),
-			CompletionTokens: int64(log.CompletionTokens),
+			Id:                   int64(log.Id),
+			EventId:              fmt.Sprintf("log-%d", log.Id),
+			RequestId:            log.RequestId,
+			RecordedAt:           log.CreatedAt * 1000,
+			BillingEventType:     billingEventTypeFromLogType(log.Type),
+			BusinessKind:         businessKind,
+			BillingStage:         billingStage,
+			BusinessRequestCount: businessRequestCount,
+			UserId:               log.UserId,
+			Username:             log.Username,
+			TokenId:              log.TokenId,
+			TokenName:            log.TokenName,
+			GroupName:            log.Group,
+			ChannelId:            log.ChannelId,
+			ModelName:            log.ModelName,
+			QuotaUnits:           int64(log.Quota),
+			PromptTokens:         int64(log.PromptTokens),
+			CompletionTokens:     int64(log.CompletionTokens),
 		})
 	}
 	return rows

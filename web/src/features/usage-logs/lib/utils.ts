@@ -274,9 +274,6 @@ export async function fetchLogsByCategory(
       ...(searchParams.username
         ? { username: String(searchParams.username) }
         : {}),
-      ...(searchParams.mode
-        ? { mode: String(searchParams.mode) as GetMaterialLogsParams['mode'] }
-        : {}),
       ...(searchParams.outcome
         ? {
             outcome: String(

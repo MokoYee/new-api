@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -191,6 +192,8 @@ func TestQueryKeyUsageReturnsLatest100Records(t *testing.T) {
 	})
 
 	token := seedToken(t, db, 1, "lookup-token", "lookupkey1234567890")
+	billingExpression := `p <= 200000 ? tier("standard", p * 5 + c * 30) : tier("long", p * 10 + c * 60)`
+	encodedBillingExpression := base64.StdEncoding.EncodeToString([]byte(billingExpression))
 	for i := 0; i < keyLookupLogLimit+5; i++ {
 		log := &model.Log{
 			UserId:            token.UserId,
@@ -214,12 +217,12 @@ func TestQueryKeyUsageReturnsLatest100Records(t *testing.T) {
 				"cache_tokens":        3,
 				"cache_write_tokens":  4,
 				"frt":                 1250.0,
-				"model_ratio":         2.5,
+				"model_ratio":         0.0,
 				"completion_ratio":    6.0,
 				"group_ratio":         0.9,
 				"user_group_ratio":    -1.0,
 				"billing_mode":        "tiered_expr",
-				"expr_b64":            "encoded-expression",
+				"expr_b64":            encodedBillingExpression,
 				"matched_tier":        "standard",
 				"upstream_model_name": "hidden-upstream-model",
 				"admin_info":          map[string]interface{}{"use_channel": []string{"hidden-channel"}},
@@ -257,10 +260,12 @@ func TestQueryKeyUsageReturnsLatest100Records(t *testing.T) {
 	require.NotNil(t, latest.FirstResponseTimeMs)
 	assert.InDelta(t, 1250, *latest.FirstResponseTimeMs, 0.001)
 	require.NotNil(t, latest.Pricing)
-	require.NotNil(t, latest.Pricing.ModelRatio)
-	require.NotNil(t, latest.Pricing.CompletionRatio)
-	assert.InDelta(t, 2.5, *latest.Pricing.ModelRatio, 0.001)
-	assert.InDelta(t, 6, *latest.Pricing.CompletionRatio, 0.001)
+	require.NotNil(t, latest.Pricing.InputPrice)
+	require.NotNil(t, latest.Pricing.OutputPrice)
+	assert.InDelta(t, 5, *latest.Pricing.InputPrice, 0.001)
+	assert.InDelta(t, 30, *latest.Pricing.OutputPrice, 0.001)
+	assert.Nil(t, latest.Pricing.ModelRatio)
+	assert.Nil(t, latest.Pricing.CompletionRatio)
 	require.NotNil(t, response.Data.Token.CurrentGroupRatio)
 	assert.InDelta(t, 1, *response.Data.Token.CurrentGroupRatio, 0.001)
 	assert.False(t, response.Data.Token.HasSpecialRatio)
@@ -272,10 +277,31 @@ func TestQueryKeyUsageReturnsLatest100Records(t *testing.T) {
 		strings.Contains(recorder.Body.String(), "127.0.0.1") ||
 		strings.Contains(recorder.Body.String(), "hidden-channel") ||
 		strings.Contains(recorder.Body.String(), "hidden-upstream-model") ||
-		strings.Contains(recorder.Body.String(), "encoded-expression") ||
+		strings.Contains(recorder.Body.String(), encodedBillingExpression) ||
+		strings.Contains(recorder.Body.String(), billingExpression) ||
 		strings.Contains(recorder.Body.String(), "matched_tier") {
 		t.Fatalf("response leaked internal log fields")
 	}
+}
+
+func TestBuildKeyLookupPricingKeepsLegacyRatioAndRejectsZeroRatio(t *testing.T) {
+	legacy := buildKeyLookupPricing(map[string]interface{}{
+		"model_ratio":      2.5,
+		"completion_ratio": 6.0,
+	})
+	require.NotNil(t, legacy)
+	require.NotNil(t, legacy.ModelRatio)
+	require.NotNil(t, legacy.CompletionRatio)
+	assert.InDelta(t, 2.5, *legacy.ModelRatio, 0.001)
+	assert.InDelta(t, 6, *legacy.CompletionRatio, 0.001)
+
+	invalidTiered := buildKeyLookupPricing(map[string]interface{}{
+		"billing_mode": "tiered_expr",
+		"model_ratio":  0.0,
+		"expr_b64":     "invalid-base64",
+		"matched_tier": "standard",
+	})
+	assert.Nil(t, invalidTiered)
 }
 
 func TestQueryKeyUsageIncludesErrorsWithoutCountingSummary(t *testing.T) {

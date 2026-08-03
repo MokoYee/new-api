@@ -45,10 +45,10 @@ func (b *countingVideoMaterialBody) Close() error {
 	return nil
 }
 
-func TestVideoMaterialOperationLogCapturesUnifiedClientContractWithoutConsumingBody(t *testing.T) {
+func TestVideoMaterialOperationLogRecordsUnifiedResultSummary(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db := setupVideoMaterialLogMiddlewareTest(t)
-	requestBody := strings.Repeat("x", videoMaterialLogBodyLimit+37)
+	requestBody := strings.Repeat("x", videoMaterialLogSummaryLimit+37)
 	var handlerBody string
 
 	router := gin.New()
@@ -88,13 +88,9 @@ func TestVideoMaterialOperationLogCapturesUnifiedClientContractWithoutConsumingB
 	assert.Equal(t, "/api/v3/?Action=CreateAsset&Version=2024-01-01", entry.Path)
 	assert.Equal(t, "asset-public-1", entry.PublicAssetID)
 	assert.Equal(t, model.VideoMaterialLogOutcomeSuccess, entry.Outcome)
-	assert.Equal(t, videoMaterialLogBodyLimit, len(entry.RequestBody))
-	assert.True(t, entry.RequestTruncated)
-	assert.False(t, entry.ResponseTruncated)
 	assert.Equal(t, "alice", entry.Username)
 	assert.Equal(t, "production", entry.TokenName)
 	assert.Equal(t, "seedance", entry.GroupName)
-	assert.NotContains(t, entry.RequestBody, "Authorization")
 }
 
 func TestVideoMaterialOperationLogCapturesTurboCompatibleFailure(t *testing.T) {
@@ -132,10 +128,10 @@ func TestVideoMaterialOperationLogCapturesTurboCompatibleFailure(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, entry.StatusCode)
 }
 
-func TestVideoMaterialOperationLogOnlyPreReadsBoundedRequestPrefix(t *testing.T) {
+func TestVideoMaterialOperationLogDoesNotReadRequestBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db := setupVideoMaterialLogMiddlewareTest(t)
-	requestBody := strings.Repeat("x", videoMaterialLogBodyLimit*4)
+	requestBody := strings.Repeat("x", videoMaterialLogSummaryLimit*4)
 	countingBody := &countingVideoMaterialBody{reader: strings.NewReader(requestBody)}
 
 	router := gin.New()
@@ -155,10 +151,7 @@ func TestVideoMaterialOperationLogOnlyPreReadsBoundedRequestPrefix(t *testing.T)
 	router.ServeHTTP(recorder, request)
 
 	require.Equal(t, http.StatusCreated, recorder.Code)
-	assert.Equal(t, videoMaterialLogBodyLimit+1, countingBody.bytesRead)
-	replayedBody, err := io.ReadAll(request.Body)
-	require.NoError(t, err)
-	assert.Equal(t, requestBody, string(replayedBody))
+	assert.Zero(t, countingBody.bytesRead)
 	require.Eventually(t, func() bool {
 		var count int64
 		return db.Model(&model.VideoMaterialLog{}).Where("request_id = ?", "req-material-bounded-read").Count(&count).Error == nil && count == 1

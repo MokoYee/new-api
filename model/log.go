@@ -502,6 +502,35 @@ func billingBusinessKind(modelName string, other map[string]interface{}) string 
 	return "async_task"
 }
 
+func billingEventSemantics(logType int, businessKind string, other map[string]interface{}) (string, int) {
+	eventType := billingEventTypeFromLogType(logType)
+	if businessKind == "relay" {
+		switch eventType {
+		case "consume":
+			return "relay_consume", 1
+		case "refund":
+			return "relay_refund", 0
+		default:
+			return "relay_adjustment", 0
+		}
+	}
+
+	_, hasPreConsumedQuota := other["pre_consumed_quota"]
+	_, hasActualQuota := other["actual_quota"]
+	if hasPreConsumedQuota || hasActualQuota {
+		return "task_settlement", 0
+	}
+
+	switch eventType {
+	case "consume":
+		return "task_submit", 1
+	case "refund":
+		return "task_refund", 0
+	default:
+		return "task_adjustment", 0
+	}
+}
+
 func GetAllLogs(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, channel int, group string, requestId string, upstreamRequestId string) (logs []*Log, total int64, err error) {
 	var tx *gorm.DB
 	if logType == LogTypeUnknown {

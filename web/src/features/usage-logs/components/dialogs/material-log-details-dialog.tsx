@@ -26,7 +26,7 @@ import { Button } from '@/components/ui/button'
 import { Label } from '@/components/ui/label'
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatTimestampToDate } from '@/lib/format'
-import { cn, tryPrettyJson } from '@/lib/utils'
+import { cn } from '@/lib/utils'
 
 import { getMaterialLogDetail } from '../../api'
 import type { MaterialLogDetail } from '../../types'
@@ -52,63 +52,23 @@ function DetailRow(props: {
   )
 }
 
-function PayloadBlock(props: {
-  label: string
-  value?: string
-  truncated?: boolean
-}) {
-  const { t } = useTranslation()
-  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
-  const payload = tryPrettyJson(props.value || '')
-
-  return (
-    <section className='min-w-0 space-y-1.5'>
-      <div className='flex items-center gap-2'>
-        <Label className='text-xs font-semibold'>{props.label}</Label>
-        {props.truncated && (
-          <StatusBadge
-            label={t('Truncated')}
-            variant='orange'
-            size='sm'
-            copyable={false}
-          />
-        )}
-      </div>
-      <div className='bg-muted/30 relative min-w-0 rounded-md border'>
-        <Button
-          type='button'
-          variant='ghost'
-          size='icon'
-          className='absolute top-1.5 right-1.5 z-10 size-7'
-          onClick={() => copyToClipboard(payload)}
-          disabled={!payload}
-          title={t('Copy to clipboard')}
-          aria-label={t('Copy to clipboard')}
-        >
-          {copiedText === payload && payload ? (
-            <Check className='size-3.5 text-emerald-600' />
-          ) : (
-            <Copy className='size-3.5' />
-          )}
-        </Button>
-        <pre className='max-h-72 overflow-auto p-3 pr-11 font-mono text-xs leading-relaxed break-words whitespace-pre-wrap'>
-          {payload || t('No payload recorded')}
-        </pre>
-      </div>
-    </section>
-  )
-}
-
 function MaterialLogDetails({ detail }: { detail: MaterialLogDetail }) {
   const { t } = useTranslation()
+  const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
   const tokenLabel =
     detail.token_name || (detail.token_id > 0 ? `#${detail.token_id}` : '-')
-  const errorSummary = [
-    detail.status_code >= 400 ? `HTTP ${detail.status_code}` : '',
+  const failureCode = [
+    detail.status_code > 0 ? `status_code=${detail.status_code}` : '',
     detail.error_code,
   ]
     .filter(Boolean)
-    .join(' · ')
+    .join(', ')
+  const failureDetails =
+    detail.outcome === 'failure'
+      ? [failureCode, detail.error_message || t('Failed')]
+          .filter(Boolean)
+          .join('\n')
+      : ''
 
   return (
     <div className='min-w-0 space-y-4'>
@@ -136,24 +96,29 @@ function MaterialLogDetails({ detail }: { detail: MaterialLogDetail }) {
         />
         <DetailRow label={t('Token')} value={tokenLabel} mono />
         <DetailRow label={t('Group')} value={detail.group_name || '-'} />
-        {errorSummary && (
-          <DetailRow label={t('Error')} value={errorSummary} mono />
-        )}
-        {detail.error_message && (
-          <DetailRow label={t('Error Message')} value={detail.error_message} />
-        )}
       </div>
 
-      <PayloadBlock
-        label={t('Request Body')}
-        value={detail.request_body}
-        truncated={detail.request_truncated}
-      />
-      <PayloadBlock
-        label={t('Response Body')}
-        value={detail.response_body}
-        truncated={detail.response_truncated}
-      />
+      {failureDetails && (
+        <div className='space-y-1.5'>
+          <Label className='text-xs font-semibold'>{t('Content')}</Label>
+          <div className='bg-muted/30 relative min-w-0 overflow-hidden rounded-md border p-2.5'>
+            <Button
+              type='button'
+              variant='ghost'
+              size='sm'
+              className='absolute top-1.5 right-1.5 size-5 p-0'
+              onClick={() => copyToClipboard(failureDetails)}
+              title={t('Copy to clipboard')}
+              aria-label={t('Copy to clipboard')}
+            >
+              {copiedText === failureDetails ? <Check /> : <Copy />}
+            </Button>
+            <p className='min-w-0 pr-6 text-xs leading-relaxed break-all whitespace-pre-wrap sm:wrap-break-word'>
+              {failureDetails}
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

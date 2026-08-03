@@ -622,11 +622,7 @@ CREATE TABLE IF NOT EXISTS video_material_logs (
 	status_code Int32 DEFAULT 0,
 	outcome String,
 	error_code String DEFAULT '',
-	error_message String DEFAULT '',
-	request_body String DEFAULT '',
-	response_body String DEFAULT '',
-	request_truncated UInt8 DEFAULT 0,
-	response_truncated UInt8 DEFAULT 0
+	error_message String DEFAULT ''
 )
 ENGINE = MergeTree()
 PARTITION BY toYYYYMM(toDateTime(created_at))

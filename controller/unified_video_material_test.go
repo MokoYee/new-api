@@ -2,20 +2,41 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
 )
+
+func captureUnifiedVideoMaterialTestLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	var logBuffer bytes.Buffer
+	common.LogWriterMu.Lock()
+	originalWriter := gin.DefaultWriter
+	originalErrorWriter := gin.DefaultErrorWriter
+	gin.DefaultWriter = &logBuffer
+	gin.DefaultErrorWriter = &logBuffer
+	common.LogWriterMu.Unlock()
+	t.Cleanup(func() {
+		common.LogWriterMu.Lock()
+		gin.DefaultWriter = originalWriter
+		gin.DefaultErrorWriter = originalErrorWriter
+		common.LogWriterMu.Unlock()
+	})
+	return &logBuffer
+}
 
 func TestUnifiedVideoMaterialRejectsUnknownActionInVolcArkEnvelope(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -58,19 +79,7 @@ func TestUnifiedVideoMaterialLogsJSONRequestAndResponse(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
 
-	var logBuffer bytes.Buffer
-	common.LogWriterMu.Lock()
-	originalWriter := gin.DefaultWriter
-	originalErrorWriter := gin.DefaultErrorWriter
-	gin.DefaultWriter = &logBuffer
-	gin.DefaultErrorWriter = &logBuffer
-	common.LogWriterMu.Unlock()
-	t.Cleanup(func() {
-		common.LogWriterMu.Lock()
-		gin.DefaultWriter = originalWriter
-		gin.DefaultErrorWriter = originalErrorWriter
-		common.LogWriterMu.Unlock()
-	})
+	logBuffer := captureUnifiedVideoMaterialTestLogs(t)
 
 	requestBody := `{"Id":"asset-missing","ProjectName":"default"}`
 	recorder := httptest.NewRecorder()
@@ -102,6 +111,65 @@ func TestUnifiedVideoMaterialLogsJSONRequestAndResponse(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(logOutput, "material_client_request "))
 	assert.Equal(t, 1, strings.Count(logOutput, "material_client_response "))
 	assert.NotContains(t, logOutput, "sk-client-secret")
+}
+
+func TestUnifiedVideoMaterialCreateAssetLogsCompleteSAEChain(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/api/v1/assets", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"upstream-material-1","status":"completed"}`))
+	}))
+	t.Cleanup(server.Close)
+	setting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: server.URL})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Create(&model.Channel{
+		Id:      9901,
+		Type:    constant.ChannelTypeTurboVideo,
+		Key:     "upstream-key",
+		Status:  common.ChannelStatusEnabled,
+		Name:    "turbo-material-log-test",
+		Group:   "default",
+		Setting: common.GetPointer(string(setting)),
+	}).Error)
+
+	logBuffer := captureUnifiedVideoMaterialTestLogs(t)
+	const requestID = "req-unified-material-complete-chain"
+	requestBody := `{"Name":"reference","URL":"https://example.com/reference.png"}`
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=CreateAsset&Version=2024-01-01", strings.NewReader(requestBody))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), common.RequestIdKey, requestID))
+	c.Set(common.RequestIdKey, requestID)
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.True(t, strings.HasPrefix(gjson.GetBytes(recorder.Body.Bytes(), "Result.Id").String(), "asset-"))
+	assert.NotContains(t, recorder.Body.String(), "upstream-material-1")
+
+	logOutput := logBuffer.String()
+	for _, event := range []string{
+		"material_client_request",
+		"material_upstream_request",
+		"material_upstream_response",
+		"material_client_response",
+	} {
+		assert.Equal(t, 1, strings.Count(logOutput, event+" "), event)
+		assert.Contains(t, logOutput, "| "+requestID+" | "+event, event)
+	}
+	assert.Contains(t, logOutput, "body="+requestBody)
+	assert.Contains(t, logOutput, `"asset_type":"Image"`)
+	assert.Contains(t, logOutput, `"id":"upstream-material-1"`)
+	assert.NotContains(t, logOutput, "upstream-key")
 }
 
 func TestUnifiedVideoMaterialDeleteGroupReturnsEmptyResult(t *testing.T) {

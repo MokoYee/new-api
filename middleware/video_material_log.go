@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -20,7 +19,7 @@ import (
 )
 
 const (
-	videoMaterialLogBodyLimit        = model.VideoMaterialLogBodyLimit
+	videoMaterialLogSummaryLimit     = 4 * 1024
 	videoMaterialLogWriteTimeout     = 2 * time.Second
 	videoMaterialActionCreateGroup   = "CreateAssetGroup"
 	videoMaterialActionUpdateGroup   = "UpdateAssetGroup"
@@ -33,14 +32,12 @@ const (
 
 type videoMaterialLogResponseWriter struct {
 	gin.ResponseWriter
-	body      bytes.Buffer
-	totalSize int
+	body bytes.Buffer
 }
 
 func (w *videoMaterialLogResponseWriter) Write(data []byte) (int, error) {
-	w.totalSize += len(data)
-	if w.body.Len() < videoMaterialLogBodyLimit {
-		remaining := videoMaterialLogBodyLimit - w.body.Len()
+	if w.body.Len() < videoMaterialLogSummaryLimit {
+		remaining := videoMaterialLogSummaryLimit - w.body.Len()
 		if len(data) > remaining {
 			_, _ = w.body.Write(data[:remaining])
 		} else {
@@ -62,7 +59,7 @@ func TurboCompatibleVideoMaterialOperationLog() gin.HandlerFunc {
 	return videoMaterialOperationLog(model.VideoMaterialLogModeTurboCompatible)
 }
 
-// videoMaterialOperationLog 记录客户可见的素材写请求和最终响应。
+// videoMaterialOperationLog 记录素材写操作的检索字段和结果摘要。
 // 该中间件必须放在令牌鉴权之后，避免把无效凭证请求写入运营日志。
 func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -79,14 +76,13 @@ func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 			c.Set(common.RequestIdKey, requestID)
 			c.Header(common.RequestIdKey, requestID)
 		}
-		requestBody, requestTruncated := readVideoMaterialLogRequestBody(c)
-
 		originalWriter := c.Writer
 		responseWriter := &videoMaterialLogResponseWriter{ResponseWriter: originalWriter}
 		c.Writer = responseWriter
 		c.Next()
 		c.Writer = originalWriter
 
+		// 仅保留当前请求内的有界响应前缀，用于提取公开素材 ID 和错误摘要；不写入日志库。
 		responseBody := responseWriter.body.String()
 		publicAssetID, errorCode, errorMessage := parseVideoMaterialLogResponse(responseBody)
 		if !isVideoMaterialAssetAction(action) {
@@ -123,30 +119,26 @@ func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 			groupName = common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
 		}
 		entry := &model.VideoMaterialLog{
-			RequestID:         requestID,
-			CreatedAt:         startedAt.Unix(),
-			DurationMs:        time.Since(startedAt).Milliseconds(),
-			UserID:            c.GetInt("id"),
-			Username:          c.GetString("username"),
-			TokenID:           c.GetInt("token_id"),
-			TokenName:         c.GetString("token_name"),
-			GroupName:         groupName,
-			ChannelID:         channelID,
-			ChannelName:       channelName,
-			Provider:          provider,
-			Mode:              mode,
-			Action:            action,
-			Method:            c.Request.Method,
-			Path:              c.Request.URL.RequestURI(),
-			PublicAssetID:     publicAssetID,
-			StatusCode:        statusCode,
-			Outcome:           outcome,
-			ErrorCode:         errorCode,
-			ErrorMessage:      errorMessage,
-			RequestBody:       requestBody,
-			ResponseBody:      responseBody,
-			RequestTruncated:  requestTruncated,
-			ResponseTruncated: responseWriter.totalSize > responseWriter.body.Len(),
+			RequestID:     requestID,
+			CreatedAt:     startedAt.Unix(),
+			DurationMs:    time.Since(startedAt).Milliseconds(),
+			UserID:        c.GetInt("id"),
+			Username:      c.GetString("username"),
+			TokenID:       c.GetInt("token_id"),
+			TokenName:     c.GetString("token_name"),
+			GroupName:     groupName,
+			ChannelID:     channelID,
+			ChannelName:   channelName,
+			Provider:      provider,
+			Mode:          mode,
+			Action:        action,
+			Method:        c.Request.Method,
+			Path:          c.Request.URL.RequestURI(),
+			PublicAssetID: publicAssetID,
+			StatusCode:    statusCode,
+			Outcome:       outcome,
+			ErrorCode:     errorCode,
+			ErrorMessage:  errorMessage,
 		}
 
 		// 日志库是旁路依赖；后台短超时写入，任何失败都不能改变客户响应。
@@ -242,52 +234,6 @@ func isVideoMaterialAssetAction(action string) bool {
 	default:
 		return false
 	}
-}
-
-func readVideoMaterialLogRequestBody(c *gin.Context) (string, bool) {
-	if c == nil || c.Request == nil || c.Request.Body == nil || c.Request.Body == http.NoBody {
-		return "", false
-	}
-	if cached, exists := c.Get(common.KeyBodyStorage); exists {
-		if storage, ok := cached.(common.BodyStorage); ok && storage != nil {
-			if _, err := storage.Seek(0, io.SeekStart); err != nil {
-				return "", false
-			}
-			body, err := io.ReadAll(io.LimitReader(storage, videoMaterialLogBodyLimit+1))
-			if _, seekErr := storage.Seek(0, io.SeekStart); seekErr != nil {
-				return "", false
-			}
-			c.Request.Body = io.NopCloser(storage)
-			if err != nil {
-				return "", false
-			}
-			truncated := storage.Size() > videoMaterialLogBodyLimit
-			if truncated && len(body) > videoMaterialLogBodyLimit {
-				body = body[:videoMaterialLogBodyLimit]
-			}
-			return string(body), truncated
-		}
-	}
-
-	// 未缓存的请求体只预读日志上限，并把已读前缀无损拼回后续请求流。
-	// 这样日志采集不会提前物化整个大请求，也不会绕过原有的请求体大小校验。
-	originalBody := c.Request.Body
-	prefix, err := io.ReadAll(io.LimitReader(originalBody, videoMaterialLogBodyLimit+1))
-	c.Request.Body = struct {
-		io.Reader
-		io.Closer
-	}{
-		Reader: io.MultiReader(bytes.NewReader(prefix), originalBody),
-		Closer: originalBody,
-	}
-	if err != nil {
-		return "", false
-	}
-	truncated := len(prefix) > videoMaterialLogBodyLimit
-	if truncated {
-		prefix = prefix[:videoMaterialLogBodyLimit]
-	}
-	return string(prefix), truncated
 }
 
 type videoMaterialLogResponse struct {

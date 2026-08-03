@@ -48,7 +48,6 @@ const usageLogsSearchSchema = z.object({
   requestId: z.string().optional().catch(''),
   upstreamRequestId: z.string().optional().catch(''),
   publicAssetId: z.string().optional().catch(''),
-  mode: z.enum(['unified', 'turbo_compatible']).optional().catch(undefined),
   outcome: z.enum(['success', 'failure']).optional().catch(undefined),
   startTime: z.number().optional(),
   endTime: z.number().optional(),

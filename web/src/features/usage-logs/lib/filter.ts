@@ -89,7 +89,6 @@ export function buildSearchParams(
         ...(materialFilters.username && {
           username: materialFilters.username,
         }),
-        ...(materialFilters.mode && { mode: materialFilters.mode }),
         ...(materialFilters.outcome && {
           outcome: materialFilters.outcome,
         }),

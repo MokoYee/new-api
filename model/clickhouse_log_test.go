@@ -93,9 +93,11 @@ func TestClickHouseLogCreateTableSQL(t *testing.T) {
 func TestClickHouseVideoMaterialLogCreateTableSQL(t *testing.T) {
 	withoutTTL := clickHouseVideoMaterialLogCreateTableSQL(0)
 	assert.Contains(t, withoutTTL, "CREATE TABLE IF NOT EXISTS video_material_logs")
-	assert.Contains(t, withoutTTL, "request_body String")
-	assert.Contains(t, withoutTTL, "response_body String")
 	assert.Contains(t, withoutTTL, "error_message String")
+	assert.NotContains(t, withoutTTL, "request_body String")
+	assert.NotContains(t, withoutTTL, "response_body String")
+	assert.NotContains(t, withoutTTL, "request_truncated UInt8")
+	assert.NotContains(t, withoutTTL, "response_truncated UInt8")
 	assert.Contains(t, withoutTTL, "ORDER BY (created_at, request_id)")
 	assert.NotContains(t, withoutTTL, "TTL ")
 	assert.Equal(t,

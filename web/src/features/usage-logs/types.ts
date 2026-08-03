@@ -77,7 +77,6 @@ export interface MaterialLogFilters extends CommonFilters {
   requestId?: string
   publicAssetId?: string
   username?: string
-  mode?: 'unified' | 'turbo_compatible'
   outcome?: 'success' | 'failure'
 }
 
@@ -354,12 +353,7 @@ export interface MaterialLog {
   provider?: string
 }
 
-export interface MaterialLogDetail extends MaterialLog {
-  request_body?: string
-  response_body?: string
-  request_truncated?: boolean
-  response_truncated?: boolean
-}
+export type MaterialLogDetail = MaterialLog
 
 // ============================================================================
 // Common Log Types
@@ -446,7 +440,6 @@ export interface GetMaterialLogsParams {
   public_asset_id?: string
   channel_id?: string
   username?: string
-  mode?: MaterialLogMode
   outcome?: MaterialLogOutcome
 }
 
