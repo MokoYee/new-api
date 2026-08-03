@@ -190,8 +190,8 @@ export function MaterialLogDetailsDialog(props: MaterialLogDetailsDialogProps) {
       }
       description={t('View the complete details for this log entry')}
       descriptionClassName='sr-only'
-      contentClassName='min-w-0 overflow-hidden sm:max-w-3xl'
-      contentHeight='min(75dvh, 760px)'
+      contentClassName='min-w-0 overflow-hidden sm:max-w-xl'
+      contentHeight='auto'
       bodyClassName='pr-2 sm:pr-4'
     >
       {dialogBody}
