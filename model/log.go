@@ -676,16 +676,36 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 }
 
 type Stat struct {
-	Quota int `json:"quota"`
-	Rpm   int `json:"rpm"`
-	Tpm   int `json:"tpm"`
+	Quota int64 `json:"quota"`
+	Rpm   int   `json:"rpm"`
+	Tpm   int   `json:"tpm"`
 }
 
-func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
-	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
+func SumUsedQuota(ctx context.Context, logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
+	now := time.Now()
+	quotaStartTimestamp := startTimestamp
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
+	if startTimestamp == todayStart.Unix() && endTimestamp >= now.Unix() {
+		state, stateErr := GetUsageIntradayUserState(ctx)
+		if stateErr != nil {
+			return stat, stateErr
+		}
+		if state != nil && state.StatDate == todayStart.Format("2006-01-02") && state.AsOf > startTimestamp && state.AsOf <= endTimestamp {
+			stat.Quota, err = sumUsedQuotaFromIntraday(ctx, state.AsOf, modelName, username, tokenName, channel, group)
+			if err != nil {
+				return stat, err
+			}
+			quotaStartTimestamp = state.AsOf
+		}
+	}
+
+	var rawQuota struct {
+		Quota int64 `gorm:"column:quota"`
+	}
+	tx := LOG_DB.WithContext(ctx).Table("logs").Select("COALESCE(sum(quota), 0) quota")
 
 	// 为rpm和tpm创建单独的查询
-	rpmTpmQuery := LOG_DB.Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
+	rpmTpmQuery := LOG_DB.WithContext(ctx).Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
 
 	if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
 		return stat, err
@@ -697,8 +717,8 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 		tx = tx.Where("token_name = ?", tokenName)
 		rpmTpmQuery = rpmTpmQuery.Where("token_name = ?", tokenName)
 	}
-	if startTimestamp != 0 {
-		tx = tx.Where("created_at >= ?", startTimestamp)
+	if quotaStartTimestamp != 0 {
+		tx = tx.Where("created_at >= ?", quotaStartTimestamp)
 	}
 	if endTimestamp != 0 {
 		tx = tx.Where("created_at <= ?", endTimestamp)
@@ -722,19 +742,37 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	rpmTpmQuery = rpmTpmQuery.Where("type = ?", LogTypeConsume)
 
 	// 只统计最近60秒的rpm和tpm
-	rpmTpmQuery = rpmTpmQuery.Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
+	rpmTpmQuery = rpmTpmQuery.Where("created_at >= ?", now.Add(-60*time.Second).Unix())
 
 	// 执行查询
-	if err := tx.Scan(&stat).Error; err != nil {
+	if err := tx.Scan(&rawQuota).Error; err != nil {
 		common.SysError("failed to query log stat: " + err.Error())
 		return stat, errors.New("查询统计数据失败")
 	}
+	stat.Quota += rawQuota.Quota
 	if err := rpmTpmQuery.Scan(&stat).Error; err != nil {
 		common.SysError("failed to query rpm/tpm stat: " + err.Error())
 		return stat, errors.New("查询统计数据失败")
 	}
 
 	return stat, nil
+}
+
+func sumUsedQuotaFromIntraday(ctx context.Context, asOf int64, modelName string, username string, tokenName string, channel int, group string) (int64, error) {
+	today := time.Unix(asOf, 0).In(time.Local).Format("2006-01-02")
+	quota, err := SumUsageIntradayGrossQuota(ctx, UsageStatsQuery{
+		StartDate: today,
+		EndDate:   today,
+		ChannelId: channel,
+		Username:  username,
+		TokenName: tokenName,
+		ModelName: modelName,
+		GroupName: group,
+	}, asOf)
+	if err != nil {
+		return 0, err
+	}
+	return quota, nil
 }
 
 func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string) (token int) {

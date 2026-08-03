@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQueryClient, useIsFetching } from '@tanstack/react-query'
+import { useIsFetching, useQueryClient } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
 import { Eye, EyeOff } from 'lucide-react'
@@ -40,7 +40,7 @@ import {
 
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
 import { buildSearchParams } from '../lib/filter'
-import { getDefaultTimeRange } from '../lib/utils'
+import { buildCommonLogSearchKey, getDefaultTimeRange } from '../lib/utils'
 import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
@@ -76,34 +76,6 @@ function getLogTypeValue(value: unknown): LogTypeValue {
     isLogTypeValue(value[0])
     ? value[0]
     : LOG_TYPE_ALL_VALUE
-}
-
-function buildSearchSourceKey(values: {
-  startTime?: unknown
-  endTime?: unknown
-  channel?: unknown
-  model?: unknown
-  token?: unknown
-  group?: unknown
-  username?: unknown
-  requestId?: unknown
-  upstreamRequestId?: unknown
-  type?: unknown
-}) {
-  return [
-    values.startTime,
-    values.endTime,
-    values.channel,
-    values.model,
-    values.token,
-    values.group,
-    values.username,
-    values.requestId,
-    values.upstreamRequestId,
-    Array.isArray(values.type) ? values.type.join(',') : values.type,
-  ]
-    .map((value) => String(value ?? ''))
-    .join('\u001f')
 }
 
 interface CommonLogsFilterBarProps<TData> {
@@ -149,7 +121,7 @@ export function CommonLogsFilterBar<TData>(
       upstreamRequestId: searchParams.upstreamRequestId || undefined,
     }
     return {
-      sourceKey: buildSearchSourceKey(sourceValues),
+      sourceKey: buildCommonLogSearchKey(sourceValues),
       filters,
       logType: getLogTypeValue(searchParams.type),
     }
@@ -171,6 +143,19 @@ export function CommonLogsFilterBar<TData>(
   const filters = activeDraft.filters
   const logType = activeDraft.logType
 
+  const refreshStats = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: ['usage-logs-stats', isAdmin],
+    })
+  }, [isAdmin, queryClient])
+
+  const refreshCurrentSearch = useCallback(() => {
+    void queryClient.invalidateQueries({
+      queryKey: ['logs', 'common', isAdmin],
+    })
+    refreshStats()
+  }, [isAdmin, queryClient, refreshStats])
+
   const handleChange = useCallback(
     (field: keyof CommonLogFilters, value: Date | string | undefined) => {
       setDraft((current) => {
@@ -188,18 +173,36 @@ export function CommonLogsFilterBar<TData>(
 
   const handleApply = useCallback(() => {
     const filterParams = buildSearchParams(filters, 'common')
+    const nextSearch = {
+      ...filterParams,
+      type: [logType],
+    }
+    const isSameSearch =
+      buildCommonLogSearchKey(nextSearch) === searchState.sourceKey
+    if (isSameSearch) {
+      if ((searchParams.page ?? 1) === 1) {
+        refreshCurrentSearch()
+        return
+      }
+      refreshStats()
+    }
     navigate({
       to: '/usage-logs/$section',
       params: { section: 'common' },
       search: {
-        ...filterParams,
-        type: [logType],
+        ...nextSearch,
         page: 1,
       },
     })
-    queryClient.invalidateQueries({ queryKey: ['logs'] })
-    queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
-  }, [filters, logType, navigate, queryClient])
+  }, [
+    filters,
+    logType,
+    navigate,
+    refreshCurrentSearch,
+    refreshStats,
+    searchParams.page,
+    searchState.sourceKey,
+  ])
 
   const handleReset = useCallback(() => {
     const { start, end } = getDefaultTimeRange()
@@ -210,11 +213,20 @@ export function CommonLogsFilterBar<TData>(
       endTime: end.getTime(),
     }
     setDraft({
-      sourceKey: buildSearchSourceKey(resetSearch),
+      sourceKey: buildCommonLogSearchKey(resetSearch),
       filters: resetFilters,
       logType: LOG_TYPE_ALL_VALUE,
     })
 
+    const isSameSearch =
+      buildCommonLogSearchKey(resetSearch) === searchState.sourceKey
+    if (isSameSearch) {
+      if ((searchParams.page ?? 1) === 1) {
+        refreshCurrentSearch()
+        return
+      }
+      refreshStats()
+    }
     navigate({
       to: '/usage-logs/$section',
       params: { section: 'common' },
@@ -223,9 +235,13 @@ export function CommonLogsFilterBar<TData>(
         ...resetSearch,
       },
     })
-    queryClient.invalidateQueries({ queryKey: ['logs'] })
-    queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
-  }, [navigate, queryClient])
+  }, [
+    navigate,
+    refreshCurrentSearch,
+    refreshStats,
+    searchParams.page,
+    searchState.sourceKey,
+  ])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {

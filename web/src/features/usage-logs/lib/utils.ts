@@ -233,6 +233,39 @@ export function buildApiParams(config: {
   return params
 }
 
+/**
+ * 构造使用日志统计的稳定筛选键；分页不影响统计结果，因此不进入查询键。
+ */
+export function buildLogStatsQueryKey(
+  searchParams: Record<string, unknown>
+): Record<string, unknown> {
+  return {
+    type: searchParams.type,
+    model: searchParams.model,
+    token: searchParams.token,
+    group: searchParams.group,
+    channel: searchParams.channel,
+    username: searchParams.username,
+    requestId: searchParams.requestId,
+    upstreamRequestId: searchParams.upstreamRequestId,
+    startTime: searchParams.startTime,
+    endTime: searchParams.endTime,
+  }
+}
+
+/**
+ * 构造公共日志筛选条件的比较键，用于区分路由查询和原条件刷新。
+ */
+export function buildCommonLogSearchKey(
+  searchParams: Record<string, unknown>
+): string {
+  return Object.values(buildLogStatsQueryKey(searchParams))
+    .map((value) =>
+      Array.isArray(value) ? value.join(',') : String(value ?? '')
+    )
+    .join('\u001f')
+}
+
 // ============================================================================
 // Data Fetching
 // ============================================================================

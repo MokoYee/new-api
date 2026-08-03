@@ -341,3 +341,21 @@ func GetUsageIntradayUserStatsTotals(ctx context.Context, query UsageStatsQuery)
 	}
 	return scanUsageStatsTotals(tx)
 }
+
+// SumUsageIntradayGrossQuota 返回连续水位之前的消费额度，供日志页拼接尚未聚合的原始日志尾部。
+func SumUsageIntradayGrossQuota(ctx context.Context, query UsageStatsQuery, asOf int64) (int64, error) {
+	var result struct {
+		GrossQuota int64 `gorm:"column:gross_quota"`
+	}
+	tx := DB.WithContext(ctx).Model(&UsageIntradayUserStats{}).
+		Select("coalesce(sum(gross_quota), 0) as gross_quota").
+		Where("bucket_start < ?", asOf)
+	tx, err := applyUsageUserStatsQuery(tx, query)
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Scan(&result).Error; err != nil {
+		return 0, err
+	}
+	return result.GrossQuota, nil
+}
