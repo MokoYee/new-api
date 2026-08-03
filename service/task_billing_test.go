@@ -399,7 +399,7 @@ func TestLogTaskConsumptionIncludesUpstreamRequestID(t *testing.T) {
 	assert.Equal(t, "a9922866-075d-9797-8eb0-7b72d5cbd528", other["upstream_request_id"])
 	adminInfo, ok := other["admin_info"].(map[string]interface{})
 	require.True(t, ok)
-	assert.Equal(t, "cms-upstream-task", adminInfo["upstream_task_id"])
+	assert.NotContains(t, adminInfo, "upstream_task_id")
 
 	userLogs, total, err := model.GetUserLogs(userID, model.LogTypeConsume, 0, 0, "", "", 0, 10, "", "req-task-submit", "")
 	require.NoError(t, err)

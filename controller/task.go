@@ -23,6 +23,7 @@ func GetAllTask(c *gin.Context) {
 		Platform:       constant.TaskPlatform(c.Query("platform")),
 		TaskID:         c.Query("task_id"),
 		RequestID:      c.Query("request_id"),
+		Username:       c.Query("username"),
 		Status:         c.Query("status"),
 		Action:         c.Query("action"),
 		StartTimestamp: startTimestamp,

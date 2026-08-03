@@ -68,6 +68,7 @@ export interface DrawingLogFilters extends CommonFilters {
 export interface TaskLogFilters extends CommonFilters {
   taskId?: string
   requestId?: string
+  username?: string
 }
 
 /**
@@ -156,7 +157,6 @@ export interface LogOtherData {
       original: number
       clamped: number
     }
-    upstream_task_id?: string
   }
   // Language-independent operation descriptor (audit/login logs).
   // Frontend renders localized content from action + params via i18n templates.
@@ -427,6 +427,7 @@ export interface GetTaskLogsParams {
   channel_id?: string
   task_id?: string
   request_id?: string
+  username?: string
   start_timestamp?: number
   end_timestamp?: number
 }

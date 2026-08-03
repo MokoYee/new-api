@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/glebarez/sqlite"
@@ -38,6 +39,10 @@ func TestPublicTaskPlatformPreservesOtherPlatforms(t *testing.T) {
 }
 
 func TestTaskLogDTOOnlyExposesUpstreamTaskIDToAdmin(t *testing.T) {
+	originalRedisEnabled := common.RedisEnabled
+	common.RedisEnabled = false
+	t.Cleanup(func() { common.RedisEnabled = originalRedisEnabled })
+
 	task := &model.Task{
 		TaskID:    "task-public",
 		RequestId: "req-submit",

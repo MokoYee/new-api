@@ -209,6 +209,7 @@ type SyncTaskQueryParams struct {
 	ChannelID      string
 	TaskID         string
 	RequestID      string
+	Username       string
 	UserID         string
 	Action         string
 	Status         string
@@ -323,6 +324,10 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 	}
 	if queryParams.RequestID != "" {
 		query = query.Where("request_id = ?", queryParams.RequestID)
+	}
+	if queryParams.Username != "" {
+		userIDs := DB.Model(&User{}).Select("id").Where("username = ?", queryParams.Username)
+		query = query.Where("user_id IN (?)", userIDs)
 	}
 	if queryParams.Action != "" {
 		query = query.Where("action = ?", queryParams.Action)
@@ -520,6 +525,10 @@ func TaskCountAllTasks(queryParams SyncTaskQueryParams) int64 {
 	}
 	if queryParams.RequestID != "" {
 		query = query.Where("request_id = ?", queryParams.RequestID)
+	}
+	if queryParams.Username != "" {
+		userIDs := DB.Model(&User{}).Select("id").Where("username = ?", queryParams.Username)
+		query = query.Where("user_id IN (?)", userIDs)
 	}
 	if queryParams.Action != "" {
 		query = query.Where("action = ?", queryParams.Action)

@@ -335,6 +335,9 @@ export async function fetchLogsByCategory(
       ? {
           task_id: searchParams.filter as string | undefined,
           request_id: searchParams.requestId as string | undefined,
+          ...(isAdmin && searchParams.username
+            ? { username: String(searchParams.username) }
+            : {}),
         }
       : {}),
   }

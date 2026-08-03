@@ -395,6 +395,13 @@ function TaskLogsCard<TData>({
           cell={cells.get('request_id')}
           className='col-span-2'
         />
+        {cells.has('upstream_task_id') && (
+          <SummaryField
+            label={t('Upstream Task ID')}
+            cell={cells.get('upstream_task_id')}
+            className='col-span-2'
+          />
+        )}
         <SummaryField
           label={t('Result')}
           cell={cells.get('fail_reason')}

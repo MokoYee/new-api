@@ -39,3 +39,23 @@ func TestTaskGetRequestIDFallsBackToPrivateData(t *testing.T) {
 	task.RequestId = "req-indexed"
 	assert.Equal(t, "req-indexed", task.GetRequestID())
 }
+
+func TestAdminTaskQueriesFilterByUsername(t *testing.T) {
+	originalDB := DB
+	db, err := gorm.Open(sqlite.Open("file:task-username?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&User{}, &Task{}))
+	DB = db
+	t.Cleanup(func() { DB = originalDB })
+
+	require.NoError(t, db.Create(&User{Id: 81, Username: "alice", Password: "12345678", AffCode: "alice-code"}).Error)
+	require.NoError(t, db.Create(&User{Id: 82, Username: "bob", Password: "12345678", AffCode: "bob-code"}).Error)
+	require.NoError(t, db.Create(&Task{TaskID: "task-alice", UserId: 81}).Error)
+	require.NoError(t, db.Create(&Task{TaskID: "task-bob", UserId: 82}).Error)
+
+	query := SyncTaskQueryParams{Username: "alice"}
+	tasks := TaskGetAllTasks(0, 10, query)
+	require.Len(t, tasks, 1)
+	assert.Equal(t, "task-alice", tasks[0].TaskID)
+	assert.Equal(t, int64(1), TaskCountAllTasks(query))
+}
