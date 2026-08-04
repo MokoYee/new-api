@@ -312,7 +312,6 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 			newAPIError = relayInfo.LastError
 			break
 		}
-		addUsedChannel(c, channel.Id)
 		retryParam.RecordAttempt(channel.Id)
 		attempt := captureAttemptSnapshot(c, channel, retryParam)
 		captureGatewayTelemetryAttempt(c, attempt, nil, RetryDecision{})
