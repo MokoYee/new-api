@@ -1,6 +1,8 @@
 package ali
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -8,6 +10,57 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/stretchr/testify/require"
 )
+
+func TestBuildRequestHeaderSetsDataInspectionOnlyForSingaporeEndpoints(t *testing.T) {
+	tests := []struct {
+		name               string
+		url                string
+		wantDataInspection bool
+	}{
+		{
+			name:               "legacy Singapore endpoint",
+			url:                "https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
+			wantDataInspection: true,
+		},
+		{
+			name:               "workspace Singapore endpoint",
+			url:                "https://workspace-123.ap-southeast-1.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
+			wantDataInspection: true,
+		},
+		{
+			name: "legacy Beijing endpoint",
+			url:  "https://dashscope.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
+		},
+		{
+			name: "workspace Beijing endpoint",
+			url:  "https://workspace-123.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
+		},
+		{
+			name: "lookalike endpoint",
+			url:  "https://workspace-123.ap-southeast-1.maas.aliyuncs.com.evil.example/api/v1/services/aigc/video-generation/video-synthesis",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			adaptor := &TaskAdaptor{apiKey: "test-key"}
+			req := httptest.NewRequest(http.MethodPost, tt.url, nil)
+			req.Header.Set("X-DashScope-DataInspection", "stale-value")
+
+			err := adaptor.BuildRequestHeader(nil, req, nil)
+
+			require.NoError(t, err)
+			require.Equal(t, "Bearer test-key", req.Header.Get("Authorization"))
+			require.Equal(t, "application/json", req.Header.Get("Content-Type"))
+			require.Equal(t, "enable", req.Header.Get("X-DashScope-Async"))
+			if tt.wantDataInspection {
+				require.Equal(t, `{"input":"disable","output":"disable"}`, req.Header.Get("X-DashScope-DataInspection"))
+			} else {
+				require.Empty(t, req.Header.Get("X-DashScope-DataInspection"))
+			}
+		})
+	}
+}
 
 func testRelayInfo() *relaycommon.RelayInfo {
 	return &relaycommon.RelayInfo{

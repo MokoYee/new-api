@@ -145,8 +145,12 @@ func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, erro
 func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info *relaycommon.RelayInfo) error {
 	req.Header.Set("Authorization", "Bearer "+a.apiKey)
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-DashScope-Async", "enable")                                          // 阿里异步任务必须设置
-	req.Header.Set("X-DashScope-DataInspection", `{"input":"disable","output":"disable"}`) // 关闭数据审查
+	req.Header.Set("X-DashScope-Async", "enable") // 阿里异步任务必须设置
+	req.Header.Del("X-DashScope-DataInspection")
+	host := strings.ToLower(req.URL.Hostname())
+	if host == "dashscope-intl.aliyuncs.com" || strings.HasSuffix(host, ".ap-southeast-1.maas.aliyuncs.com") {
+		req.Header.Set("X-DashScope-DataInspection", `{"input":"disable","output":"disable"}`) // 仅新加坡地域支持关闭数据审查
+	}
 	return nil
 }
 
