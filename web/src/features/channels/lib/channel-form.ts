@@ -493,6 +493,14 @@ export const channelFormSchema = z
           'API Key and API Secret cannot contain separators or line breaks'
         )
       }
+      const assetRegion = data.asset_region?.trim() || ''
+      if (assetRegion && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(assetRegion)) {
+        addRequiredIssue(
+          ctx,
+          'asset_region',
+          'Material Region must contain 1 to 63 lowercase letters, numbers, or hyphens'
+        )
+      }
     }
 
     if (data.type === 10022) {
@@ -1028,6 +1036,9 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     settingObj.video_cdn_base_url = normalizeBaseUrl(
       formData.video_cdn_base_url
     )
+  }
+  if (formData.type === 10021 && formData.asset_region?.trim()) {
+    settingObj.asset_region = formData.asset_region.trim()
   }
   if (formData.type === 10022) {
     settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)

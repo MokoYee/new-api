@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,16 +22,19 @@ import (
 const (
 	vvdanceMaterialService       = "ark"
 	vvdanceMaterialVersion       = "2024-01-01"
-	vvdanceMaterialRegion        = "cn-beijing"
+	vvdanceMaterialDefaultRegion = "cn-beijing"
 	vvdanceMaterialProjectName   = model.VideoAssetDefaultProjectName
 	vvdanceAssetInitialPollDelay = 15 * time.Second
 )
+
+var vvdanceMaterialRegionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 type vvdanceVideoMaterialAdapter struct{}
 
 type vvdanceMaterialClient struct {
 	baseURL     string
 	credentials vvdancepkg.Credentials
+	region      string
 	httpClient  *http.Client
 	now         func() time.Time
 	channel     *model.Channel
@@ -368,6 +372,13 @@ func newVVDanceMaterialClient(channel *model.Channel) (*vvdanceMaterialClient, e
 	if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" || (parsed.EscapedPath() != "" && parsed.EscapedPath() != "/") {
 		return nil, fmt.Errorf("asset channel base URL must be an HTTP(S) origin")
 	}
+	region := strings.TrimSpace(channel.GetSetting().AssetRegion)
+	if region == "" {
+		region = vvdanceMaterialDefaultRegion
+	}
+	if !vvdanceMaterialRegionPattern.MatchString(region) {
+		return nil, fmt.Errorf("asset region must contain 1 to 63 lowercase letters, numbers, or hyphens")
+	}
 	httpClient, err := GetHttpClientWithProxy(channel.GetSetting().Proxy)
 	if err != nil {
 		return nil, err
@@ -376,7 +387,7 @@ func newVVDanceMaterialClient(channel *model.Channel) (*vvdanceMaterialClient, e
 		httpClient = http.DefaultClient
 	}
 	return &vvdanceMaterialClient{
-		baseURL: baseURL, credentials: credentials, httpClient: videoMaterialScopedHTTPClient(httpClient, true), now: time.Now, channel: channel,
+		baseURL: baseURL, credentials: credentials, region: region, httpClient: videoMaterialScopedHTTPClient(httpClient, true), now: time.Now, channel: channel,
 	}, nil
 }
 
@@ -386,7 +397,7 @@ func (c *vvdanceMaterialClient) do(ctx context.Context, action string, body []by
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
 	signedHeaders, err := vvdancepkg.SignMaterialRequest(
-		http.MethodPost, target, body, c.credentials, vvdanceMaterialRegion, vvdanceMaterialService, c.now(),
+		http.MethodPost, target, body, c.credentials, c.region, vvdanceMaterialService, c.now(),
 	)
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err}

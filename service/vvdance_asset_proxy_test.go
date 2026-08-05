@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -78,6 +79,43 @@ func vvdanceMaterialTestChannel(baseURL string) *model.Channel {
 		Status:  common.ChannelStatusEnabled,
 		Name:    "vvdance-material",
 		BaseURL: common.GetPointer(baseURL),
+	}
+}
+
+func TestVVDanceArkMaterialRegion(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		region     string
+		wantRegion string
+	}{
+		{name: "configured overseas region", region: "ap-southeast-1", wantRegion: "ap-southeast-1"},
+		{name: "empty region defaults to Beijing", wantRegion: "cn-beijing"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			authorization := make(chan string, 1)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				authorization <- r.Header.Get("Authorization")
+				writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Items":[],"TotalCount":0}}`)
+			}))
+			t.Cleanup(server.Close)
+
+			channel := vvdanceMaterialTestChannel(server.URL)
+			channel.SetSetting(relaydto.ChannelSettings{AssetRegion: tt.region})
+			client, err := newVVDanceMaterialClient(channel)
+			require.NoError(t, err)
+			client.now = func() time.Time {
+				return time.Date(2026, time.August, 5, 10, 0, 0, 0, time.UTC)
+			}
+
+			_, adapterErr := client.do(context.Background(), "ListAssetGroups", []byte(`{"ProjectName":"default"}`))
+			require.Nil(t, adapterErr)
+			assert.Contains(t, <-authorization, "/20260805/"+tt.wantRegion+"/ark/request")
+		})
 	}
 }
 

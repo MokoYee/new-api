@@ -397,6 +397,24 @@ function VVDanceCredentialFields(props: SeedanceCredentialFieldsProps) {
           </FormItem>
         )}
       />
+      <FormField
+        control={form.control}
+        name='asset_region'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Material Region')}</FormLabel>
+            <FormControl>
+              <Input placeholder='cn-beijing' {...field} />
+            </FormControl>
+            <FormDescription>
+              {t(
+                'Optional. Region used to sign VVDance material requests. Defaults to cn-beijing.'
+              )}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
       {props.isEditing && props.canRevealChannelKey && (
         <SavedCredentialReveal
           title={t('Current credential')}
