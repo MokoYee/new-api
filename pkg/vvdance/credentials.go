@@ -1,9 +1,6 @@
 package vvdance
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"strings"
 )
@@ -29,12 +26,4 @@ func ParseCredentials(value string) (Credentials, error) {
 		return Credentials{}, fmt.Errorf("API key and API secret are required")
 	}
 	return credentials, nil
-}
-
-func Sign(apiSecret, method, path, timestamp string, body []byte) string {
-	bodyDigest := sha256.Sum256(body)
-	canonical := strings.ToUpper(method) + "\n" + path + "\n" + timestamp + "\n" + hex.EncodeToString(bodyDigest[:])
-	mac := hmac.New(sha256.New, []byte(apiSecret))
-	_, _ = mac.Write([]byte(canonical))
-	return hex.EncodeToString(mac.Sum(nil))
 }

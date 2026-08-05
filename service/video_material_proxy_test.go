@@ -90,12 +90,18 @@ func TestProxyVideoMaterialRebindsLegacyGroupAndCreatesAssetThroughVVDance(t *te
 	var upstreamBody string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, http.MethodPost, r.Method)
-		require.Equal(t, vvdanceAssetPath, r.URL.Path)
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
-		upstreamBody = string(body)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-vv-1","assetId":"upstream-vv-1","status":"ready"}}}`))
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-vv-1"}}`))
+		case "CreateAsset":
+			upstreamBody = string(body)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-vv-1"}}`))
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	t.Cleanup(server.Close)
 	insertVVDanceAssetTestChannel(t, 1902, server.URL, "default", common.ChannelStatusEnabled)
@@ -117,15 +123,15 @@ func TestProxyVideoMaterialRebindsLegacyGroupAndCreatesAssetThroughVVDance(t *te
 	assert.Equal(t, publicAssetID, gjson.GetBytes(response.Body, "id").String())
 	assert.Equal(t, "asset://"+publicAssetID, gjson.GetBytes(response.Body, "asset_url").String())
 	assert.Equal(t, legacyGroup.PublicGroupID, gjson.GetBytes(response.Body, "group_id").String())
-	assert.Equal(t, "Active", gjson.GetBytes(response.Body, "status").String())
-	require.JSONEq(t, `{"kind":"image","name":"first-frame","url":"https://example.com/reference.png"}`, upstreamBody)
+	assert.Equal(t, "Processing", gjson.GetBytes(response.Body, "status").String())
+	require.JSONEq(t, `{"ProjectName":"default","GroupId":"group-vv-1","URL":"https://example.com/reference.png","Name":"first-frame","AssetType":"Image"}`, upstreamBody)
 
 	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(42, legacyGroup.PublicGroupID)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, 1902, storedGroup.ChannelID)
 	assert.Equal(t, model.VideoAssetProviderVVDance, storedGroup.Provider)
-	assert.Empty(t, storedGroup.UpstreamGroupID)
+	assert.Equal(t, "group-vv-1", storedGroup.UpstreamGroupID)
 	storedAsset, found, err := model.GetVideoAssetByTokenAndPublicID(42, publicAssetID)
 	require.NoError(t, err)
 	require.True(t, found)
@@ -230,9 +236,18 @@ func TestProxyVideoMaterialRejectsInvalidGroupUpdateBeforeRebinding(t *testing.T
 func TestProxyVideoMaterialUpdatesAndDeletesBindingsAfterLegacyChannelExit(t *testing.T) {
 	setupVideoAssetServiceTestDB(t)
 	upstreamCalls := 0
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		upstreamCalls++
-		http.Error(w, "unexpected upstream call", http.StatusInternalServerError)
+		require.Equal(t, http.MethodPost, r.Method)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-rebound-group"}}`))
+		case "UpdateAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{}}`))
+		default:
+			http.Error(w, "unexpected Ark material action", http.StatusInternalServerError)
+		}
 	}))
 	t.Cleanup(server.Close)
 	insertVVDanceAssetTestChannel(t, 1902, server.URL, "default", common.ChannelStatusEnabled)
@@ -279,7 +294,7 @@ func TestProxyVideoMaterialUpdatesAndDeletesBindingsAfterLegacyChannelExit(t *te
 	deleteGroupResponse, proxyErr := ProxyVideoMaterial(deleteGroupCtx, "/api/v1/groups/"+deletableLegacyGroup.PublicGroupID)
 	require.Nil(t, proxyErr)
 	require.Equal(t, http.StatusOK, deleteGroupResponse.StatusCode)
-	assert.Zero(t, upstreamCalls)
+	assert.Equal(t, 2, upstreamCalls)
 
 	_, found, err := model.GetVideoAssetByTokenAndPublicID(42, legacyAsset.PublicAssetID)
 	require.NoError(t, err)
@@ -371,10 +386,18 @@ func TestProxyVideoMaterialRecreateUsesCurrentVVDanceChannel(t *testing.T) {
 	assetCreateCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, http.MethodPost, r.Method)
-		require.Equal(t, vvdanceAssetPath, r.URL.Path)
-		assetCreateCalls++
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-vv-new","assetId":"upstream-vv-new","status":"ready"}}}`))
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-vv-fallback"}}`))
+		case "CreateAsset":
+			assetCreateCalls++
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-vv-new"}}`))
+		case "GetAsset":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-vv-new","GroupId":"group-vv-fallback","Status":"Active","URL":"https://ark-media.example.com/reference.png"}}`))
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	t.Cleanup(server.Close)
 	insertVVDanceAssetTestChannel(t, 1902, server.URL, "default", common.ChannelStatusEnabled)

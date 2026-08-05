@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"mime"
@@ -213,6 +214,16 @@ func decodeUnifiedVideoMaterialRequest(c *gin.Context, action, version string, t
 	if err == nil {
 		err = common.DecodeJsonStrict(storage, target)
 	}
+	validJSON := false
+	if err != nil && storage != nil {
+		if _, seekErr := storage.Seek(0, io.SeekStart); seekErr == nil {
+			var value any
+			if syntaxErr := common.DecodeJson(storage, &value); syntaxErr == nil {
+				var trailing any
+				validJSON = errors.Is(common.DecodeJson(storage, &trailing), io.EOF)
+			}
+		}
+	}
 	if storage != nil {
 		if _, seekErr := storage.Seek(0, io.SeekStart); seekErr == nil {
 			c.Request.Body = io.NopCloser(storage)
@@ -221,8 +232,12 @@ func decodeUnifiedVideoMaterialRequest(c *gin.Context, action, version string, t
 		}
 	}
 	if err != nil {
+		message := "The request body is not valid JSON."
+		if validJSON {
+			message = "The request contains invalid or unsupported parameters."
+		}
 		writeUnifiedVideoMaterialError(c, action, version, &service.UnifiedVideoMaterialError{
-			Code: "invalid_request", Message: "The request body is not valid JSON.", StatusCode: http.StatusBadRequest, Cause: err,
+			Code: "invalid_request", Message: message, StatusCode: http.StatusBadRequest, Cause: err,
 		})
 		return false
 	}
@@ -247,7 +262,11 @@ func writeUnifiedVideoMaterialError(c *gin.Context, action, version string, mate
 		))
 	}
 	metadata := unifiedVideoMaterialMetadata(c, action, version)
-	metadata.Error = &dto.VolcArkResponseError{Code: materialErr.Code, Message: materialErr.Message}
+	publicCode := materialErr.Code
+	if publicCode == "invalid_request" {
+		publicCode = "InvalidParameter"
+	}
+	metadata.Error = &dto.VolcArkResponseError{Code: publicCode, Message: materialErr.Message}
 	statusCode := materialErr.StatusCode
 	if statusCode == 0 {
 		statusCode = http.StatusInternalServerError

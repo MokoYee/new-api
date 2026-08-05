@@ -109,6 +109,7 @@ func newUnifiedVideoMaterialTestContext(t *testing.T, tokenID int, group string)
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=CreateAsset&Version=2024-01-01", nil)
 	ctx.Set("id", 7)
 	ctx.Set("token_id", tokenID)
+	common.SetContextKey(ctx, constant.ContextKeyUserQuota, 1)
 	common.SetContextKey(ctx, constant.ContextKeyUserGroup, group)
 	common.SetContextKey(ctx, constant.ContextKeyUsingGroup, group)
 	return ctx
@@ -247,6 +248,7 @@ func TestUnifiedVideoMaterialCreateAssetIsIdempotent(t *testing.T) {
 	require.Nil(t, materialErr)
 
 	secondContext := newUnifiedVideoMaterialTestContext(t, 802, "default")
+	common.SetContextKey(secondContext, constant.ContextKeyUserQuota, 0)
 	secondContext.Request.Header.Set(videoMaterialIdempotencyHeader, "asset-request-1")
 	secondRecord, materialErr := CreateUnifiedVideoAsset(secondContext, request)
 	require.Nil(t, materialErr)
@@ -263,6 +265,34 @@ func TestUnifiedVideoMaterialCreateAssetIsIdempotent(t *testing.T) {
 	assert.Equal(t, "idempotency_key_conflict", materialErr.Code)
 	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
 	assert.Equal(t, int32(1), assetCreateCalls.Load())
+}
+
+func TestUnifiedVideoMaterialCreateAssetRejectsNonPositiveUserQuota(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var upstreamCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		upstreamCalls.Add(1)
+		http.Error(w, "unexpected upstream call", http.StatusInternalServerError)
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 84, server.URL, "default", false)
+	ctx := newUnifiedVideoMaterialTestContext(t, 804, "default")
+	common.SetContextKey(ctx, constant.ContextKeyUserQuota, 0)
+
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		Name: "reference",
+		URL:  "https://cdn.example.com/reference.png",
+	})
+
+	require.Nil(t, record)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "insufficient_user_quota", materialErr.Code)
+	assert.Equal(t, http.StatusForbidden, materialErr.StatusCode)
+	assert.Equal(t, "The user account balance is insufficient.", materialErr.Message)
+	assert.Zero(t, upstreamCalls.Load())
+	var assetCount int64
+	require.NoError(t, model.DB.Model(&model.VideoAsset{}).Count(&assetCount).Error)
+	assert.Zero(t, assetCount)
 }
 
 func TestUnifiedVideoMaterialCreateUngroupedTurboAsset(t *testing.T) {
@@ -382,18 +412,22 @@ func TestUnifiedVideoMaterialCreatesHiddenTurboGroupWhenUpstreamRequiresIt(t *te
 
 func TestUnifiedVideoMaterialCreateUngroupedVVDanceAsset(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
-	var deleteCalls atomic.Int32
+	var deleteAssetCalls atomic.Int32
+	var deleteGroupCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/api/open/v1/local-assets", r.URL.Path)
-		switch r.Method {
-		case http.MethodPost:
-			body, err := io.ReadAll(r.Body)
-			require.NoError(t, err)
-			assert.NotContains(t, string(body), "GroupId")
-			_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-ungrouped","assetId":"upstream-ungrouped","status":"ready"}}}`))
-		case http.MethodDelete:
-			deleteCalls.Add(1)
-			_, _ = w.Write([]byte(`{"success":true,"deletedCount":1}`))
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-ungrouped"}}`))
+		case "CreateAsset":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-ungrouped"}}`))
+		case "GetAsset":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-ungrouped","GroupId":"group-ungrouped","Status":"Active","URL":"https://ark-media.example.com/reference.png"}}`))
+		case "DeleteAsset":
+			deleteAssetCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{}}`))
+		case "DeleteAssetGroup":
+			deleteGroupCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -413,13 +447,15 @@ func TestUnifiedVideoMaterialCreateUngroupedVVDanceAsset(t *testing.T) {
 	assert.Nil(t, record.Group)
 	assert.Equal(t, 22, record.Asset.ChannelID)
 	assert.Equal(t, model.VideoAssetProviderVVDance, record.Asset.Provider)
+	assert.Equal(t, "pending", record.Asset.Status)
 
 	require.Nil(t, DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, ""))
 	_, found, err := model.GetVideoAssetByTokenAndPublicID(record.Asset.TokenID, record.Asset.PublicAssetID)
 	require.NoError(t, err)
 	assert.False(t, found)
 	require.Nil(t, DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, ""))
-	assert.Equal(t, int32(1), deleteCalls.Load(), "幂等删除不能重复调用上游")
+	assert.Equal(t, int32(1), deleteAssetCalls.Load(), "幂等删除不能重复调用上游")
+	assert.Equal(t, int32(1), deleteGroupCalls.Load(), "内部兜底组只能回收一次")
 }
 
 func TestUnifiedVideoMaterialPropagatesTurboUpstreamError(t *testing.T) {
@@ -507,10 +543,18 @@ func TestUnifiedVideoMaterialPropagatesVVDanceUpstreamError(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, http.MethodPost, r.Method)
-		require.Equal(t, "/api/open/v1/local-assets", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadRequest)
-		_, _ = w.Write([]byte(`{"success":false,"error":{"code":"InvalidSource","message":"source URL is not reachable"},"upstream_asset_id":"must-not-leak"}`))
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-error"}}`))
+		case "CreateAsset":
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{"Error":{"Code":"InvalidSource","Message":"source URL is not reachable"}},"upstream_asset_id":"must-not-leak"}`))
+		case "DeleteAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{}}`))
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer server.Close()
 	insertVVDanceAssetTestChannel(t, 24, server.URL, "default", common.ChannelStatusEnabled)
@@ -531,14 +575,17 @@ func TestUnifiedVideoMaterialPropagatesVVDanceUpstreamError(t *testing.T) {
 func TestUnifiedVideoMaterialPropagatesVVDanceDeleteErrorAndRestoresState(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/api/open/v1/local-assets", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		switch r.Method {
-		case http.MethodPost:
-			_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-delete-error","assetId":"upstream-delete-error","status":"ready"}}}`))
-		case http.MethodDelete:
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-delete-error"}}`))
+		case "CreateAsset":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-delete-error"}}`))
+		case "GetAsset":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-delete-error","GroupId":"group-delete-error","Status":"Active"}}`))
+		case "DeleteAsset":
 			w.WriteHeader(http.StatusConflict)
-			_, _ = w.Write([]byte(`{"success":false,"error":{"code":"AssetBusy","message":"asset is still processing"},"internal_id":"must-not-leak"}`))
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{"Error":{"Code":"AssetBusy","Message":"asset is still processing"}},"internal_id":"must-not-leak"}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -743,22 +790,27 @@ func TestUnifiedTurboVideoMaterialLifecycleUsesLocalPublicIDs(t *testing.T) {
 	assert.Zero(t, collectionListCalls)
 }
 
-func TestUnifiedVVDanceUsesVirtualGroupAndFixedChannel(t *testing.T) {
+func TestUnifiedVVDanceUsesArkGroupAndFixedChannel(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 
-	requestMethods := make([]string, 0, 2)
+	requestActions := make([]string, 0, 5)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		requestMethods = append(requestMethods, r.Method+" "+r.URL.Path)
+		action := r.URL.Query().Get("Action")
+		requestActions = append(requestActions, action)
 		w.Header().Set("Content-Type", "application/json")
-		switch r.Method {
-		case http.MethodPost:
+		switch action {
+		case "CreateAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-upstream"}}`))
+		case "CreateAsset":
 			body, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
-			assert.Contains(t, string(body), `"url":"https://cdn.example.com/portrait.png"`)
-			assert.NotContains(t, string(body), "GroupId")
-			_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-1","assetId":"upstream-1","status":"ready"}}}`))
-		case http.MethodDelete:
-			_, _ = w.Write([]byte(`{"success":true,"deletedCount":1}`))
+			assert.Contains(t, string(body), `"URL":"https://cdn.example.com/portrait.png"`)
+			assert.Contains(t, string(body), `"GroupId":"group-upstream"`)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-1"}}`))
+		case "GetAsset":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-1","GroupId":"group-upstream","Status":"Active"}}`))
+		case "DeleteAsset", "DeleteAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -769,8 +821,8 @@ func TestUnifiedVVDanceUsesVirtualGroupAndFixedChannel(t *testing.T) {
 
 	group, materialErr := CreateUnifiedVideoAssetGroup(ctx, dto.VolcArkCreateAssetGroupRequest{Name: "virtual"})
 	require.Nil(t, materialErr)
-	assert.Empty(t, group.UpstreamGroupID)
-	assert.Empty(t, requestMethods, "VVDance 素材组必须只在本地创建")
+	assert.Equal(t, "group-upstream", group.UpstreamGroupID)
+	assert.Equal(t, []string{"CreateAssetGroup"}, requestActions)
 
 	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
 		GroupID: group.PublicGroupID,
@@ -779,8 +831,8 @@ func TestUnifiedVVDanceUsesVirtualGroupAndFixedChannel(t *testing.T) {
 	})
 	require.Nil(t, materialErr)
 	assert.Equal(t, 21, record.Asset.ChannelID)
-	assert.Equal(t, "completed", record.Asset.Status)
-	require.Equal(t, []string{"POST /api/open/v1/local-assets"}, requestMethods)
+	assert.Equal(t, "pending", record.Asset.Status)
+	require.Equal(t, []string{"CreateAssetGroup", "CreateAsset"}, requestActions)
 
 	records, total, _, _, materialErr := ListUnifiedVideoAssets(ctx, dto.VolcArkListAssetsRequest{
 		Filter: dto.VolcArkAssetFilter{GroupIDs: []string{group.PublicGroupID}},
@@ -788,11 +840,12 @@ func TestUnifiedVVDanceUsesVirtualGroupAndFixedChannel(t *testing.T) {
 	require.Nil(t, materialErr)
 	assert.Equal(t, int64(1), total)
 	require.Len(t, records, 1)
-	require.Len(t, requestMethods, 1, "VVDance 列表不能访问共享上游列表")
+	require.Len(t, requestActions, 2, "统一列表不能访问共享上游列表")
 
 	require.Nil(t, DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, ""))
-	require.Equal(t, []string{"POST /api/open/v1/local-assets", "DELETE /api/open/v1/local-assets"}, requestMethods)
+	require.Equal(t, []string{"CreateAssetGroup", "CreateAsset", "GetAsset", "DeleteAsset"}, requestActions)
 	require.Nil(t, DeleteUnifiedVideoAssetGroup(ctx, group.PublicGroupID, ""))
+	require.Equal(t, []string{"CreateAssetGroup", "CreateAsset", "GetAsset", "DeleteAsset", "DeleteAssetGroup"}, requestActions)
 }
 
 func TestSelectUnifiedVideoMaterialChannelRejectsAmbiguousAndMultiKey(t *testing.T) {
@@ -1107,8 +1160,17 @@ func TestUnifiedVideoMaterialProjectIsolationAndOptionalGroupFilter(t *testing.T
 func TestDeleteUnifiedVVDanceAssetTreatsUpstreamNotFoundAsSuccess(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, http.MethodDelete, r.Method)
-		w.WriteHeader(http.StatusNotFound)
+		require.Equal(t, http.MethodPost, r.Method)
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("Action") {
+		case "GetAsset":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-vvdance-missing","Status":"Active"}}`))
+		case "DeleteAsset":
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{"Error":{"Code":"LOCAL_ASSET_NOT_FOUND","Message":"asset not found"}}}`))
+		default:
+			http.Error(w, "unexpected Ark material action", http.StatusInternalServerError)
+		}
 	}))
 	defer server.Close()
 	insertVVDanceAssetTestChannel(t, 41, server.URL, "default", common.ChannelStatusEnabled)

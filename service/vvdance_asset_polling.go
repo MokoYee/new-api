@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -89,20 +90,12 @@ func RunVVDanceAssetPollingOnce(ctx context.Context, owner string) (VVDanceAsset
 		}
 
 		channel, channelErr := model.GetChannelById(channelID, true)
-		var client *vvdanceAssetClient
-		matches := make(map[string]vvdanceMatchedAsset)
+		var client *vvdanceMaterialClient
 		if channelErr == nil && channel.Status != common.ChannelStatusEnabled {
 			channelErr = fmt.Errorf("asset channel is disabled")
 		}
 		if channelErr == nil {
-			client, channelErr = newVVDanceAssetClient(channel)
-		}
-		if channelErr == nil {
-			recordIDs := make(map[string]struct{}, len(byChannel[channelID]))
-			for _, asset := range byChannel[channelID] {
-				recordIDs[asset.UpstreamRecordID] = struct{}{}
-			}
-			matches, channelErr = client.findByRecordIDs(ctx, recordIDs)
+			client, channelErr = newVVDanceMaterialClient(channel)
 		}
 		if channelErr != nil && ctx.Err() == nil {
 			logger.LogWarn(ctx, fmt.Sprintf("asset polling channel fetch failed channel_id=%d err=%v", channelID, channelErr))
@@ -117,26 +110,53 @@ func RunVVDanceAssetPollingOnce(ctx context.Context, owner string) (VVDanceAsset
 				_ = model.RescheduleVVDanceVideoAsset(asset.ID, common.GetTimestamp()+vvdanceAssetBackoffSeconds(asset.PollAttempts), "asset channel unavailable")
 				continue
 			}
-			match, found := matches[asset.UpstreamRecordID]
-			if !found {
-				summary.Deferred++
-				_ = model.RescheduleVVDanceVideoAsset(asset.ID, common.GetTimestamp()+vvdanceAssetBackoffSeconds(asset.PollAttempts), "")
-				continue
-			}
-			_, pollErr := applyVVDanceAssetPollResult(asset, &match.asset, match.raw)
-			if pollErr != nil {
+			binding, adapterErr := refreshVVDanceMaterialAsset(ctx, client, asset)
+			if adapterErr != nil {
 				summary.Errors++
 				summary.Deferred++
 				_ = model.RescheduleVVDanceVideoAsset(asset.ID, common.GetTimestamp()+vvdanceAssetBackoffSeconds(asset.PollAttempts), "asset polling failed")
-				logger.LogWarn(ctx, fmt.Sprintf("asset polling failed channel_id=%d public_asset_id=%s attempt=%d err=%v", channelID, asset.PublicAssetID, asset.PollAttempts, pollErr))
+				logger.LogWarn(ctx, fmt.Sprintf("asset polling failed channel_id=%d public_asset_id=%s attempt=%d err=%v", channelID, asset.PublicAssetID, asset.PollAttempts, adapterErr))
 				continue
 			}
-			if asset.Status == "pending" {
+			if binding == nil {
 				summary.Deferred++
 				_ = model.RescheduleVVDanceVideoAsset(asset.ID, common.GetTimestamp()+vvdanceAssetBackoffSeconds(asset.PollAttempts), "")
 				continue
 			}
-			summary.Updated++
+			switch binding.Status {
+			case model.VideoAssetStatusCompleted:
+				updated, updateErr := model.CompleteVVDanceVideoAsset(asset.ID, binding.UpstreamAssetID, binding.UpstreamAssetURL, binding.RawResponse)
+				if updateErr != nil {
+					summary.Errors++
+					summary.Deferred++
+					logger.LogWarn(ctx, fmt.Sprintf("asset polling result persistence failed channel_id=%d public_asset_id=%s err=%v", channelID, asset.PublicAssetID, updateErr))
+					continue
+				}
+				if updated {
+					summary.Updated++
+				}
+			case "failed":
+				message := strings.TrimSpace(binding.Error)
+				if message == "" {
+					message = "asset processing failed"
+				}
+				updated, updateErr := model.FailVVDanceVideoAsset(asset.ID, message, binding.RawResponse)
+				if updateErr != nil {
+					summary.Errors++
+					summary.Deferred++
+					logger.LogWarn(ctx, fmt.Sprintf("asset polling failure persistence failed channel_id=%d public_asset_id=%s err=%v", channelID, asset.PublicAssetID, updateErr))
+					continue
+				}
+				if updated {
+					summary.Updated++
+				}
+			default:
+				summary.Deferred++
+				if updateErr := model.UpdateVVDanceVideoAssetPending(asset.ID, binding.UpstreamRecordID, binding.RawResponse, binding.NextPollAt); updateErr != nil {
+					summary.Errors++
+					logger.LogWarn(ctx, fmt.Sprintf("asset polling reschedule failed channel_id=%d public_asset_id=%s err=%v", channelID, asset.PublicAssetID, updateErr))
+				}
+			}
 		}
 		if releaseErr := model.ReleaseNamedLease(ctx, leaseName, owner); releaseErr != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("asset polling lease release failed channel_id=%d err=%v", channelID, releaseErr))

@@ -384,10 +384,11 @@ func TestSeedanceEndpointChannelTestIsRejectedBeforeRelay(t *testing.T) {
 	require.Nil(t, result.newAPIError)
 }
 
-func TestVVDanceChannelTestUsesAssetCapacityCheck(t *testing.T) {
+func TestVVDanceChannelTestUsesArkMaterialReadCheck(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, "/api/open/v1/local-assets/capacity", r.URL.Path)
-		_, _ = w.Write([]byte(`{"success":true,"data":{"used":0,"limit":100}}`))
+		require.Equal(t, "/", r.URL.Path)
+		require.Equal(t, "ListAssetGroups", r.URL.Query().Get("Action"))
+		_, _ = w.Write([]byte(`{"ResponseMetadata":{"RequestId":"req-check"},"Result":{"Items":[],"TotalCount":0}}`))
 	}))
 	defer server.Close()
 

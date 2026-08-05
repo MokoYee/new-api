@@ -1,7 +1,10 @@
 package vvdance
 
 import (
+	"net/http"
+	"net/url"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,7 +38,21 @@ func TestParseCredentials(t *testing.T) {
 	}
 }
 
-func TestSignUsesFinalBodyBytes(t *testing.T) {
-	signature := Sign("secret", "post", "/api/open/v1/local-assets", "1784170000000", []byte(`{"kind":"image"}`))
-	assert.Equal(t, "237a98aab365b0753bea8c674f429a87ad0d551e09846fdb3c70e9f2c49b0a3c", signature)
+func TestSignMaterialRequestMatchesVVDanceArkReferenceVector(t *testing.T) {
+	target, err := url.Parse("https://vvdance.yongmuai.com/?Action=CreateAsset&Version=2024-01-01")
+	require.NoError(t, err)
+	body := []byte(`{"GroupId":"group-test","ProjectName":"default"}`)
+	now := time.Date(2026, time.August, 5, 8, 31, 46, 0, time.UTC)
+
+	headers, err := SignMaterialRequest(http.MethodPost, target, body, Credentials{
+		APIKey: "access-key", APISecret: "secret-key",
+	}, "cn-beijing", "ark", now)
+
+	require.NoError(t, err)
+	assert.Equal(t, "20260805T083146Z", headers.Date)
+	assert.Equal(t, "df1be21bde063e7aef90dd7e7e27cf9f9d97ff6b4d9f28f94fe604c0697586da", headers.ContentSHA256)
+	assert.Equal(t,
+		"HMAC-SHA256 Credential=access-key/20260805/cn-beijing/ark/request, SignedHeaders=content-type;host;x-content-sha256;x-date, Signature=c04c85ade370e76ba44c3d5740cc3062b29b014b1d78db30838324643d293589",
+		headers.Authorization,
+	)
 }

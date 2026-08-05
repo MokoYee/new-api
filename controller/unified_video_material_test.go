@@ -147,6 +147,7 @@ func TestUnifiedVideoMaterialCreateAssetLogsCompleteSAEChain(t *testing.T) {
 	c.Set(common.RequestIdKey, requestID)
 	c.Set("id", 7)
 	c.Set("token_id", 8)
+	common.SetContextKey(c, constant.ContextKeyUserQuota, 1)
 	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
 	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 
@@ -170,6 +171,37 @@ func TestUnifiedVideoMaterialCreateAssetLogsCompleteSAEChain(t *testing.T) {
 	assert.Contains(t, logOutput, `"asset_type":"Image"`)
 	assert.Contains(t, logOutput, `"id":"upstream-material-1"`)
 	assert.NotContains(t, logOutput, "upstream-key")
+}
+
+func TestUnifiedVideoMaterialCreateAssetRejectsNonPositiveUserQuota(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(
+		http.MethodPost,
+		"/api/v3/?Action=CreateAsset&Version=2024-01-01",
+		strings.NewReader(`{"Name":"reference","URL":"https://example.com/reference.png"}`),
+	)
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(common.RequestIdKey, "req-zero-balance")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	common.SetContextKey(c, constant.ContextKeyUserQuota, 0)
+	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	require.Equal(t, http.StatusForbidden, recorder.Code)
+	assert.Equal(t, "req-zero-balance", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String())
+	assert.Equal(t, "CreateAsset", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Action").String())
+	assert.Equal(t, "insufficient_user_quota", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "The user account balance is insufficient.", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
+	assert.False(t, gjson.GetBytes(recorder.Body.Bytes(), "Result").Exists())
+
+	var assetCount int64
+	require.NoError(t, model.DB.Model(&model.VideoAsset{}).Count(&assetCount).Error)
+	assert.Zero(t, assetCount)
 }
 
 func TestUnifiedVideoMaterialDeleteGroupReturnsEmptyResult(t *testing.T) {
@@ -222,7 +254,48 @@ func TestUnifiedVideoMaterialRejectsLegacyUnknownFilterField(t *testing.T) {
 	UnifiedVideoMaterialVolcArk(c)
 
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.Equal(t, "invalid_request", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "InvalidParameter", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "The request contains invalid or unsupported parameters.", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
+}
+
+func TestUnifiedVideoMaterialCreateAssetRejectsLegacyFieldsAsInvalidParameters(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	logBuffer := captureUnifiedVideoMaterialTestLogs(t)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(
+		http.MethodPost,
+		"/api/v3/?Action=CreateAsset&Version=2024-01-01",
+		strings.NewReader(`{"name":"reference","url":"https://example.com/reference.png","asset_type":"Image"}`),
+	)
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(common.RequestIdKey, "req-legacy-create-fields")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Equal(t, "InvalidParameter", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "The request contains invalid or unsupported parameters.", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
+	assert.NotContains(t, logBuffer.String(), "material_internal_error")
+}
+
+func TestUnifiedVideoMaterialRejectsMalformedJSON(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(
+		http.MethodPost,
+		"/api/v3/?Action=CreateAsset&Version=2024-01-01",
+		strings.NewReader(`{"URL":`),
+	)
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(common.RequestIdKey, "req-malformed-create")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Equal(t, "InvalidParameter", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "The request body is not valid JSON.", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
 }
 
 func TestUnifiedVideoMaterialCreateGroupRequiresOfficialName(t *testing.T) {
@@ -238,7 +311,7 @@ func TestUnifiedVideoMaterialCreateGroupRequiresOfficialName(t *testing.T) {
 	UnifiedVideoMaterialVolcArk(c)
 
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.Equal(t, "invalid_request", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "InvalidParameter", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
 	assert.Equal(t, "Name is required", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
 }
 
@@ -270,7 +343,7 @@ func TestUnifiedVideoMaterialRejectsMissingResourceIDs(t *testing.T) {
 			UnifiedVideoMaterialVolcArk(c)
 
 			assert.Equal(t, http.StatusBadRequest, recorder.Code)
-			assert.Equal(t, "invalid_request", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+			assert.Equal(t, "InvalidParameter", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
 			assert.Contains(t, gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String(), "required")
 		})
 	}

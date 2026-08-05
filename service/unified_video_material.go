@@ -64,6 +64,12 @@ type UnifiedVideoAssetRecord struct {
 	Group *model.VideoAssetGroup
 }
 
+type unifiedVideoAssetCreatePolicy struct {
+	requiredProvider           string
+	allowCompatibleGroupRebind bool
+	requirePositiveUserQuota   bool
+}
+
 func unifiedVideoMaterialIdempotency(c *gin.Context, operation string, payload any) (*string, string, *UnifiedVideoMaterialError) {
 	values := c.Request.Header.Values(videoMaterialIdempotencyHeader)
 	if len(values) == 0 {
@@ -591,16 +597,20 @@ func RequestUnifiedVideoAssetGroupCascadeDeletion(c *gin.Context, publicGroupID,
 }
 
 func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
-	return createUnifiedVideoAsset(c, req, "", false)
+	return createUnifiedVideoAsset(c, req, unifiedVideoAssetCreatePolicy{
+		requirePositiveUserQuota: true,
+	})
 }
 
 // CreateTurboVideoCompatibleAsset 为 Turbo 兼容门面复用统一素材生命周期，
 // 对外协议保持不变；旧素材组退出当前路由后，允许惰性换绑到唯一可用渠道。
 func CreateTurboVideoCompatibleAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
-	return createUnifiedVideoAsset(c, req, "", true)
+	return createUnifiedVideoAsset(c, req, unifiedVideoAssetCreatePolicy{
+		allowCompatibleGroupRebind: true,
+	})
 }
 
-func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, requiredProvider string, allowCompatibleGroupRebind bool) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
+func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, policy unifiedVideoAssetCreatePolicy) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
 	var group *model.VideoAssetGroup
 	projectName, projectErr := normalizeUnifiedVideoMaterialProjectName(req.ProjectName)
 	if projectErr != nil {
@@ -615,7 +625,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		if group.Status != model.VideoAssetGroupStatusActive {
 			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, nil)
 		}
-		if allowCompatibleGroupRebind && !isTurboVideoCompatibleMaterialProvider(group.Provider) {
+		if policy.allowCompatibleGroupRebind && !isTurboVideoCompatibleMaterialProvider(group.Provider) {
 			return nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
 		}
 		projectName = group.ProjectName
@@ -648,17 +658,25 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 	if existing, replayed, replayErr := replayUnifiedVideoAsset(c.GetInt("token_id"), idempotencyKey, requestFingerprint, group); replayed {
 		return existing, replayErr
 	}
+	if policy.requirePositiveUserQuota && common.GetContextKeyInt(c, constant.ContextKeyUserQuota) <= 0 {
+		return nil, newUnifiedVideoMaterialError(
+			"insufficient_user_quota",
+			"The user account balance is insufficient.",
+			http.StatusForbidden,
+			nil,
+		)
+	}
 	var channel *model.Channel
 	var adapter videoMaterialAdapter
 	var channelErr *UnifiedVideoMaterialError
 	if group == nil {
-		channel, adapter, _, channelErr = selectUnifiedVideoMaterialChannel(c, "", requiredProvider)
+		channel, adapter, _, channelErr = selectUnifiedVideoMaterialChannel(c, "", policy.requiredProvider)
 	} else {
-		if requiredProvider != "" && group.Provider != requiredProvider {
+		if policy.requiredProvider != "" && group.Provider != policy.requiredProvider {
 			return nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
 		}
 		channel, adapter, channelErr = loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true)
-		if channelErr != nil && allowCompatibleGroupRebind {
+		if channelErr != nil && policy.allowCompatibleGroupRebind {
 			group, channel, adapter, channelErr = loadOrRebindTurboVideoCompatibleGroupChannel(c, group)
 		}
 	}
@@ -689,7 +707,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		insertErr = model.InsertVideoAsset(asset)
 	} else {
 		insertErr = model.InsertVideoAssetForActiveGroup(group, asset)
-		if errors.Is(insertErr, model.ErrVideoAssetGroupBindingChanged) && allowCompatibleGroupRebind {
+		if errors.Is(insertErr, model.ErrVideoAssetGroupBindingChanged) && policy.allowCompatibleGroupRebind {
 			latestGroup, found, lookupErr := model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
 			if lookupErr != nil {
 				return nil, unifiedVideoMaterialStorageError("asset_group_get_failed", "The asset group could not be queried. Please try again later.", lookupErr)

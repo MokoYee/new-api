@@ -695,9 +695,17 @@ func TestOfficialVideoTaskRepairsVVDanceAssetEvictedForCapacity(t *testing.T) {
 	const modelName = "doubao-seedance-2-0-260128"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, http.MethodPost, r.Method)
-		require.Equal(t, "/api/open/v1/local-assets", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-repaired","assetId":"upstream-repaired","status":"ready"}}}`))
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-repaired"}}`))
+		case "CreateAsset":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-repaired"}}`))
+		case "GetAsset":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-repaired","GroupId":"group-repaired","Status":"Active"}}`))
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer server.Close()
 

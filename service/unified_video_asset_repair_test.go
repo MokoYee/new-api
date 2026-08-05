@@ -207,16 +207,18 @@ func TestRepairUnifiedVideoAssetsWaitsForVVDanceRecordToBecomeActive(t *testing.
 		tokenID         = 1902
 	)
 	var createCalls atomic.Int32
-	var listCalls atomic.Int32
+	var getCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		switch r.Method {
-		case http.MethodPost:
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-new"}}`))
+		case "CreateAsset":
 			createCalls.Add(1)
-			_, _ = w.Write([]byte(`{"success":true,"data":{"asset":{"id":"record-new","status":"processing"}}}`))
-		case http.MethodGet:
-			listCalls.Add(1)
-			_, _ = w.Write([]byte(`{"success":true,"data":{"items":[{"id":"record-new","assetId":"asset-new","status":"ready"}],"total":1}}`))
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"asset-new"}}`))
+		case "GetAsset":
+			getCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"asset-new","GroupId":"group-new","Status":"Active","URL":"https://ark-media.example.com/reference.png"}}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -241,13 +243,13 @@ func TestRepairUnifiedVideoAssetsWaitsForVVDanceRecordToBecomeActive(t *testing.
 	require.Nil(t, repairErr)
 	require.True(t, repaired)
 	require.Equal(t, int32(1), createCalls.Load())
-	require.Equal(t, int32(1), listCalls.Load())
+	require.Equal(t, int32(1), getCalls.Load())
 	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, targetChannelID, stored.ChannelID)
 	require.Equal(t, model.VideoAssetProviderVVDance, stored.Provider)
-	require.Equal(t, "record-new", stored.UpstreamRecordID)
+	require.Equal(t, "group-new", stored.UpstreamRecordID)
 	require.Equal(t, "asset-new", stored.UpstreamAssetID)
 	require.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
 }
