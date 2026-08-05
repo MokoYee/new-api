@@ -113,6 +113,18 @@ type videoMaterialCapacityReclaimer interface {
 	reclaimAssetCapacity(ctx context.Context, channel *model.Channel) bool
 }
 
+// videoMaterialTaskSubmitRefresher 标记需要在任务提交前按需确认 pending 状态的适配器。
+// 统一层只消费能力，不识别具体 Provider，避免新增渠道时修改公共任务编排。
+type videoMaterialTaskSubmitRefresher interface {
+	refreshPendingAssetOnTaskSubmit()
+}
+
+// videoMaterialAssetPublicURLResolver 从适配器私有响应中提取官方素材访问地址。
+// 返回值仍会经过统一层 HTTP(S) 校验，禁止借此暴露上游素材 ID。
+type videoMaterialAssetPublicURLResolver interface {
+	publicAssetURL(asset *model.VideoAsset) string
+}
+
 type videoMaterialAdapterRegistration struct {
 	ChannelType int
 	Factory     func() videoMaterialAdapter
@@ -140,6 +152,36 @@ func UnifiedVideoMaterialProviderForChannel(channel *model.Channel) (string, boo
 	}
 	provider := strings.TrimSpace(adapter.Provider())
 	return provider, provider != ""
+}
+
+// UnifiedVideoMaterialAssetPublicURL 返回官方素材详情中的可访问 URL。
+// 仅允许适配器确认得到的 HTTP(S) 地址；缺失或非法时继续返回平台素材 ID，
+// 避免把 asset://<upstream-id> 或客户上传源地址暴露给调用方。
+func UnifiedVideoMaterialAssetPublicURL(asset *model.VideoAsset) string {
+	if asset == nil {
+		return ""
+	}
+	if publicURL := normalizeVideoMaterialPublicURL(asset.UpstreamAssetURL); publicURL != "" {
+		return publicURL
+	}
+	adapter := videoMaterialAdapterForProvider(asset.Provider)
+	resolver, ok := adapter.(videoMaterialAssetPublicURLResolver)
+	if !ok {
+		return asset.PublicAssetURL()
+	}
+	if publicURL := normalizeVideoMaterialPublicURL(resolver.publicAssetURL(asset)); publicURL != "" {
+		return publicURL
+	}
+	return asset.PublicAssetURL()
+}
+
+func normalizeVideoMaterialPublicURL(value string) string {
+	parsed, err := url.Parse(strings.TrimSpace(value))
+	if err != nil || parsed.User != nil || parsed.Hostname() == "" ||
+		(!strings.EqualFold(parsed.Scheme, "http") && !strings.EqualFold(parsed.Scheme, "https")) {
+		return ""
+	}
+	return parsed.String()
 }
 
 func registeredVideoMaterialProviders() []string {
@@ -227,6 +269,15 @@ type turboVideoMaterialAdapter struct{}
 
 func (turboVideoMaterialAdapter) Provider() string {
 	return model.VideoAssetProviderTurboVideo
+}
+
+func (turboVideoMaterialAdapter) refreshPendingAssetOnTaskSubmit() {}
+
+func (turboVideoMaterialAdapter) publicAssetURL(asset *model.VideoAsset) string {
+	if asset == nil {
+		return ""
+	}
+	return videoMaterialResponseAssetURL([]byte(asset.RawResponse))
 }
 
 func (turboVideoMaterialAdapter) ValidateChannel(channel *model.Channel) error {

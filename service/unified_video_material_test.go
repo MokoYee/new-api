@@ -37,6 +37,65 @@ func TestUnifiedVideoMaterialErrorInternalCauseClassification(t *testing.T) {
 	assert.ErrorIs(t, storageErr.InternalCause(), storageCause)
 }
 
+func TestUnifiedVideoMaterialAssetPublicURLUsesRegisteredAdapterResponse(t *testing.T) {
+	tests := []struct {
+		name     string
+		asset    *model.VideoAsset
+		expected string
+	}{
+		{
+			name: "turbo response",
+			asset: &model.VideoAsset{
+				PublicAssetID: "asset-public-turbo", Provider: model.VideoAssetProviderTurboVideo,
+				UpstreamAssetURL: "asset://upstream-turbo",
+				RawResponse:      `{"id":"upstream-turbo","url":"https://assets.example.com/turbo.png?signature=one"}`,
+			},
+			expected: "https://assets.example.com/turbo.png?signature=one",
+		},
+		{
+			name: "vvdance stored url",
+			asset: &model.VideoAsset{
+				PublicAssetID: "asset-public-vvdance", Provider: model.VideoAssetProviderVVDance,
+				UpstreamAssetURL: "https://assets.example.com/vvdance.png?signature=two",
+			},
+			expected: "https://assets.example.com/vvdance.png?signature=two",
+		},
+		{
+			name: "ecloud response",
+			asset: &model.VideoAsset{
+				PublicAssetID: "asset-public-ecloud", Provider: model.VideoAssetProviderECloudDance,
+				UpstreamAssetURL: "asset://upstream-ecloud",
+				RawResponse:      `{"state":"OK","body":{"assetId":"upstream-ecloud","assetUrl":"https://assets.example.com/ecloud.png?signature=three","status":"ACTIVE"}}`,
+			},
+			expected: "https://assets.example.com/ecloud.png?signature=three",
+		},
+		{
+			name: "byteplus response",
+			asset: &model.VideoAsset{
+				PublicAssetID: "asset-public-byteplus", Provider: model.VideoAssetProviderBytePlusDance,
+				UpstreamAssetURL: "asset://upstream-byteplus",
+				RawResponse:      `{"ResponseMetadata":{"RequestId":"request-one"},"Result":{"Id":"upstream-byteplus","URL":"https://assets.example.com/byteplus.png?signature=four","Status":"Active"}}`,
+			},
+			expected: "https://assets.example.com/byteplus.png?signature=four",
+		},
+		{
+			name: "upstream id is hidden",
+			asset: &model.VideoAsset{
+				PublicAssetID: "asset-public-fallback", Provider: model.VideoAssetProviderTurboVideo,
+				UpstreamAssetURL: "asset://upstream-secret",
+				RawResponse:      `{"url":"asset://upstream-secret"}`,
+			},
+			expected: "asset://asset-public-fallback",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.expected, UnifiedVideoMaterialAssetPublicURL(test.asset))
+		})
+	}
+}
+
 func setupUnifiedVideoMaterialTestDB(t *testing.T) {
 	t.Helper()
 	setupVVDanceAssetTestDB(t)

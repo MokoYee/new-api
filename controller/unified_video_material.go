@@ -417,7 +417,7 @@ func unifiedVideoMaterialAssetToDTO(record service.UnifiedVideoAssetRecord) dto.
 	return dto.VolcArkAssetItem{
 		ID:          record.Asset.PublicAssetID,
 		Name:        record.Asset.DisplayName,
-		URL:         record.Asset.PublicAssetURL(),
+		URL:         service.UnifiedVideoMaterialAssetPublicURL(record.Asset),
 		AssetType:   record.Asset.AssetType,
 		GroupID:     groupID,
 		Status:      unifiedVideoMaterialStatus(record.Asset.Status),

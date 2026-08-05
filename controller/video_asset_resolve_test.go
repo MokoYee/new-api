@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -144,6 +145,97 @@ func TestOfficialVideoTaskRejectsUnknownTurboAsset(t *testing.T) {
 
 	require.NotNil(t, taskErr)
 	require.Equal(t, "resolve_video_assets_failed", taskErr.Code)
+}
+
+func TestOfficialVideoTaskRefreshesTurboPendingAssetsBeforeRelay(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	const modelName = "seedance-video"
+	var refreshCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/api/v1/assets/upstream-") {
+			http.NotFound(w, r)
+			return
+		}
+		refreshCalls.Add(1)
+		upstreamID := strings.TrimPrefix(r.URL.Path, "/api/v1/assets/")
+		_, _ = w.Write([]byte(fmt.Sprintf(
+			`{"id":%q,"status":"Active","url":%q}`,
+			upstreamID,
+			"https://assets.example.com/"+upstreamID+".png",
+		)))
+	}))
+	t.Cleanup(server.Close)
+
+	insertVideoAssetResolveChannel(t, 10, "default", modelName)
+	channelSetting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: server.URL})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 10).Updates(map[string]any{
+		"type": constant.ChannelTypeTurboVideo, "setting": string(channelSetting),
+	}).Error)
+	for _, suffix := range []string{"a", "b"} {
+		require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+			PublicAssetID: "asset-public-" + suffix, UserID: 7, TokenID: 8,
+			ChannelID: 10, Provider: model.VideoAssetProviderTurboVideo, Status: "pending",
+			UpstreamAssetID: "upstream-" + suffix, UpstreamAssetURL: "asset://upstream-" + suffix,
+		}))
+	}
+	ctx := newVideoAssetResolveContext(t, `{
+		"model":"seedance-video",
+		"content":[
+			{"type":"image_url","image_url":{"url":"asset://asset-public-a"}},
+			{"type":"image_url","image_url":{"url":"asset://asset-public-b"}}
+		]
+	}`)
+	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+
+	taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
+
+	require.Nil(t, taskErr)
+	require.Equal(t, int32(2), refreshCalls.Load())
+	requestBody := readVideoAssetResolveBody(t, ctx)
+	require.Contains(t, requestBody, "asset://upstream-a")
+	require.Contains(t, requestBody, "asset://upstream-b")
+	for _, suffix := range []string{"a", "b"} {
+		asset, found, err := model.GetVideoAssetByTokenAndPublicID(8, "asset-public-"+suffix)
+		require.NoError(t, err)
+		require.True(t, found)
+		require.Equal(t, model.VideoAssetStatusCompleted, asset.Status)
+	}
+}
+
+func TestOfficialVideoTaskStillRejectsTurboAssetProcessingUpstream(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	const modelName = "seedance-video"
+	var refreshCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		refreshCalls.Add(1)
+		_, _ = w.Write([]byte(`{"id":"upstream-pending","status":"Processing"}`))
+	}))
+	t.Cleanup(server.Close)
+
+	insertVideoAssetResolveChannel(t, 10, "default", modelName)
+	channelSetting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: server.URL})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 10).Updates(map[string]any{
+		"type": constant.ChannelTypeTurboVideo, "setting": string(channelSetting),
+	}).Error)
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID: "asset-public-pending", UserID: 7, TokenID: 8,
+		ChannelID: 10, Provider: model.VideoAssetProviderTurboVideo, Status: "pending",
+		UpstreamAssetID: "upstream-pending", UpstreamAssetURL: "asset://upstream-pending",
+	}))
+	ctx := newVideoAssetResolveContext(t, `{
+		"model":"seedance-video",
+		"content":[{"type":"image_url","image_url":{"url":"asset://asset-public-pending"}}]
+	}`)
+	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+
+	taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
+
+	require.NotNil(t, taskErr)
+	require.Equal(t, "asset_not_ready", taskErr.Code)
+	require.Equal(t, http.StatusConflict, taskErr.StatusCode)
+	require.Equal(t, int32(1), refreshCalls.Load())
 }
 
 func TestOfficialVideoTaskRejectsOwnedTurboUpstreamAssetID(t *testing.T) {

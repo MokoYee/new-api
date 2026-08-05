@@ -329,16 +329,18 @@ func TestUnifiedVideoMaterialGroupTitleOnlyAppearsInList(t *testing.T) {
 	assert.False(t, gjson.GetBytes(detailRecorder.Body.Bytes(), "Result.Title").Exists())
 }
 
-func TestUnifiedVideoMaterialAssetResponseHidesStoredSourceAndUpstreamIDs(t *testing.T) {
+func TestUnifiedVideoMaterialAssetResponseUsesOfficialURLAndHidesStoredSourceAndUpstreamIDs(t *testing.T) {
 	record := service.UnifiedVideoAssetRecord{
 		Asset: &model.VideoAsset{
 			PublicAssetID:    "asset-public",
+			Provider:         model.VideoAssetProviderTurboVideo,
 			DisplayName:      "portrait",
 			AssetType:        "Image",
 			Status:           "completed",
 			SourceURL:        "https://private.example.com/source.png",
 			UpstreamAssetID:  "upstream-secret",
 			UpstreamAssetURL: "asset://upstream-secret",
+			RawResponse:      `{"id":"upstream-secret","url":"https://ark-media.example.com/portrait.png?X-Signature=public"}`,
 			CreatedAt:        100,
 			UpdatedAt:        200,
 		},
@@ -349,9 +351,55 @@ func TestUnifiedVideoMaterialAssetResponseHidesStoredSourceAndUpstreamIDs(t *tes
 	body, err := common.Marshal(dto.VolcArkResponse[dto.VolcArkAssetItem]{Result: item})
 	require.NoError(t, err)
 
-	assert.Equal(t, "asset://asset-public", item.URL)
+	assert.Equal(t, "https://ark-media.example.com/portrait.png?X-Signature=public", item.URL)
 	assert.NotContains(t, string(body), "private.example.com")
 	assert.NotContains(t, string(body), "upstream-secret")
+}
+
+func TestUnifiedVideoMaterialGetAssetReturnsRefreshedOfficialURL(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	realURL := "https://ark-media.example.com/reference.png?X-Signature=refreshed"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/assets/upstream-reference" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write([]byte(`{"id":"upstream-reference","status":"Active","url":"` + realURL + `"}`))
+	}))
+	t.Cleanup(server.Close)
+	setting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: server.URL})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Create(&model.Channel{
+		Id: 9911, Type: constant.ChannelTypeTurboVideo, Key: "upstream-key",
+		Status: common.ChannelStatusEnabled, Name: "turbo-material", Group: "default",
+		Setting: common.GetPointer(string(setting)),
+	}).Error)
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID: "asset-public-reference", UserID: 7, TokenID: 8,
+		ChannelID: 9911, Provider: model.VideoAssetProviderTurboVideo, Status: "pending",
+		UpstreamAssetID: "upstream-reference", UpstreamAssetURL: "asset://upstream-reference",
+		AssetType: "Image", DisplayName: "reference", ProjectName: model.VideoAssetDefaultProjectName,
+	}))
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(
+		http.MethodPost,
+		"/api/v3/?Action=GetAsset&Version=2024-01-01",
+		strings.NewReader(`{"Id":"asset-public-reference"}`),
+	)
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	c.Set(common.RequestIdKey, "request-get-asset-url")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "asset-public-reference", gjson.GetBytes(recorder.Body.Bytes(), "Result.Id").String())
+	assert.Equal(t, realURL, gjson.GetBytes(recorder.Body.Bytes(), "Result.URL").String())
+	assert.Equal(t, "Active", gjson.GetBytes(recorder.Body.Bytes(), "Result.Status").String())
+	assert.NotContains(t, recorder.Body.String(), "asset://upstream-reference")
 }
 
 func TestUnifiedVideoMaterialAssetResponseMarksRepairTerminalStatesAsFailed(t *testing.T) {

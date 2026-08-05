@@ -436,6 +436,16 @@ func videoMaterialResponseAssetID(body []byte) string {
 	return ""
 }
 
+func videoMaterialResponseAssetURL(body []byte) string {
+	for _, path := range []string{"asset_url", "url", "data.asset_url", "data.url"} {
+		value := gjson.GetBytes(body, path)
+		if value.Exists() && value.Type == gjson.String && strings.TrimSpace(value.String()) != "" {
+			return strings.TrimSpace(value.String())
+		}
+	}
+	return ""
+}
+
 func videoMaterialResponseStatus(body []byte) string {
 	for _, path := range []string{"status", "data.status"} {
 		value := gjson.GetBytes(body, path)

@@ -24,6 +24,21 @@ const (
 
 type bytePlusDanceVideoMaterialAdapter struct{}
 
+func (bytePlusDanceVideoMaterialAdapter) publicAssetURL(asset *model.VideoAsset) string {
+	if asset == nil || strings.TrimSpace(asset.RawResponse) == "" {
+		return ""
+	}
+	var envelope bytePlusMaterialEnvelope
+	if common.UnmarshalJsonStr(asset.RawResponse, &envelope) != nil {
+		return ""
+	}
+	var upstreamAsset bytePlusMaterialAsset
+	if common.Unmarshal(envelope.Result, &upstreamAsset) != nil {
+		return ""
+	}
+	return strings.TrimSpace(upstreamAsset.URL)
+}
+
 type bytePlusMaterialResponse struct {
 	RawBody []byte
 	Result  json.RawMessage

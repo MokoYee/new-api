@@ -56,6 +56,15 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		resetVideoAssetRequestBody(c, storage)
 		return nil
 	}
+	if officialVideoTask {
+		assets := make([]*model.VideoAsset, 0, len(rewrites))
+		for _, rewrite := range rewrites {
+			assets = append(assets, rewrite.Asset)
+		}
+		if refreshErr := service.RefreshPendingUnifiedVideoAssetsForTask(c.Request.Context(), assets); refreshErr != nil {
+			return service.TaskErrorWrapperLocal(refreshErr, refreshErr.Code, refreshErr.StatusCode)
+		}
+	}
 	repairBindings := make(map[string]string)
 	for _, rewrite := range rewrites {
 		status := strings.TrimSpace(rewrite.Asset.Status)

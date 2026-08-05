@@ -25,6 +25,21 @@ const (
 
 type ecloudDanceVideoMaterialAdapter struct{}
 
+func (ecloudDanceVideoMaterialAdapter) publicAssetURL(asset *model.VideoAsset) string {
+	if asset == nil || strings.TrimSpace(asset.RawResponse) == "" {
+		return ""
+	}
+	var envelope ecloudDanceOpenAPIResponse
+	if common.UnmarshalJsonStr(asset.RawResponse, &envelope) != nil {
+		return ""
+	}
+	var upstreamAsset ecloudDanceAsset
+	if common.Unmarshal(envelope.Body, &upstreamAsset) != nil {
+		return ""
+	}
+	return strings.TrimSpace(upstreamAsset.AssetURL)
+}
+
 type ecloudDanceOpenAPIResponse struct {
 	RequestID    string          `json:"requestId"`
 	State        string          `json:"state"`
