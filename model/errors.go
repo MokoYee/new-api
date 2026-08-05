@@ -5,6 +5,9 @@ import "errors"
 // Common errors
 var (
 	ErrDatabase = errors.New("database error")
+	// 原子额度预留无法足额完成时返回明确的业务错误，调用方必须按已确认拒绝处理。
+	ErrInsufficientUserQuota  = errors.New("insufficient user quota")
+	ErrInsufficientTokenQuota = errors.New("insufficient token quota")
 )
 
 // User auth errors

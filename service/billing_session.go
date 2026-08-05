@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -99,11 +100,20 @@ func (s *BillingSession) Refund(c *gin.Context) {
 	tokenKey := s.relayInfo.TokenKey
 	isPlayground := s.relayInfo.IsPlayground
 	tokenConsumed := s.tokenConsumed
+	preConsumedQuota := s.preConsumedQuota
 	extraReserved := s.extraReserved
 	subscriptionId := s.relayInfo.SubscriptionId
 	funding := s.funding
+	atomicTaskReservation := s.relayInfo.ForcePreConsume && funding.Source() == BillingSourceWallet
+	reservation := s.asyncTaskQuotaReservation(preConsumedQuota)
 
 	gopool.Go(func() {
+		if atomicTaskReservation {
+			if err := model.ReleaseAsyncTaskQuota(reservation); err != nil {
+				common.SysLog("error refunding atomic async task quota reservation: " + err.Error())
+			}
+			return
+		}
 		// 1) 退还资金来源
 		if err := funding.Refund(); err != nil {
 			common.SysLog("error refunding billing source: " + err.Error())
@@ -137,6 +147,9 @@ func (s *BillingSession) needsRefundLocked() bool {
 	if s.tokenConsumed > 0 {
 		return true
 	}
+	if wallet, ok := s.funding.(*WalletFunding); ok && wallet.consumed > 0 {
+		return true
+	}
 	// 订阅可能在 tokenConsumed=0 时仍预扣了额度
 	if sub, ok := s.funding.(*SubscriptionFunding); ok && sub.preConsumed > 0 {
 		return true
@@ -159,6 +172,19 @@ func (s *BillingSession) Reserve(targetQuota int) error {
 
 	delta := targetQuota - s.preConsumedQuota
 	if delta <= 0 {
+		return nil
+	}
+	if funding, ok := s.funding.(*WalletFunding); ok && s.relayInfo.ForcePreConsume {
+		reservation := s.asyncTaskQuotaReservation(delta)
+		if err := model.ReserveAsyncTaskQuota(reservation); err != nil {
+			return err
+		}
+		funding.consumed += delta
+		s.preConsumedQuota += delta
+		if reservation.ConsumeToken {
+			s.tokenConsumed += delta
+		}
+		s.syncRelayInfo()
 		return nil
 	}
 
@@ -193,6 +219,19 @@ func (s *BillingSession) preConsume(c *gin.Context, quota int) *types.NewAPIErro
 		logger.LogInfo(c, fmt.Sprintf("用户 %d 额度充足, 信任且不需要预扣费 (funding=%s)", s.relayInfo.UserId, s.funding.Source()))
 	} else if effectiveQuota > 0 {
 		logger.LogInfo(c, fmt.Sprintf("用户 %d 需要预扣费 %s (funding=%s)", s.relayInfo.UserId, logger.FormatQuota(effectiveQuota), s.funding.Source()))
+	}
+	if funding, ok := s.funding.(*WalletFunding); ok && s.relayInfo.ForcePreConsume && effectiveQuota > 0 {
+		reservation := s.asyncTaskQuotaReservation(effectiveQuota)
+		if err := model.ReserveAsyncTaskQuota(reservation); err != nil {
+			return quotaReservationAPIError(err, effectiveQuota)
+		}
+		funding.consumed = effectiveQuota
+		s.preConsumedQuota = effectiveQuota
+		if reservation.ConsumeToken {
+			s.tokenConsumed = effectiveQuota
+		}
+		s.syncRelayInfo()
+		return nil
 	}
 
 	// ---- 1) 预扣令牌额度 ----
@@ -338,6 +377,39 @@ func (s *BillingSession) syncRelayInfo() {
 	}
 }
 
+func (s *BillingSession) asyncTaskQuotaReservation(quota int) model.AsyncTaskQuotaReservation {
+	return model.AsyncTaskQuotaReservation{
+		UserID:       s.relayInfo.UserId,
+		TokenID:      s.relayInfo.TokenId,
+		TokenKey:     s.relayInfo.TokenKey,
+		ConsumeToken: !s.relayInfo.IsPlayground,
+		Quota:        quota,
+	}
+}
+
+func quotaReservationAPIError(err error, quota int) *types.NewAPIError {
+	switch {
+	case errors.Is(err, model.ErrInsufficientUserQuota):
+		return types.NewErrorWithStatusCode(
+			fmt.Errorf("预扣费额度失败, 用户额度不足, 需要预扣费额度: %s", logger.FormatQuota(quota)),
+			types.ErrorCodeInsufficientUserQuota,
+			http.StatusForbidden,
+			types.ErrOptionWithSkipRetry(),
+			types.ErrOptionWithNoRecordErrorLog(),
+		)
+	case errors.Is(err, model.ErrInsufficientTokenQuota):
+		return types.NewErrorWithStatusCode(
+			fmt.Errorf("token quota is not enough, need quota: %s", logger.FormatQuota(quota)),
+			types.ErrorCodePreConsumeTokenQuotaFailed,
+			http.StatusForbidden,
+			types.ErrOptionWithSkipRetry(),
+			types.ErrOptionWithNoRecordErrorLog(),
+		)
+	default:
+		return types.NewError(err, types.ErrorCodeUpdateDataError, types.ErrOptionWithSkipRetry())
+	}
+}
+
 // ---------------------------------------------------------------------------
 // NewBillingSession 工厂 — 根据计费偏好创建会话并处理回退
 // ---------------------------------------------------------------------------
@@ -352,6 +424,16 @@ func NewBillingSession(c *gin.Context, relayInfo *relaycommon.RelayInfo, preCons
 
 	// 钱包路径需要先检查用户额度
 	tryWallet := func() (*BillingSession, *types.NewAPIError) {
+		if relayInfo.ForcePreConsume {
+			session := &BillingSession{
+				relayInfo: relayInfo,
+				funding:   &WalletFunding{userId: relayInfo.UserId},
+			}
+			if apiErr := session.preConsume(c, preConsumedQuota); apiErr != nil {
+				return nil, apiErr
+			}
+			return session, nil
+		}
 		userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
 		if err != nil {
 			return nil, types.NewError(err, types.ErrorCodeQueryDataError, types.ErrOptionWithSkipRetry())
