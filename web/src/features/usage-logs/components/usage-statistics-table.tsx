@@ -1690,11 +1690,12 @@ function tokenUsageColumn(
       return (
         <div className='flex flex-col gap-0.5 font-mono text-xs tabular-nums'>
           <div className='font-medium'>
-            {formatStatNumber(original.prompt_tokens)} /{' '}
-            {formatStatNumber(original.completion_tokens)}
+            <CompactTokenNumber value={original.prompt_tokens} /> /{' '}
+            <CompactTokenNumber value={original.completion_tokens} />
           </div>
           <div className='text-muted-foreground/70 [font-family:var(--font-body)] text-[11px]'>
-            {t('Total Tokens')} {formatStatNumber(original.total_tokens)}
+            {t('Total Tokens')}{' '}
+            <CompactTokenNumber value={original.total_tokens} />
           </div>
         </div>
       )
@@ -1726,16 +1727,19 @@ function cacheColumn(t: (key: string) => string): ColumnDef<UsageStatsRow> {
       return (
         <div className='flex flex-col gap-0.5 font-mono text-xs tabular-nums'>
           <div className='text-muted-foreground/70'>
-            {t('Cache Read')} {formatStatNumber(original.cache_read_tokens)}
+            {t('Cache Read')}{' '}
+            <CompactTokenNumber value={original.cache_read_tokens} />
           </div>
           <div className='text-muted-foreground/70'>
             {t('Cache Write')}{' '}
-            {formatStatNumber(
-              hasTieredCache
-                ? original.cache_write_5m_tokens +
+            <CompactTokenNumber
+              value={
+                hasTieredCache
+                  ? original.cache_write_5m_tokens +
                     original.cache_write_1h_tokens
-                : original.cache_write_tokens
-            )}
+                  : original.cache_write_tokens
+              }
+            />
           </div>
         </div>
       )
@@ -1857,6 +1861,15 @@ function numberColumn(
 
 function formatStatNumber(value: number) {
   return value.toLocaleString()
+}
+
+function CompactTokenNumber({ value }: { value: number }) {
+  const exactValue = value.toLocaleString()
+  return (
+    <span title={exactValue} aria-label={exactValue} className='cursor-help'>
+      {formatUsageStatsTokenTotal(value)}
+    </span>
+  )
 }
 
 type QuotaTone = 'positive' | 'negative' | 'neutral'
