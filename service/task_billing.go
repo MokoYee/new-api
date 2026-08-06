@@ -58,6 +58,18 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 	}
 	if snapshot := info.TieredBillingSnapshot; snapshot != nil {
 		InjectTieredBillingInfo(other, info, &billingexpr.TieredResult{MatchedTier: snapshot.EstimatedTier})
+		if info.TaskRelayInfo != nil && info.TaskRelayInfo.BillingUsageType == relaycommon.TaskBillingUsageTypeVideoDuration {
+			if details := formatVideoTaskBillingDetails(
+				info.TaskRelayInfo.BillingResolution,
+				info.TaskRelayInfo.BillingDuration,
+				info.TaskRelayInfo.BillingInputHasVideo,
+			); details != "" {
+				logContent += "，" + details
+			}
+			if matchedTier := strings.TrimSpace(snapshot.EstimatedTier); matchedTier != "" {
+				logContent += fmt.Sprintf("，计费档位 %s", matchedTier)
+			}
+		}
 	}
 	if upstreamRequestID := strings.TrimSpace(info.UpstreamRequestID); upstreamRequestID != "" {
 		c.Set(common.UpstreamRequestIdKey, upstreamRequestID)
@@ -454,22 +466,28 @@ func recalculateTaskQuotaByTieredExpression(
 }
 
 func videoTaskBillingDetails(billingContext *model.TaskBillingContext) string {
-	if billingContext == nil || (billingContext.Resolution == "" && billingContext.Duration == 0 && billingContext.InputHasVideo == nil) {
+	if billingContext == nil {
 		return ""
 	}
-	resolution := billingContext.Resolution
+	return formatVideoTaskBillingDetails(billingContext.Resolution, billingContext.Duration, billingContext.InputHasVideo)
+}
+
+func formatVideoTaskBillingDetails(resolution string, durationSeconds int, inputHasVideo *bool) string {
+	if resolution == "" && durationSeconds == 0 && inputHasVideo == nil {
+		return ""
+	}
 	if resolution == "" {
 		resolution = "未指定"
 	}
 	duration := "未指定"
-	if billingContext.Duration == -1 {
+	if durationSeconds == -1 {
 		duration = "智能时长"
-	} else if billingContext.Duration > 0 {
-		duration = fmt.Sprintf("%ds", billingContext.Duration)
+	} else if durationSeconds > 0 {
+		duration = fmt.Sprintf("%ds", durationSeconds)
 	}
 	videoInput := "视频输入未记录"
-	if billingContext.InputHasVideo != nil {
-		if *billingContext.InputHasVideo {
+	if inputHasVideo != nil {
+		if *inputHasVideo {
 			videoInput = "输入包含视频"
 		} else {
 			videoInput = "输入不包含视频"

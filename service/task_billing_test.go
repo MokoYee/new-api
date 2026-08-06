@@ -411,6 +411,49 @@ func TestLogTaskConsumptionStoresUpstreamRequestIDInDedicatedColumn(t *testing.T
 	assert.NotContains(t, userOther, "admin_info")
 }
 
+func TestLogTaskConsumptionIncludesTieredVideoBillingDetails(t *testing.T) {
+	truncate(t)
+
+	const userID, channelID, tokenID = 34, 34, 34
+	seedUser(t, userID, 10000)
+	seedToken(t, tokenID, userID, "sk-log-wan-video", 5000)
+	seedChannel(t, channelID)
+
+	c, _ := gin.CreateTestContext(nil)
+	c.Set("username", "test_user")
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/video/generations", nil)
+	inputHasVideo := false
+	info := &relaycommon.RelayInfo{
+		UserId:          userID,
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: channelID},
+		OriginModelName: "wan2.7-t2v",
+		TokenId:         tokenID,
+		UsingGroup:      "default",
+		PriceData: types.PriceData{
+			Quota:      82192,
+			ModelPrice: 0.164384,
+		},
+		TieredBillingSnapshot: &billingexpr.BillingSnapshot{
+			BillingMode:   "tiered_expr",
+			ExprString:    `tier("720p", fixed(param("duration") * 0.082192))`,
+			EstimatedTier: "720p",
+		},
+		TaskRelayInfo: &relaycommon.TaskRelayInfo{
+			Action:               "textGenerate",
+			BillingUsageType:     relaycommon.TaskBillingUsageTypeVideoDuration,
+			BillingResolution:    "720p",
+			BillingDuration:      2,
+			BillingInputHasVideo: &inputHasVideo,
+		},
+	}
+
+	LogTaskConsumption(c, info)
+
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, "操作 textGenerate，分辨率 720p，输入不包含视频，时长 2s，计费档位 720p", log.Content)
+}
+
 func TestTaskConsumeAndRefundLogsShareCorrelationIDs(t *testing.T) {
 	truncate(t)
 
