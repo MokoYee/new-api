@@ -176,8 +176,17 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	if err := helper.ModelMappedHelper(c, info, nil); err != nil {
 		return nil, service.TaskErrorWrapperLocal(err, "model_mapping_failed", http.StatusBadRequest)
 	}
+	if info.TaskRelayInfo != nil {
+		// RelayInfo 会跨渠道重试复用，适配器专属的终态结算语义必须由本次尝试重新声明。
+		info.TaskRelayInfo.BillingUsageType = ""
+	}
 	if err := helper.PrepareVideoTaskBillingRequest(c, info); err != nil {
 		return nil, service.TaskErrorWrapperLocal(err, "invalid_billing_request", http.StatusBadRequest)
+	}
+	if preparer, ok := adaptor.(channel.TaskBillingRequestPreparer); ok {
+		if err := preparer.PrepareBillingRequest(c, info); err != nil {
+			return nil, service.TaskErrorWrapperLocal(err, "invalid_billing_request", http.StatusBadRequest)
+		}
 	}
 
 	// 3. 预生成公开 task ID（仅首次）

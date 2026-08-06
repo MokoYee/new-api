@@ -81,17 +81,27 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 	}
 
 	return billingexpr.TokenParams{
-		P:    p,
-		C:    c,
-		Len:  inputLen,
-		CR:   cr,
-		CC:   cc5m,
-		CC1h: cc1h,
-		Img:  img,
-		ImgO: imgO,
-		AI:   ai,
-		AO:   ao,
+		P:           p,
+		C:           c,
+		Len:         inputLen,
+		CR:          cr,
+		CC:          cc5m,
+		CC1h:        cc1h,
+		Img:         img,
+		ImgO:        imgO,
+		AI:          ai,
+		AO:          ao,
+		InImg:       imageBillingValue(usage, func(details *dto.ImageBillingUsage) int { return details.InputCount }),
+		OutImg:      imageBillingValue(usage, func(details *dto.ImageBillingUsage) int { return details.OutputCount }),
+		OutImgLarge: imageBillingValue(usage, func(details *dto.ImageBillingUsage) int { return details.LargeOutputCount }),
 	}
+}
+
+func imageBillingValue(usage *dto.Usage, value func(*dto.ImageBillingUsage) int) float64 {
+	if usage == nil || usage.ImageBilling == nil {
+		return 0
+	}
+	return float64(value(usage.ImageBilling))
 }
 
 func refreshTieredBillingGroup(relayInfo *relaycommon.RelayInfo) (*billingexpr.BillingSnapshot, error) {

@@ -16,7 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { BILLING_CACHE_VAR_MAP } from './billing-expr.ts'
+import {
+  BILLING_CACHE_VAR_MAP,
+  splitBillingExprAndRequestRules,
+} from './billing-expr.ts'
 
 export const CACHE_MODE_TIMED = 'timed'
 export const CACHE_MODE_GENERIC = 'generic'
@@ -59,6 +62,28 @@ export type VideoPricingRow = {
 export type VideoPricingConfig = {
   rows: VideoPricingRow[]
 }
+
+export type PerSecondVideoPricingRow = {
+  resolution: string
+  tier: string
+  pricePerSecond: number
+}
+
+export type PerSecondVideoPricingConfig = {
+  rows: PerSecondVideoPricingRow[]
+}
+
+export type SeedreamPricingConfig =
+  | {
+      variant: 'pro'
+      inputImagePrice: number
+      outputImagePrice: number
+      largeOutputImagePrice: number
+    }
+  | {
+      variant: 'lite'
+      outputImagePrice: number
+    }
 
 export function getTierCacheMode(
   tier: Partial<VisualTier> | null | undefined
@@ -440,6 +465,130 @@ export function tryParseVideoPricingConfig(
   return normalize(regenerated) === normalize(body) ? config : null
 }
 
+function parsePerSecondVideoTier(
+  exprStr: string
+): Omit<PerSecondVideoPricingRow, 'resolution'> | null {
+  const match = stripOuterParentheses(exprStr).match(
+    /^tier\(\s*"([^"]+)"\s*,\s*fixed\(\s*param\(\s*"duration"\s*\)\s*\*\s*([\d.eE+-]+)\s*\)\s*\)$/
+  )
+  if (!match) return null
+  const pricePerSecond = Number(match[2])
+  if (!Number.isFinite(pricePerSecond) || pricePerSecond < 0) return null
+  return { tier: match[1], pricePerSecond }
+}
+
+export function generateExprFromPerSecondVideoPricingConfig(
+  config: PerSecondVideoPricingConfig | null | undefined
+): string {
+  if (!config || config.rows.length === 0) return ''
+  const rows = config.rows.filter(
+    (row) => row.resolution.trim() !== '' && row.tier.trim() !== ''
+  )
+  if (rows.length !== config.rows.length) return ''
+
+  const buildTier = (row: PerSecondVideoPricingRow) =>
+    `tier("${row.tier}", fixed(param("duration") * ${formatUnitCost(row.pricePerSecond)}))`
+  const fallbackRow = rows.at(-1)
+  if (!fallbackRow) return ''
+  let expression = buildTier(fallbackRow)
+  for (let index = rows.length - 2; index >= 0; index -= 1) {
+    const row = rows[index]
+    expression = `param("resolution") == "${row.resolution}" ? ${buildTier(row)} : ${expression}`
+  }
+  return expression
+}
+
+export function tryParsePerSecondVideoPricingConfig(
+  exprStr: string | null | undefined
+): PerSecondVideoPricingConfig | null {
+  if (!exprStr) return null
+  const { billingExpr } = splitBillingExprAndRequestRules(exprStr)
+  const body = stripOuterParentheses(stripExpressionVersion(billingExpr))
+  const rows: PerSecondVideoPricingRow[] = []
+  let remaining = body
+
+  while (true) {
+    const parts = splitTopLevelTernary(remaining)
+    if (!parts) {
+      const fallback = parsePerSecondVideoTier(remaining)
+      if (!fallback) return null
+      rows.push({ resolution: fallback.tier, ...fallback })
+      break
+    }
+    const resolutionMatch = parts.condition.match(
+      /^param\(\s*"resolution"\s*\)\s*==\s*"([^"]+)"$/
+    )
+    const tier = parsePerSecondVideoTier(parts.whenTrue)
+    if (!resolutionMatch || !tier) return null
+    rows.push({ resolution: resolutionMatch[1], ...tier })
+    remaining = parts.whenFalse
+  }
+
+  if (new Set(rows.map((row) => row.resolution)).size !== rows.length) {
+    return null
+  }
+  const config = { rows }
+  const normalize = (value: string) =>
+    stripOuterParentheses(value).replaceAll(/\s+/g, '')
+  return normalize(generateExprFromPerSecondVideoPricingConfig(config)) ===
+    normalize(body)
+    ? config
+    : null
+}
+
+export function generateExprFromSeedreamPricingConfig(
+  config: SeedreamPricingConfig | null | undefined
+): string {
+  if (!config) return ''
+  if (config.variant === 'lite') {
+    return `tier("seedream_5_lite", fixed(out_img * ${formatUnitCost(config.outputImagePrice)}))`
+  }
+  return `tier("seedream_5_pro", fixed(max(in_img - 1, 0) * ${formatUnitCost(config.inputImagePrice)} + (out_img - out_img_large) * ${formatUnitCost(config.outputImagePrice)} + out_img_large * ${formatUnitCost(config.largeOutputImagePrice)}))`
+}
+
+export function tryParseSeedreamPricingConfig(
+  exprStr: string | null | undefined
+): SeedreamPricingConfig | null {
+  if (!exprStr) return null
+  const { billingExpr } = splitBillingExprAndRequestRules(exprStr)
+  const body = stripOuterParentheses(stripExpressionVersion(billingExpr))
+  const numberPattern = '([\\d.eE+-]+)'
+  const liteMatch = body.match(
+    new RegExp(
+      `^tier\\("seedream_5_lite",\\s*fixed\\(out_img\\s*\\*\\s*${numberPattern}\\)\\)$`
+    )
+  )
+  if (liteMatch) {
+    const outputImagePrice = Number(liteMatch[1])
+    if (Number.isFinite(outputImagePrice) && outputImagePrice >= 0) {
+      return { variant: 'lite', outputImagePrice }
+    }
+  }
+
+  const proMatch = body.match(
+    new RegExp(
+      `^tier\\("seedream_5_pro",\\s*fixed\\(max\\(in_img\\s*-\\s*1,\\s*0\\)\\s*\\*\\s*${numberPattern}\\s*\\+\\s*\\(out_img\\s*-\\s*out_img_large\\)\\s*\\*\\s*${numberPattern}\\s*\\+\\s*out_img_large\\s*\\*\\s*${numberPattern}\\)\\)$`
+    )
+  )
+  if (!proMatch) return null
+  const inputImagePrice = Number(proMatch[1])
+  const outputImagePrice = Number(proMatch[2])
+  const largeOutputImagePrice = Number(proMatch[3])
+  if (
+    ![inputImagePrice, outputImagePrice, largeOutputImagePrice].every(
+      (value) => Number.isFinite(value) && value >= 0
+    )
+  ) {
+    return null
+  }
+  return {
+    variant: 'pro',
+    inputImagePrice,
+    outputImagePrice,
+    largeOutputImagePrice,
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Local cost evaluator (for the estimator preview)
 // ---------------------------------------------------------------------------
@@ -459,6 +608,12 @@ export type ExtraTokenValues = Record<
   number
 >
 
+export type ImageCountValues = {
+  inputImages: number
+  outputImages: number
+  largeOutputImages: number
+}
+
 export type EvalResult = {
   cost: number
   matchedTier: string
@@ -470,7 +625,12 @@ export function evalExprLocally(
   promptTokens: number,
   completionTokens: number,
   extraTokenValues: ExtraTokenValues,
-  requestParams: Record<string, unknown> = {}
+  requestParams: Record<string, unknown> = {},
+  imageCountValues: ImageCountValues = {
+    inputImages: 0,
+    outputImages: 0,
+    largeOutputImages: 0,
+  }
 ): EvalResult {
   try {
     if (!exprStr || !exprStr.trim()) {
@@ -511,13 +671,18 @@ export function evalExprLocally(
       abs: Math.abs,
       ceil: Math.ceil,
       floor: Math.floor,
+      in_img: imageCountValues.inputImages,
+      out_img: imageCountValues.outputImages,
+      out_img_large: imageCountValues.largeOutputImages,
+      fixed: (value: number) => value * 1_000_000,
     }
     for (const field of ESTIMATOR_VARS) {
       env[field.var] = extraTokenValues[field.stateKey] || 0
     }
+    const executableExpr = stripExpressionVersion(exprStr)
     const fn = new Function(
       ...Object.keys(env),
-      `"use strict"; return (${exprStr});`
+      `"use strict"; return (${executableExpr});`
     )
     const cost = Number(fn(...Object.values(env))) || 0
     return { cost, matchedTier, error: null }

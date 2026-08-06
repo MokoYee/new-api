@@ -7,7 +7,9 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
@@ -93,6 +95,83 @@ func TestConvertToAliRequestWan27I2VBuildsMediaFromImage(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(body), `"media"`)
 	require.NotContains(t, string(body), `"img_url"`)
+}
+
+func TestConvertToAliRequestWan27I2VUsesOfficialDefaults(t *testing.T) {
+	adaptor := &TaskAdaptor{}
+	req := relaycommon.TaskSubmitReq{
+		Model:  "wan2.7-i2v-2026-04-25",
+		Prompt: "animate the first frame",
+		Image:  "https://example.com/first.png",
+	}
+
+	aliReq, err := adaptor.convertToAliRequest(testRelayInfo(), req)
+
+	require.NoError(t, err)
+	require.Equal(t, "1080P", aliReq.Parameters.Resolution)
+	require.Equal(t, 5, aliReq.Parameters.Duration)
+}
+
+func TestPrepareBillingRequestWan27I2VMarksDurationSettlement(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Set("task_request", relaycommon.TaskSubmitReq{
+		Model: "wan2.7-i2v-2026-04-25",
+		Image: "https://example.com/first.png",
+	})
+	info := testRelayInfo()
+
+	err := (&TaskAdaptor{}).PrepareBillingRequest(c, info)
+
+	require.NoError(t, err)
+	require.NotNil(t, info.TaskRelayInfo)
+	require.Equal(t, relaycommon.TaskBillingUsageTypeVideoDuration, info.TaskRelayInfo.BillingUsageType)
+	require.Equal(t, "1080p", info.TaskRelayInfo.BillingResolution)
+	require.Equal(t, 5, info.TaskRelayInfo.BillingDuration)
+}
+
+func TestConvertToAliRequestWan27I2VRejectsInvalidBillingParameters(t *testing.T) {
+	tests := []struct {
+		name string
+		req  relaycommon.TaskSubmitReq
+	}{
+		{
+			name: "unsupported resolution",
+			req: relaycommon.TaskSubmitReq{
+				Model:  "wan2.7-i2v",
+				Prompt: "animate",
+				Image:  "https://example.com/first.png",
+				Size:   "4k",
+			},
+		},
+		{
+			name: "duration above official limit",
+			req: relaycommon.TaskSubmitReq{
+				Model:    "wan2.7-i2v",
+				Prompt:   "animate",
+				Image:    "https://example.com/first.png",
+				Duration: 16,
+			},
+		},
+		{
+			name: "metadata cannot bypass duration validation",
+			req: relaycommon.TaskSubmitReq{
+				Model:  "wan2.7-i2v",
+				Prompt: "animate",
+				Image:  "https://example.com/first.png",
+				Metadata: map[string]interface{}{
+					"parameters": map[string]interface{}{"duration": 16},
+				},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := (&TaskAdaptor{}).convertToAliRequest(testRelayInfo(), tt.req)
+			require.Error(t, err)
+		})
+	}
 }
 
 func TestConvertToAliRequestWan27I2VBuildsFirstAndLastFrameFromImages(t *testing.T) {
@@ -222,4 +301,41 @@ func TestConvertToAliRequestWan25I2VKeepsLegacyImgURL(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(body), `"img_url"`)
 	require.NotContains(t, string(body), `"media"`)
+}
+
+func TestParseTaskResultWan27I2VExtractsActualBillingUsage(t *testing.T) {
+	result, err := (&TaskAdaptor{}).ParseTaskResult([]byte(`{
+		"output":{"task_id":"task-upstream","task_status":"SUCCEEDED","video_url":"https://example.com/video.mp4"},
+		"usage":{"duration":15,"input_video_duration":3,"output_video_duration":12,"video_count":1,"SR":720},
+		"request_id":"request-upstream"
+	}`))
+
+	require.NoError(t, err)
+	require.Equal(t, string(model.TaskStatusSuccess), result.Status)
+	require.Equal(t, 15, result.BillingDuration)
+	require.Equal(t, "720p", result.BillingResolution)
+}
+
+func TestParseTaskResultWan27I2VIgnoresInvalidBillingUsage(t *testing.T) {
+	result, err := (&TaskAdaptor{}).ParseTaskResult([]byte(`{
+		"output":{"task_id":"task-upstream","task_status":"SUCCEEDED","video_url":"https://example.com/video.mp4"},
+		"usage":{"duration":9999,"video_count":1,"SR":4096}
+	}`))
+
+	require.NoError(t, err)
+	require.Zero(t, result.BillingDuration)
+	require.Empty(t, result.BillingResolution)
+}
+
+func TestParseTaskResultKeepsProviderSpecificUsageOpaque(t *testing.T) {
+	result, err := (&TaskAdaptor{}).ParseTaskResult([]byte(`{
+		"output":{"task_id":"task-upstream","task_status":"SUCCEEDED","video_url":"https://example.com/video.mp4"},
+		"usage":"provider-specific"
+	}`))
+
+	require.NoError(t, err)
+	require.Equal(t, string(model.TaskStatusSuccess), result.Status)
+	require.Equal(t, "https://example.com/video.mp4", result.Url)
+	require.Zero(t, result.BillingDuration)
+	require.Empty(t, result.BillingResolution)
 }

@@ -21,9 +21,13 @@ import { describe, test } from 'node:test'
 
 import {
   evalExprLocally,
+  generateExprFromPerSecondVideoPricingConfig,
+  generateExprFromSeedreamPricingConfig,
   generateExprFromVisualConfig,
   generateExprFromVideoPricingConfig,
   tryParseVideoPricingConfig,
+  tryParsePerSecondVideoPricingConfig,
+  tryParseSeedreamPricingConfig,
   tryParseVisualConfig,
   type ExtraTokenValues,
 } from './tier-expr.ts'
@@ -40,6 +44,125 @@ const emptyExtraTokens: ExtraTokenValues = {
   audioInputTokens: 0,
   audioOutputTokens: 0,
 }
+
+const wan27PerSecondExpr =
+  'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.6)) : tier("1080p", fixed(param("duration") * 1))'
+
+describe('per-second video pricing expressions', () => {
+  test('round-trips the Wan 2.7 resolution matrix', () => {
+    const config = tryParsePerSecondVideoPricingConfig(wan27PerSecondExpr)
+
+    assert.ok(config)
+    assert.deepEqual(config.rows, [
+      { resolution: '720p', tier: '720p', pricePerSecond: 0.6 },
+      { resolution: '1080p', tier: '1080p', pricePerSecond: 1 },
+    ])
+    assert.equal(
+      generateExprFromPerSecondVideoPricingConfig(config),
+      wan27PerSecondExpr
+    )
+  })
+
+  test('parses versioned expressions and previews boundary durations', () => {
+    assert.ok(tryParsePerSecondVideoPricingConfig(`v1:${wan27PerSecondExpr}`))
+
+    const cases = [
+      {
+        params: { resolution: '720p', duration: 2 },
+        expectedCost: 1_200_000,
+        expectedTier: '720p',
+      },
+      {
+        params: { resolution: '1080p', duration: 15 },
+        expectedCost: 15_000_000,
+        expectedTier: '1080p',
+      },
+    ]
+    for (const testCase of cases) {
+      const result = evalExprLocally(
+        wan27PerSecondExpr,
+        0,
+        0,
+        emptyExtraTokens,
+        testCase.params
+      )
+      assert.equal(result.error, null)
+      assert.equal(result.cost, testCase.expectedCost)
+      assert.equal(result.matchedTier, testCase.expectedTier)
+    }
+  })
+})
+
+describe('Seedream per-image pricing expressions', () => {
+  test('round-trips the Pro price matrix and evaluates the free first input image', () => {
+    const expression =
+      'tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.02 + (out_img - out_img_large) * 0.3 + out_img_large * 0.6))'
+    const config = tryParseSeedreamPricingConfig(expression)
+
+    assert.ok(config)
+    assert.equal(config.variant, 'pro')
+    assert.equal(generateExprFromSeedreamPricingConfig(config), expression)
+
+    const result = evalExprLocally(
+      expression,
+      0,
+      0,
+      emptyExtraTokens,
+      {},
+      {
+        inputImages: 3,
+        outputImages: 2,
+        largeOutputImages: 1,
+      }
+    )
+    assert.equal(result.error, null)
+    assert.equal(result.cost, 940_000)
+    assert.equal(result.matchedTier, 'seedream_5_pro')
+  })
+
+  test('round-trips and evaluates Lite output-image pricing', () => {
+    const expression = 'tier("seedream_5_lite", fixed(out_img * 0.22))'
+    const config = tryParseSeedreamPricingConfig(expression)
+
+    assert.ok(config)
+    assert.equal(config.variant, 'lite')
+    assert.equal(generateExprFromSeedreamPricingConfig(config), expression)
+
+    const result = evalExprLocally(
+      expression,
+      0,
+      0,
+      emptyExtraTokens,
+      {},
+      {
+        inputImages: 0,
+        outputImages: 4,
+        largeOutputImages: 0,
+      }
+    )
+    assert.equal(result.error, null)
+    assert.equal(result.cost, 880_000)
+  })
+
+  test('evaluates a versioned Seedream expression without a frontend syntax error', () => {
+    const result = evalExprLocally(
+      'v1:tier("seedream_5_lite", fixed(out_img * 0.22))',
+      0,
+      0,
+      emptyExtraTokens,
+      {},
+      {
+        inputImages: 0,
+        outputImages: 1,
+        largeOutputImages: 0,
+      }
+    )
+
+    assert.equal(result.error, null)
+    assert.equal(result.cost, 220_000)
+    assert.equal(result.matchedTier, 'seedream_5_lite')
+  })
+})
 
 describe('video parameter pricing expressions', () => {
   test('round-trips the standard resolution and video-input price matrix', () => {

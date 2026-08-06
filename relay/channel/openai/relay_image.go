@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -50,6 +51,7 @@ func OpenaiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 	}
 
 	updateOpenAIImageCount(info, gjson.GetBytes(responseBody, "data.#").Int())
+	updateOpenAIImageBillingUsage(info, &usageResp.Usage, responseBody)
 
 	// 写入新的 response body
 	service.IOCopyBytesGracefully(c, resp, responseBody)
@@ -127,7 +129,8 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 		}
 		if err := common.Unmarshal(raw, &chunk); err == nil {
 			normalizeOpenAIUsage(&chunk.Usage)
-			if service.ValidUsage(&chunk.Usage) {
+			// 图片按张计费时，generated_images=0 也是权威结算结果，不能因 token 为 0 丢弃。
+			if service.ValidUsage(&chunk.Usage) || chunk.Usage.GeneratedImages != nil || chunk.Usage.InputImages != nil {
 				usage = &chunk.Usage
 			}
 			if chunk.Type == "image_generation.completed" || chunk.Type == "image_edit.completed" {
@@ -146,6 +149,7 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 	}
 
 	applyUsagePostProcessing(info, usage, lastStreamData)
+	updateOpenAIImageBillingUsage(info, usage, lastStreamData)
 	// Only trust completedImages when upstream finished the stream (done/eof).
 	// On client-side aborts (client_gone, or handler_stop from a failed client
 	// write) the counter undercounts what upstream actually generated and
@@ -255,6 +259,7 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 
 	imageCount := gjson.GetBytes(responseBody, "data.#").Int()
 	updateOpenAIImageCount(info, imageCount)
+	updateOpenAIImageBillingUsage(info, &usageResp.Usage, responseBody)
 
 	helper.SetEventStreamHeaders(c)
 	c.Status(http.StatusOK)
@@ -327,6 +332,59 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonDone, nil)
 	}
 	return &usageResp.Usage, nil
+}
+
+func updateOpenAIImageBillingUsage(info *relaycommon.RelayInfo, usage *dto.Usage, responseBody []byte) {
+	if info == nil || usage == nil || info.TieredBillingSnapshot == nil {
+		return
+	}
+	usedVars := billingexpr.UsedVars(info.TieredBillingSnapshot.ExprString)
+	if !usedVars["in_img"] && !usedVars["out_img"] && !usedVars["out_img_large"] {
+		return
+	}
+
+	details := &dto.ImageBillingUsage{
+		InputCount: info.TieredBillingSnapshot.EstimatedInputImages,
+	}
+	if usage.InputImages != nil {
+		details.InputCount = min(max(*usage.InputImages, 0), dto.MaxImageN)
+	}
+	data := gjson.GetBytes(responseBody, "data")
+	successfulImages := 0
+	hasImageResults := data.IsArray()
+	if hasImageResults {
+		for _, image := range data.Array() {
+			if successfulImages >= dto.MaxImageN {
+				break
+			}
+			imageError := image.Get("error")
+			if imageError.Exists() && imageError.Type != gjson.Null {
+				continue
+			}
+			successfulImages++
+			large, known := dto.IsLargeImageSize(image.Get("size").String())
+			if !known || large {
+				details.LargeOutputCount++
+			}
+		}
+	}
+	if usage.GeneratedImages != nil {
+		details.OutputCount = min(max(*usage.GeneratedImages, 0), dto.MaxImageN)
+		// generated_images 是成功张数的权威口径；data[] 缺失尺寸时保守按高像素档结算。
+		if missingSizes := details.OutputCount - successfulImages; missingSizes > 0 {
+			details.LargeOutputCount += missingSizes
+		}
+		if details.LargeOutputCount > details.OutputCount {
+			details.LargeOutputCount = details.OutputCount
+		}
+	} else if successfulImages > 0 {
+		details.OutputCount = successfulImages
+	}
+	if usage.GeneratedImages == nil && !hasImageResults {
+		details.OutputCount = min(info.TieredBillingSnapshot.EstimatedOutputImages, dto.MaxImageN)
+		details.LargeOutputCount = min(info.TieredBillingSnapshot.EstimatedLargeOutputImages, details.OutputCount)
+	}
+	usage.ImageBilling = details
 }
 
 func writeOpenaiImageStreamPayload(c *gin.Context, eventName string, payload any) error {

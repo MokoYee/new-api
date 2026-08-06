@@ -322,11 +322,17 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptT
 		return hosttypes.PriceData{}, err
 	}
 
-	rawCost, trace, err := billingexpr.RunExprWithRequest(exprStr, billingexpr.TokenParams{
+	estimatedParams := billingexpr.TokenParams{
 		P:   float64(promptTokens),
 		C:   float64(estimatedCompletionTokens),
 		Len: float64(promptTokens),
-	}, requestInput)
+	}
+	if meta.ImageBilling != nil {
+		estimatedParams.InImg = float64(meta.ImageBilling.InputCount)
+		estimatedParams.OutImg = float64(meta.ImageBilling.OutputCount)
+		estimatedParams.OutImgLarge = float64(meta.ImageBilling.LargeOutputCount)
+	}
+	rawCost, trace, err := billingexpr.RunExprWithRequest(exprStr, estimatedParams, requestInput)
 	if err != nil {
 		return hosttypes.PriceData{}, fmt.Errorf("model %s tiered expr run failed: %w", info.OriginModelName, err)
 	}
@@ -348,18 +354,21 @@ func modelPriceHelperTiered(c *gin.Context, info *relaycommon.RelayInfo, promptT
 
 	exprHash := billingexpr.ExprHashString(exprStr)
 	snapshot := &billingexpr.BillingSnapshot{
-		BillingMode:               billing_setting.BillingModeTieredExpr,
-		ModelName:                 info.OriginModelName,
-		ExprString:                exprStr,
-		ExprHash:                  exprHash,
-		GroupRatio:                groupRatioInfo.GroupRatio,
-		EstimatedPromptTokens:     promptTokens,
-		EstimatedCompletionTokens: estimatedCompletionTokens,
-		EstimatedQuotaBeforeGroup: quotaBeforeGroup,
-		EstimatedQuotaAfterGroup:  preConsumedQuota,
-		EstimatedTier:             trace.MatchedTier,
-		QuotaPerUnit:              common.QuotaPerUnit,
-		ExprVersion:               billingexpr.ExprVersion(exprStr),
+		BillingMode:                billing_setting.BillingModeTieredExpr,
+		ModelName:                  info.OriginModelName,
+		ExprString:                 exprStr,
+		ExprHash:                   exprHash,
+		GroupRatio:                 groupRatioInfo.GroupRatio,
+		EstimatedPromptTokens:      promptTokens,
+		EstimatedCompletionTokens:  estimatedCompletionTokens,
+		EstimatedInputImages:       int(estimatedParams.InImg),
+		EstimatedOutputImages:      int(estimatedParams.OutImg),
+		EstimatedLargeOutputImages: int(estimatedParams.OutImgLarge),
+		EstimatedQuotaBeforeGroup:  quotaBeforeGroup,
+		EstimatedQuotaAfterGroup:   preConsumedQuota,
+		EstimatedTier:              trace.MatchedTier,
+		QuotaPerUnit:               common.QuotaPerUnit,
+		ExprVersion:                billingexpr.ExprVersion(exprStr),
 	}
 	info.TieredBillingSnapshot = snapshot
 	info.BillingRequestInput = &requestInput

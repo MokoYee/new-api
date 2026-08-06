@@ -890,7 +890,7 @@ func isVideoTaskProxyURL(value string, taskID string) bool {
 }
 
 // settleTaskBillingOnComplete 任务完成时的统一计费调整。
-// 优先级：1. 冻结的视频表达式 + 上游 token → 统一重算
+// 优先级：1. 冻结的视频表达式 + 上游实际用量 → 统一重算
 //
 //  2. adaptor.AdjustBillingOnComplete 返回正数 → 使用 adaptor 计算的额度
 //  3. 上游返回 token 用量 → 按历史渠道计费口径重算
@@ -900,6 +900,11 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		return
 	}
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.TieredBillingSnapshot != nil {
+		if bc.BillingUsageType == relaycommon.TaskBillingUsageTypeVideoDuration &&
+			taskResult.BillingDuration > 0 && strings.TrimSpace(taskResult.BillingResolution) != "" {
+			RecalculateTaskQuotaByVideoUsage(ctx, task, taskResult.BillingDuration, taskResult.BillingResolution)
+			return
+		}
 		billingTokens := taskResult.CompletionTokens
 		if billingTokens <= 0 {
 			billingTokens = taskResult.TotalTokens
@@ -907,7 +912,7 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		if billingTokens > 0 {
 			RecalculateTaskQuotaByTokens(ctx, task, billingTokens)
 		} else {
-			logger.LogWarn(ctx, fmt.Sprintf("任务 %s 表达式计费缺少上游 token，保留预扣额度", task.TaskID))
+			logger.LogWarn(ctx, fmt.Sprintf("任务 %s 表达式计费缺少上游可结算用量，保留预扣额度", task.TaskID))
 		}
 		return
 	}

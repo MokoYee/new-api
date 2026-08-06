@@ -249,6 +249,14 @@ func GetAndValidOpenAIImageRequest(c *gin.Context, relayMode int) (*dto.ImageReq
 		if imageRequest.N != nil && *imageRequest.N > dto.MaxImageN {
 			return nil, fmt.Errorf("n must be an integer between 1 and %d", dto.MaxImageN)
 		}
+		if imageRequest.InputImageCount() > dto.MaxImageN {
+			return nil, fmt.Errorf("image count must be between 0 and %d", dto.MaxImageN)
+		}
+		if options := imageRequest.SequentialImageGenerationOptions; options != nil && options.MaxImages != nil {
+			if *options.MaxImages == 0 || *options.MaxImages > dto.MaxSequentialImageCount {
+				return nil, fmt.Errorf("max_images must be an integer between 1 and %d", dto.MaxSequentialImageCount)
+			}
+		}
 
 		// Not "256x256", "512x512", or "1024x1024"
 		if imageRequest.Model == "dall-e-2" || imageRequest.Model == "dall-e" {

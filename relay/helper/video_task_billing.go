@@ -28,11 +28,6 @@ type videoTaskBillingRequest struct {
 	Metadata   *videoTaskBillingMetadata `json:"metadata"`
 }
 
-type normalizedVideoTaskBillingRequest struct {
-	Resolution    string `json:"resolution"`
-	InputHasVideo bool   `json:"input_has_video"`
-}
-
 // requiresTieredVideoTaskBilling 以对外协议和兼容渠道能力判定动态视频计费，
 // 避免依赖模型名称，使后续新增模型版本无需修改计费入口。
 func requiresTieredVideoTaskBilling(c *gin.Context, info *relaycommon.RelayInfo) bool {
@@ -95,8 +90,9 @@ func PrepareVideoTaskBillingRequest(c *gin.Context, info *relaycommon.RelayInfo)
 		info.TaskRelayInfo.BillingDuration = *request.Duration
 	}
 
-	body, err := common.Marshal(normalizedVideoTaskBillingRequest{
+	body, err := common.Marshal(relaycommon.VideoTaskBillingInput{
 		Resolution:    resolution,
+		Duration:      info.TaskRelayInfo.BillingDuration,
 		InputHasVideo: hasVideo,
 	})
 	if err != nil {

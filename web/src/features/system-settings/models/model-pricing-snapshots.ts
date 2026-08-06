@@ -17,7 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { splitBillingExprAndRequestRules } from '@/features/pricing/lib/billing-expr'
-import { tryParseVideoPricingConfig } from '@/features/pricing/lib/tier-expr'
+import {
+  tryParsePerSecondVideoPricingConfig,
+  tryParseSeedreamPricingConfig,
+  tryParseVideoPricingConfig,
+} from '@/features/pricing/lib/tier-expr'
 
 import { safeJsonParse } from '../utils/json-parser'
 import { formatPricingNumber } from './pricing-format'
@@ -95,16 +99,29 @@ export const getModeVariant = (
   return 'success'
 }
 
-export const getExpressionTypeLabel = (row: ModelPricingSnapshot) =>
-  tryParseVideoPricingConfig(row.billingExpr) ? 'Video' : 'Tiered'
+export const getExpressionTypeLabel = (row: ModelPricingSnapshot) => {
+  if (tryParsePerSecondVideoPricingConfig(row.billingExpr)) return 'Video'
+  if (tryParseVideoPricingConfig(row.billingExpr)) return 'Video'
+  if (tryParseSeedreamPricingConfig(row.billingExpr)) return 'Image'
+  return 'Tiered'
+}
 
 const getExpressionSummary = (
   row: ModelPricingSnapshot,
   t: (key: string) => string
 ) => {
+  const perSecondVideoPricing = tryParsePerSecondVideoPricingConfig(
+    row.billingExpr
+  )
+  if (perSecondVideoPricing) {
+    return `${t('Video parameter pricing')} · ${perSecondVideoPricing.rows.length} ${t('price groups')}`
+  }
   const videoPricing = tryParseVideoPricingConfig(row.billingExpr)
   if (videoPricing) {
     return `${t('Video parameter pricing')} · ${videoPricing.rows.length} ${t('price groups')}`
+  }
+  if (tryParseSeedreamPricingConfig(row.billingExpr)) {
+    return t('Image count pricing')
   }
   const tierCount = (row.billingExpr?.match(/tier\(/g) || []).length
   if (tierCount > 0) {
@@ -146,8 +163,14 @@ export const getPriceDetail = (
   t: (key: string) => string
 ) => {
   if (row.billingMode === 'tiered_expr') {
+    if (tryParsePerSecondVideoPricingConfig(row.billingExpr)) {
+      return t('By resolution and duration')
+    }
     if (tryParseVideoPricingConfig(row.billingExpr)) {
       return t('By resolution and video input')
+    }
+    if (tryParseSeedreamPricingConfig(row.billingExpr)) {
+      return t('By image count and output pixels')
     }
     return row.requestRuleExpr
       ? t('Includes request rules')

@@ -14,6 +14,8 @@ The expression is the billing contract between the administrator and the system.
 
 3. **Prices are real prices** — Expression coefficients are actual $/1M tokens prices as published by providers. No ratio conversion, no `/2` convention. `p * 2.5` means $2.50 per 1M prompt tokens.
 
+   Fixed per-unit charges use `fixed(amount)`, where `amount` is denominated in USD. For example, `fixed(out_img * 0.03)` charges $0.03 per successfully generated image, while `fixed(param("duration") * 0.08)` charges $0.08 per video second before the group multiplier.
+
 4. **Upstream-agnostic** — The expression doesn't need to know whether the upstream API is OpenAI-format (prompt_tokens includes cache) or Claude-format (input_tokens excludes cache). The system normalizes token counts before evaluation based on the upstream response format.
 
 5. **Version-aware** — Expressions carry a version tag (`v1:`, default when omitted). The version controls the compile environment, token normalization, and quota conversion formula, enabling future evolution without breaking existing expressions.
@@ -46,6 +48,14 @@ Powered by [expr-lang/expr](https://github.com/expr-lang/expr). Expressions are 
 | `img_o` | 图片输出 token 数 |
 | `ao` | 音频输出 token 数 |
 
+**图片张数变量：**
+
+| 变量 | 含义 |
+|------|------|
+| `in_img` | 输入图片张数。预扣时来自已校验的请求；结算时优先使用上游 `usage.input_images` |
+| `out_img` | 成功生成的图片张数。预扣时采用请求估算；结算时优先使用上游 `usage.generated_images` |
+| `out_img_large` | 实际像素数大于 2,610,000 的成功输出图片张数。预扣无法确定尺寸时按高档估算 |
+
 #### `p` 和 `c` 的自动排除机制
 
 `p` 和 `c` 是"兜底变量"——它们代表**所有没有被表达式单独定价的 token**。系统会根据表达式实际使用了哪些变量，自动从 `p` / `c` 中减去对应的子类别 token，避免重复计费。
@@ -76,6 +86,7 @@ Powered by [expr-lang/expr](https://github.com/expr-lang/expr). Expressions are 
 | Function | Signature | Purpose |
 |----------|-----------|---------|
 | `tier` | `tier(name, value) → float64` | Records which pricing tier matched; must wrap the cost expression |
+| `fixed` | `fixed(amount) → float64` | Converts a fixed USD amount into v1 expression units |
 | `param` | `param(path) → any` | Reads a JSON path from the request body (uses gjson) |
 | `header` | `header(key) → string` | Reads a request header value |
 | `has` | `has(source, substr) → bool` | Substring check |
@@ -103,6 +114,9 @@ len <= 200000
 
 # Image model (no separate cache/audio pricing — those tokens stay in p/c)
 tier("base", p * 2 + c * 8 + img * 2.5)
+
+# Per-image pricing (prices below are USD amounts)
+tier("per_image", fixed(max(in_img - 1, 0) * 0.003 + (out_img - out_img_large) * 0.04 + out_img_large * 0.08))
 
 # Multimodal with audio
 tier("base", p * 0.43 + c * 3.06 + img * 0.78 + ai * 3.81 + ao * 15.11)
@@ -157,7 +171,7 @@ On save, the expression is validated:
 When a request arrives and the model uses `tiered_expr` billing:
 1. Loads expression from `billing_setting.GetBillingExpr()`
 2. Builds `RequestInput` (headers + body) for `param()` / `header()` functions
-3. Runs expression with estimated tokens: `RunExprWithRequest(expr, {P, C}, requestInput)`
+3. Runs expression with estimated tokens and validated image counts: `RunExprWithRequest(expr, params, requestInput)`
 4. Converts output to quota: `rawCost / 1,000,000 * QuotaPerUnit`
 5. Creates `BillingSnapshot` and stores it on `RelayInfo`. Expression and request state stay frozen for settlement. An auto-group retry refreshes group-dependent fields from the selected group before the next upstream attempt. If a free initial group skipped pre-consume and the retry selects a paid group, the billing session is created before that attempt. If an existing session moves to a more expensive group, its reservation is raised to that group's estimate before sending; cheaper groups are refunded only after actual usage is settled.
 
@@ -165,10 +179,12 @@ When a request arrives and the model uses `tiered_expr` billing:
 
 **Files**: `service/tiered_settle.go`, `pkg/billingexpr/settle.go`
 
-After the upstream response returns with actual token usage:
+After the upstream response returns with actual token, image, or asynchronous video usage:
 
 1. `BuildTieredTokenParams(usage, isClaudeUsageSemantic, usedVars)`:
    - Reads actual token counts from `dto.Usage`
+   - Reads image counts captured from the official image response; `data[].size` determines the actual pixel tier
+   - For adapters that explicitly declare duration settlement, rebuilds the frozen request input from the upstream-confirmed video duration and resolution
    - For GPT-format APIs (prompt_tokens includes everything): subtracts sub-categories from P/C **only when** the expression uses their variables (detected via AST introspection of the compiled expression)
    - For Claude-format APIs (input_tokens is text-only): no adjustment needed
 

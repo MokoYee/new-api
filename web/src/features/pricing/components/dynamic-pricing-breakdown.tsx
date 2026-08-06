@@ -43,6 +43,10 @@ import {
   type RequestRuleGroup,
   type TierCondition,
 } from '../lib/billing-expr'
+import {
+  getPerSecondVideoDynamicPriceEntries,
+  getSeedreamDynamicPriceEntries,
+} from '../lib/dynamic-price'
 
 type DynamicPricingBreakdownProps = {
   billingExpr: string | null | undefined
@@ -185,8 +189,22 @@ export function DynamicPricingBreakdown({
       ruleGroups: parsedRules || [],
     }
   }, [expr])
+  const imageEntries = getSeedreamDynamicPriceEntries(expr, {
+    tokenUnit: 'M',
+    groupRatioMultiplier: 1,
+  })
+  const perSecondVideoEntries = getPerSecondVideoDynamicPriceEntries(expr, {
+    tokenUnit: 'M',
+    groupRatioMultiplier: 1,
+  })
 
-  const hasTiers = tiers.length > 0
+  const hasImagePricing = imageEntries.length > 0
+  const hasPerSecondVideoPricing = perSecondVideoEntries.length > 0
+  const fixedPriceEntries = hasPerSecondVideoPricing
+    ? perSecondVideoEntries
+    : imageEntries
+  const hasFixedPricing = fixedPriceEntries.length > 0
+  const hasTiers = tiers.length > 0 && !hasFixedPricing
   const hasRules = ruleGroups.length > 0
   const normalizedMatchedTierLabel = normalizeTierLabel(
     matchedTierLabel ?? undefined
@@ -194,7 +212,7 @@ export function DynamicPricingBreakdown({
 
   if (!expr) return null
 
-  if (!hasTiers) {
+  if (!hasTiers && !hasFixedPricing) {
     return (
       <section className={cn('min-w-0', !compact && 'py-4')}>
         {!compact && (
@@ -239,11 +257,52 @@ export function DynamicPricingBreakdown({
           </span>
           <div>
             <div className='text-foreground text-base font-medium'>
-              {t('Dynamic Pricing')}
+              {hasPerSecondVideoPricing && t('Video pricing matrix')}
+              {hasImagePricing && t('Image count pricing')}
+              {!hasFixedPricing && t('Dynamic Pricing')}
             </div>
             <div className='text-muted-foreground text-xs'>
-              {t('Prices vary by usage tier and request conditions')}
+              {hasPerSecondVideoPricing && t('Base amount per second')}
+              {hasImagePricing && t('Base amount per image')}
+              {!hasFixedPricing &&
+                t('Prices vary by usage tier and request conditions')}
             </div>
+          </div>
+        </div>
+      )}
+
+      {hasFixedPricing && (
+        <div className={cn(hasRules && 'mb-3 sm:mb-4')}>
+          <div
+            className={
+              compact
+                ? 'text-muted-foreground mb-1.5 text-xs font-medium'
+                : 'text-foreground mb-2 text-sm font-semibold'
+            }
+          >
+            {t(
+              hasPerSecondVideoPricing
+                ? 'Video pricing matrix'
+                : 'Image pricing matrix'
+            )}
+          </div>
+          <div className='grid gap-2 sm:grid-cols-2'>
+            {fixedPriceEntries.map((entry) => (
+              <div
+                key={entry.key}
+                className='bg-muted/20 rounded-md border p-2'
+              >
+                <div className='text-muted-foreground text-xs'>
+                  {t(entry.label)}
+                </div>
+                <div className='mt-1 font-mono text-sm font-semibold tabular-nums'>
+                  {entry.formatted}
+                  <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
+                    / {t(hasPerSecondVideoPricing ? 'Second' : 'Image')}
+                  </span>
+                </div>
+              </div>
+            ))}
           </div>
         </div>
       )}

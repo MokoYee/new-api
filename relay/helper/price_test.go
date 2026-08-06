@@ -64,6 +64,45 @@ func TestModelPriceHelperTieredUsesPreloadedRequestInput(t *testing.T) {
 	require.Equal(t, common.QuotaPerUnit, info.TieredBillingSnapshot.QuotaPerUnit)
 }
 
+func TestModelPriceHelperTieredReservesSeedreamImageCounts(t *testing.T) {
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error {
+		saved[key] = value
+		return nil
+	}))
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
+	})
+
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode":    `{"doubao-seedream-5-0-pro":"tiered_expr"}`,
+		"billing_setting.billing_expr":    `{"doubao-seedream-5-0-pro":"tier(\"seedream_5_pro\", fixed(max(in_img - 1, 0) * 0.02 + (out_img - out_img_large) * 0.3 + out_img_large * 0.6))"}`,
+		"group_ratio_setting.group_ratio": `{"default":1}`,
+	}))
+
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Set("group", "default")
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "doubao-seedream-5-0-pro",
+		UserGroup:       "default",
+		UsingGroup:      "default",
+	}
+	meta := &types.TokenCountMeta{ImageBilling: &types.ImageBillingMeta{
+		InputCount:       3,
+		OutputCount:      2,
+		LargeOutputCount: 1,
+	}}
+
+	priceData, err := ModelPriceHelper(ctx, info, 0, meta)
+
+	require.NoError(t, err)
+	require.Equal(t, 470_000, priceData.QuotaToPreConsume)
+	require.NotNil(t, info.TieredBillingSnapshot)
+	require.Equal(t, 3, info.TieredBillingSnapshot.EstimatedInputImages)
+	require.Equal(t, 2, info.TieredBillingSnapshot.EstimatedOutputImages)
+	require.Equal(t, 1, info.TieredBillingSnapshot.EstimatedLargeOutputImages)
+}
+
 func TestModelPriceHelperTieredAcceptsNilTokenMeta(t *testing.T) {
 	saved := map[string]string{}
 	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error {

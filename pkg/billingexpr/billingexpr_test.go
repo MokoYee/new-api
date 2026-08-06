@@ -5,7 +5,22 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	"github.com/stretchr/testify/require"
 )
+
+func TestFixedImagePricingUsesImageCounts(t *testing.T) {
+	expression := `tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.02 + (out_img - out_img_large) * 0.3 + out_img_large * 0.6))`
+
+	cost, trace, err := billingexpr.RunExpr(expression, billingexpr.TokenParams{
+		InImg:       3,
+		OutImg:      2,
+		OutImgLarge: 1,
+	})
+
+	require.NoError(t, err)
+	require.InDelta(t, 940_000, cost, 1e-6)
+	require.Equal(t, "seedream_5_pro", trace.MatchedTier)
+}
 
 // ---------------------------------------------------------------------------
 // Claude-style: fixed tiers, input > 200K changes both input & output price

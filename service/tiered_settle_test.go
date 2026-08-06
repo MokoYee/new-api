@@ -988,6 +988,67 @@ func BenchmarkTieredBilling_ComplexExpr(b *testing.B) {
 	}
 }
 
+func TestBuildTieredTokenParamsIncludesImageSettlementCounts(t *testing.T) {
+	params := BuildTieredTokenParams(&dto.Usage{
+		PromptTokens:     1,
+		CompletionTokens: 1,
+		ImageBilling: &dto.ImageBillingUsage{
+			InputCount:       4,
+			OutputCount:      3,
+			LargeOutputCount: 2,
+		},
+	}, false, map[string]bool{
+		"in_img":        true,
+		"out_img":       true,
+		"out_img_large": true,
+	})
+
+	assert.Equal(t, float64(4), params.InImg)
+	assert.Equal(t, float64(3), params.OutImg)
+	assert.Equal(t, float64(2), params.OutImgLarge)
+}
+
+func TestTryTieredSettleChargesActualSeedreamImageCounts(t *testing.T) {
+	const expression = `tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.02 + (out_img - out_img_large) * 0.3 + out_img_large * 0.6))`
+	relayInfo := makeRelayInfo(expression, 1, 0, 0)
+	usage := &dto.Usage{
+		ImageBilling: &dto.ImageBillingUsage{
+			InputCount:       3,
+			OutputCount:      2,
+			LargeOutputCount: 1,
+		},
+	}
+
+	ok, quota, result := TryTieredSettle(
+		relayInfo,
+		BuildTieredTokenParams(usage, false, billingexpr.UsedVars(expression)),
+	)
+
+	require.True(t, ok)
+	require.NotNil(t, result)
+	require.Equal(t, 470_000, quota)
+	require.Equal(t, "seedream_5_pro", result.MatchedTier)
+}
+
+func TestTryTieredSettleAcceptsExplicitZeroSeedreamOutput(t *testing.T) {
+	const expression = `tier("seedream_5_lite", fixed(out_img * 0.03))`
+	relayInfo := makeRelayInfo(expression, 1, 0, 0)
+
+	ok, quota, result := TryTieredSettle(
+		relayInfo,
+		BuildTieredTokenParams(
+			&dto.Usage{ImageBilling: &dto.ImageBillingUsage{}},
+			false,
+			billingexpr.UsedVars(expression),
+		),
+	)
+
+	require.True(t, ok)
+	require.Zero(t, quota)
+	require.NotNil(t, result)
+	require.Equal(t, "seedream_5_lite", result.MatchedTier)
+}
+
 func BenchmarkRatioBilling_Equivalent(b *testing.B) {
 	rng := rand.New(rand.NewSource(42))
 	usages := make([]*dto.Usage, 1000)

@@ -142,6 +142,33 @@ export function usePricingColumns(
             )
           }
 
+          if (dynamicSummary.pricingUnit !== 'token') {
+            return (
+              <div className='max-w-full min-w-0 space-y-0.5'>
+                {dynamicSummary.entries.map((entry) => (
+                  <div
+                    key={entry.key}
+                    className='flex min-w-0 items-baseline justify-between gap-2'
+                    title={t(entry.label)}
+                  >
+                    <span className='text-muted-foreground truncate text-[10px]'>
+                      {t(entry.shortLabel)}
+                    </span>
+                    <span className='shrink-0 font-mono text-xs tabular-nums'>
+                      {stripTrailingZeros(entry.formatted)}
+                    </span>
+                  </div>
+                ))}
+                <div className='text-muted-foreground/50 text-right text-[10px]'>
+                  /{' '}
+                  {t(
+                    dynamicSummary.pricingUnit === 'second' ? 'Second' : 'Image'
+                  )}
+                </div>
+              </div>
+            )
+          }
+
           const primaryEntries = dynamicSummary.primaryEntries.slice(0, 2)
           if (primaryEntries.length === 0) {
             return (

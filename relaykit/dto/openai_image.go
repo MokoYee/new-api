@@ -1,9 +1,11 @@
 package dto
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
@@ -14,26 +16,41 @@ import (
 // wrapped-negative n overflows quota calculation into a negative charge.
 const MaxImageN = 128
 
+// MaxSequentialImageCount 是上游组图模式允许的最大生成数量，未指定 max_images 时也使用该值。
+const MaxSequentialImageCount = 15
+
+const DefaultSequentialImageCount = MaxSequentialImageCount
+
+// TieredImageLargePixelThreshold 是 Seedream 5.0 Pro 的输出价格分档边界。
+// 常量与图片请求契约放在一起，确保预扣估算和响应结算采用同一口径。
+const TieredImageLargePixelThreshold int64 = 2_610_000
+
+type SequentialImageGenerationOptions struct {
+	MaxImages *uint `json:"max_images,omitempty"`
+}
+
 type ImageRequest struct {
-	Model             string          `json:"model"`
-	Prompt            string          `json:"prompt" binding:"required"`
-	N                 *uint           `json:"n,omitempty"`
-	Size              string          `json:"size,omitempty"`
-	Quality           string          `json:"quality,omitempty"`
-	ResponseFormat    string          `json:"response_format,omitempty"`
-	Style             json.RawMessage `json:"style,omitempty"`
-	User              json.RawMessage `json:"user,omitempty"`
-	ExtraFields       json.RawMessage `json:"extra_fields,omitempty"`
-	Background        json.RawMessage `json:"background,omitempty"`
-	Moderation        json.RawMessage `json:"moderation,omitempty"`
-	OutputFormat      json.RawMessage `json:"output_format,omitempty"`
-	OutputCompression json.RawMessage `json:"output_compression,omitempty"`
-	PartialImages     json.RawMessage `json:"partial_images,omitempty"`
-	Stream            *bool           `json:"stream,omitempty"`
-	Images            json.RawMessage `json:"images,omitempty"`
-	Mask              json.RawMessage `json:"mask,omitempty"`
-	InputFidelity     json.RawMessage `json:"input_fidelity,omitempty"`
-	Watermark         *bool           `json:"watermark,omitempty"`
+	Model                            string                            `json:"model"`
+	Prompt                           string                            `json:"prompt" binding:"required"`
+	N                                *uint                             `json:"n,omitempty"`
+	Size                             string                            `json:"size,omitempty"`
+	Quality                          string                            `json:"quality,omitempty"`
+	ResponseFormat                   string                            `json:"response_format,omitempty"`
+	Style                            json.RawMessage                   `json:"style,omitempty"`
+	User                             json.RawMessage                   `json:"user,omitempty"`
+	ExtraFields                      json.RawMessage                   `json:"extra_fields,omitempty"`
+	Background                       json.RawMessage                   `json:"background,omitempty"`
+	Moderation                       json.RawMessage                   `json:"moderation,omitempty"`
+	OutputFormat                     json.RawMessage                   `json:"output_format,omitempty"`
+	OutputCompression                json.RawMessage                   `json:"output_compression,omitempty"`
+	PartialImages                    json.RawMessage                   `json:"partial_images,omitempty"`
+	SequentialImageGeneration        *string                           `json:"sequential_image_generation,omitempty"`
+	SequentialImageGenerationOptions *SequentialImageGenerationOptions `json:"sequential_image_generation_options,omitempty"`
+	Stream                           *bool                             `json:"stream,omitempty"`
+	Images                           json.RawMessage                   `json:"images,omitempty"`
+	Mask                             json.RawMessage                   `json:"mask,omitempty"`
+	InputFidelity                    json.RawMessage                   `json:"input_fidelity,omitempty"`
+	Watermark                        *bool                             `json:"watermark,omitempty"`
 	// zhipu 4v
 	WatermarkEnabled json.RawMessage `json:"watermark_enabled,omitempty"`
 	UserId           json.RawMessage `json:"user_id,omitempty"`
@@ -154,9 +171,22 @@ func (i *ImageRequest) GetTokenCountMeta() *types.TokenCountMeta {
 		}
 	}
 
-	imageN := uint(1)
+	outputCount := i.EstimatedOutputImageCount()
+	legacyOutputCount := 1
 	if i.N != nil && *i.N > 0 {
-		imageN = *i.N
+		if *i.N > MaxImageN {
+			legacyOutputCount = MaxImageN
+		} else {
+			legacyOutputCount = int(*i.N)
+		}
+	}
+	inputCount := i.InputImageCount()
+	if inputCount > MaxImageN {
+		inputCount = MaxImageN
+	}
+	largeOutputCount := outputCount
+	if large, known := IsLargeImageSize(i.Size); known && !large {
+		largeOutputCount = 0
 	}
 
 	// Keep n separate from ImagePriceRatio so size/quality and count remain
@@ -166,8 +196,82 @@ func (i *ImageRequest) GetTokenCountMeta() *types.TokenCountMeta {
 		CombineText:     i.Prompt,
 		MaxTokens:       1584,
 		ImagePriceRatio: sizeRatio * qualityRatio,
-		BillingRatios:   map[string]float64{"n": float64(imageN)},
+		BillingRatios:   map[string]float64{"n": float64(legacyOutputCount)},
+		ImageBilling: &types.ImageBillingMeta{
+			InputCount:       inputCount,
+			OutputCount:      outputCount,
+			LargeOutputCount: largeOutputCount,
+		},
 	}
+}
+
+// EstimatedOutputImageCount 返回预扣阶段需要保留额度的最大输出张数。
+func (i *ImageRequest) EstimatedOutputImageCount() int {
+	if i.SequentialImageGeneration != nil && strings.EqualFold(strings.TrimSpace(*i.SequentialImageGeneration), "auto") {
+		if maxImages := i.SequentialImageGenerationOptions; maxImages != nil && maxImages.MaxImages != nil {
+			if *maxImages.MaxImages > MaxSequentialImageCount {
+				return MaxSequentialImageCount
+			}
+			if *maxImages.MaxImages > 0 {
+				return int(*maxImages.MaxImages)
+			}
+		}
+		return DefaultSequentialImageCount
+	}
+	if i.N != nil && *i.N > 0 {
+		if *i.N > MaxImageN {
+			return MaxImageN
+		}
+		return int(*i.N)
+	}
+	return 1
+}
+
+// InputImageCount 返回标准 OpenAI 图片请求携带的参考图片数。
+// `image` 优先于旧的 `images` 别名，避免同一请求被重复计数。
+func (i *ImageRequest) InputImageCount() int {
+	if count := countImageJSONValues(i.Image); count > 0 {
+		return count
+	}
+	return countImageJSONValues(i.Images)
+}
+
+func countImageJSONValues(raw json.RawMessage) int {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0
+	}
+	if trimmed[0] != '[' {
+		return 1
+	}
+	var images []json.RawMessage
+	if err := kitutil.Unmarshal(trimmed, &images); err != nil {
+		// 请求校验器负责处理非法 JSON；合法但非常规的值保守按一张输入图计费。
+		return 1
+	}
+	return len(images)
+}
+
+// IsLargeImageSize 解析明确的 WIDTHxHEIGHT 或分辨率档位，供预扣与结算共用。
+func IsLargeImageSize(size string) (large bool, known bool) {
+	normalized := strings.ToLower(strings.TrimSpace(size))
+	switch normalized {
+	case "1k", "1.5k":
+		return false, true
+	case "2k", "3k", "4k":
+		return true, true
+	}
+	normalized = strings.ReplaceAll(normalized, "×", "x")
+	parts := strings.Split(normalized, "x")
+	if len(parts) != 2 {
+		return false, false
+	}
+	width, widthErr := strconv.ParseInt(strings.TrimSpace(parts[0]), 10, 64)
+	height, heightErr := strconv.ParseInt(strings.TrimSpace(parts[1]), 10, 64)
+	if widthErr != nil || heightErr != nil || width <= 0 || height <= 0 {
+		return false, false
+	}
+	return width > TieredImageLargePixelThreshold/height, true
 }
 
 func (i *ImageRequest) IsStream(c *http.Request) bool {

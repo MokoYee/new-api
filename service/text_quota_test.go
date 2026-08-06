@@ -941,6 +941,49 @@ func TestCalculateTextQuotaSummaryDoesNotApplyRequestMultipliersToToolSurcharge(
 	assert.Equal(t, common.QuotaFromDecimal(expected), summary.Quota)
 }
 
+func TestCalculateTextQuotaSummaryTreatsImageCountsAsBillableUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	relayInfo := &relaycommon.RelayInfo{
+		OriginModelName: "doubao-seedream-5-0-pro",
+		PriceData: hosttypes.PriceData{
+			GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1},
+		},
+		StartTime: time.Now(),
+	}
+
+	summary := calculateTextQuotaSummary(ctx, relayInfo, &dto.Usage{
+		ImageBilling: &dto.ImageBillingUsage{
+			InputCount:  2,
+			OutputCount: 1,
+		},
+	})
+
+	require.Zero(t, summary.TotalTokens)
+	require.True(t, summary.HasImageBillingUsage)
+	require.True(t, summary.hasBillableUsage())
+}
+
+func TestCalculateTextQuotaSummaryTreatsExplicitZeroImageUsageAsAuthoritative(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	relayInfo := &relaycommon.RelayInfo{
+		OriginModelName: "doubao-seedream-5-0-lite",
+		PriceData: hosttypes.PriceData{
+			GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1},
+		},
+		StartTime: time.Now(),
+	}
+
+	summary := calculateTextQuotaSummary(ctx, relayInfo, &dto.Usage{
+		ImageBilling: &dto.ImageBillingUsage{},
+	})
+
+	require.Zero(t, summary.TotalTokens)
+	require.True(t, summary.HasImageBillingUsage)
+	require.True(t, summary.hasBillableUsage())
+}
+
 func TestCalculateTextToolCallSurchargeGeminiGoogleSearch(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())

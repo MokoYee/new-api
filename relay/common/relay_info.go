@@ -900,6 +900,7 @@ type TaskRelayInfo struct {
 	PollingKey string
 
 	// Billing* 保存异步任务提交时的请求维度，供终态计费和审计日志使用。
+	BillingUsageType     TaskBillingUsageType
 	BillingResolution    string
 	BillingDuration      int
 	BillingInputHasVideo *bool
@@ -924,6 +925,13 @@ type TaskRelayInfo struct {
 	// to avoid an import cycle with model; callers type-assert to *model.Channel.
 	LockedChannel any
 }
+
+type TaskBillingUsageType string
+
+const (
+	// TaskBillingUsageTypeVideoDuration 表示任务按上游确认的实际视频时长与分辨率结算。
+	TaskBillingUsageTypeVideoDuration TaskBillingUsageType = "video_duration"
+)
 
 type TaskSubmitReq struct {
 	Prompt         string                 `json:"prompt"`
@@ -1017,15 +1025,25 @@ func (t *TaskSubmitReq) UnmarshalMetadata(v any) error {
 }
 
 type TaskInfo struct {
-	Code             int    `json:"code"`
-	TaskID           string `json:"task_id"`
-	Status           string `json:"status"`
-	Reason           string `json:"reason,omitempty"`
-	Url              string `json:"url,omitempty"`
-	RemoteUrl        string `json:"remote_url,omitempty"`
-	Progress         string `json:"progress,omitempty"`
-	CompletionTokens int    `json:"completion_tokens,omitempty"` // 用于按倍率计费
-	TotalTokens      int    `json:"total_tokens,omitempty"`      // 用于按倍率计费
+	Code              int    `json:"code"`
+	TaskID            string `json:"task_id"`
+	Status            string `json:"status"`
+	Reason            string `json:"reason,omitempty"`
+	Url               string `json:"url,omitempty"`
+	RemoteUrl         string `json:"remote_url,omitempty"`
+	Progress          string `json:"progress,omitempty"`
+	CompletionTokens  int    `json:"completion_tokens,omitempty"`  // 用于按倍率计费
+	TotalTokens       int    `json:"total_tokens,omitempty"`       // 用于按倍率计费
+	BillingDuration   int    `json:"billing_duration,omitempty"`   // 上游确认的实际计费时长
+	BillingResolution string `json:"billing_resolution,omitempty"` // 上游确认的实际计费分辨率
+}
+
+// VideoTaskBillingInput 是表达式计费使用的最小视频请求快照。
+// 不保存提示词和素材 URL，避免异步任务数据膨胀及敏感内容重复落库。
+type VideoTaskBillingInput struct {
+	Resolution    string `json:"resolution"`
+	Duration      int    `json:"duration"`
+	InputHasVideo bool   `json:"input_has_video"`
 }
 
 func FailTaskInfo(reason string) *TaskInfo {

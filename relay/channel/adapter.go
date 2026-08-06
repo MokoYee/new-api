@@ -79,6 +79,12 @@ type TaskAdaptor interface {
 	ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, error)
 }
 
+// TaskBillingRequestPreparer 是任务适配器可选实现的计费上下文准备能力。
+// 适配器负责把上游协议字段归一化为统一计费字段，统一任务层仍负责预扣、冻结和结算。
+type TaskBillingRequestPreparer interface {
+	PrepareBillingRequest(c *gin.Context, info *relaycommon.RelayInfo) error
+}
+
 // VideoAssetErrorClassifier 是统一视频素材自愈使用的可选能力。
 // 适配器只返回上游错误中明确点名且确认不存在的素材绑定，不能按模糊关键词猜测。
 type VideoAssetErrorClassifier interface {

@@ -105,9 +105,13 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
         </span>
       )
     } else if (dynamicSummary.primaryEntries.length > 0) {
+      const visibleEntries =
+        dynamicSummary.pricingUnit !== 'token'
+          ? dynamicSummary.entries
+          : dynamicSummary.primaryEntries
       priceSummary = (
         <>
-          {dynamicSummary.primaryEntries.map((entry) => (
+          {visibleEntries.map((entry) => (
             <span
               key={entry.key}
               className='text-muted-foreground whitespace-nowrap'
@@ -116,6 +120,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               <span className='text-foreground font-mono font-semibold'>
                 {entry.formatted}
               </span>
+              {entry.unit === 'image' && <> / {t('Image')}</>}
+              {entry.unit === 'second' && <> / {t('Second')}</>}
             </span>
           ))}
         </>

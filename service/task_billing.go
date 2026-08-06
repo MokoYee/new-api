@@ -317,37 +317,18 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, billing
 
 	billingContext := task.PrivateData.BillingContext
 	if billingContext != nil && billingContext.TieredBillingSnapshot != nil {
-		requestBody, err := common.Marshal(struct {
-			Resolution    string `json:"resolution"`
-			InputHasVideo bool   `json:"input_has_video"`
-		}{
+		requestInput := relaycommon.VideoTaskBillingInput{
 			Resolution:    billingContext.Resolution,
+			Duration:      billingContext.Duration,
 			InputHasVideo: billingContext.InputHasVideo != nil && *billingContext.InputHasVideo,
-		})
-		if err != nil {
-			logger.LogError(ctx, fmt.Sprintf("任务 %s 构建表达式计费上下文失败: %s", task.TaskID, err.Error()))
-			return
 		}
-		result, err := billingexpr.ComputeTieredQuotaWithRequest(
-			billingContext.TieredBillingSnapshot,
+		recalculateTaskQuotaByTieredExpression(
+			ctx,
+			task,
 			billingexpr.TokenParams{C: float64(billingTokens)},
-			billingexpr.RequestInput{Body: requestBody},
+			requestInput,
+			fmt.Sprintf("表达式重算：tokens=%d", billingTokens),
 		)
-		if err != nil {
-			// 结算失败时保留原预扣，不允许改用当前运营价格或旧倍率静默重算。
-			logger.LogError(ctx, fmt.Sprintf("任务 %s 表达式计费结算失败: %s", task.TaskID, err.Error()))
-			return
-		}
-		reason := fmt.Sprintf(
-			"表达式重算：tokens=%d, tier=%s, groupRatio=%.2f",
-			billingTokens,
-			result.MatchedTier,
-			billingContext.TieredBillingSnapshot.GroupRatio,
-		)
-		if details := videoTaskBillingDetails(billingContext); details != "" {
-			reason += "\n" + details
-		}
-		recalculateTaskQuota(ctx, task, result.ActualQuotaAfterGroup, reason, result.MatchedTier, true, result.Clamp)
 		return
 	}
 
@@ -406,6 +387,71 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, billing
 		reason += "\n" + details
 	}
 	RecalculateTaskQuota(ctx, task, actualQuota, reason, clamp)
+}
+
+// RecalculateTaskQuotaByVideoUsage 使用上游确认的实际时长和分辨率执行冻结表达式结算。
+// 无效用量会保留预扣额度，禁止用不可信的上游乘数补扣用户余额。
+func RecalculateTaskQuotaByVideoUsage(ctx context.Context, task *model.Task, duration int, resolution string) {
+	if task == nil || duration <= 0 || duration > relaycommon.MaxTaskDurationSeconds {
+		return
+	}
+	billingContext := task.PrivateData.BillingContext
+	if billingContext == nil ||
+		billingContext.TieredBillingSnapshot == nil ||
+		billingContext.BillingUsageType != relaycommon.TaskBillingUsageTypeVideoDuration {
+		return
+	}
+	resolution = strings.ToLower(strings.TrimSpace(resolution))
+	if resolution == "" {
+		return
+	}
+
+	recalculateTaskQuotaByTieredExpression(
+		ctx,
+		task,
+		billingexpr.TokenParams{},
+		relaycommon.VideoTaskBillingInput{
+			Resolution:    resolution,
+			Duration:      duration,
+			InputHasVideo: billingContext.InputHasVideo != nil && *billingContext.InputHasVideo,
+		},
+		fmt.Sprintf("表达式重算：duration=%ds, resolution=%s", duration, resolution),
+	)
+}
+
+func recalculateTaskQuotaByTieredExpression(
+	ctx context.Context,
+	task *model.Task,
+	params billingexpr.TokenParams,
+	requestInput relaycommon.VideoTaskBillingInput,
+	reasonPrefix string,
+) {
+	billingContext := task.PrivateData.BillingContext
+	requestBody, err := common.Marshal(requestInput)
+	if err != nil {
+		logger.LogError(ctx, fmt.Sprintf("任务 %s 构建表达式计费上下文失败: %s", task.TaskID, err.Error()))
+		return
+	}
+	result, err := billingexpr.ComputeTieredQuotaWithRequest(
+		billingContext.TieredBillingSnapshot,
+		params,
+		billingexpr.RequestInput{Body: requestBody},
+	)
+	if err != nil {
+		// 结算失败时保留原预扣，不允许改用当前运营价格或旧倍率静默重算。
+		logger.LogError(ctx, fmt.Sprintf("任务 %s 表达式计费结算失败: %s", task.TaskID, err.Error()))
+		return
+	}
+	reason := fmt.Sprintf(
+		"%s, tier=%s, groupRatio=%.2f",
+		reasonPrefix,
+		result.MatchedTier,
+		billingContext.TieredBillingSnapshot.GroupRatio,
+	)
+	if details := videoTaskBillingDetails(billingContext); details != "" {
+		reason += "\n" + details
+	}
+	recalculateTaskQuota(ctx, task, result.ActualQuotaAfterGroup, reason, result.MatchedTier, true, result.Clamp)
 }
 
 func videoTaskBillingDetails(billingContext *model.TaskBillingContext) string {

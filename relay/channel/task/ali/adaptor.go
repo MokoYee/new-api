@@ -2,6 +2,7 @@ package ali
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,7 @@ import (
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -67,11 +69,11 @@ type AliVideoParameters struct {
 
 // AliVideoResponse 阿里通义万相响应
 type AliVideoResponse struct {
-	Output    AliVideoOutput `json:"output"`
-	RequestID string         `json:"request_id"`
-	Code      string         `json:"code,omitempty"`
-	Message   string         `json:"message,omitempty"`
-	Usage     any            `json:"usage,omitempty"`
+	Output    AliVideoOutput  `json:"output"`
+	RequestID string          `json:"request_id"`
+	Code      string          `json:"code,omitempty"`
+	Message   string          `json:"message,omitempty"`
+	Usage     json.RawMessage `json:"usage,omitempty"`
 }
 
 // AliVideoOutput 输出信息
@@ -90,9 +92,11 @@ type AliVideoOutput struct {
 
 // AliUsage 使用统计
 type AliUsage struct {
-	Duration   dto.IntValue `json:"duration,omitempty"`
-	VideoCount dto.IntValue `json:"video_count,omitempty"`
-	SR         dto.IntValue `json:"SR,omitempty"`
+	InputVideoDuration  dto.StringValue `json:"input_video_duration,omitempty"`
+	OutputVideoDuration dto.StringValue `json:"output_video_duration,omitempty"`
+	Duration            dto.StringValue `json:"duration,omitempty"`
+	VideoCount          dto.IntValue    `json:"video_count,omitempty"`
+	SR                  dto.IntValue    `json:"SR,omitempty"`
 }
 
 type AliMetadata struct {
@@ -362,6 +366,13 @@ func isWan27I2VModel(model string) bool {
 	return strings.HasPrefix(model, "wan2.7-i2v")
 }
 
+const (
+	wan27DefaultResolution = "1080P"
+	wan27DefaultDuration   = 5
+	wan27MinDuration       = 2
+	wan27MaxDuration       = 15
+)
+
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
 		trimmed := strings.TrimSpace(value)
@@ -435,6 +446,27 @@ func normalizeWan27I2VInput(aliReq *AliVideoRequest, req relaycommon.TaskSubmitR
 	if len(aliReq.Input.Media) == 0 {
 		return fmt.Errorf("wan2.7-i2v requires image, images, input_reference, or input.media")
 	}
+	if aliReq.Parameters == nil {
+		aliReq.Parameters = &AliVideoParameters{}
+	}
+
+	resolution := strings.ToUpper(strings.TrimSpace(aliReq.Parameters.Resolution))
+	if resolution == "" {
+		resolution = wan27DefaultResolution
+	} else if !strings.HasSuffix(resolution, "P") {
+		resolution += "P"
+	}
+	if resolution != "720P" && resolution != "1080P" {
+		return fmt.Errorf("wan2.7-i2v resolution must be 720P or 1080P")
+	}
+	aliReq.Parameters.Resolution = resolution
+
+	if aliReq.Parameters.Duration == 0 {
+		aliReq.Parameters.Duration = wan27DefaultDuration
+	}
+	if aliReq.Parameters.Duration < wan27MinDuration || aliReq.Parameters.Duration > wan27MaxDuration {
+		return fmt.Errorf("wan2.7-i2v duration must be between %d and %d seconds", wan27MinDuration, wan27MaxDuration)
+	}
 
 	// Wan2.7 image-to-video uses the new input.media protocol. Avoid sending
 	// legacy fields that belong to wan2.6 and earlier image-to-video APIs.
@@ -442,6 +474,52 @@ func normalizeWan27I2VInput(aliReq *AliVideoRequest, req relaycommon.TaskSubmitR
 	aliReq.Input.FirstFrameURL = ""
 	aliReq.Input.LastFrameURL = ""
 	aliReq.Input.AudioURL = ""
+	return nil
+}
+
+// PrepareBillingRequest 将 Wan2.7 上游协议字段转换为统一视频计费上下文。
+// 仅 tiered_expr 配置会消费该上下文，其他阿里视频模型仍沿用原计费路径。
+func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.RelayInfo) error {
+	taskReq, err := relaycommon.GetTaskRequest(c)
+	if err != nil {
+		return err
+	}
+	upstreamModel := taskReq.Model
+	if info != nil && info.ChannelMeta != nil && info.ChannelMeta.IsModelMapped {
+		upstreamModel = info.ChannelMeta.UpstreamModelName
+	}
+	if !isWan27I2VModel(upstreamModel) {
+		return nil
+	}
+	aliReq, err := a.convertToAliRequest(info, taskReq)
+	if err != nil {
+		return err
+	}
+
+	inputHasVideo := false
+	for _, media := range aliReq.Input.Media {
+		if strings.EqualFold(strings.TrimSpace(media.Type), "first_clip") {
+			inputHasVideo = true
+			break
+		}
+	}
+	billingInput := relaycommon.VideoTaskBillingInput{
+		Resolution:    strings.ToLower(aliReq.Parameters.Resolution),
+		Duration:      aliReq.Parameters.Duration,
+		InputHasVideo: inputHasVideo,
+	}
+	body, err := common.Marshal(billingInput)
+	if err != nil {
+		return errors.Wrap(err, "marshal wan2.7 billing request failed")
+	}
+	if info.TaskRelayInfo == nil {
+		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
+	}
+	info.TaskRelayInfo.BillingUsageType = relaycommon.TaskBillingUsageTypeVideoDuration
+	info.TaskRelayInfo.BillingResolution = billingInput.Resolution
+	info.TaskRelayInfo.BillingDuration = billingInput.Duration
+	info.TaskRelayInfo.BillingInputHasVideo = common.GetPointer(billingInput.InputHasVideo)
+	info.BillingRequestInput = &billingexpr.RequestInput{Body: body}
 	return nil
 }
 
@@ -483,7 +561,9 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 		}
 	} else {
 		// 根据模型设置默认分辨率
-		if strings.Contains(req.Model, "t2v") { // image to video
+		if isWan27I2VModel(upstreamModel) {
+			aliReq.Parameters.Resolution = wan27DefaultResolution
+		} else if strings.Contains(upstreamModel, "t2v") { // text to video
 			if strings.HasPrefix(req.Model, "wan2.5") {
 				aliReq.Parameters.Size = "1920*1080"
 			} else if strings.HasPrefix(req.Model, "wan2.2") {
@@ -697,6 +777,19 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 		taskResult.Status = model.TaskStatusSuccess
 		// 阿里直接返回视频URL，不需要额外的代理端点
 		taskResult.Url = aliResp.Output.VideoURL
+		if len(aliResp.Usage) > 0 {
+			var usage AliUsage
+			if err := common.Unmarshal(aliResp.Usage, &usage); err != nil {
+				break
+			}
+			duration, durationErr := strconv.Atoi(string(usage.Duration))
+			resolution := int(usage.SR)
+			if durationErr == nil && duration >= wan27MinDuration && duration <= wan27MaxDuration &&
+				(resolution == 720 || resolution == 1080) {
+				taskResult.BillingDuration = duration
+				taskResult.BillingResolution = fmt.Sprintf("%dp", resolution)
+			}
+		}
 	case "FAILED", "CANCELED", "UNKNOWN":
 		taskResult.Status = model.TaskStatusFailure
 		if aliResp.Message != "" {

@@ -256,14 +256,20 @@ func smokeTestExpr(exprStr string) error {
 		{P: 1000, C: 1000, Len: 1000},
 		{P: 100000, C: 100000, Len: 100000},
 		{P: 1000000, C: 1000000, Len: 1000000},
+		{InImg: 2},
+		{OutImg: 1},
+		{OutImg: 1, OutImgLarge: 1},
+		{InImg: 3, OutImg: 2, OutImgLarge: 1},
 	}
 	requests := []billingexpr.RequestInput{
-		{},
+		{
+			Body: []byte(`{"resolution":"1080p","duration":5,"input_has_video":false}`),
+		},
 		{
 			Headers: map[string]string{
 				"anthropic-beta": "fast-mode-2026-02-01",
 			},
-			Body: []byte(`{"service_tier":"fast","stream_options":{"include_usage":true},"messages":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21]}`),
+			Body: []byte(`{"service_tier":"fast","resolution":"720p","duration":10,"input_has_video":true,"stream_options":{"include_usage":true},"messages":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21]}`),
 		},
 	}
 

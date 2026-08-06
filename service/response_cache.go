@@ -31,17 +31,18 @@ const (
 )
 
 type responseCacheEntry struct {
-	StatusCode        int               `json:"status_code"`
-	ContentType       string            `json:"content_type"`
-	Body              []byte            `json:"body"`
-	Usage             dto.Usage         `json:"usage"`
-	ChannelId         int               `json:"channel_id"`
-	ChannelType       int               `json:"channel_type"`
-	ApiType           int               `json:"api_type"`
-	UpstreamModelName string            `json:"upstream_model_name"`
-	FinalFormat       types.RelayFormat `json:"final_format"`
-	IsStream          bool              `json:"is_stream"`
-	CreatedAt         int64             `json:"created_at"`
+	StatusCode        int                    `json:"status_code"`
+	ContentType       string                 `json:"content_type"`
+	Body              []byte                 `json:"body"`
+	Usage             dto.Usage              `json:"usage"`
+	ImageBilling      *dto.ImageBillingUsage `json:"image_billing,omitempty"`
+	ChannelId         int                    `json:"channel_id"`
+	ChannelType       int                    `json:"channel_type"`
+	ApiType           int                    `json:"api_type"`
+	UpstreamModelName string                 `json:"upstream_model_name"`
+	FinalFormat       types.RelayFormat      `json:"final_format"`
+	IsStream          bool                   `json:"is_stream"`
+	CreatedAt         int64                  `json:"created_at"`
 }
 
 type ResponseCacheCapture struct {
@@ -501,6 +502,10 @@ func CaptureResponseCacheUsage(c *gin.Context, usage *dto.Usage) {
 		billingCopy := *usage.BillingUsage
 		copyUsage.BillingUsage = &billingCopy
 	}
+	if usage.ImageBilling != nil {
+		imageBillingCopy := *usage.ImageBilling
+		copyUsage.ImageBilling = &imageBillingCopy
+	}
 	capture.usage = &copyUsage
 }
 
@@ -538,7 +543,8 @@ func FinalizeResponseCache(c *gin.Context, info *relaycommon.RelayInfo, capture 
 	entry := responseCacheEntry{
 		StatusCode: capture.status, ContentType: contentType,
 		Body: append([]byte(nil), capture.body.Bytes()...), Usage: *capture.usage,
-		IsStream: info.IsStream, FinalFormat: info.GetFinalRequestRelayFormat(), CreatedAt: time.Now().Unix(),
+		ImageBilling: capture.usage.ImageBilling,
+		IsStream:     info.IsStream, FinalFormat: info.GetFinalRequestRelayFormat(), CreatedAt: time.Now().Unix(),
 	}
 	if info.ChannelMeta != nil {
 		entry.ChannelId = info.ChannelId
@@ -621,6 +627,10 @@ func serveResponseCacheHit(c *gin.Context, info *relaycommon.RelayInfo, rule ope
 	if delay := responseCacheHitLatency(rule); delay > 0 {
 		c.Set(responseCacheSyntheticLatencyKey, int(delay/time.Millisecond))
 		time.Sleep(delay)
+	}
+	if entry.ImageBilling != nil {
+		imageBilling := *entry.ImageBilling
+		entry.Usage.ImageBilling = &imageBilling
 	}
 	PostTextConsumeQuota(c, info, &entry.Usage, nil)
 	if entry.ContentType != "" {

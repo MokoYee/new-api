@@ -29,6 +29,12 @@ import {
   type ParsedTier,
 } from './billing-expr'
 import { getDisplayGroupRatio } from './model-helpers'
+import {
+  tryParsePerSecondVideoPricingConfig,
+  tryParseSeedreamPricingConfig,
+  type PerSecondVideoPricingConfig,
+  type SeedreamPricingConfig,
+} from './tier-expr'
 
 type DynamicPriceOptions = {
   tokenUnit: TokenUnit
@@ -45,7 +51,9 @@ export type DynamicPriceEntry = {
   shortLabel: string
   value: number
   formatted: string
-  variable: BillingVar
+  unit: 'token' | 'image' | 'second'
+  isPrimary: boolean
+  variable?: BillingVar
 }
 
 export type DynamicPricingSummary = {
@@ -54,6 +62,7 @@ export type DynamicPricingSummary = {
   tierCount: number
   hasRequestRules: boolean
   isSpecialExpression: boolean
+  pricingUnit: 'token' | 'image' | 'second'
   rawExpression: string
   entries: DynamicPriceEntry[]
   primaryEntries: DynamicPriceEntry[]
@@ -81,6 +90,27 @@ function applyRechargeRate(
 ): number {
   if (!showWithRecharge) return price
   return (price * priceRate) / usdExchangeRate
+}
+
+function formatDynamicFixedPrice(
+  value: number,
+  options: DynamicPriceOptions
+): string {
+  const groupRatio = options.groupRatioMultiplier ?? 1
+  const priceRate = options.priceRate ?? 1
+  const usdExchangeRate = options.usdExchangeRate ?? 1
+  const displayPrice = applyRechargeRate(
+    value * groupRatio,
+    options.showRechargePrice ?? false,
+    priceRate,
+    usdExchangeRate
+  )
+
+  return formatBillingCurrencyFromUSD(displayPrice, {
+    digitsLarge: 4,
+    digitsSmall: 6,
+    abbreviate: false,
+  })
 }
 
 export function formatDynamicUnitPrice(
@@ -142,6 +172,8 @@ export function getDynamicPriceEntries(
         shortLabel: variable.shortLabel,
         value,
         formatted: formatDynamicUnitPrice(value, options),
+        unit: 'token' as const,
+        isPrimary: PRIMARY_DYNAMIC_FIELDS.has(variable.field),
         variable,
       },
     ]
@@ -153,6 +185,88 @@ export function getDynamicPriceEntries(
   })
 }
 
+function buildSeedreamPriceEntries(
+  config: SeedreamPricingConfig,
+  options: DynamicPriceOptions
+): DynamicPriceEntry[] {
+  const entries =
+    config.variant === 'pro'
+      ? [
+          {
+            key: 'seedream-output-standard',
+            field: 'outputImagePrice',
+            label: 'Output image up to 2.61 MP',
+            shortLabel: 'Output image up to 2.61 MP',
+            value: config.outputImagePrice,
+            isPrimary: true,
+          },
+          {
+            key: 'seedream-output-large',
+            field: 'largeOutputImagePrice',
+            label: 'Output image above 2.61 MP',
+            shortLabel: 'Output image above 2.61 MP',
+            value: config.largeOutputImagePrice,
+            isPrimary: true,
+          },
+          {
+            key: 'seedream-input',
+            field: 'inputImagePrice',
+            label: 'Input image after the first free image',
+            shortLabel: 'Input image after the first free image',
+            value: config.inputImagePrice,
+            isPrimary: false,
+          },
+        ]
+      : [
+          {
+            key: 'seedream-output',
+            field: 'outputImagePrice',
+            label: 'Output image',
+            shortLabel: 'Output image',
+            value: config.outputImagePrice,
+            isPrimary: true,
+          },
+        ]
+
+  return entries.map((entry) => ({
+    ...entry,
+    formatted: formatDynamicFixedPrice(entry.value, options),
+    unit: 'image' as const,
+  }))
+}
+
+export function getSeedreamDynamicPriceEntries(
+  expression: string | null | undefined,
+  options: DynamicPriceOptions
+): DynamicPriceEntry[] {
+  const config = tryParseSeedreamPricingConfig(expression)
+  return config ? buildSeedreamPriceEntries(config, options) : []
+}
+
+function buildPerSecondVideoPriceEntries(
+  config: PerSecondVideoPricingConfig,
+  options: DynamicPriceOptions
+): DynamicPriceEntry[] {
+  return config.rows.map((row) => ({
+    key: `video-second-${row.resolution}`,
+    field: `pricePerSecond:${row.resolution}`,
+    label: row.resolution,
+    shortLabel: row.resolution,
+    value: row.pricePerSecond,
+    formatted: formatDynamicFixedPrice(row.pricePerSecond, options),
+    unit: 'second' as const,
+    isPrimary: true,
+  }))
+}
+
+export function getPerSecondVideoDynamicPriceEntries(
+  expression: string | null | undefined,
+  options: DynamicPriceOptions
+): DynamicPriceEntry[] {
+  const config = tryParsePerSecondVideoPricingConfig(expression)
+  return config ? buildPerSecondVideoPriceEntries(config, options) : []
+}
+
 export function getDynamicPricingSummary(
   model: PricingModel,
   options: DynamicPriceOptions
@@ -161,22 +275,39 @@ export function getDynamicPricingSummary(
 
   const tiers = getDynamicPricingTiers(model)
   const tier = tiers[0] || null
-  const entries = getDynamicPriceEntries(tier, options)
   const rawExpression = model.billing_expr || ''
+  const perSecondVideoEntries = getPerSecondVideoDynamicPriceEntries(
+    rawExpression,
+    options
+  )
+  const seedreamEntries = getSeedreamDynamicPriceEntries(rawExpression, options)
+  let entries = getDynamicPriceEntries(tier, options)
+  let pricingUnit: DynamicPricingSummary['pricingUnit'] = 'token'
+  if (perSecondVideoEntries.length > 0) {
+    entries = perSecondVideoEntries
+    pricingUnit = 'second'
+  } else if (seedreamEntries.length > 0) {
+    entries = seedreamEntries
+    pricingUnit = 'image'
+  }
 
   return {
     tiers,
     tier,
-    tierCount: tiers.length,
+    tierCount:
+      perSecondVideoEntries.length || seedreamEntries.length > 0
+        ? entries.length
+        : tiers.length,
     hasRequestRules: hasDynamicRequestRules(model),
-    isSpecialExpression: rawExpression.trim().length > 0 && tiers.length === 0,
+    isSpecialExpression:
+      rawExpression.trim().length > 0 &&
+      tiers.length === 0 &&
+      perSecondVideoEntries.length === 0 &&
+      seedreamEntries.length === 0,
+    pricingUnit,
     rawExpression,
     entries,
-    primaryEntries: entries.filter((entry) =>
-      PRIMARY_DYNAMIC_FIELDS.has(entry.field)
-    ),
-    secondaryEntries: entries.filter(
-      (entry) => !PRIMARY_DYNAMIC_FIELDS.has(entry.field)
-    ),
+    primaryEntries: entries.filter((entry) => entry.isPrimary),
+    secondaryEntries: entries.filter((entry) => !entry.isPrimary),
   }
 }

@@ -88,7 +88,9 @@ import {
   CACHE_MODE_TIMED,
   type CacheMode,
   type ExtraTokenValues,
+  type PerSecondVideoPricingConfig,
   type TierConditionInput,
+  type SeedreamPricingConfig,
   type VideoPricingConfig,
   type VideoPricingRow,
   type VisualConfig,
@@ -96,12 +98,16 @@ import {
   createDefaultVisualConfig,
   evalExprLocally,
   exprUsesExtraVars,
+  generateExprFromPerSecondVideoPricingConfig,
   generateExprFromVideoPricingConfig,
+  generateExprFromSeedreamPricingConfig,
   generateExprFromVisualConfig,
   getTierCacheMode,
   normalizeVisualConfig,
   normalizeVisualTier,
+  tryParsePerSecondVideoPricingConfig,
   tryParseVideoPricingConfig,
+  tryParseSeedreamPricingConfig,
   tryParseVisualConfig,
 } from '@/features/pricing/lib/tier-expr'
 import { cn } from '@/lib/utils'
@@ -170,6 +176,28 @@ const PRESET_GROUPS: PresetGroup[] = [
         key: 'seedance-2-mini',
         label: 'Seedance 2.0 Mini',
         expr: 'param("input_has_video") == true ? tier("video_input", c * 2.1) : tier("image_text_input", c * 3.5)',
+      },
+      {
+        key: 'wan-2.7-i2v',
+        label: 'Wan 2.7 I2V',
+        // fixed() 使用 USD；模板按项目固定口径 1 USD = 7.3 CNY 换算官方人民币价格。
+        expr: 'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.0821917808219178)) : tier("1080p", fixed(param("duration") * 0.136986301369863))',
+      },
+    ],
+  },
+  {
+    group: 'Image',
+    presets: [
+      {
+        key: 'seedream-5-pro',
+        label: 'Seedream 5.0 Pro',
+        // 官方人民币单价按 1 USD = 7.3 CNY 固化为 USD，避免展示汇率改变历史结算。
+        expr: 'tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.00273972602739726 + (out_img - out_img_large) * 0.0410958904109589 + out_img_large * 0.0821917808219178))',
+      },
+      {
+        key: 'seedream-5-lite',
+        label: 'Seedream 5.0 Lite',
+        expr: 'tier("seedream_5_lite", fixed(out_img * 0.0301369863013699))',
       },
     ],
   },
@@ -996,6 +1024,129 @@ function VideoPricingEditor({ config, onChange }: VideoPricingEditorProps) {
   )
 }
 
+type PerSecondVideoPricingEditorProps = {
+  config: PerSecondVideoPricingConfig
+  onChange: (next: PerSecondVideoPricingConfig) => void
+}
+
+function PerSecondVideoPricingEditor({
+  config,
+  onChange,
+}: PerSecondVideoPricingEditorProps) {
+  const { t } = useTranslation()
+  const handlePriceChange = (index: number, value: number) => {
+    const rows = [...config.rows]
+    rows[index] = { ...rows[index], pricePerSecond: value }
+    onChange({ rows })
+  }
+
+  return (
+    <div className='space-y-3'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h4 className='text-sm font-medium'>{t('Video pricing matrix')}</h4>
+        <span className='bg-muted text-muted-foreground rounded-md px-2 py-1 text-xs'>
+          {t('Base amount per second')} (USD)
+        </span>
+      </div>
+      <div className='overflow-hidden rounded-md border'>
+        <div className='bg-muted/60 grid grid-cols-[minmax(120px,1fr)_minmax(160px,1fr)] gap-3 border-b px-3 py-2 text-xs font-medium'>
+          <span>{t('Resolution')}</span>
+          <span>{t('Price per second')}</span>
+        </div>
+        {config.rows.map((row, index) => (
+          <div
+            key={row.resolution}
+            className='grid grid-cols-[minmax(120px,1fr)_minmax(160px,1fr)] items-center gap-3 border-b px-3 py-2 last:border-b-0'
+          >
+            <span className='text-sm font-medium'>{row.resolution}</span>
+            <DraftNumberInput
+              min={0}
+              step={0.000001}
+              value={row.pricePerSecond}
+              onValueChange={(value) => handlePriceChange(index, value)}
+              className='h-8 w-full'
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+type SeedreamPricingEditorProps = {
+  config: SeedreamPricingConfig
+  onChange: (next: SeedreamPricingConfig) => void
+}
+
+function SeedreamPricingEditor(props: SeedreamPricingEditorProps) {
+  const { t } = useTranslation()
+  const updatePrice = (
+    field: 'inputImagePrice' | 'outputImagePrice' | 'largeOutputImagePrice',
+    value: number
+  ) => {
+    props.onChange({ ...props.config, [field]: value })
+  }
+
+  const rows =
+    props.config.variant === 'pro'
+      ? [
+          {
+            key: 'input',
+            label: t('Input image after the first free image'),
+            value: props.config.inputImagePrice,
+            field: 'inputImagePrice' as const,
+          },
+          {
+            key: 'output-standard',
+            label: t('Output image up to 2.61 MP'),
+            value: props.config.outputImagePrice,
+            field: 'outputImagePrice' as const,
+          },
+          {
+            key: 'output-large',
+            label: t('Output image above 2.61 MP'),
+            value: props.config.largeOutputImagePrice,
+            field: 'largeOutputImagePrice' as const,
+          },
+        ]
+      : [
+          {
+            key: 'output',
+            label: t('Output image'),
+            value: props.config.outputImagePrice,
+            field: 'outputImagePrice' as const,
+          },
+        ]
+
+  return (
+    <div className='space-y-3'>
+      <div className='flex flex-wrap items-center justify-between gap-2'>
+        <h4 className='text-sm font-medium'>{t('Image pricing matrix')}</h4>
+        <span className='bg-muted text-muted-foreground rounded-md px-2 py-1 text-xs'>
+          {t('Base amount per image')} (USD)
+        </span>
+      </div>
+      <div className='overflow-hidden rounded-md border'>
+        {rows.map((row) => (
+          <div
+            key={row.key}
+            className='grid grid-cols-[minmax(0,1fr)_minmax(140px,0.45fr)] items-center gap-3 border-b px-3 py-2 last:border-b-0'
+          >
+            <Label className='text-sm'>{row.label}</Label>
+            <DraftNumberInput
+              min={0}
+              step={0.000001}
+              value={row.value}
+              onValueChange={(value) => updatePrice(row.field, value)}
+              className='h-8 w-full'
+            />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------------------
 // Raw expression editor
 // ---------------------------------------------------------------------------
@@ -1015,13 +1166,15 @@ function RawExprEditor({ exprString, onChange }: RawExprEditorProps) {
             {t('Variables')}: <code>len</code>, <code>p</code>, <code>c</code>,{' '}
             <code>cr</code>, <code>cc</code>, <code>cc1h</code>,{' '}
             <code>img</code>, <code>img_o</code>, <code>ai</code>,{' '}
-            <code>ao</code>
+            <code>ao</code>, <code>in_img</code>, <code>out_img</code>,{' '}
+            <code>out_img_large</code>
           </div>
           <div>
             {t('Functions')}: <code>tier(name, value)</code>, <code>max</code>,{' '}
             <code>min</code>, <code>ceil</code>, <code>floor</code>,{' '}
             <code>abs</code>, <code>header(name)</code>,{' '}
-            <code>param(path)</code>, <code>has(source, text)</code>
+            <code>param(path)</code>, <code>has(source, text)</code>,{' '}
+            <code>fixed(amount)</code>
           </div>
         </AlertDescription>
       </Alert>
@@ -1480,7 +1633,12 @@ function CostEstimator({ effectiveExpr }: EstimatorProps) {
   const [promptTokens, setPromptTokens] = useState(0)
   const [completionTokens, setCompletionTokens] = useState(0)
   const [resolution, setResolution] = useState('720p')
+  const [perSecondResolution, setPerSecondResolution] = useState('1080p')
+  const [duration, setDuration] = useState(5)
   const [inputHasVideo, setInputHasVideo] = useState(false)
+  const [inputImages, setInputImages] = useState(0)
+  const [standardOutputImages, setStandardOutputImages] = useState(1)
+  const [largeOutputImages, setLargeOutputImages] = useState(0)
   const [extras, setExtras] = useState<ExtraTokenValues>({
     cacheReadTokens: 0,
     cacheCreateTokens: 0,
@@ -1500,7 +1658,21 @@ function CostEstimator({ effectiveExpr }: EstimatorProps) {
     () => tryParseVideoPricingConfig(effectiveExpr),
     [effectiveExpr]
   )
+  const perSecondVideoPricingConfig = useMemo(
+    () => tryParsePerSecondVideoPricingConfig(effectiveExpr),
+    [effectiveExpr]
+  )
+  const seedreamPricingConfig = useMemo(
+    () => tryParseSeedreamPricingConfig(effectiveExpr),
+    [effectiveExpr]
+  )
   const resolutionOptions = useMemo(() => {
+    if (perSecondVideoPricingConfig) {
+      return perSecondVideoPricingConfig.rows.map((row) => ({
+        value: row.resolution,
+        label: row.resolution,
+      }))
+    }
     if (!videoPricingConfig || videoPricingConfig.rows.length <= 1) return []
     return videoPricingConfig.rows
       .map((row) => {
@@ -1522,90 +1694,186 @@ function CostEstimator({ effectiveExpr }: EstimatorProps) {
           getVideoResolutionRank(left.value) -
           getVideoResolutionRank(right.value)
       )
-  }, [t, videoPricingConfig])
+  }, [t, videoPricingConfig, perSecondVideoPricingConfig])
+  const selectedResolution = perSecondVideoPricingConfig
+    ? perSecondResolution
+    : resolution
   const effectiveResolution = resolutionOptions.some(
-    (option) => option.value === resolution
+    (option) => option.value === selectedResolution
   )
-    ? resolution
-    : resolutionOptions[0]?.value || resolution
+    ? selectedResolution
+    : resolutionOptions[0]?.value || selectedResolution
 
   const result = useMemo(
     () =>
-      evalExprLocally(effectiveExpr, promptTokens, completionTokens, extras, {
-        resolution: effectiveResolution,
-        input_has_video: inputHasVideo,
-      }),
+      evalExprLocally(
+        effectiveExpr,
+        promptTokens,
+        completionTokens,
+        extras,
+        {
+          resolution: effectiveResolution,
+          duration,
+          input_has_video: inputHasVideo,
+        },
+        {
+          inputImages,
+          outputImages: standardOutputImages + largeOutputImages,
+          largeOutputImages,
+        }
+      ),
     [
       effectiveExpr,
       promptTokens,
       completionTokens,
       extras,
       effectiveResolution,
+      duration,
       inputHasVideo,
+      inputImages,
+      standardOutputImages,
+      largeOutputImages,
     ]
   )
+
+  let estimatorTitle = t('Token estimator')
+  let estimatorDescription = t(
+    'Enter token counts to preview the estimated cost (excluding group multipliers).'
+  )
+  if (perSecondVideoPricingConfig) {
+    estimatorTitle = t('Video cost estimator')
+    estimatorDescription = t(
+      'Enter video duration and resolution to preview the base amount before group multipliers.'
+    )
+  } else if (videoPricingConfig) {
+    estimatorTitle = t('Video cost estimator')
+    estimatorDescription = t(
+      'Enter output tokens and video parameters to preview the estimated cost (excluding group multipliers).'
+    )
+  } else if (seedreamPricingConfig) {
+    estimatorTitle = t('Image cost estimator')
+    estimatorDescription = t(
+      'Enter image counts to preview the base amount before group multipliers.'
+    )
+  }
 
   return (
     <div className='bg-muted/30 space-y-3 rounded-md border p-3'>
       <div className='space-y-1'>
-        <h4 className='text-sm font-medium'>
-          {videoPricingConfig
-            ? t('Video cost estimator')
-            : t('Token estimator')}
-        </h4>
-        <p className='text-muted-foreground text-xs'>
-          {videoPricingConfig
-            ? t(
-                'Enter output tokens and video parameters to preview the estimated cost (excluding group multipliers).'
-              )
-            : t(
-                'Enter token counts to preview the estimated cost (excluding group multipliers).'
-              )}
-        </p>
+        <h4 className='text-sm font-medium'>{estimatorTitle}</h4>
+        <p className='text-muted-foreground text-xs'>{estimatorDescription}</p>
       </div>
       <div className='grid gap-3 sm:grid-cols-2'>
-        {!videoPricingConfig && (
+        {!videoPricingConfig &&
+          !perSecondVideoPricingConfig &&
+          !seedreamPricingConfig && (
+            <div className='space-y-1'>
+              <Label className='text-xs'>{t('Input tokens')}</Label>
+              <DraftNumberInput
+                min={0}
+                value={promptTokens}
+                onValueChange={setPromptTokens}
+              />
+            </div>
+          )}
+        {!seedreamPricingConfig && !perSecondVideoPricingConfig && (
           <div className='space-y-1'>
-            <Label className='text-xs'>{t('Input tokens')}</Label>
+            <Label className='text-xs'>{t('Output tokens')}</Label>
             <DraftNumberInput
               min={0}
-              value={promptTokens}
-              onValueChange={setPromptTokens}
+              value={completionTokens}
+              onValueChange={setCompletionTokens}
             />
           </div>
         )}
-        <div className='space-y-1'>
-          <Label className='text-xs'>{t('Output tokens')}</Label>
-          <DraftNumberInput
-            min={0}
-            value={completionTokens}
-            onValueChange={setCompletionTokens}
-          />
-        </div>
-        {videoPricingConfig && resolutionOptions.length > 0 && (
+        {(videoPricingConfig || perSecondVideoPricingConfig) &&
+          resolutionOptions.length > 0 && (
+            <div className='space-y-1'>
+              <Label className='text-xs'>{t('Resolution')}</Label>
+              <Select
+                items={resolutionOptions}
+                value={effectiveResolution}
+                onValueChange={(value) => {
+                  if (value === null) return
+                  if (perSecondVideoPricingConfig) {
+                    setPerSecondResolution(value)
+                  } else {
+                    setResolution(value)
+                  }
+                }}
+              >
+                <SelectTrigger className='w-full'>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent alignItemWithTrigger={false}>
+                  <SelectGroup>
+                    {resolutionOptions.map((option) => (
+                      <SelectItem key={option.value} value={option.value}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectGroup>
+                </SelectContent>
+              </Select>
+            </div>
+          )}
+        {perSecondVideoPricingConfig && (
           <div className='space-y-1'>
-            <Label className='text-xs'>{t('Resolution')}</Label>
-            <Select
-              items={resolutionOptions}
-              value={effectiveResolution}
-              onValueChange={(value) => value !== null && setResolution(value)}
-            >
-              <SelectTrigger className='w-full'>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent alignItemWithTrigger={false}>
-                <SelectGroup>
-                  {resolutionOptions.map((option) => (
-                    <SelectItem key={option.value} value={option.value}>
-                      {option.label}
-                    </SelectItem>
-                  ))}
-                </SelectGroup>
-              </SelectContent>
-            </Select>
+            <Label className='text-xs'>{t('Video length in seconds')}</Label>
+            <DraftNumberInput
+              min={2}
+              max={15}
+              step={1}
+              value={duration}
+              onValueChange={setDuration}
+            />
           </div>
         )}
       </div>
+      {seedreamPricingConfig && (
+        <div className='grid gap-3 sm:grid-cols-3'>
+          {seedreamPricingConfig.variant === 'pro' && (
+            <div className='space-y-1'>
+              <Label className='text-xs'>{t('Input images')}</Label>
+              <DraftNumberInput
+                min={0}
+                max={128}
+                step={1}
+                value={inputImages}
+                onValueChange={setInputImages}
+              />
+            </div>
+          )}
+          <div className='space-y-1'>
+            <Label className='text-xs'>
+              {seedreamPricingConfig.variant === 'pro'
+                ? t('Output images up to 2.61 MP')
+                : t('Output images')}
+            </Label>
+            <DraftNumberInput
+              min={0}
+              max={128}
+              step={1}
+              value={standardOutputImages}
+              onValueChange={setStandardOutputImages}
+            />
+          </div>
+          {seedreamPricingConfig.variant === 'pro' && (
+            <div className='space-y-1'>
+              <Label className='text-xs'>
+                {t('Output images above 2.61 MP')}
+              </Label>
+              <DraftNumberInput
+                min={0}
+                max={128}
+                step={1}
+                value={largeOutputImages}
+                onValueChange={setLargeOutputImages}
+              />
+            </div>
+          )}
+        </div>
+      )}
       {videoPricingConfig && (
         <div className='space-y-1'>
           <Label className='text-xs'>{t('Video input')}</Label>
@@ -1679,7 +1947,9 @@ function CostEstimator({ effectiveExpr }: EstimatorProps) {
         ) : (
           <div className='flex items-center gap-2'>
             <span className='font-medium'>
-              {t('Estimated quota cost')}: {result.cost.toLocaleString()}
+              {seedreamPricingConfig || perSecondVideoPricingConfig
+                ? `${t('Estimated base amount')}: $${(result.cost / 1_000_000).toLocaleString()}`
+                : `${t('Estimated quota cost')}: ${result.cost.toLocaleString()}`}
             </span>
             {result.matchedTier && (
               <Badge variant='outline' className='text-xs'>
@@ -1713,6 +1983,12 @@ Input side:
 - cc1h — cache-create token count (1-hour TTL, Claude-specific)
 - img — image input token count
 - ai — audio input token count
+
+Image count variables:
+- in_img — input image count
+- out_img — successfully generated image count
+- out_img_large — successfully generated images above 2,610,000 pixels
+- fixed(amount) — convert a fixed USD amount into billing-expression units
 
 Output side:
 - c — output token count. Also auto-excludes sub-categories priced separately
@@ -1755,6 +2031,9 @@ len <= 200000
 Image model:
 tier("base", p * 2 + c * 8 + img * 2.5)
 
+Per-image model:
+tier("image", fixed(out_img * 0.22))
+
 Multimodal with audio:
 tier("base", p * 0.43 + c * 3.06 + img * 0.78 + ai * 3.81 + ao * 15.11)
 
@@ -1771,7 +2050,7 @@ len <= 128000
 2. Use English tier names, e.g. "base", "standard", "long_context"
 3. Use len for tier conditions (not p), supports <, <=, >, >=
 4. Multi-tier uses nested ternary: cond1 ? tier(...) : (cond2 ? tier(...) : tier(...))
-5. Price coefficients are the provider's official $/1M tokens prices
+5. Token price coefficients are the provider's official $/1M tokens prices; wrap fixed per-image amounts with fixed(...)
 6. If cache/image/audio don't need separate pricing, omit those variables; their tokens are included in p/c automatically
 
 Please generate a billing expression based on the model information and pricing requirements provided.`
@@ -1863,18 +2142,32 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
   onRequestRuleExprChange,
 }: TieredPricingEditorProps) {
   const { t } = useTranslation()
+  const initialPerSecondVideoConfig =
+    tryParsePerSecondVideoPricingConfig(currentExpr)
   const initialVideoConfig = tryParseVideoPricingConfig(currentExpr)
-  const initialVisualConfig = initialVideoConfig
-    ? null
-    : tryParseVisualConfig(currentExpr)
+  const initialSeedreamConfig = tryParseSeedreamPricingConfig(currentExpr)
+  const initialVisualConfig =
+    initialPerSecondVideoConfig || initialVideoConfig || initialSeedreamConfig
+      ? null
+      : tryParseVisualConfig(currentExpr)
   const [editorMode, setEditorMode] = useState<EditorMode>(() =>
-    initialVideoConfig || initialVisualConfig || !currentExpr ? 'visual' : 'raw'
+    initialPerSecondVideoConfig ||
+    initialVideoConfig ||
+    initialSeedreamConfig ||
+    initialVisualConfig ||
+    !currentExpr
+      ? 'visual'
+      : 'raw'
   )
   const [visualConfig, setVisualConfig] = useState<VisualConfig | null>(
     initialVisualConfig
   )
   const [videoPricingConfig, setVideoPricingConfig] =
     useState<VideoPricingConfig | null>(initialVideoConfig)
+  const [perSecondVideoPricingConfig, setPerSecondVideoPricingConfig] =
+    useState<PerSecondVideoPricingConfig | null>(initialPerSecondVideoConfig)
+  const [seedreamPricingConfig, setSeedreamPricingConfig] =
+    useState<SeedreamPricingConfig | null>(initialSeedreamConfig)
   const [rawExpr, setRawExpr] = useState(() =>
     combineBillingExpr(currentExpr || '', currentRequestRuleExpr || '')
   )
@@ -1889,14 +2182,29 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
 
   const effectiveExpr = useMemo(() => {
     if (editorMode === 'visual') {
+      if (perSecondVideoPricingConfig) {
+        return generateExprFromPerSecondVideoPricingConfig(
+          perSecondVideoPricingConfig
+        )
+      }
       if (videoPricingConfig) {
         return generateExprFromVideoPricingConfig(videoPricingConfig)
+      }
+      if (seedreamPricingConfig) {
+        return generateExprFromSeedreamPricingConfig(seedreamPricingConfig)
       }
       return generateExprFromVisualConfig(visualConfig)
     }
     const { billingExpr } = splitBillingExprAndRequestRules(rawExpr)
     return billingExpr
-  }, [editorMode, videoPricingConfig, visualConfig, rawExpr])
+  }, [
+    editorMode,
+    perSecondVideoPricingConfig,
+    videoPricingConfig,
+    seedreamPricingConfig,
+    visualConfig,
+    rawExpr,
+  ])
 
   useEffect(() => {
     if (effectiveExpr !== currentExpr) {
@@ -1925,6 +2233,20 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
     setVideoPricingConfig(next)
   }, [])
 
+  const handlePerSecondVideoPricingChange = useCallback(
+    (next: PerSecondVideoPricingConfig) => {
+      setPerSecondVideoPricingConfig(next)
+    },
+    []
+  )
+
+  const handleSeedreamPricingChange = useCallback(
+    (next: SeedreamPricingConfig) => {
+      setSeedreamPricingConfig(next)
+    },
+    []
+  )
+
   const handleRawChange = useCallback(
     (value: string) => {
       setRawExpr(value)
@@ -1940,25 +2262,51 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
       if (next === 'visual') {
         const { billingExpr, requestRuleExpr: ruleStr } =
           splitBillingExprAndRequestRules(rawExpr)
+        const parsedPerSecondVideo =
+          tryParsePerSecondVideoPricingConfig(billingExpr)
         const parsedVideo = tryParseVideoPricingConfig(billingExpr)
+        const parsedSeedream = tryParseSeedreamPricingConfig(billingExpr)
         const parsed = tryParseVisualConfig(billingExpr)
-        if (parsedVideo) {
+        if (parsedPerSecondVideo) {
+          setPerSecondVideoPricingConfig(parsedPerSecondVideo)
+          setVideoPricingConfig(null)
+          setSeedreamPricingConfig(null)
+          setVisualConfig(null)
+        } else if (parsedVideo) {
           setVideoPricingConfig(parsedVideo)
+          setPerSecondVideoPricingConfig(null)
+          setSeedreamPricingConfig(null)
+          setVisualConfig(null)
+        } else if (parsedSeedream) {
+          setSeedreamPricingConfig(parsedSeedream)
+          setPerSecondVideoPricingConfig(null)
+          setVideoPricingConfig(null)
           setVisualConfig(null)
         } else if (parsed) {
           setVisualConfig(parsed)
+          setPerSecondVideoPricingConfig(null)
           setVideoPricingConfig(null)
+          setSeedreamPricingConfig(null)
         } else {
           setVisualConfig(createDefaultVisualConfig())
+          setPerSecondVideoPricingConfig(null)
           setVideoPricingConfig(null)
+          setSeedreamPricingConfig(null)
         }
         const parsedGroups = tryParseRequestRuleExpr(ruleStr)
         setRequestRuleGroups(parsedGroups || [])
         onRequestRuleExprChange(ruleStr)
       } else {
-        const expr = videoPricingConfig
-          ? generateExprFromVideoPricingConfig(videoPricingConfig)
-          : generateExprFromVisualConfig(visualConfig)
+        let expr = generateExprFromVisualConfig(visualConfig)
+        if (perSecondVideoPricingConfig) {
+          expr = generateExprFromPerSecondVideoPricingConfig(
+            perSecondVideoPricingConfig
+          )
+        } else if (videoPricingConfig) {
+          expr = generateExprFromVideoPricingConfig(videoPricingConfig)
+        } else if (seedreamPricingConfig) {
+          expr = generateExprFromSeedreamPricingConfig(seedreamPricingConfig)
+        }
         const ruleExpr = buildRequestRuleExpr(requestRuleGroups)
         setRawExpr(combineBillingExpr(expr, ruleExpr) || expr)
       }
@@ -1966,7 +2314,9 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
     },
     [
       rawExpr,
+      perSecondVideoPricingConfig,
       videoPricingConfig,
+      seedreamPricingConfig,
       visualConfig,
       requestRuleGroups,
       onRequestRuleExprChange,
@@ -1979,20 +2329,42 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
       const ruleExpr = buildRequestRuleExpr(presetGroups)
       const combined = combineBillingExpr(preset.expr, ruleExpr) || preset.expr
       setRawExpr(combined)
+      const parsedPerSecondVideo = tryParsePerSecondVideoPricingConfig(
+        preset.expr
+      )
       const parsedVideo = tryParseVideoPricingConfig(preset.expr)
+      const parsedSeedream = tryParseSeedreamPricingConfig(preset.expr)
       const parsed = tryParseVisualConfig(preset.expr)
-      if (parsedVideo) {
+      if (parsedPerSecondVideo) {
+        setPerSecondVideoPricingConfig(parsedPerSecondVideo)
+        setVideoPricingConfig(null)
+        setSeedreamPricingConfig(null)
+        setVisualConfig(null)
+        setEditorMode('visual')
+      } else if (parsedVideo) {
         setVideoPricingConfig(parsedVideo)
+        setPerSecondVideoPricingConfig(null)
+        setSeedreamPricingConfig(null)
+        setVisualConfig(null)
+        setEditorMode('visual')
+      } else if (parsedSeedream) {
+        setSeedreamPricingConfig(parsedSeedream)
+        setPerSecondVideoPricingConfig(null)
+        setVideoPricingConfig(null)
         setVisualConfig(null)
         setEditorMode('visual')
       } else if (parsed) {
         setVisualConfig(parsed)
+        setPerSecondVideoPricingConfig(null)
         setVideoPricingConfig(null)
+        setSeedreamPricingConfig(null)
         setEditorMode('visual')
       } else {
         setEditorMode('raw')
+        setPerSecondVideoPricingConfig(null)
         setVisualConfig(null)
         setVideoPricingConfig(null)
+        setSeedreamPricingConfig(null)
       }
       setRequestRuleGroups(presetGroups)
       onRequestRuleExprChange(ruleExpr)
@@ -2008,14 +2380,35 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
     <RawExprEditor exprString={rawExpr} onChange={handleRawChange} />
   )
   if (editorMode === 'visual') {
-    editorContent = videoPricingConfig ? (
-      <VideoPricingEditor
-        config={videoPricingConfig}
-        onChange={handleVideoPricingChange}
-      />
-    ) : (
-      <VisualEditor visualConfig={visualConfig} onChange={handleVisualChange} />
-    )
+    if (perSecondVideoPricingConfig) {
+      editorContent = (
+        <PerSecondVideoPricingEditor
+          config={perSecondVideoPricingConfig}
+          onChange={handlePerSecondVideoPricingChange}
+        />
+      )
+    } else if (videoPricingConfig) {
+      editorContent = (
+        <VideoPricingEditor
+          config={videoPricingConfig}
+          onChange={handleVideoPricingChange}
+        />
+      )
+    } else if (seedreamPricingConfig) {
+      editorContent = (
+        <SeedreamPricingEditor
+          config={seedreamPricingConfig}
+          onChange={handleSeedreamPricingChange}
+        />
+      )
+    } else {
+      editorContent = (
+        <VisualEditor
+          visualConfig={visualConfig}
+          onChange={handleVisualChange}
+        />
+      )
+    }
   }
 
   return (

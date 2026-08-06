@@ -28,7 +28,14 @@ type TokenCountMeta struct {
 
 	ImagePriceRatio float64            `json:"image_ratio,omitempty"`    // Ratio for image size, if applicable
 	BillingRatios   map[string]float64 `json:"billing_ratios,omitempty"` // Validated request multipliers used by pre-consume billing
+	ImageBilling    *ImageBillingMeta  `json:"image_billing,omitempty"`  // 图片动态计费预扣使用的已校验数量
 	//IsStreaming   bool        `json:"is_streaming,omitempty"`   // Indicates if the request is streaming
+}
+
+type ImageBillingMeta struct {
+	InputCount       int `json:"input_count"`
+	OutputCount      int `json:"output_count"`
+	LargeOutputCount int `json:"large_output_count"`
 }
 
 type FileMeta struct {

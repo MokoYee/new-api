@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/stretchr/testify/require"
 )
 
@@ -36,6 +37,16 @@ func TestValidateConfigJSONAcceptsDisabledExpression(t *testing.T) {
 		`{}`,
 		`{"model-a":"tier(\"base\", p * 2 + c * 8)"}`,
 	))
+}
+
+func TestValidateConfigJSONAcceptsPerSecondVideoExpression(t *testing.T) {
+	expression := `param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.6)) : tier("1080p", fixed(param("duration") * 1))`
+	modes, err := common.Marshal(map[string]string{"wan2.7-i2v": BillingModeTieredExpr})
+	require.NoError(t, err)
+	expressions, err := common.Marshal(map[string]string{"wan2.7-i2v": expression})
+	require.NoError(t, err)
+
+	require.NoError(t, ValidateConfigJSON(string(modes), string(expressions)))
 }
 
 func TestBillingSettingRejectsPartialInvalidUpdateWithoutPublishingIt(t *testing.T) {

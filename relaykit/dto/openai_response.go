@@ -221,13 +221,16 @@ type CompletionsStreamResponse struct {
 }
 
 type Usage struct {
-	PromptTokens         int           `json:"prompt_tokens"`
-	CompletionTokens     int           `json:"completion_tokens"`
-	TotalTokens          int           `json:"total_tokens"`
-	PromptCacheHitTokens int           `json:"prompt_cache_hit_tokens,omitempty"`
-	UsageSemantic        string        `json:"usage_semantic,omitempty"`
-	UsageSource          string        `json:"usage_source,omitempty"`
-	BillingUsage         *BillingUsage `json:"billing_usage,omitempty"`
+	PromptTokens         int                `json:"prompt_tokens"`
+	CompletionTokens     int                `json:"completion_tokens"`
+	TotalTokens          int                `json:"total_tokens"`
+	PromptCacheHitTokens int                `json:"prompt_cache_hit_tokens,omitempty"`
+	UsageSemantic        string             `json:"usage_semantic,omitempty"`
+	UsageSource          string             `json:"usage_source,omitempty"`
+	BillingUsage         *BillingUsage      `json:"billing_usage,omitempty"`
+	GeneratedImages      *int               `json:"generated_images,omitempty"`
+	InputImages          *int               `json:"input_images,omitempty"`
+	ImageBilling         *ImageBillingUsage `json:"-"`
 
 	PromptTokensDetails    InputTokenDetails  `json:"prompt_tokens_details"`
 	CompletionTokenDetails OutputTokenDetails `json:"completion_tokens_details"`
@@ -241,6 +244,13 @@ type Usage struct {
 
 	// OpenRouter Params
 	Cost any `json:"cost,omitempty"`
+}
+
+// ImageBillingUsage 是从图片响应提取的内部结算元数据，不会序列化给客户端。
+type ImageBillingUsage struct {
+	InputCount       int
+	OutputCount      int
+	LargeOutputCount int
 }
 
 type OpenAIVideoResponse struct {

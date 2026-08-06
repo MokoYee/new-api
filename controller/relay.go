@@ -1064,6 +1064,7 @@ func RelayTask(c *gin.Context) {
 			TieredBillingSnapshot: relayInfo.TieredBillingSnapshot,
 		}
 		if relayInfo.TaskRelayInfo != nil {
+			billingContext.BillingUsageType = relayInfo.TaskRelayInfo.BillingUsageType
 			billingContext.Resolution = relayInfo.TaskRelayInfo.BillingResolution
 			billingContext.Duration = relayInfo.TaskRelayInfo.BillingDuration
 			billingContext.InputHasVideo = relayInfo.TaskRelayInfo.BillingInputHasVideo

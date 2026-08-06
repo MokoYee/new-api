@@ -1243,3 +1243,126 @@ func TestSettle_TieredVideoBillingAllowsZeroCostTier(t *testing.T) {
 	require.NoError(t, common.Unmarshal([]byte(log.Other), &other))
 	assert.Equal(t, "free_tier", other["matched_tier"])
 }
+
+func TestSettle_TieredVideoBillingUsesActualDurationAndResolution(t *testing.T) {
+	truncate(t)
+	ctx := context.Background()
+
+	const userID, tokenID, channelID = 71, 71, 71
+	initialQuota := int(20 * common.QuotaPerUnit)
+	preConsumedQuota := int(5 * common.QuotaPerUnit)
+	actualQuota := int(6 * common.QuotaPerUnit)
+	seedUser(t, userID, initialQuota)
+	seedToken(t, tokenID, userID, "sk-tiered-video-duration", initialQuota)
+	seedChannel(t, channelID)
+
+	inputHasVideo := false
+	expression := `param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.6)) : tier("1080p", fixed(param("duration") * 1))`
+	task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
+	task.PrivateData.BillingContext.Resolution = "1080p"
+	task.PrivateData.BillingContext.Duration = 5
+	task.PrivateData.BillingContext.InputHasVideo = &inputHasVideo
+	task.PrivateData.BillingContext.BillingUsageType = relaycommon.TaskBillingUsageTypeVideoDuration
+	task.PrivateData.BillingContext.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode:              "tiered_expr",
+		ModelName:                "wan2.7-i2v-2026-04-25",
+		ExprString:               expression,
+		ExprHash:                 billingexpr.ExprHashString(expression),
+		GroupRatio:               1,
+		EstimatedQuotaAfterGroup: preConsumedQuota,
+		EstimatedTier:            "1080p",
+		QuotaPerUnit:             common.QuotaPerUnit,
+		ExprVersion:              1,
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+
+	adaptor := &mockAdaptor{adjustReturn: int(10 * common.QuotaPerUnit)}
+	settleTaskBillingOnComplete(ctx, adaptor, task, &relaycommon.TaskInfo{
+		Status:            model.TaskStatusSuccess,
+		BillingDuration:   10,
+		BillingResolution: "720P",
+	})
+
+	assert.Equal(t, actualQuota, task.Quota)
+	assert.Equal(t, 0, adaptor.adjustCalls)
+	assert.Equal(t, initialQuota-(actualQuota-preConsumedQuota), getUserQuota(t, userID))
+	assert.Equal(t, initialQuota-(actualQuota-preConsumedQuota), getTokenRemainQuota(t, tokenID))
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, model.LogTypeConsume, log.Type)
+	assert.Contains(t, log.Content, "duration=10s, resolution=720p")
+	assert.Contains(t, log.Content, "tier=720p")
+}
+
+func TestSettle_TieredVideoBillingKeepsPreConsumeWithoutActualUsage(t *testing.T) {
+	truncate(t)
+	ctx := context.Background()
+
+	const userID, tokenID, channelID = 72, 72, 72
+	initialQuota := int(20 * common.QuotaPerUnit)
+	preConsumedQuota := int(5 * common.QuotaPerUnit)
+	seedUser(t, userID, initialQuota)
+	seedToken(t, tokenID, userID, "sk-tiered-video-no-usage", initialQuota)
+	seedChannel(t, channelID)
+
+	expression := `tier("1080p", fixed(param("duration") * 1))`
+	task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
+	task.PrivateData.BillingContext.BillingUsageType = relaycommon.TaskBillingUsageTypeVideoDuration
+	task.PrivateData.BillingContext.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode:              "tiered_expr",
+		ExprString:               expression,
+		ExprHash:                 billingexpr.ExprHashString(expression),
+		GroupRatio:               1,
+		EstimatedQuotaAfterGroup: preConsumedQuota,
+		EstimatedTier:            "1080p",
+		QuotaPerUnit:             common.QuotaPerUnit,
+		ExprVersion:              1,
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+
+	settleTaskBillingOnComplete(ctx, &mockAdaptor{}, task, &relaycommon.TaskInfo{
+		Status: model.TaskStatusSuccess,
+	})
+
+	assert.Equal(t, preConsumedQuota, task.Quota)
+	assert.Equal(t, initialQuota, getUserQuota(t, userID))
+	assert.Equal(t, initialQuota, getTokenRemainQuota(t, tokenID))
+	assert.Equal(t, int64(0), countLogs(t))
+}
+
+func TestSettle_TieredBillingIgnoresVideoUsageWithoutDurationUsageType(t *testing.T) {
+	truncate(t)
+	ctx := context.Background()
+
+	const userID, tokenID, channelID = 73, 73, 73
+	initialQuota := int(20 * common.QuotaPerUnit)
+	preConsumedQuota := int(5 * common.QuotaPerUnit)
+	seedUser(t, userID, initialQuota)
+	seedToken(t, tokenID, userID, "sk-tiered-non-video-duration", initialQuota)
+	seedChannel(t, channelID)
+
+	expression := `tier("token", c * 1)`
+	task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
+	task.PrivateData.BillingContext.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode:              "tiered_expr",
+		ExprString:               expression,
+		ExprHash:                 billingexpr.ExprHashString(expression),
+		GroupRatio:               1,
+		EstimatedQuotaAfterGroup: preConsumedQuota,
+		EstimatedTier:            "token",
+		QuotaPerUnit:             common.QuotaPerUnit,
+		ExprVersion:              1,
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+
+	settleTaskBillingOnComplete(ctx, &mockAdaptor{}, task, &relaycommon.TaskInfo{
+		Status:            model.TaskStatusSuccess,
+		BillingDuration:   10,
+		BillingResolution: "720p",
+	})
+
+	assert.Equal(t, preConsumedQuota, task.Quota)
+	assert.Equal(t, initialQuota, getUserQuota(t, userID))
+	assert.Equal(t, initialQuota, getTokenRemainQuota(t, tokenID))
+	assert.Equal(t, int64(0), countLogs(t))
+}

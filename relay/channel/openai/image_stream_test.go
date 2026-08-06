@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/gin-gonic/gin"
@@ -362,6 +363,118 @@ func TestOpenaiImageHandlerUsesPositiveActualCountForFixedPrice(t *testing.T) {
 			require.Equal(t, tt.body, recorder.Body.String())
 		})
 	}
+}
+
+func TestOpenaiImageHandlerBuildsOfficialSeedreamBillingUsage(t *testing.T) {
+	body := `{"data":[{"url":"https://example.com/small.png","size":"2048x1024"},{"error":{"code":"OutputImageSensitiveContentDetected"}},{"url":"https://example.com/large.png","size":"2048x2048"}],"usage":{"input_images":3,"generated_images":2,"output_tokens":24576,"total_tokens":24576}}`
+	c, _, resp, info := newImageTestContext(t, body, "application/json", false)
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		ExprString:                 `tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.02 + (out_img - out_img_large) * 0.3 + out_img_large * 0.6))`,
+		EstimatedInputImages:       1,
+		EstimatedOutputImages:      3,
+		EstimatedLargeOutputImages: 3,
+	}
+
+	usage, err := OpenaiImageHandler(c, info, resp)
+
+	require.Nil(t, err)
+	require.NotNil(t, usage.ImageBilling)
+	require.Equal(t, 3, usage.ImageBilling.InputCount)
+	require.Equal(t, 2, usage.ImageBilling.OutputCount)
+	require.Equal(t, 1, usage.ImageBilling.LargeOutputCount)
+}
+
+func TestOpenaiImageHandlerHonorsExplicitZeroGeneratedImages(t *testing.T) {
+	body := `{"data":[{"error":{"code":"OutputImageSensitiveContentDetected"}}],"usage":{"input_images":1,"generated_images":0,"output_tokens":0,"total_tokens":0}}`
+	c, _, resp, info := newImageTestContext(t, body, "application/json", false)
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		ExprString:                 `tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.02 + (out_img - out_img_large) * 0.3 + out_img_large * 0.6))`,
+		EstimatedInputImages:       1,
+		EstimatedOutputImages:      1,
+		EstimatedLargeOutputImages: 1,
+	}
+
+	usage, err := OpenaiImageHandler(c, info, resp)
+
+	require.Nil(t, err)
+	require.NotNil(t, usage.ImageBilling)
+	require.Zero(t, usage.ImageBilling.OutputCount)
+	require.Zero(t, usage.ImageBilling.LargeOutputCount)
+}
+
+func TestOpenaiImageStreamHandlerHonorsExplicitZeroGeneratedImages(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+
+	body := strings.Join([]string{
+		`data: {"type":"image_generation.completed","usage":{"input_images":1,"generated_images":0,"output_tokens":0,"total_tokens":0}}`,
+		``,
+		`data: [DONE]`,
+		``,
+	}, "\n")
+	c, _, resp, info := newImageTestContext(t, body, "text/event-stream", true)
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		ExprString:                 `tier("seedream_5_lite", fixed(out_img * 0.22))`,
+		EstimatedOutputImages:      15,
+		EstimatedLargeOutputImages: 15,
+	}
+
+	usage, err := OpenaiImageStreamHandler(c, info, resp)
+
+	require.Nil(t, err)
+	require.NotNil(t, usage.ImageBilling)
+	require.Zero(t, usage.ImageBilling.OutputCount)
+	require.Zero(t, usage.ImageBilling.LargeOutputCount)
+}
+
+func TestOpenaiImageHandlerDoesNotChargeExplicitFailedImagesWithoutUsage(t *testing.T) {
+	body := `{"data":[{"error":{"code":"OutputImageSensitiveContentDetected"}}]}`
+	c, _, resp, info := newImageTestContext(t, body, "application/json", false)
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		ExprString:                 `tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.02 + (out_img - out_img_large) * 0.3 + out_img_large * 0.6))`,
+		EstimatedInputImages:       1,
+		EstimatedOutputImages:      1,
+		EstimatedLargeOutputImages: 1,
+	}
+
+	usage, err := OpenaiImageHandler(c, info, resp)
+
+	require.Nil(t, err)
+	require.NotNil(t, usage.ImageBilling)
+	require.Zero(t, usage.ImageBilling.OutputCount)
+	require.Zero(t, usage.ImageBilling.LargeOutputCount)
+}
+
+func TestOpenaiImageHandlerTreatsNullImageErrorAsSuccess(t *testing.T) {
+	body := `{"data":[{"url":"https://example.com/small.png","size":"2048x1024","error":null}],"usage":{"input_images":1,"generated_images":1,"output_tokens":8192,"total_tokens":8192}}`
+	c, _, resp, info := newImageTestContext(t, body, "application/json", false)
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		ExprString:                 `tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.02 + (out_img - out_img_large) * 0.3 + out_img_large * 0.6))`,
+		EstimatedInputImages:       1,
+		EstimatedOutputImages:      1,
+		EstimatedLargeOutputImages: 1,
+	}
+
+	usage, err := OpenaiImageHandler(c, info, resp)
+
+	require.Nil(t, err)
+	require.NotNil(t, usage.ImageBilling)
+	require.Equal(t, 1, usage.ImageBilling.OutputCount)
+	require.Zero(t, usage.ImageBilling.LargeOutputCount)
+}
+
+func TestOpenaiImageHandlerKeepsTokenExpressionOnTokenSettlement(t *testing.T) {
+	body := `{"data":[{"url":"https://example.com/image.png","size":"2048x2048"}],"usage":{"generated_images":1,"total_tokens":0}}`
+	c, _, resp, info := newImageTestContext(t, body, "application/json", false)
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		ExprString: `tier("token", p * 1 + c * 2)`,
+	}
+
+	usage, err := OpenaiImageHandler(c, info, resp)
+
+	require.Nil(t, err)
+	require.Nil(t, usage.ImageBilling)
 }
 
 // TestOpenaiImageHandlersReturnJSONError covers JSON error responses for both

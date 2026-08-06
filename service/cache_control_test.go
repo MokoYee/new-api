@@ -527,7 +527,16 @@ func TestFinalizeResponseCacheStoresSmallJSONResponse(t *testing.T) {
 
 	serviceBodyBefore := recorder.Body.Len()
 	IOCopyBytesGracefully(c, resp, body)
-	CaptureResponseCacheUsage(c, &dto.Usage{PromptTokens: 8, CompletionTokens: 3, TotalTokens: 11})
+	CaptureResponseCacheUsage(c, &dto.Usage{
+		PromptTokens:     8,
+		CompletionTokens: 3,
+		TotalTokens:      11,
+		ImageBilling: &dto.ImageBillingUsage{
+			InputCount:       2,
+			OutputCount:      3,
+			LargeOutputCount: 1,
+		},
+	})
 	err := FinalizeResponseCache(c, &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI}, capture)
 
 	require.NoError(t, err)
@@ -556,6 +565,10 @@ func TestFinalizeResponseCacheStoresSmallJSONResponse(t *testing.T) {
 		assert.Equal(t, 8, entry.Usage.PromptTokens)
 		assert.Equal(t, 3, entry.Usage.CompletionTokens)
 		assert.Equal(t, 11, entry.Usage.TotalTokens)
+		require.NotNil(t, entry.ImageBilling)
+		assert.Equal(t, 2, entry.ImageBilling.InputCount)
+		assert.Equal(t, 3, entry.ImageBilling.OutputCount)
+		assert.Equal(t, 1, entry.ImageBilling.LargeOutputCount)
 		assert.Equal(t, types.RelayFormatOpenAI, entry.FinalFormat)
 		assert.Equal(t, "ex", strings.ToLower(command[3]))
 		assert.Equal(t, "900", command[4])
