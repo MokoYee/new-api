@@ -73,6 +73,21 @@ func resolveChannelTestUserID(c *gin.Context) (int, error) {
 	return rootUser.Id, nil
 }
 
+func isAsyncTaskModel(channelType int, modelName string) bool {
+	adaptor := relay.GetTaskAdaptor(constant.TaskPlatform(strconv.Itoa(channelType)))
+	if adaptor == nil {
+		return false
+	}
+	modelName = strings.TrimSpace(modelName)
+	for _, supportedModel := range adaptor.GetModelList() {
+		supportedModel = strings.TrimSpace(supportedModel)
+		if modelName == supportedModel || strings.HasPrefix(modelName, supportedModel+"-") {
+			return true
+		}
+	}
+	return false
+}
+
 func testChannel(ctx context.Context, channel *model.Channel, testUserID int, testModel string, endpointType string, isStream bool) testResult {
 	if ctx == nil {
 		ctx = context.Background()
@@ -127,6 +142,11 @@ func testChannel(ctx context.Context, channel *model.Channel, testUserID int, te
 			if testModel == "" {
 				testModel = "gpt-4o-mini"
 			}
+		}
+	}
+	if isAsyncTaskModel(channel.Type, testModel) {
+		return testResult{
+			localErr: fmt.Errorf("model %s uses an asynchronous task protocol; test it through the video generation endpoint", testModel),
 		}
 	}
 

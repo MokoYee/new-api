@@ -178,8 +178,8 @@ const PRESET_GROUPS: PresetGroup[] = [
         expr: 'param("input_has_video") == true ? tier("video_input", c * 2.1) : tier("image_text_input", c * 3.5)',
       },
       {
-        key: 'wan-2.7-i2v',
-        label: 'Wan 2.7 I2V',
+        key: 'wan-2.7-video',
+        label: 'Wan 2.7 Video',
         // fixed() 使用 USD；模板按项目固定口径 1 USD = 7.3 CNY 换算官方人民币价格。
         expr: 'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.0821917808219178)) : tier("1080p", fixed(param("duration") * 0.136986301369863))',
       },

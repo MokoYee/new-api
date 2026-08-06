@@ -384,6 +384,20 @@ func TestSeedanceEndpointChannelTestIsRejectedBeforeRelay(t *testing.T) {
 	require.Nil(t, result.newAPIError)
 }
 
+func TestAliWan27ChannelTestRejectsAsyncTaskModelBeforeChatRelay(t *testing.T) {
+	result := testChannel(
+		context.Background(),
+		&model.Channel{Type: constant.ChannelTypeAli},
+		0,
+		"wan2.7-t2v-2026-06-12",
+		"",
+		false,
+	)
+
+	require.ErrorContains(t, result.localErr, "asynchronous task protocol")
+	require.Nil(t, result.newAPIError)
+}
+
 func TestVVDanceChannelTestUsesArkMaterialReadCheck(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/", r.URL.Path)

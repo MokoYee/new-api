@@ -130,6 +130,218 @@ func TestPrepareBillingRequestWan27I2VMarksDurationSettlement(t *testing.T) {
 	require.Equal(t, 5, info.TaskRelayInfo.BillingDuration)
 }
 
+func TestConvertToAliRequestWan27T2VUsesOfficialDefaults(t *testing.T) {
+	adaptor := &TaskAdaptor{}
+	req := relaycommon.TaskSubmitReq{
+		Model:  "wan2.7-t2v-2026-06-12",
+		Prompt: "a cinematic sunrise",
+	}
+
+	aliReq, err := adaptor.convertToAliRequest(testRelayInfo(), req)
+
+	require.NoError(t, err)
+	require.Equal(t, "1080P", aliReq.Parameters.Resolution)
+	require.Equal(t, "16:9", aliReq.Parameters.Ratio)
+	require.Equal(t, 5, aliReq.Parameters.Duration)
+	require.Empty(t, aliReq.Parameters.Size)
+}
+
+func TestConvertToAliRequestWan27T2VMapsLegacySizeToOfficialParameters(t *testing.T) {
+	adaptor := &TaskAdaptor{}
+	req := relaycommon.TaskSubmitReq{
+		Model:    "wan2.7-t2v",
+		Prompt:   "a cinematic sunrise",
+		Size:     "1280*720",
+		Duration: 10,
+	}
+
+	aliReq, err := adaptor.convertToAliRequest(testRelayInfo(), req)
+
+	require.NoError(t, err)
+	require.Equal(t, "720P", aliReq.Parameters.Resolution)
+	require.Equal(t, "16:9", aliReq.Parameters.Ratio)
+	require.Equal(t, 10, aliReq.Parameters.Duration)
+	require.Empty(t, aliReq.Parameters.Size)
+}
+
+func TestConvertToAliRequestWan27R2VPreservesNativeMedia(t *testing.T) {
+	adaptor := &TaskAdaptor{}
+	req := relaycommon.TaskSubmitReq{
+		Model:  "wan2.7-r2v-2026-06-12",
+		Prompt: "Video 1 walks into Image 1",
+		Input: map[string]interface{}{
+			"media": []interface{}{
+				map[string]interface{}{
+					"type":            "reference_video",
+					"url":             "https://example.com/reference.mp4",
+					"reference_voice": "https://example.com/voice.mp3",
+				},
+			},
+		},
+		Parameters: map[string]interface{}{
+			"resolution": "720P",
+			"ratio":      "9:16",
+			"duration":   10,
+		},
+	}
+
+	aliReq, err := adaptor.convertToAliRequest(testRelayInfo(), req)
+
+	require.NoError(t, err)
+	require.Equal(t, "720P", aliReq.Parameters.Resolution)
+	require.Equal(t, "9:16", aliReq.Parameters.Ratio)
+	require.Equal(t, 10, aliReq.Parameters.Duration)
+	require.Equal(t, []AliVideoMedia{
+		{
+			Type:           "reference_video",
+			URL:            "https://example.com/reference.mp4",
+			ReferenceVoice: "https://example.com/voice.mp3",
+		},
+	}, aliReq.Input.Media)
+}
+
+func TestPrepareBillingRequestWan27ModelsUsesBillableDuration(t *testing.T) {
+	tests := []struct {
+		name           string
+		req            relaycommon.TaskSubmitReq
+		wantResolution string
+		wantDuration   int
+		wantVideo      bool
+	}{
+		{
+			name: "text to video",
+			req: relaycommon.TaskSubmitReq{
+				Model:  "wan2.7-t2v",
+				Prompt: "a cinematic sunrise",
+			},
+			wantResolution: "1080p",
+			wantDuration:   5,
+		},
+		{
+			name: "image to video continuation",
+			req: relaycommon.TaskSubmitReq{
+				Model:  "wan2.7-i2v",
+				Prompt: "continue the clip",
+				Input: map[string]interface{}{
+					"media": []interface{}{
+						map[string]interface{}{
+							"type": "first_clip",
+							"url":  "https://example.com/first.mp4",
+						},
+					},
+				},
+				Duration: 15,
+			},
+			wantResolution: "1080p",
+			wantDuration:   15,
+			wantVideo:      true,
+		},
+		{
+			name: "reference image to video",
+			req: relaycommon.TaskSubmitReq{
+				Model:  "wan2.7-r2v",
+				Prompt: "Image 1 starts dancing",
+				Input: map[string]interface{}{
+					"media": []interface{}{
+						map[string]interface{}{
+							"type": "reference_image",
+							"url":  "https://example.com/reference.png",
+						},
+					},
+				},
+			},
+			wantResolution: "1080p",
+			wantDuration:   5,
+		},
+		{
+			name: "reference video reserves capped input duration",
+			req: relaycommon.TaskSubmitReq{
+				Model:  "wan2.7-r2v",
+				Prompt: "Video 1 starts dancing",
+				Input: map[string]interface{}{
+					"media": []interface{}{
+						map[string]interface{}{
+							"type": "reference_video",
+							"url":  "https://example.com/reference.mp4",
+						},
+					},
+				},
+				Duration: 10,
+			},
+			wantResolution: "1080p",
+			wantDuration:   15,
+			wantVideo:      true,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+			ctx.Set("task_request", test.req)
+			info := testRelayInfo()
+
+			err := (&TaskAdaptor{}).PrepareBillingRequest(ctx, info)
+
+			require.NoError(t, err)
+			require.NotNil(t, info.TaskRelayInfo)
+			require.NotNil(t, info.BillingRequestInput)
+			require.Equal(t, relaycommon.TaskBillingUsageTypeVideoDuration, info.TaskRelayInfo.BillingUsageType)
+			require.Equal(t, test.wantResolution, info.TaskRelayInfo.BillingResolution)
+			require.Equal(t, test.wantDuration, info.TaskRelayInfo.BillingDuration)
+			require.NotNil(t, info.TaskRelayInfo.BillingInputHasVideo)
+			require.Equal(t, test.wantVideo, *info.TaskRelayInfo.BillingInputHasVideo)
+			var billingInput relaycommon.VideoTaskBillingInput
+			require.NoError(t, common.Unmarshal(info.BillingRequestInput.Body, &billingInput))
+			require.Equal(t, test.wantResolution, billingInput.Resolution)
+			require.Equal(t, test.wantDuration, billingInput.Duration)
+			require.Equal(t, test.wantVideo, billingInput.InputHasVideo)
+		})
+	}
+}
+
+func TestConvertToAliRequestWan27R2VValidatesMediaSpecificDuration(t *testing.T) {
+	tests := []struct {
+		name    string
+		req     relaycommon.TaskSubmitReq
+		wantErr string
+	}{
+		{
+			name: "requires reference media",
+			req: relaycommon.TaskSubmitReq{
+				Model:  "wan2.7-r2v",
+				Prompt: "missing reference",
+			},
+			wantErr: "requires reference_image or reference_video",
+		},
+		{
+			name: "reference video limits output duration to ten seconds",
+			req: relaycommon.TaskSubmitReq{
+				Model:  "wan2.7-r2v",
+				Prompt: "Video 1 starts dancing",
+				Input: map[string]interface{}{
+					"media": []interface{}{
+						map[string]interface{}{
+							"type": "reference_video",
+							"url":  "https://example.com/reference.mp4",
+						},
+					},
+				},
+				Duration: 11,
+			},
+			wantErr: "duration must be between 2 and 10 seconds",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := (&TaskAdaptor{}).convertToAliRequest(testRelayInfo(), test.req)
+
+			require.ErrorContains(t, err, test.wantErr)
+		})
+	}
+}
+
 func TestConvertToAliRequestWan27I2VRejectsInvalidBillingParameters(t *testing.T) {
 	tests := []struct {
 		name string
@@ -303,12 +515,12 @@ func TestConvertToAliRequestWan25I2VKeepsLegacyImgURL(t *testing.T) {
 	require.NotContains(t, string(body), `"media"`)
 }
 
-func TestParseTaskResultWan27I2VExtractsActualBillingUsage(t *testing.T) {
+func TestParseTaskResultWan27ExtractsActualBillingUsage(t *testing.T) {
 	result, err := (&TaskAdaptor{}).ParseTaskResult([]byte(`{
-		"output":{"task_id":"task-upstream","task_status":"SUCCEEDED","video_url":"https://example.com/video.mp4"},
-		"usage":{"duration":15,"input_video_duration":3,"output_video_duration":12,"video_count":1,"SR":720},
-		"request_id":"request-upstream"
-	}`))
+			"output":{"task_id":"task-upstream","task_status":"SUCCEEDED","video_url":"https://example.com/video.mp4"},
+			"usage":{"duration":15.0,"input_video_duration":5.0,"output_video_duration":10.0,"video_count":1,"SR":"720"},
+			"request_id":"request-upstream"
+		}`))
 
 	require.NoError(t, err)
 	require.Equal(t, string(model.TaskStatusSuccess), result.Status)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -38,8 +39,9 @@ type AliVideoRequest struct {
 
 // AliVideoMedia describes media inputs used by Ali video protocols.
 type AliVideoMedia struct {
-	Type string `json:"type"`
-	URL  string `json:"url"`
+	Type           string `json:"type"`
+	URL            string `json:"url"`
+	ReferenceVoice string `json:"reference_voice,omitempty"`
 }
 
 // AliVideoInput 视频输入参数
@@ -362,16 +364,30 @@ func (a *TaskAdaptor) convertToHappyHorseRequest(upstreamModel string, req relay
 	return aliReq, nil
 }
 
-func isWan27I2VModel(model string) bool {
-	return strings.HasPrefix(model, "wan2.7-i2v")
-}
-
 const (
 	wan27DefaultResolution = "1080P"
+	wan27DefaultRatio      = "16:9"
 	wan27DefaultDuration   = 5
 	wan27MinDuration       = 2
 	wan27MaxDuration       = 15
+	wan27R2VVideoMaxOutput = 10
+	wan27R2VInputReserve   = 5
 )
+
+func wan27Mode(model string) (string, bool) {
+	for _, mode := range []string{"t2v", "i2v", "r2v"} {
+		prefix := "wan2.7-" + mode
+		if model == prefix || strings.HasPrefix(model, prefix+"-") {
+			return mode, true
+		}
+	}
+	return "", false
+}
+
+func isWan27Model(model string) bool {
+	_, ok := wan27Mode(model)
+	return ok
+}
 
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
@@ -413,42 +429,115 @@ func secondTaskImage(req relaycommon.TaskSubmitReq) string {
 	return ""
 }
 
-func normalizeWan27I2VInput(aliReq *AliVideoRequest, req relaycommon.TaskSubmitReq) error {
-	if !isWan27I2VModel(aliReq.Model) {
+func wan27SizeParameters(size string) (resolution string, ratio string, ok bool) {
+	normalized := strings.ReplaceAll(strings.ToLower(strings.TrimSpace(size)), "x", "*")
+	switch normalized {
+	case "1280*720":
+		return "720P", "16:9", true
+	case "720*1280":
+		return "720P", "9:16", true
+	case "960*960":
+		return "720P", "1:1", true
+	case "1088*832", "1104*832":
+		return "720P", "4:3", true
+	case "832*1088", "832*1104":
+		return "720P", "3:4", true
+	case "1920*1080":
+		return "1080P", "16:9", true
+	case "1080*1920":
+		return "1080P", "9:16", true
+	case "1440*1440":
+		return "1080P", "1:1", true
+	case "1632*1248", "1648*1248":
+		return "1080P", "4:3", true
+	case "1248*1632", "1248*1648":
+		return "1080P", "3:4", true
+	default:
+		return "", "", false
+	}
+}
+
+func hasWan27MediaType(media []AliVideoMedia, target string) bool {
+	for _, item := range media {
+		if strings.EqualFold(strings.TrimSpace(item.Type), target) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizeWan27Request(aliReq *AliVideoRequest, req relaycommon.TaskSubmitReq) error {
+	mode, ok := wan27Mode(aliReq.Model)
+	if !ok {
 		return nil
-	}
-
-	if len(aliReq.Input.Media) == 0 {
-		firstFrameURL := firstNonEmpty(aliReq.Input.FirstFrameURL, aliReq.Input.ImgURL, firstTaskImage(req))
-		lastFrameURL := firstNonEmpty(aliReq.Input.LastFrameURL, secondTaskImage(req))
-		audioURL := aliReq.Input.AudioURL
-
-		if firstFrameURL != "" {
-			aliReq.Input.Media = append(aliReq.Input.Media, AliVideoMedia{
-				Type: "first_frame",
-				URL:  firstFrameURL,
-			})
-		}
-		if lastFrameURL != "" {
-			aliReq.Input.Media = append(aliReq.Input.Media, AliVideoMedia{
-				Type: "last_frame",
-				URL:  lastFrameURL,
-			})
-		}
-		if audioURL != "" {
-			aliReq.Input.Media = append(aliReq.Input.Media, AliVideoMedia{
-				Type: "driving_audio",
-				URL:  audioURL,
-			})
-		}
-	}
-
-	if len(aliReq.Input.Media) == 0 {
-		return fmt.Errorf("wan2.7-i2v requires image, images, input_reference, or input.media")
 	}
 	if aliReq.Parameters == nil {
 		aliReq.Parameters = &AliVideoParameters{}
 	}
+
+	if req.Input != nil {
+		inputBytes, err := common.Marshal(req.Input)
+		if err != nil {
+			return errors.Wrap(err, "marshal wan2.7 input failed")
+		}
+		if err := common.Unmarshal(inputBytes, &aliReq.Input); err != nil {
+			return errors.Wrap(err, "unmarshal wan2.7 input failed")
+		}
+	}
+	if req.Parameters != nil {
+		parametersBytes, err := common.Marshal(req.Parameters)
+		if err != nil {
+			return errors.Wrap(err, "marshal wan2.7 parameters failed")
+		}
+		if err := common.Unmarshal(parametersBytes, aliReq.Parameters); err != nil {
+			return errors.Wrap(err, "unmarshal wan2.7 parameters failed")
+		}
+	}
+
+	if mode == "i2v" && len(aliReq.Input.Media) == 0 {
+		firstFrameURL := firstNonEmpty(aliReq.Input.FirstFrameURL, aliReq.Input.ImgURL, firstTaskImage(req))
+		lastFrameURL := firstNonEmpty(aliReq.Input.LastFrameURL, secondTaskImage(req))
+		if firstFrameURL != "" {
+			aliReq.Input.Media = append(aliReq.Input.Media, AliVideoMedia{Type: "first_frame", URL: firstFrameURL})
+		}
+		if lastFrameURL != "" {
+			aliReq.Input.Media = append(aliReq.Input.Media, AliVideoMedia{Type: "last_frame", URL: lastFrameURL})
+		}
+		if aliReq.Input.AudioURL != "" {
+			aliReq.Input.Media = append(aliReq.Input.Media, AliVideoMedia{Type: "driving_audio", URL: aliReq.Input.AudioURL})
+		}
+	}
+	if mode == "r2v" && len(aliReq.Input.Media) == 0 {
+		if imageURL := firstTaskImage(req); imageURL != "" {
+			aliReq.Input.Media = append(aliReq.Input.Media, AliVideoMedia{Type: "reference_image", URL: imageURL})
+		}
+	}
+
+	hasReferenceVideo := hasWan27MediaType(aliReq.Input.Media, "reference_video")
+	switch mode {
+	case "i2v":
+		if len(aliReq.Input.Media) == 0 {
+			return fmt.Errorf("wan2.7-i2v requires image, images, input_reference, or input.media")
+		}
+	case "r2v":
+		if !hasReferenceVideo && !hasWan27MediaType(aliReq.Input.Media, "reference_image") {
+			return fmt.Errorf("wan2.7-r2v requires reference_image or reference_video")
+		}
+	}
+
+	if aliReq.Parameters.Size != "" {
+		resolution, ratio, mapped := wan27SizeParameters(aliReq.Parameters.Size)
+		if !mapped {
+			return fmt.Errorf("invalid wan2.7 size: %s", aliReq.Parameters.Size)
+		}
+		if strings.TrimSpace(aliReq.Parameters.Resolution) == "" {
+			aliReq.Parameters.Resolution = resolution
+		}
+		if strings.TrimSpace(aliReq.Parameters.Ratio) == "" {
+			aliReq.Parameters.Ratio = ratio
+		}
+	}
+	aliReq.Parameters.Size = ""
 
 	resolution := strings.ToUpper(strings.TrimSpace(aliReq.Parameters.Resolution))
 	if resolution == "" {
@@ -457,23 +546,43 @@ func normalizeWan27I2VInput(aliReq *AliVideoRequest, req relaycommon.TaskSubmitR
 		resolution += "P"
 	}
 	if resolution != "720P" && resolution != "1080P" {
-		return fmt.Errorf("wan2.7-i2v resolution must be 720P or 1080P")
+		return fmt.Errorf("wan2.7-%s resolution must be 720P or 1080P", mode)
 	}
 	aliReq.Parameters.Resolution = resolution
+
+	if mode == "i2v" {
+		aliReq.Parameters.Ratio = ""
+	} else {
+		ratio := strings.TrimSpace(aliReq.Parameters.Ratio)
+		if ratio == "" {
+			ratio = wan27DefaultRatio
+		}
+		switch ratio {
+		case "16:9", "9:16", "1:1", "4:3", "3:4":
+			aliReq.Parameters.Ratio = ratio
+		default:
+			return fmt.Errorf("wan2.7-%s ratio must be 16:9, 9:16, 1:1, 4:3, or 3:4", mode)
+		}
+	}
 
 	if aliReq.Parameters.Duration == 0 {
 		aliReq.Parameters.Duration = wan27DefaultDuration
 	}
-	if aliReq.Parameters.Duration < wan27MinDuration || aliReq.Parameters.Duration > wan27MaxDuration {
-		return fmt.Errorf("wan2.7-i2v duration must be between %d and %d seconds", wan27MinDuration, wan27MaxDuration)
+	maxDuration := wan27MaxDuration
+	if mode == "r2v" && hasReferenceVideo {
+		maxDuration = wan27R2VVideoMaxOutput
+	}
+	if aliReq.Parameters.Duration < wan27MinDuration || aliReq.Parameters.Duration > maxDuration {
+		return fmt.Errorf("wan2.7-%s duration must be between %d and %d seconds", mode, wan27MinDuration, maxDuration)
 	}
 
-	// Wan2.7 image-to-video uses the new input.media protocol. Avoid sending
-	// legacy fields that belong to wan2.6 and earlier image-to-video APIs.
-	aliReq.Input.ImgURL = ""
-	aliReq.Input.FirstFrameURL = ""
-	aliReq.Input.LastFrameURL = ""
-	aliReq.Input.AudioURL = ""
+	if mode == "i2v" || mode == "r2v" {
+		// Wan 2.7 媒体模型使用 input.media，旧字段不能继续发送给上游。
+		aliReq.Input.ImgURL = ""
+		aliReq.Input.FirstFrameURL = ""
+		aliReq.Input.LastFrameURL = ""
+		aliReq.Input.AudioURL = ""
+	}
 	return nil
 }
 
@@ -488,7 +597,8 @@ func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.Re
 	if info != nil && info.ChannelMeta != nil && info.ChannelMeta.IsModelMapped {
 		upstreamModel = info.ChannelMeta.UpstreamModelName
 	}
-	if !isWan27I2VModel(upstreamModel) {
+	mode, isWan27 := wan27Mode(upstreamModel)
+	if !isWan27 {
 		return nil
 	}
 	aliReq, err := a.convertToAliRequest(info, taskReq)
@@ -498,14 +608,22 @@ func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.Re
 
 	inputHasVideo := false
 	for _, media := range aliReq.Input.Media {
-		if strings.EqualFold(strings.TrimSpace(media.Type), "first_clip") {
+		mediaType := strings.ToLower(strings.TrimSpace(media.Type))
+		if (mode == "i2v" && mediaType == "first_clip") ||
+			(mode == "r2v" && mediaType == "reference_video") {
 			inputHasVideo = true
 			break
 		}
 	}
+	billingDuration := aliReq.Parameters.Duration
+	if mode == "r2v" && inputHasVideo {
+		// 上游按“最多 5 秒参考视频 + 输出视频”计费。预扣按上界保守预留，
+		// 任务完成后再使用 usage.duration 执行多退少补。
+		billingDuration += wan27R2VInputReserve
+	}
 	billingInput := relaycommon.VideoTaskBillingInput{
 		Resolution:    strings.ToLower(aliReq.Parameters.Resolution),
-		Duration:      aliReq.Parameters.Duration,
+		Duration:      billingDuration,
 		InputHasVideo: inputHasVideo,
 	}
 	body, err := common.Marshal(billingInput)
@@ -546,10 +664,10 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 	// 处理分辨率映射
 	if req.Size != "" {
 		// text to video size must be contained *
-		if strings.Contains(req.Model, "t2v") && !strings.Contains(req.Size, "*") {
+		if strings.Contains(upstreamModel, "t2v") && !isWan27Model(upstreamModel) && !strings.Contains(req.Size, "*") {
 			return nil, fmt.Errorf("invalid size: %s, example: %s", req.Size, "1920*1080")
 		}
-		if strings.Contains(req.Size, "*") {
+		if strings.Contains(req.Size, "*") || (isWan27Model(upstreamModel) && strings.Contains(strings.ToLower(req.Size), "x")) {
 			aliReq.Parameters.Size = req.Size
 		} else {
 			resolution := strings.ToUpper(req.Size)
@@ -561,7 +679,7 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 		}
 	} else {
 		// 根据模型设置默认分辨率
-		if isWan27I2VModel(upstreamModel) {
+		if isWan27Model(upstreamModel) {
 			aliReq.Parameters.Resolution = wan27DefaultResolution
 		} else if strings.Contains(upstreamModel, "t2v") { // text to video
 			if strings.HasPrefix(req.Model, "wan2.5") {
@@ -617,7 +735,7 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 		return nil, errors.New("can't change model with metadata")
 	}
 
-	if err := normalizeWan27I2VInput(aliReq, req); err != nil {
+	if err := normalizeWan27Request(aliReq, req); err != nil {
 		return nil, err
 	}
 
@@ -782,11 +900,13 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 			if err := common.Unmarshal(aliResp.Usage, &usage); err != nil {
 				break
 			}
-			duration, durationErr := strconv.Atoi(string(usage.Duration))
+			durationValue, durationErr := strconv.ParseFloat(strings.TrimSpace(string(usage.Duration)), 64)
 			resolution := int(usage.SR)
-			if durationErr == nil && duration >= wan27MinDuration && duration <= wan27MaxDuration &&
+			if durationErr == nil && !math.IsNaN(durationValue) && !math.IsInf(durationValue, 0) &&
+				durationValue == math.Trunc(durationValue) &&
+				durationValue >= wan27MinDuration && durationValue <= wan27MaxDuration &&
 				(resolution == 720 || resolution == 1080) {
-				taskResult.BillingDuration = duration
+				taskResult.BillingDuration = int(durationValue)
 				taskResult.BillingResolution = fmt.Sprintf("%dp", resolution)
 			}
 		}
