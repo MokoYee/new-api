@@ -35,6 +35,29 @@ import { cn } from '@/lib/utils'
 import { formatDuration } from '../../lib/format'
 import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
 
+type DurationStatusVariant = 'success' | 'warning' | 'danger'
+type DurationColorTone = 'default' | 'subtle'
+
+const durationColorClasses: Record<
+  DurationColorTone,
+  Record<DurationStatusVariant, string>
+> = {
+  default: {
+    success:
+      'border border-emerald-200/40 bg-emerald-50/35 !text-emerald-600 dark:border-emerald-900/40 dark:bg-emerald-950/15 dark:!text-emerald-400',
+    warning:
+      'border border-amber-200/45 bg-amber-50/35 !text-amber-600 dark:border-amber-900/40 dark:bg-amber-950/15 dark:!text-amber-400',
+    danger:
+      'border border-rose-200/50 bg-rose-50/35 !text-red-600 dark:border-rose-900/40 dark:bg-rose-950/15 dark:!text-red-400',
+  },
+  subtle: {
+    success: 'border border-success/20 bg-success/5 !text-success',
+    warning: 'border border-warning/25 bg-warning/10 !text-warning',
+    danger:
+      'border border-destructive/15 bg-destructive/5 !text-destructive/80',
+  },
+}
+
 /**
  * Cache tooltip component for token display
  */
@@ -108,6 +131,8 @@ export function createDurationColumn<T>(config: {
   unit?: 'seconds' | 'milliseconds'
   headerLabel: string
   warningThresholdSec?: number
+  dangerThresholdSec?: number
+  colorTone?: DurationColorTone
 }): ColumnDef<T> {
   const {
     submitTimeKey,
@@ -115,6 +140,8 @@ export function createDurationColumn<T>(config: {
     unit = 'milliseconds',
     headerLabel,
     warningThresholdSec = 60,
+    dangerThresholdSec = warningThresholdSec,
+    colorTone = 'default',
   } = config
 
   return {
@@ -134,17 +161,11 @@ export function createDurationColumn<T>(config: {
         return <span className='text-muted-foreground/60 text-xs'>-</span>
       }
 
-      const variant =
-        duration.durationSec > warningThresholdSec ? 'danger' : 'success'
-
-      const durationBgMap: Record<string, string> = {
-        success:
-          'border border-emerald-200/40 bg-emerald-50/35 !text-emerald-600 dark:border-emerald-900/40 dark:bg-emerald-950/15 dark:!text-emerald-400',
-        warning:
-          'border border-amber-200/45 bg-amber-50/35 !text-amber-600 dark:border-amber-900/40 dark:bg-amber-950/15 dark:!text-amber-400',
-        danger:
-          'border border-rose-200/50 bg-rose-50/35 !text-red-600 dark:border-rose-900/40 dark:bg-rose-950/15 dark:!text-red-400',
-      }
+      const variant = getDurationStatusVariant(
+        duration.durationSec,
+        warningThresholdSec,
+        dangerThresholdSec
+      )
 
       return (
         <StatusBadge
@@ -152,12 +173,25 @@ export function createDurationColumn<T>(config: {
           variant={variant}
           size='sm'
           copyable={false}
-          className={cn('rounded-md font-mono', durationBgMap[variant])}
+          className={cn(
+            'rounded-md font-mono',
+            durationColorClasses[colorTone][variant]
+          )}
         />
       )
     },
     meta: { label: headerLabel },
   }
+}
+
+export function getDurationStatusVariant(
+  durationSec: number,
+  warningThresholdSec: number,
+  dangerThresholdSec: number
+): DurationStatusVariant {
+  if (durationSec > dangerThresholdSec) return 'danger'
+  if (durationSec > warningThresholdSec) return 'warning'
+  return 'success'
 }
 
 /**

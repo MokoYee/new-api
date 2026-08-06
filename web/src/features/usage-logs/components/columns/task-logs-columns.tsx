@@ -242,6 +242,8 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
       unit: 'seconds',
       headerLabel: t('Duration'),
       warningThresholdSec: 300,
+      dangerThresholdSec: 900,
+      colorTone: 'subtle',
     }),
     {
       accessorKey: 'status',
