@@ -265,7 +265,8 @@ func TestVVDanceArkMaterialNotFoundIsStructured(t *testing.T) {
 	require.NotNil(t, adapterErr)
 	assert.True(t, adapterErr.NotFound)
 	assert.False(t, adapterErr.OutcomeUnknown)
-	assert.Equal(t, "LOCAL_ASSET_NOT_FOUND: Asset not found", adapterErr.UpstreamMessage)
+	assert.Equal(t, "LOCAL_ASSET_NOT_FOUND", adapterErr.UpstreamCode)
+	assert.Equal(t, "Asset not found", adapterErr.UpstreamMessage)
 }
 
 func TestVVDanceArkCapacityCleanupDeletesOldestActiveAssetAndReplaysOnce(t *testing.T) {
@@ -417,6 +418,7 @@ func TestRunVVDanceAssetPollingOnceUsesArkGetAsset(t *testing.T) {
 
 func TestRunVVDanceAssetPollingOncePersistsArkFailure(t *testing.T) {
 	setupVVDanceAssetTestDB(t)
+	require.NoError(t, model.LOG_DB.AutoMigrate(&model.VideoMaterialLog{}))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-poll"},"Result":{"Id":"upstream-failed","Status":"Failed","Error":{"Code":"InvalidSource","Message":"source URL is not reachable"}}}`)
 	}))
@@ -428,6 +430,11 @@ func TestRunVVDanceAssetPollingOncePersistsArkFailure(t *testing.T) {
 		UpstreamRecordID: "upstream-failed", UpstreamAssetID: "upstream-failed", UpstreamAssetURL: "asset://upstream-failed", NextPollAt: 0,
 	}
 	require.NoError(t, model.InsertVideoAsset(asset))
+	require.NoError(t, model.InsertVideoMaterialLog(context.Background(), &model.VideoMaterialLog{
+		RequestID: "req-vvdance-create", CreatedAt: 100, TokenID: asset.TokenID,
+		Mode: model.VideoMaterialLogModeUnified, Action: "CreateAsset", Method: "POST", Path: "/api/v3/",
+		PublicAssetID: asset.PublicAssetID, StatusCode: http.StatusOK, Outcome: model.VideoMaterialLogOutcomeSuccess,
+	}))
 
 	summary, err := RunVVDanceAssetPollingOnce(context.Background(), "test-owner")
 
@@ -437,7 +444,13 @@ func TestRunVVDanceAssetPollingOncePersistsArkFailure(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, "failed", stored.Status)
-	assert.Equal(t, "InvalidSource: source URL is not reachable", stored.Error)
+	assert.Equal(t, "InvalidSource", stored.ErrorCode)
+	assert.Equal(t, "source URL is not reachable", stored.Error)
+	require.Eventually(t, func() bool {
+		entry, logErr := model.GetVideoMaterialLogByRequestID(context.Background(), "req-vvdance-create")
+		return logErr == nil && entry.Outcome == model.VideoMaterialLogOutcomeFailure &&
+			entry.ErrorCode == "InvalidSource" && entry.ErrorMessage == "source URL is not reachable" && entry.StatusCode == http.StatusOK
+	}, time.Second, 10*time.Millisecond)
 }
 
 func TestRunVVDanceAssetPollingOnceDefersDisabledChannel(t *testing.T) {

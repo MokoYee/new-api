@@ -466,6 +466,40 @@ func videoMaterialResponseError(body []byte) string {
 	return ""
 }
 
+func videoMaterialResponseErrorParts(body []byte) (string, string) {
+	code := ""
+	for _, path := range []string{"error.code", "code", "data.error.code", "data.code"} {
+		value := gjson.GetBytes(body, path)
+		if value.Exists() && value.Type == gjson.String {
+			code = strings.TrimSpace(value.String())
+			if code != "" {
+				break
+			}
+		}
+	}
+	message := strings.TrimSpace(videoMaterialResponseError(body))
+	if code != "" || message == "" {
+		return code, message
+	}
+
+	separator := strings.IndexByte(message, ':')
+	if separator <= 0 || separator > 128 {
+		return "", message
+	}
+	candidate := strings.TrimSpace(message[:separator])
+	if candidate == "" || strings.ContainsAny(candidate, " \t\r\n") {
+		return "", message
+	}
+	for _, character := range candidate {
+		if (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') ||
+			(character >= '0' && character <= '9') || character == '.' || character == '_' || character == '-' {
+			continue
+		}
+		return "", message
+	}
+	return candidate, strings.TrimSpace(message[separator+1:])
+}
+
 func normalizeTurboVideoAssetStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
 	case "active", "completed", "succeeded", "success", "ready":

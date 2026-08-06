@@ -133,6 +133,7 @@ func refreshPendingUnifiedVideoAssetForTask(ctx context.Context, target *videoMa
 	update := model.VideoAssetUpdate{RequireStatus: common.GetPointer(expectedStatus)}
 	if adapterErr != nil && adapterErr.NotFound {
 		update.Status = common.GetPointer(model.VideoAssetStatusStale)
+		update.ErrorCode = common.GetPointer("")
 		update.Error = common.GetPointer("upstream asset is not available")
 	} else if binding != nil {
 		status := strings.TrimSpace(binding.Status)
@@ -144,6 +145,7 @@ func refreshPendingUnifiedVideoAssetForTask(ctx context.Context, target *videoMa
 		update.UpstreamAssetURL = common.GetPointer(binding.UpstreamAssetURL)
 		update.Status = common.GetPointer(status)
 		update.RawResponse = common.GetPointer(binding.RawResponse)
+		update.ErrorCode = common.GetPointer(binding.ErrorCode)
 		update.Error = common.GetPointer(binding.Error)
 		update.NextPollAt = common.GetPointer(binding.NextPollAt)
 	} else {
@@ -162,6 +164,7 @@ func refreshPendingUnifiedVideoAssetForTask(ctx context.Context, target *videoMa
 	if updated {
 		if adapterErr != nil && adapterErr.NotFound {
 			asset.Status = model.VideoAssetStatusStale
+			asset.ErrorCode = ""
 			asset.Error = "upstream asset is not available"
 		} else {
 			asset.UpstreamRecordID = binding.UpstreamRecordID
@@ -169,6 +172,7 @@ func refreshPendingUnifiedVideoAssetForTask(ctx context.Context, target *videoMa
 			asset.UpstreamAssetURL = binding.UpstreamAssetURL
 			asset.Status = *update.Status
 			asset.RawResponse = binding.RawResponse
+			asset.ErrorCode = binding.ErrorCode
 			asset.Error = binding.Error
 			asset.NextPollAt = binding.NextPollAt
 		}
@@ -185,6 +189,9 @@ func refreshPendingUnifiedVideoAssetForTask(ctx context.Context, target *videoMa
 				err,
 			)
 		}
+	}
+	if latest != nil && strings.EqualFold(strings.TrimSpace(latest.Status), "failed") {
+		markVideoMaterialCreateFailure(ctx, latest.TokenID, latest.PublicAssetID, latest.ErrorCode, latest.Error)
 	}
 	for _, reference := range target.references {
 		if reference != nil {

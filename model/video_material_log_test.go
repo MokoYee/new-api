@@ -73,6 +73,36 @@ func TestVideoMaterialLogListAndDetailReturnResultSummary(t *testing.T) {
 	assert.Equal(t, "invalid source URL", detail.ErrorMessage)
 }
 
+func TestMarkVideoMaterialAssetCreateFailedPreservesAcceptedHTTPStatus(t *testing.T) {
+	setupVideoMaterialLogModelTest(t)
+	require.NoError(t, InsertVideoMaterialLog(context.Background(), &VideoMaterialLog{
+		RequestID: "req-material-lifecycle", CreatedAt: 100, TokenID: 101,
+		Mode: VideoMaterialLogModeUnified, Action: "CreateAsset", Method: "POST", Path: "/api/v3/",
+		PublicAssetID: "asset-lifecycle", StatusCode: 200, Outcome: VideoMaterialLogOutcomeSuccess,
+	}))
+
+	updated, err := MarkVideoMaterialAssetCreateFailed(
+		context.Background(),
+		101,
+		"asset-lifecycle",
+		"asset_processing_failed",
+		"AssetProcessingFailed: Asset processing failed",
+	)
+	require.NoError(t, err)
+	assert.True(t, updated)
+
+	detail, err := GetVideoMaterialLogByRequestID(context.Background(), "req-material-lifecycle")
+	require.NoError(t, err)
+	assert.Equal(t, 200, detail.StatusCode)
+	assert.Equal(t, VideoMaterialLogOutcomeFailure, detail.Outcome)
+	assert.Equal(t, "asset_processing_failed", detail.ErrorCode)
+	assert.Equal(t, "AssetProcessingFailed: Asset processing failed", detail.ErrorMessage)
+
+	updated, err = MarkVideoMaterialAssetCreateFailed(context.Background(), 101, "asset-lifecycle", "other", "other")
+	require.NoError(t, err)
+	assert.False(t, updated)
+}
+
 func TestInsertVideoMaterialLogSupportsLegacyPayloadColumnsUntilDropped(t *testing.T) {
 	originalLogDB := LOG_DB
 	db, err := gorm.Open(sqlite.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared"), &gorm.Config{})

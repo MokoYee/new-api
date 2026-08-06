@@ -505,7 +505,8 @@ func TestUnifiedVideoMaterialAssetResponseUsesNormalizedUpstreamError(t *testing
 		Asset: &model.VideoAsset{
 			PublicAssetID: "asset-failed",
 			Status:        "failed",
-			Error:         "InvalidSource: source URL is not reachable",
+			ErrorCode:     "asset_processing_failed",
+			Error:         "AssetProcessingFailed: Asset processing failed",
 			RawResponse:   `{"upstream_asset_id":"must-not-leak"}`,
 		},
 	})
@@ -514,6 +515,15 @@ func TestUnifiedVideoMaterialAssetResponseUsesNormalizedUpstreamError(t *testing
 
 	assert.Equal(t, "Failed", item.Status)
 	assert.Equal(t, "asset_processing_failed", item.Error.Code)
-	assert.Equal(t, "InvalidSource: source URL is not reachable", item.Error.Message)
+	assert.Equal(t, "AssetProcessingFailed: Asset processing failed", item.Error.Message)
 	assert.NotContains(t, string(body), "must-not-leak")
+}
+
+func TestUnifiedVideoMaterialAssetResponseKeepsLegacyErrorCodeFallback(t *testing.T) {
+	item := unifiedVideoMaterialAssetToDTO(service.UnifiedVideoAssetRecord{
+		Asset: &model.VideoAsset{PublicAssetID: "asset-legacy-failed", Status: "failed", Error: "legacy error"},
+	})
+
+	assert.Equal(t, "asset_processing_failed", item.Error.Code)
+	assert.Equal(t, "legacy error", item.Error.Message)
 }

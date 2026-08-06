@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -18,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 )
 
@@ -68,6 +71,7 @@ type unifiedVideoAssetCreatePolicy struct {
 	requiredProvider           string
 	allowCompatibleGroupRebind bool
 	requirePositiveUserQuota   bool
+	preserveUpstreamError      bool
 }
 
 func unifiedVideoMaterialIdempotency(c *gin.Context, operation string, payload any) (*string, string, *UnifiedVideoMaterialError) {
@@ -599,6 +603,7 @@ func RequestUnifiedVideoAssetGroupCascadeDeletion(c *gin.Context, publicGroupID,
 func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
 	return createUnifiedVideoAsset(c, req, unifiedVideoAssetCreatePolicy{
 		requirePositiveUserQuota: true,
+		preserveUpstreamError:    true,
 	})
 }
 
@@ -747,6 +752,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		AssetType:       assetType,
 	})
 	if adapterErr != nil {
+		hasStructuredUpstreamError := strings.TrimSpace(adapterErr.UpstreamCode) != "" || strings.TrimSpace(adapterErr.UpstreamMessage) != ""
 		if adapterErr.OutcomeUnknown {
 			stateSaved, stateErr := model.UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, model.VideoAssetUpdate{Error: common.GetPointer(adapterErr.Error())})
 			if stateErr != nil || !stateSaved {
@@ -754,6 +760,9 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 					stateErr = fmt.Errorf("asset unknown create state was not saved")
 				}
 				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", fmt.Errorf("save state after unknown upstream create result: %w", stateErr))
+			}
+			if policy.preserveUpstreamError && hasStructuredUpstreamError {
+				return nil, unifiedVideoMaterialCreateUpstreamError(adapterErr)
 			}
 			return nil, unifiedVideoMaterialUpstreamError("asset_create_result_unknown", "The asset creation result is unknown. Please do not retry immediately.", adapterErr)
 		}
@@ -774,17 +783,20 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 			}
 			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", fmt.Errorf("delete placeholder after upstream create failure: %w", deleteErr))
 		}
+		if policy.preserveUpstreamError && hasStructuredUpstreamError {
+			return nil, unifiedVideoMaterialCreateUpstreamError(adapterErr)
+		}
 		return nil, unifiedVideoMaterialUpstreamError("asset_create_failed", "The asset could not be created. Check the request parameters and try again.", adapterErr)
 	}
 	if groupErr := syncUnifiedVideoMaterialGroupBinding(group, binding); groupErr != nil {
 		// 上游素材已经创建成功，先保存素材映射，保证同一幂等键可以恢复成功结果，
 		// 再向调用方报告组绑定持久化异常，避免重复调用上游 CreateAsset。
-		if applyErr := applyUnifiedVideoMaterialBinding(asset, binding); applyErr != nil {
+		if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding); applyErr != nil {
 			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", fmt.Errorf("save asset binding after group binding failure: %w", applyErr))
 		}
 		return nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "The asset group state could not be saved. Please try again later.", groupErr)
 	}
-	if applyErr := applyUnifiedVideoMaterialBinding(asset, binding); applyErr != nil {
+	if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding); applyErr != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", applyErr)
 	}
 	return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
@@ -935,7 +947,7 @@ func GetUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		} else if adapterErr != nil {
 			logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed trace_id=%s token_id=%d asset_id=%s err=%v", c.GetString(common.RequestIdKey), asset.TokenID, asset.PublicAssetID, adapterErr))
 		} else if binding != nil {
-			if applyErr := applyUnifiedVideoMaterialBinding(asset, binding); applyErr != nil {
+			if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding); applyErr != nil {
 				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", applyErr)
 			}
 		}
@@ -1179,7 +1191,7 @@ func unifiedVideoMaterialChannelInCurrentGroup(c *gin.Context, channel *model.Ch
 	return false
 }
 
-func applyUnifiedVideoMaterialBinding(asset *model.VideoAsset, binding *videoMaterialAssetBinding) error {
+func applyUnifiedVideoMaterialBinding(ctx context.Context, asset *model.VideoAsset, binding *videoMaterialAssetBinding) error {
 	if asset == nil || binding == nil {
 		return fmt.Errorf("asset binding is missing")
 	}
@@ -1193,6 +1205,7 @@ func applyUnifiedVideoMaterialBinding(asset *model.VideoAsset, binding *videoMat
 		UpstreamAssetURL: common.GetPointer(binding.UpstreamAssetURL),
 		Status:           common.GetPointer(status),
 		RawResponse:      common.GetPointer(binding.RawResponse),
+		ErrorCode:        common.GetPointer(binding.ErrorCode),
 		Error:            common.GetPointer(binding.Error),
 		NextPollAt:       common.GetPointer(binding.NextPollAt),
 		RequireStatus:    common.GetPointer(asset.Status),
@@ -1208,9 +1221,30 @@ func applyUnifiedVideoMaterialBinding(asset *model.VideoAsset, binding *videoMat
 	asset.UpstreamAssetURL = binding.UpstreamAssetURL
 	asset.Status = status
 	asset.RawResponse = binding.RawResponse
+	asset.ErrorCode = binding.ErrorCode
 	asset.Error = binding.Error
 	asset.NextPollAt = binding.NextPollAt
+	if strings.EqualFold(status, "failed") {
+		markVideoMaterialCreateFailure(ctx, asset.TokenID, asset.PublicAssetID, binding.ErrorCode, binding.Error)
+	}
 	return nil
+}
+
+func markVideoMaterialCreateFailure(ctx context.Context, tokenID int, publicAssetID, errorCode, errorMessage string) {
+	if strings.TrimSpace(errorCode) == "" {
+		errorCode = "asset_processing_failed"
+	}
+	requestID := requestIDFromContext(ctx)
+	gopool.Go(func() {
+		logCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if requestID != "" {
+			logCtx = context.WithValue(logCtx, common.RequestIdKey, requestID)
+		}
+		if _, err := model.MarkVideoMaterialAssetCreateFailed(logCtx, tokenID, publicAssetID, errorCode, errorMessage); err != nil {
+			logger.LogWarn(logCtx, fmt.Sprintf("update material create lifecycle log failed public_asset_id=%s err=%v", publicAssetID, err))
+		}
+	})
 }
 
 // syncUnifiedVideoMaterialGroupBinding 保存适配器自动创建或重建后的上游组 ID。
@@ -1444,6 +1478,26 @@ func unifiedVideoMaterialUpstreamError(code, message string, err *videoMaterialA
 			statusCode = err.StatusCode
 		} else if err.NotFound {
 			statusCode = http.StatusNotFound
+		}
+		if upstreamMessage := joinVideoMaterialUpstreamError(err.UpstreamCode, err.UpstreamMessage); upstreamMessage != "" {
+			message = upstreamMessage
+		}
+	}
+	return newUnifiedVideoMaterialError(code, message, statusCode, err)
+}
+
+func unifiedVideoMaterialCreateUpstreamError(err *videoMaterialAdapterError) *UnifiedVideoMaterialError {
+	code := "asset_create_failed"
+	message := "The asset could not be created. Check the request parameters and try again."
+	statusCode := http.StatusBadGateway
+	if err != nil {
+		if err.StatusCode >= http.StatusBadRequest && err.StatusCode <= 599 {
+			statusCode = err.StatusCode
+		} else if err.NotFound {
+			statusCode = http.StatusNotFound
+		}
+		if upstreamCode := strings.TrimSpace(err.UpstreamCode); upstreamCode != "" {
+			code = upstreamCode
 		}
 		if upstreamMessage := strings.TrimSpace(err.UpstreamMessage); upstreamMessage != "" {
 			message = upstreamMessage

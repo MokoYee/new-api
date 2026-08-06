@@ -147,6 +147,25 @@ func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 			defer cancel()
 			if err := model.InsertVideoMaterialLog(ctx, entry); err != nil {
 				logger.LogWarn(ctx, fmt.Sprintf("record video material log failed request_id=%s: %v", requestID, err))
+				return
+			}
+			// 创建日志与素材状态分别落在日志库和主库；插入后补一次轻量对账，
+			// 关闭“素材先失败、创建日志后插入”造成的短暂竞态窗口。
+			if entry.Action == videoMaterialActionCreateAsset && entry.Outcome == model.VideoMaterialLogOutcomeSuccess && entry.PublicAssetID != "" {
+				asset, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(entry.TokenID, entry.PublicAssetID)
+				if lookupErr != nil {
+					logger.LogWarn(ctx, fmt.Sprintf("reconcile material create lifecycle failed request_id=%s asset_id=%s: %v", requestID, entry.PublicAssetID, lookupErr))
+					return
+				}
+				if found && asset != nil && strings.EqualFold(strings.TrimSpace(asset.Status), "failed") {
+					errorCode := strings.TrimSpace(asset.ErrorCode)
+					if errorCode == "" {
+						errorCode = "asset_processing_failed"
+					}
+					if _, updateErr := model.MarkVideoMaterialAssetCreateFailed(ctx, entry.TokenID, entry.PublicAssetID, errorCode, asset.Error); updateErr != nil {
+						logger.LogWarn(ctx, fmt.Sprintf("update material create lifecycle failed request_id=%s asset_id=%s: %v", requestID, entry.PublicAssetID, updateErr))
+					}
+				}
 			}
 		})
 	}

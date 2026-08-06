@@ -140,7 +140,7 @@ func RunVVDanceAssetPollingOnce(ctx context.Context, owner string) (VVDanceAsset
 				if message == "" {
 					message = "asset processing failed"
 				}
-				updated, updateErr := model.FailVVDanceVideoAsset(asset.ID, message, binding.RawResponse)
+				updated, updateErr := model.FailVVDanceVideoAsset(asset.ID, binding.ErrorCode, message, binding.RawResponse)
 				if updateErr != nil {
 					summary.Errors++
 					summary.Deferred++
@@ -149,6 +149,7 @@ func RunVVDanceAssetPollingOnce(ctx context.Context, owner string) (VVDanceAsset
 				}
 				if updated {
 					summary.Updated++
+					markVideoMaterialCreateFailure(ctx, asset.TokenID, asset.PublicAssetID, binding.ErrorCode, message)
 				}
 			default:
 				summary.Deferred++

@@ -60,6 +60,7 @@ type VideoAsset struct {
 	RepairTargetProvider   string  `json:"-" gorm:"type:varchar(64)"`
 	LastRepairedAt         int64   `json:"-" gorm:"bigint;not null;default:0"`
 	RawResponse            string  `json:"raw_response" gorm:"type:text"`
+	ErrorCode              string  `json:"error_code,omitempty" gorm:"type:varchar(128);not null;default:''"`
 	Error                  string  `json:"error" gorm:"type:text"`
 	NextPollAt             int64   `json:"next_poll_at" gorm:"bigint;not null;default:0;index:idx_video_assets_poll,priority:2"`
 	PollAttempts           int     `json:"poll_attempts" gorm:"not null;default:0"`
@@ -411,6 +412,7 @@ type VideoAssetUpdate struct {
 	UpstreamAssetURL *string
 	Status           *string
 	RawResponse      *string
+	ErrorCode        *string
 	Error            *string
 	NextPollAt       *int64
 	PollAttempts     *int
@@ -664,6 +666,7 @@ func CompleteVideoAssetRepair(tokenID int, publicAssetID, leaseOwner string, bin
 			"upstream_asset_url":        strings.TrimSpace(binding.UpstreamAssetURL),
 			"status":                    status,
 			"raw_response":              binding.RawResponse,
+			"error_code":                "",
 			"error":                     binding.Error,
 			"binding_version":           bindingVersion + 1,
 			"repair_lease_owner":        "",
@@ -740,6 +743,9 @@ func UpdateVideoAssetByTokenAndPublicID(tokenID int, publicAssetID string, updat
 	}
 	if update.RawResponse != nil {
 		updates["raw_response"] = *update.RawResponse
+	}
+	if update.ErrorCode != nil {
+		updates["error_code"] = *update.ErrorCode
 	}
 	if update.Error != nil {
 		updates["error"] = *update.Error
@@ -1046,6 +1052,7 @@ func CompleteVVDanceVideoAsset(id int, upstreamAssetID, upstreamAssetURL, rawRes
 			"upstream_asset_id":  upstreamAssetID,
 			"upstream_asset_url": upstreamAssetURL,
 			"raw_response":       rawResponse,
+			"error_code":         "",
 			"error":              "",
 			"next_poll_at":       0,
 			"updated_at":         common.GetTimestamp(),
@@ -1053,12 +1060,13 @@ func CompleteVVDanceVideoAsset(id int, upstreamAssetID, upstreamAssetURL, rawRes
 	return result.RowsAffected == 1, result.Error
 }
 
-func FailVVDanceVideoAsset(id int, message, rawResponse string) (bool, error) {
+func FailVVDanceVideoAsset(id int, code, message, rawResponse string) (bool, error) {
 	// 与完成态使用相同的条件更新，保证多实例轮询只有一个状态迁移生效。
 	result := DB.Model(&VideoAsset{}).
 		Where("id = ? and status = ? and deleted_at = ?", id, "pending", 0).
 		Updates(map[string]any{
 			"status":       "failed",
+			"error_code":   strings.TrimSpace(code),
 			"error":        message,
 			"raw_response": rawResponse,
 			"next_poll_at": 0,

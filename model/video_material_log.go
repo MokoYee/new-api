@@ -99,6 +99,28 @@ func InsertVideoMaterialLog(ctx context.Context, entry *VideoMaterialLog) error 
 	return insert.Create(legacyEntry).Error
 }
 
+// MarkVideoMaterialAssetCreateFailed 将已受理的创建日志更新为素材最终处理失败。
+// 创建请求的 HTTP 状态保持不变，Outcome 表示素材生命周期的最终结果。
+func MarkVideoMaterialAssetCreateFailed(ctx context.Context, tokenID int, publicAssetID, errorCode, errorMessage string) (bool, error) {
+	publicAssetID, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(publicAssetID), 128)
+	if tokenID <= 0 || publicAssetID == "" {
+		return false, gorm.ErrInvalidData
+	}
+	errorCode, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(errorCode), 128)
+	errorMessage, _ = truncateVideoMaterialLogUTF8(strings.TrimSpace(errorMessage), 1024)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	result := LOG_DB.WithContext(ctx).Model(&VideoMaterialLog{}).
+		Where("token_id = ? and public_asset_id = ? and action = ? and outcome = ?", tokenID, publicAssetID, "CreateAsset", VideoMaterialLogOutcomeSuccess).
+		Updates(map[string]any{
+			"outcome":       VideoMaterialLogOutcomeFailure,
+			"error_code":    errorCode,
+			"error_message": errorMessage,
+		})
+	return result.RowsAffected > 0, result.Error
+}
+
 func detectVideoMaterialLogLegacyColumns(db *gorm.DB) videoMaterialLogLegacyColumns {
 	if db == nil || common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		return videoMaterialLogLegacyColumns{}

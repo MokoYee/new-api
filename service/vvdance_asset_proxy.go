@@ -435,7 +435,8 @@ func (c *vvdanceMaterialClient) do(ctx context.Context, action string, body []by
 			Cause:             fmt.Errorf("upstream material request failed: %s", vvdanceFirstNonEmpty(message, code, http.StatusText(statusCode))),
 			StatusCode:        statusCode,
 			ResponseBody:      append([]byte(nil), response.Body...),
-			UpstreamMessage:   vvdanceJoinError(code, message),
+			UpstreamCode:      code,
+			UpstreamMessage:   message,
 			OutcomeUnknown:    response.StatusCode >= http.StatusInternalServerError || (response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest),
 			NotFound:          vvdanceMaterialNotFound(response.StatusCode, code),
 			CapacityExhausted: action == "CreateAsset" && vvdanceMaterialCapacityExhausted(response.StatusCode, code, message),
@@ -508,7 +509,8 @@ func refreshVVDanceMaterialAsset(ctx context.Context, client *vvdanceMaterialCli
 		UpstreamAssetURL: model.VideoAssetURLPrefix + assetID,
 		Status:           status,
 		RawResponse:      string(response.RawBody),
-		Error:            vvdanceMaterialAssetError(upstreamAsset),
+		ErrorCode:        strings.TrimSpace(upstreamAsset.Error.Code),
+		Error:            strings.TrimSpace(upstreamAsset.Error.Message),
 	}
 	if status == "pending" {
 		binding.NextPollAt = common.GetTimestamp() + int64(vvdanceAssetInitialPollDelay/time.Second)
@@ -555,10 +557,6 @@ func normalizeVVDanceMaterialStatus(status string) string {
 	}
 }
 
-func vvdanceMaterialAssetError(asset vvdanceMaterialAsset) string {
-	return vvdanceJoinError(strings.TrimSpace(asset.Error.Code), strings.TrimSpace(asset.Error.Message))
-}
-
 func vvdanceMaterialError(envelope vvdanceMaterialEnvelope, body []byte) (string, string) {
 	if envelope.ResponseMetadata.Error != nil {
 		return strings.TrimSpace(envelope.ResponseMetadata.Error.Code), strings.TrimSpace(envelope.ResponseMetadata.Error.Message)
@@ -583,16 +581,6 @@ func vvdanceMaterialCapacityExhausted(statusCode int, code, message string) bool
 	}
 	message = strings.ToUpper(strings.TrimSpace(message))
 	return message == "LOCAL_ASSET_LIMIT_REACHED" || strings.HasPrefix(message, "LOCAL_ASSET_LIMIT_REACHED:")
-}
-
-func vvdanceJoinError(code, message string) string {
-	if code == "" {
-		return message
-	}
-	if message == "" || message == code {
-		return code
-	}
-	return code + ": " + message
 }
 
 func vvdanceFirstNonEmpty(values ...string) string {

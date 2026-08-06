@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -477,9 +478,9 @@ func TestUnifiedVideoMaterialPropagatesTurboUpstreamError(t *testing.T) {
 
 	require.Nil(t, record)
 	require.NotNil(t, materialErr)
-	assert.Equal(t, "asset_create_failed", materialErr.Code)
+	assert.Equal(t, "InvalidParameter.DownloadFailed", materialErr.Code)
 	assert.Equal(t, http.StatusUnprocessableEntity, materialErr.StatusCode)
-	assert.Equal(t, "InvalidParameter.DownloadFailed: source URL download failed", materialErr.Message)
+	assert.Equal(t, "source URL download failed", materialErr.Message)
 	assert.NotContains(t, materialErr.Message, "must-not-leak")
 }
 
@@ -535,8 +536,9 @@ func TestUnifiedVideoMaterialPreservesFinalTurboStatusAfterDownloadRetry(t *test
 	require.Nil(t, record)
 	require.NotNil(t, materialErr)
 	assert.Equal(t, int32(2), upstreamCalls.Load())
+	assert.Equal(t, "InvalidParameter.DownloadFailed", materialErr.Code)
 	assert.Equal(t, http.StatusBadRequest, materialErr.StatusCode)
-	assert.Equal(t, "InvalidParameter.DownloadFailed: TLS handshake timeout on attempt 2", materialErr.Message)
+	assert.Equal(t, "TLS handshake timeout on attempt 2", materialErr.Message)
 }
 
 func TestUnifiedVideoMaterialPropagatesVVDanceUpstreamError(t *testing.T) {
@@ -548,8 +550,8 @@ func TestUnifiedVideoMaterialPropagatesVVDanceUpstreamError(t *testing.T) {
 		case "CreateAssetGroup":
 			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-error"}}`))
 		case "CreateAsset":
-			w.WriteHeader(http.StatusBadRequest)
-			_, _ = w.Write([]byte(`{"ResponseMetadata":{"Error":{"Code":"InvalidSource","Message":"source URL is not reachable"}},"upstream_asset_id":"must-not-leak"}`))
+			w.WriteHeader(http.StatusBadGateway)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{"Error":{"Code":"InternalError","Message":"Asset processing failed"}},"upstream_asset_id":"must-not-leak"}`))
 		case "DeleteAssetGroup":
 			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{}}`))
 		default:
@@ -566,9 +568,9 @@ func TestUnifiedVideoMaterialPropagatesVVDanceUpstreamError(t *testing.T) {
 
 	require.Nil(t, record)
 	require.NotNil(t, materialErr)
-	assert.Equal(t, "asset_create_failed", materialErr.Code)
-	assert.Equal(t, http.StatusBadRequest, materialErr.StatusCode)
-	assert.Equal(t, "InvalidSource: source URL is not reachable", materialErr.Message)
+	assert.Equal(t, "InternalError", materialErr.Code)
+	assert.Equal(t, http.StatusBadGateway, materialErr.StatusCode)
+	assert.Equal(t, "Asset processing failed", materialErr.Message)
 	assert.NotContains(t, materialErr.Message, "must-not-leak")
 }
 
@@ -788,6 +790,54 @@ func TestUnifiedTurboVideoMaterialLifecycleUsesLocalPublicIDs(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, found)
 	assert.Zero(t, collectionListCalls)
+}
+
+func TestUnifiedVideoMaterialGetTurboAssetPersistsStructuredUpstreamFailure(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	require.NoError(t, model.LOG_DB.AutoMigrate(&model.VideoMaterialLog{}))
+	var getCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/api/v1/assets/upstream-failed" {
+			http.NotFound(w, r)
+			return
+		}
+		getCalls.Add(1)
+		_, _ = w.Write([]byte(`{"id":"upstream-failed","status":"Failed","error":"InvalidParameter.HeightTooSmall: Height must be between 300px and 6000px"}`))
+	}))
+	t.Cleanup(server.Close)
+	insertUnifiedTurboChannel(t, 92, server.URL, "default", false)
+	asset := &model.VideoAsset{
+		PublicAssetID: "asset-turbo-failed", UserID: 7, TokenID: 8, ChannelID: 92,
+		Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image", Status: "pending",
+		ProjectName: model.VideoAssetDefaultProjectName, UpstreamAssetID: "upstream-failed", UpstreamAssetURL: "asset://upstream-failed",
+	}
+	require.NoError(t, model.InsertVideoAsset(asset))
+	require.NoError(t, model.InsertVideoMaterialLog(context.Background(), &model.VideoMaterialLog{
+		RequestID: "req-turbo-create", CreatedAt: 100, TokenID: asset.TokenID,
+		Mode: model.VideoMaterialLogModeUnified, Action: "CreateAsset", Method: "POST", Path: "/api/v3/",
+		PublicAssetID: asset.PublicAssetID, StatusCode: http.StatusOK, Outcome: model.VideoMaterialLogOutcomeSuccess,
+	}))
+	ctx := newUnifiedVideoMaterialTestContext(t, asset.TokenID, "default")
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=GetAsset&Version=2024-01-01", nil)
+
+	record, materialErr := GetUnifiedVideoAsset(ctx, asset.PublicAssetID, asset.ProjectName)
+	require.Nil(t, materialErr)
+	require.NotNil(t, record)
+	assert.EqualValues(t, 1, getCalls.Load())
+	assert.Equal(t, "failed", record.Asset.Status)
+	assert.Equal(t, "InvalidParameter.HeightTooSmall", record.Asset.ErrorCode)
+	assert.Equal(t, "Height must be between 300px and 6000px", record.Asset.Error)
+
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, record.Asset.ErrorCode, stored.ErrorCode)
+	assert.Equal(t, record.Asset.Error, stored.Error)
+	require.Eventually(t, func() bool {
+		entry, logErr := model.GetVideoMaterialLogByRequestID(context.Background(), "req-turbo-create")
+		return logErr == nil && entry.Outcome == model.VideoMaterialLogOutcomeFailure &&
+			entry.ErrorCode == record.Asset.ErrorCode && entry.ErrorMessage == record.Asset.Error && entry.StatusCode == http.StatusOK
+	}, time.Second, 10*time.Millisecond)
 }
 
 func TestUnifiedVVDanceUsesArkGroupAndFixedChannel(t *testing.T) {

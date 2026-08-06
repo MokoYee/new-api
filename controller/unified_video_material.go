@@ -430,7 +430,10 @@ func unifiedVideoMaterialAssetToDTO(record service.UnifiedVideoAssetRecord) dto.
 		processingError.Code = "asset_reupload_required"
 		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "The asset restoration result is unknown. Please upload it again.")
 	case "failed":
-		processingError.Code = "asset_processing_failed"
+		processingError.Code = strings.TrimSpace(record.Asset.ErrorCode)
+		if processingError.Code == "" {
+			processingError.Code = "asset_processing_failed"
+		}
 		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "The asset could not be processed. Please upload it again.")
 	}
 	return dto.VolcArkAssetItem{

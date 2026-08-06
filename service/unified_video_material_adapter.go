@@ -12,7 +12,6 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/tidwall/gjson"
 )
 
 type videoMaterialGroupInput struct {
@@ -35,6 +34,7 @@ type videoMaterialAssetBinding struct {
 	UpstreamAssetURL string
 	Status           string
 	RawResponse      string
+	ErrorCode        string
 	Error            string
 	NextPollAt       int64
 }
@@ -43,6 +43,7 @@ type videoMaterialAdapterError struct {
 	Cause           error
 	StatusCode      int
 	ResponseBody    []byte
+	UpstreamCode    string
 	UpstreamMessage string
 	OutcomeUnknown  bool
 	NotFound        bool
@@ -52,29 +53,6 @@ type videoMaterialAdapterError struct {
 	// CapacityExhausted 只允许由适配器按真实上游样本中的结构化错误分类。
 	// 未确认结构化错误码时必须保持 false，禁止按模糊文案触发素材淘汰。
 	CapacityExhausted bool
-}
-
-// normalizedVideoMaterialUpstreamMessage 只提取可公开的上游错误码和文案，
-// 不返回原始响应，避免把供应商内部 ID 或其它私有字段带到统一协议。
-func normalizedVideoMaterialUpstreamMessage(body []byte) string {
-	message := strings.TrimSpace(videoMaterialResponseError(body))
-	code := ""
-	for _, path := range []string{"error.code", "code", "data.error.code", "data.code"} {
-		value := gjson.GetBytes(body, path)
-		if value.Exists() && value.Type == gjson.String {
-			code = strings.TrimSpace(value.String())
-			if code != "" {
-				break
-			}
-		}
-	}
-	if code == "" {
-		return message
-	}
-	if message == "" || message == code {
-		return code
-	}
-	return code + ": " + message
 }
 
 func (e *videoMaterialAdapterError) Error() string {
@@ -396,7 +374,7 @@ func isTurboVideoRetryableAssetCreateError(err *videoMaterialAdapterError) bool 
 	if err == nil || err.OutcomeUnknown || err.StatusCode != http.StatusBadRequest {
 		return false
 	}
-	message := strings.ToLower(strings.TrimSpace(err.UpstreamMessage))
+	message := strings.ToLower(joinVideoMaterialUpstreamError(err.UpstreamCode, err.UpstreamMessage))
 	if !strings.Contains(message, "invalidparameter.downloadfailed") {
 		return false
 	}
@@ -444,12 +422,14 @@ func (a turboVideoMaterialAdapter) RefreshAsset(ctx context.Context, channel *mo
 	if upstreamAssetID == "" {
 		upstreamAssetID = asset.UpstreamAssetID
 	}
+	errorCode, errorMessage := videoMaterialResponseErrorParts(response.Body)
 	return &videoMaterialAssetBinding{
 		UpstreamAssetID:  upstreamAssetID,
 		UpstreamAssetURL: model.VideoAssetURLPrefix + upstreamAssetID,
 		Status:           normalizeTurboVideoAssetStatus(videoMaterialResponseStatus(response.Body)),
 		RawResponse:      string(response.Body),
-		Error:            videoMaterialResponseError(response.Body),
+		ErrorCode:        errorCode,
+		Error:            errorMessage,
 	}, nil
 }
 
@@ -509,14 +489,28 @@ func (a turboVideoMaterialAdapter) do(ctx context.Context, channel *model.Channe
 	}
 	upstreamCall.finish(ctx, response.StatusCode, response.Body, nil)
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		upstreamCode, upstreamMessage := videoMaterialResponseErrorParts(response.Body)
 		return nil, &videoMaterialAdapterError{
 			Cause:           fmt.Errorf("upstream HTTP %d", response.StatusCode),
 			StatusCode:      response.StatusCode,
 			ResponseBody:    append([]byte(nil), response.Body...),
-			UpstreamMessage: normalizedVideoMaterialUpstreamMessage(response.Body),
+			UpstreamCode:    upstreamCode,
+			UpstreamMessage: upstreamMessage,
 			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError,
 			NotFound:        response.StatusCode == http.StatusNotFound,
 		}
 	}
 	return response, nil
+}
+
+func joinVideoMaterialUpstreamError(code, message string) string {
+	code = strings.TrimSpace(code)
+	message = strings.TrimSpace(message)
+	if code == "" {
+		return message
+	}
+	if message == "" || message == code {
+		return code
+	}
+	return code + ": " + message
 }
