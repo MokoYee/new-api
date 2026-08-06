@@ -535,6 +535,7 @@ func TestFinalizeResponseCacheStoresSmallJSONResponse(t *testing.T) {
 			InputCount:       2,
 			OutputCount:      3,
 			LargeOutputCount: 1,
+			OutputSizes:      []string{"1024x1024", "2048x2048"},
 		},
 	})
 	err := FinalizeResponseCache(c, &relaycommon.RelayInfo{RelayFormat: types.RelayFormatOpenAI}, capture)
@@ -569,6 +570,7 @@ func TestFinalizeResponseCacheStoresSmallJSONResponse(t *testing.T) {
 		assert.Equal(t, 2, entry.ImageBilling.InputCount)
 		assert.Equal(t, 3, entry.ImageBilling.OutputCount)
 		assert.Equal(t, 1, entry.ImageBilling.LargeOutputCount)
+		assert.Equal(t, []string{"1024x1024", "2048x2048"}, entry.ImageBilling.OutputSizes)
 		assert.Equal(t, types.RelayFormatOpenAI, entry.FinalFormat)
 		assert.Equal(t, "ex", strings.ToLower(command[3]))
 		assert.Equal(t, "900", command[4])

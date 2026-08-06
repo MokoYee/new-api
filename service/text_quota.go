@@ -38,6 +38,26 @@ func appendToolSurchargeLogInfo(other map[string]interface{}, items []ToolSurcha
 	other["tool_surcharges"] = items
 }
 
+type imageBillingLogInfo struct {
+	InputCount       int      `json:"input_count"`
+	OutputCount      int      `json:"output_count"`
+	LargeOutputCount int      `json:"large_output_count"`
+	OutputSizes      []string `json:"output_sizes,omitempty"`
+}
+
+func appendImageBillingLogInfo(other map[string]interface{}, usage *dto.Usage) {
+	if other == nil || usage == nil || usage.ImageBilling == nil {
+		return
+	}
+	details := usage.ImageBilling
+	other["image_billing"] = imageBillingLogInfo{
+		InputCount:       details.InputCount,
+		OutputCount:      details.OutputCount,
+		LargeOutputCount: details.LargeOutputCount,
+		OutputSizes:      append([]string(nil), details.OutputSizes...),
+	}
+}
+
 type textQuotaSummary struct {
 	PromptTokens           int
 	CompletionTokens       int
@@ -534,6 +554,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	if tieredBillingApplied {
 		InjectTieredBillingInfo(other, relayInfo, tieredResult)
+		appendImageBillingLogInfo(other, billingUsage)
 	}
 
 	attachQuotaSaturation(ctx, relayInfo, other)

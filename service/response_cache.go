@@ -504,6 +504,7 @@ func CaptureResponseCacheUsage(c *gin.Context, usage *dto.Usage) {
 	}
 	if usage.ImageBilling != nil {
 		imageBillingCopy := *usage.ImageBilling
+		imageBillingCopy.OutputSizes = append([]string(nil), usage.ImageBilling.OutputSizes...)
 		copyUsage.ImageBilling = &imageBillingCopy
 	}
 	capture.usage = &copyUsage
@@ -630,6 +631,7 @@ func serveResponseCacheHit(c *gin.Context, info *relaycommon.RelayInfo, rule ope
 	}
 	if entry.ImageBilling != nil {
 		imageBilling := *entry.ImageBilling
+		imageBilling.OutputSizes = append([]string(nil), entry.ImageBilling.OutputSizes...)
 		entry.Usage.ImageBilling = &imageBilling
 	}
 	PostTextConsumeQuota(c, info, &entry.Usage, nil)

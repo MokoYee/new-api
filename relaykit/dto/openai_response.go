@@ -251,6 +251,7 @@ type ImageBillingUsage struct {
 	InputCount       int
 	OutputCount      int
 	LargeOutputCount int
+	OutputSizes      []string
 }
 
 type OpenAIVideoResponse struct {

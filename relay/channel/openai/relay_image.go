@@ -362,7 +362,13 @@ func updateOpenAIImageBillingUsage(info *relaycommon.RelayInfo, usage *dto.Usage
 				continue
 			}
 			successfulImages++
-			large, known := dto.IsLargeImageSize(image.Get("size").String())
+			size := strings.TrimSpace(image.Get("size").String())
+			large, known := dto.IsLargeImageSize(size)
+			// 只记录经过尺寸解析验证的 WIDTHxHEIGHT，避免把上游任意字符串写入使用日志。
+			normalizedSize := strings.ToLower(strings.ReplaceAll(size, "×", "x"))
+			if known && strings.Contains(normalizedSize, "x") && len(normalizedSize) <= 32 {
+				details.OutputSizes = append(details.OutputSizes, normalizedSize)
+			}
 			if !known || large {
 				details.LargeOutputCount++
 			}
@@ -383,6 +389,9 @@ func updateOpenAIImageBillingUsage(info *relaycommon.RelayInfo, usage *dto.Usage
 	if usage.GeneratedImages == nil && !hasImageResults {
 		details.OutputCount = min(info.TieredBillingSnapshot.EstimatedOutputImages, dto.MaxImageN)
 		details.LargeOutputCount = min(info.TieredBillingSnapshot.EstimatedLargeOutputImages, details.OutputCount)
+	}
+	if len(details.OutputSizes) > details.OutputCount {
+		details.OutputSizes = details.OutputSizes[:details.OutputCount]
 	}
 	usage.ImageBilling = details
 }

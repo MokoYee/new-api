@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import type { TFunction } from 'i18next'
+
 import type { StatusBadgeProps } from '@/components/status-badge'
 import {
   BILLING_PRICING_VARS,
@@ -23,6 +25,7 @@ import {
   parseTiersFromExpr,
   type ParsedTier,
 } from '@/features/pricing/lib/billing-expr'
+import { tryParseSeedreamPricingConfig } from '@/features/pricing/lib/tier-expr'
 
 import type { UsageLog } from '../data/schema'
 import type { LogOtherData } from '../types'
@@ -338,6 +341,78 @@ export function getTieredBillingSummary(
     }
   }
   return { tiers, tier, priceEntries }
+}
+
+export function formatImageBillingLogContent(
+  content: string,
+  other: LogOtherData | null,
+  t: TFunction
+): string {
+  const imageBilling = other?.image_billing
+  if (!imageBilling) return content
+
+  const inputCount = Math.max(
+    0,
+    Math.trunc(Number(imageBilling.input_count) || 0)
+  )
+  const outputCount = Math.max(
+    0,
+    Math.trunc(Number(imageBilling.output_count) || 0)
+  )
+  const largeOutputCount = Math.min(
+    outputCount,
+    Math.max(0, Math.trunc(Number(imageBilling.large_output_count) || 0))
+  )
+  const standardOutputCount = outputCount - largeOutputCount
+  const fragments = content ? [content] : []
+
+  const sizes = Array.isArray(imageBilling.output_sizes)
+    ? imageBilling.output_sizes
+        .filter(
+          (size): size is string => typeof size === 'string' && size !== ''
+        )
+        .slice(0, 15)
+    : []
+  if (sizes.length > 0) {
+    const sizeCounts = new Map<string, number>()
+    for (const size of sizes) {
+      sizeCounts.set(size, (sizeCounts.get(size) || 0) + 1)
+    }
+    const sizeSummary = Array.from(sizeCounts, ([size, count]) =>
+      count > 1
+        ? `${size.replaceAll('x', '×')} × ${count}`
+        : size.replaceAll('x', '×')
+    ).join(' / ')
+    fragments.push(t('Actual size: {{sizes}}', { sizes: sizeSummary }))
+  }
+
+  if (inputCount > 0) {
+    const expr = decodeBillingExprB64(other?.expr_b64)
+    const seedreamConfig = tryParseSeedreamPricingConfig(expr)
+    if (seedreamConfig?.variant === 'pro') {
+      fragments.push(
+        t('Input images: {{count}} (billed: {{billedCount}})', {
+          count: inputCount,
+          billedCount: Math.max(inputCount - 1, 0),
+        })
+      )
+    } else {
+      fragments.push(t('Input images: {{count}}', { count: inputCount }))
+    }
+  }
+
+  fragments.push(t('Successful outputs: {{count}}', { count: outputCount }))
+  if (standardOutputCount > 0) {
+    fragments.push(
+      t('Standard-tier billing: {{count}}', { count: standardOutputCount })
+    )
+  }
+  if (largeOutputCount > 0) {
+    fragments.push(
+      t('Large-tier billing: {{count}}', { count: largeOutputCount })
+    )
+  }
+  return fragments.join(', ')
 }
 
 /**

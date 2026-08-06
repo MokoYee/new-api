@@ -382,6 +382,7 @@ func TestOpenaiImageHandlerBuildsOfficialSeedreamBillingUsage(t *testing.T) {
 	require.Equal(t, 3, usage.ImageBilling.InputCount)
 	require.Equal(t, 2, usage.ImageBilling.OutputCount)
 	require.Equal(t, 1, usage.ImageBilling.LargeOutputCount)
+	require.Equal(t, []string{"2048x1024", "2048x2048"}, usage.ImageBilling.OutputSizes)
 }
 
 func TestOpenaiImageHandlerHonorsExplicitZeroGeneratedImages(t *testing.T) {
@@ -400,6 +401,23 @@ func TestOpenaiImageHandlerHonorsExplicitZeroGeneratedImages(t *testing.T) {
 	require.NotNil(t, usage.ImageBilling)
 	require.Zero(t, usage.ImageBilling.OutputCount)
 	require.Zero(t, usage.ImageBilling.LargeOutputCount)
+}
+
+func TestOpenaiImageHandlerBoundsLoggedSizesByAuthoritativeOutputCount(t *testing.T) {
+	body := `{"data":[{"url":"https://example.com/large.png","size":"2048x2048"}],"usage":{"generated_images":0,"total_tokens":0}}`
+	c, _, resp, info := newImageTestContext(t, body, "application/json", false)
+	info.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		ExprString:                 `tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.02 + (out_img - out_img_large) * 0.3 + out_img_large * 0.6))`,
+		EstimatedOutputImages:      1,
+		EstimatedLargeOutputImages: 1,
+	}
+
+	usage, err := OpenaiImageHandler(c, info, resp)
+
+	require.Nil(t, err)
+	require.NotNil(t, usage.ImageBilling)
+	require.Zero(t, usage.ImageBilling.OutputCount)
+	require.Empty(t, usage.ImageBilling.OutputSizes)
 }
 
 func TestOpenaiImageStreamHandlerHonorsExplicitZeroGeneratedImages(t *testing.T) {

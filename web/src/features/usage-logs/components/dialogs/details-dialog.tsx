@@ -57,6 +57,7 @@ import {
   getFirstResponseTimeColor,
   getResponseTimeColor,
   renderAuditContent,
+  formatImageBillingLogContent,
 } from '../../lib/format'
 import {
   getLogTypeConfig,
@@ -461,8 +462,12 @@ interface DetailsDialogProps {
 export function DetailsDialog(props: DetailsDialogProps) {
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
-  const details = props.log.content ?? ''
   const other = parseLogOther(props.log.other)
+  const details = formatImageBillingLogContent(
+    props.log.content ?? '',
+    other,
+    t
+  )
   const typeConfig = getLogTypeConfig(props.log.type)
 
   const isViolation = isViolationFeeLog(other)

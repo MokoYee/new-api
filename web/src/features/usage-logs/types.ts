@@ -209,6 +209,12 @@ export interface LogOtherData {
   billing_mode?: string
   expr_b64?: string
   matched_tier?: string
+  image_billing?: {
+    input_count: number
+    output_count: number
+    large_output_count: number
+    output_sizes?: string[]
+  }
   reasoning_effort?: string
   image?: boolean
   image_ratio?: number
