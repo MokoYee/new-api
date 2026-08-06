@@ -59,9 +59,8 @@ func LogTaskConsumption(c *gin.Context, info *relaycommon.RelayInfo) {
 	if snapshot := info.TieredBillingSnapshot; snapshot != nil {
 		InjectTieredBillingInfo(other, info, &billingexpr.TieredResult{MatchedTier: snapshot.EstimatedTier})
 	}
-	if upstreamRequestID := info.UpstreamRequestID; upstreamRequestID != "" {
-		logContent = fmt.Sprintf("%s，上游 request_id: %s", logContent, upstreamRequestID)
-		other["upstream_request_id"] = upstreamRequestID
+	if upstreamRequestID := strings.TrimSpace(info.UpstreamRequestID); upstreamRequestID != "" {
+		c.Set(common.UpstreamRequestIdKey, upstreamRequestID)
 	}
 	adminInfo := map[string]interface{}{
 		"use_channel": c.GetStringSlice("use_channel"),

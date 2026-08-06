@@ -354,7 +354,7 @@ func countLogs(t *testing.T) int64 {
 	return count
 }
 
-func TestLogTaskConsumptionIncludesUpstreamRequestID(t *testing.T) {
+func TestLogTaskConsumptionStoresUpstreamRequestIDInDedicatedColumn(t *testing.T) {
 	truncate(t)
 
 	const userID, channelID, tokenID = 31, 31, 31
@@ -391,12 +391,13 @@ func TestLogTaskConsumptionIncludesUpstreamRequestID(t *testing.T) {
 	log := getLastLog(t)
 	require.NotNil(t, log)
 	assert.Equal(t, "req-task-submit", log.RequestId)
-	assert.Contains(t, log.Content, "上游 request_id: a9922866-075d-9797-8eb0-7b72d5cbd528")
+	assert.Equal(t, "a9922866-075d-9797-8eb0-7b72d5cbd528", log.UpstreamRequestId)
+	assert.NotContains(t, log.Content, "上游 request_id")
 
 	var other map[string]interface{}
 	require.NoError(t, json.Unmarshal([]byte(log.Other), &other))
 	assert.Equal(t, "task-public", other["task_id"])
-	assert.Equal(t, "a9922866-075d-9797-8eb0-7b72d5cbd528", other["upstream_request_id"])
+	assert.NotContains(t, other, "upstream_request_id")
 	adminInfo, ok := other["admin_info"].(map[string]interface{})
 	require.True(t, ok)
 	assert.NotContains(t, adminInfo, "upstream_task_id")
@@ -512,6 +513,7 @@ func TestLogTaskConsumptionOmitsEmptyUpstreamRequestID(t *testing.T) {
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
+	assert.Empty(t, log.UpstreamRequestId)
 	assert.NotContains(t, log.Content, "上游 request_id")
 
 	var other map[string]interface{}
