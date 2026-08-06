@@ -180,8 +180,8 @@ const PRESET_GROUPS: PresetGroup[] = [
       {
         key: 'wan-2.7-video',
         label: 'Wan 2.7 Video',
-        // fixed() 使用 USD；模板按项目固定口径 1 USD = 7.3 CNY 换算官方人民币价格。
-        expr: 'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.0821917808219178)) : tier("1080p", fixed(param("duration") * 0.136986301369863))',
+        // fixed() 使用 USD；模板按项目固定口径 1 USD = 6.8 CNY 换算官方人民币价格。
+        expr: 'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.08823529411764706)) : tier("1080p", fixed(param("duration") * 0.14705882352941177))',
       },
     ],
   },
@@ -191,13 +191,13 @@ const PRESET_GROUPS: PresetGroup[] = [
       {
         key: 'seedream-5-pro',
         label: 'Seedream 5.0 Pro',
-        // 官方人民币单价按 1 USD = 7.3 CNY 固化为 USD，避免展示汇率改变历史结算。
-        expr: 'tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.00273972602739726 + (out_img - out_img_large) * 0.0410958904109589 + out_img_large * 0.0821917808219178))',
+        // 官方人民币单价按 1 USD = 6.8 CNY 固化为 USD，避免展示汇率改变历史结算。
+        expr: 'tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.04411764705882353 + out_img_large * 0.08823529411764706))',
       },
       {
         key: 'seedream-5-lite',
         label: 'Seedream 5.0 Lite',
-        expr: 'tier("seedream_5_lite", fixed(out_img * 0.0301369863013699))',
+        expr: 'tier("seedream_5_lite", fixed(out_img * 0.03235294117647059))',
       },
     ],
   },

@@ -227,4 +227,55 @@ describe('Seedream pricing editor mode switching', () => {
     await act(async () => root.unmount())
     container.remove()
   })
+
+  test('applies Wan and Seedream presets converted at 6.8 CNY per USD', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+
+    await act(async () => root.render(<Harness />))
+    const expressionOutput = container.querySelector<HTMLOutputElement>(
+      '[data-testid="billing-expression"]'
+    )
+    assert.ok(expressionOutput)
+
+    const wanPreset = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Wan 2.7 Video'
+    )
+    assert.ok(wanPreset)
+    await act(async () => wanPreset.click())
+    assert.equal(
+      expressionOutput.textContent,
+      'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.08823529411764706)) : tier("1080p", fixed(param("duration") * 0.14705882352941177))'
+    )
+
+    const moreTemplates = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'More templates...'
+    )
+    assert.ok(moreTemplates)
+    await act(async () => moreTemplates.click())
+
+    const seedreamProPreset = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Seedream 5.0 Pro'
+    )
+    assert.ok(seedreamProPreset)
+    await act(async () => seedreamProPreset.click())
+    assert.equal(
+      expressionOutput.textContent,
+      'tier("seedream_5_pro", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.04411764705882353 + out_img_large * 0.08823529411764706))'
+    )
+
+    const seedreamLitePreset = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Seedream 5.0 Lite'
+    )
+    assert.ok(seedreamLitePreset)
+    await act(async () => seedreamLitePreset.click())
+    assert.equal(
+      expressionOutput.textContent,
+      'tier("seedream_5_lite", fixed(out_img * 0.03235294117647059))'
+    )
+
+    await act(async () => root.unmount())
+    container.remove()
+  })
 })
