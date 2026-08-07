@@ -144,21 +144,23 @@ func TestTaskModel2VolcArkVideoTaskMatchesFailedContract(t *testing.T) {
 	assert.False(t, gjson.GetBytes(body, "duration").Exists())
 }
 
-func TestVolcArkVideoTaskStatusUsesOnlyOfficialValues(t *testing.T) {
+func TestVolcArkVideoTaskStatusCollapsesNonTerminalStatesToRunning(t *testing.T) {
 	tests := []struct {
 		name   string
 		status model.TaskStatus
 		data   string
 		want   string
 	}{
-		{name: "queued", status: model.TaskStatusQueued, data: `{"status":"provider_pending"}`, want: "queued"},
+		{name: "not started", status: model.TaskStatusNotStart, data: `{"status":"provider_created"}`, want: "running"},
+		{name: "submitted", status: model.TaskStatusSubmitted, data: `{"status":"provider_submitted"}`, want: "running"},
+		{name: "queued", status: model.TaskStatusQueued, data: `{"status":"provider_pending"}`, want: "running"},
 		{name: "running", status: model.TaskStatusInProgress, data: `{"status":"provider_processing"}`, want: "running"},
 		{name: "cancelled", status: model.TaskStatusFailure, data: `{"data":{"task":{"status":"cancelled"}}}`, want: "cancelled"},
 		{name: "american spelling normalized", status: model.TaskStatusFailure, data: `{"status":"canceled"}`, want: "cancelled"},
 		{name: "succeeded", status: model.TaskStatusSuccess, data: `{"status":"provider_completed"}`, want: "succeeded"},
 		{name: "failed", status: model.TaskStatusFailure, data: `{"status":"provider_rejected"}`, want: "failed"},
 		{name: "expired", status: model.TaskStatusFailure, data: `{"response":{"data":{"status":"expired"}}}`, want: "expired"},
-		{name: "unknown internal status", status: model.TaskStatusUnknown, data: `{"status":"provider_waiting"}`, want: "queued"},
+		{name: "unknown internal status", status: model.TaskStatusUnknown, data: `{"status":"provider_waiting"}`, want: "running"},
 	}
 
 	for _, tt := range tests {

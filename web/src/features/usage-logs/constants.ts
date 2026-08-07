@@ -307,12 +307,12 @@ export const TASK_ACTION_MAPPINGS: Record<string, StatusMapping> = {
  */
 export const TASK_STATUS_MAPPINGS: Record<string, StatusMapping> = {
   [TASK_STATUS.SUCCESS]: { label: 'Success', variant: 'green' },
-  // 已提交的平台任务在首次轮询前仍为 NOT_START，对外按处理中展示。
+  // 对前端收敛非终态，避免供应商状态差异造成展示跳变。
   [TASK_STATUS.NOT_START]: { label: 'In Progress', variant: 'blue' },
-  [TASK_STATUS.SUBMITTED]: { label: 'Queued', variant: 'yellow' },
+  [TASK_STATUS.SUBMITTED]: { label: 'In Progress', variant: 'blue' },
   [TASK_STATUS.IN_PROGRESS]: { label: 'In Progress', variant: 'blue' },
   [TASK_STATUS.FAILURE]: { label: 'Failed', variant: 'red' },
-  [TASK_STATUS.QUEUED]: { label: 'Queued', variant: 'orange' },
+  [TASK_STATUS.QUEUED]: { label: 'In Progress', variant: 'blue' },
   [TASK_STATUS.UNKNOWN]: { label: 'Unknown', variant: 'neutral' },
 }
 

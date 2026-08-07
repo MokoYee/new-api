@@ -82,10 +82,10 @@ func TaskModel2VolcArkVideoTask(task *model.Task) *dto.VolcArkVideoTaskResponse 
 	return response
 }
 
-// volcArkVideoTaskStatus 只输出火山方舟公开的六种状态，禁止透传供应商私有状态。
+// volcArkVideoTaskStatus 禁止透传供应商私有状态，并将所有非终态统一对外表达为 running。
 func volcArkVideoTaskStatus(task *model.Task) string {
 	if task == nil {
-		return "queued"
+		return "running"
 	}
 
 	if task.Status != model.TaskStatusSuccess {
@@ -102,14 +102,12 @@ func volcArkVideoTaskStatus(task *model.Task) string {
 	}
 
 	switch task.Status {
-	case model.TaskStatusInProgress:
-		return "running"
 	case model.TaskStatusSuccess:
 		return "succeeded"
 	case model.TaskStatusFailure:
 		return "failed"
 	default:
-		return "queued"
+		return "running"
 	}
 }
 

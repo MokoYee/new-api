@@ -22,8 +22,17 @@ import { TASK_STATUS } from '../../constants'
 import { taskStatusMapper } from '../mappers'
 
 describe('task log status presentation', () => {
-  test('shows the accepted pre-poll state as in progress', () => {
-    expect(taskStatusMapper.getLabel(TASK_STATUS.NOT_START)).toBe('In Progress')
-    expect(taskStatusMapper.getVariant(TASK_STATUS.NOT_START)).toBe('blue')
+  test('shows every non-terminal state as in progress', () => {
+    const statuses = [
+      TASK_STATUS.NOT_START,
+      TASK_STATUS.SUBMITTED,
+      TASK_STATUS.QUEUED,
+      TASK_STATUS.IN_PROGRESS,
+    ]
+
+    for (const status of statuses) {
+      expect(taskStatusMapper.getLabel(status)).toBe('In Progress')
+      expect(taskStatusMapper.getVariant(status)).toBe('blue')
+    }
   })
 })

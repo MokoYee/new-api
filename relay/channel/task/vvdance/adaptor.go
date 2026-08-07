@@ -278,9 +278,9 @@ func firstString(body []byte, paths ...string) string {
 
 func normalizeStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case "queued", "pending", "submitted", "created":
+	case "queued":
 		return model.TaskStatusQueued
-	case "running", "processing", "in_progress", "in-progress":
+	case "pending", "submitted", "created", "running", "processing", "in_progress", "in-progress":
 		return model.TaskStatusInProgress
 	case "succeeded", "success", "completed":
 		return model.TaskStatusSuccess

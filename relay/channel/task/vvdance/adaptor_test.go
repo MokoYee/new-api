@@ -195,6 +195,26 @@ func TestParseTaskResultPreservesFailureCodeAndMessage(t *testing.T) {
 	assert.Equal(t, "TASK_EXPIRED: result expired", result.Reason)
 }
 
+func TestParseTaskResultMapsVVDanceLifecycleStatuses(t *testing.T) {
+	tests := []struct {
+		status string
+		want   model.TaskStatus
+	}{
+		{status: "queued", want: model.TaskStatusQueued},
+		{status: "pending", want: model.TaskStatusInProgress},
+		{status: "submitted", want: model.TaskStatusInProgress},
+		{status: "created", want: model.TaskStatusInProgress},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.status, func(t *testing.T) {
+			result, err := (&TaskAdaptor{}).ParseTaskResult([]byte(`{"status":"` + tt.status + `"}`))
+			require.NoError(t, err)
+			assert.Equal(t, string(tt.want), result.Status)
+		})
+	}
+}
+
 func TestParseTaskResultTreatsErrorPayloadAsFailure(t *testing.T) {
 	adaptor := &TaskAdaptor{}
 
