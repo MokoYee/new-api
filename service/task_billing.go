@@ -193,6 +193,44 @@ func taskModelName(task *model.Task) string {
 	return task.Properties.OriginModelName
 }
 
+type taskRefundStatsAdjustment struct {
+	userAdjusted    bool
+	channelAdjusted bool
+}
+
+// adjustTaskRefundStats 回冲任务提交时累计到用户和渠道的用量统计。
+// 新退款在主库事务内同时回冲；分维度标记用于兼容历史上可能只成功一侧的数据。
+func adjustTaskRefundStats(ctx context.Context, task *model.Task, refundQuota int) taskRefundStatsAdjustment {
+	result := taskRefundStatsAdjustment{channelAdjusted: task.ChannelId <= 0}
+	if refundQuota <= 0 {
+		return result
+	}
+
+	if err := model.RefundTaskUsedQuota(task.UserId, task.ChannelId, refundQuota); err != nil {
+		logger.LogError(ctx, fmt.Sprintf("回冲任务累计用量失败 task %s: %s", task.TaskID, err.Error()))
+		return result
+	}
+	result.userAdjusted = true
+	result.channelAdjusted = true
+	return result
+}
+
+func attachTaskRefundStatsAdjustment(other map[string]interface{}, adjustment taskRefundStatsAdjustment) {
+	adminInfo, _ := other["admin_info"].(map[string]interface{})
+	if adminInfo == nil {
+		adminInfo = make(map[string]interface{})
+	}
+	if adjustment.userAdjusted {
+		adminInfo[model.TaskRefundUserStatsAdjustedKey] = true
+	}
+	if adjustment.channelAdjusted {
+		adminInfo[model.TaskRefundChannelStatsAdjustedKey] = true
+	}
+	if len(adminInfo) > 0 {
+		other["admin_info"] = adminInfo
+	}
+}
+
 // RefundTaskQuota 统一的任务失败退款逻辑。
 // 当异步任务失败时，将预扣的 quota 退还给用户（支持钱包和订阅），并退还令牌额度。
 // 返回资金来源是否已成功退还；失败时保留 quota，供显式重试或人工对账。
@@ -211,10 +249,14 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	// 2. 退还令牌额度
 	taskAdjustTokenQuota(ctx, task, -quota)
 
-	// 3. 记录日志
+	// 3. 回冲提交时记录的用户与渠道累计用量
+	statsAdjustment := adjustTaskRefundStats(ctx, task, quota)
+
+	// 4. 记录日志
 	other := taskBillingOther(task)
 	other["task_id"] = task.TaskID
 	other["reason"] = reason
+	attachTaskRefundStatsAdjustment(other, statsAdjustment)
 	model.RecordTaskBillingLog(model.RecordTaskBillingLogParams{
 		UserId:    task.UserId,
 		LogType:   model.LogTypeRefund,
@@ -228,7 +270,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 		Other:     other,
 	})
 
-	// 4. 资金退款完成后再清除持久化标记。
+	// 5. 资金退款完成后再清除持久化标记。
 	// 回写失败必须显式告警，避免漏掉潜在的重复退款风险。
 	task.Quota = 0
 	if err := task.UpdateQuota(); err != nil {
@@ -284,6 +326,7 @@ func recalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 
 	var logType int
 	var logQuota int
+	statsAdjustment := taskRefundStatsAdjustment{}
 	if quotaDelta > 0 {
 		logType = model.LogTypeConsume
 		logQuota = quotaDelta
@@ -292,6 +335,7 @@ func recalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	} else {
 		logType = model.LogTypeRefund
 		logQuota = -quotaDelta
+		statsAdjustment = adjustTaskRefundStats(ctx, task, logQuota)
 	}
 	other := taskBillingOther(task)
 	if matchedTier != "" {
@@ -300,6 +344,7 @@ func recalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	other["task_id"] = task.TaskID
 	other["pre_consumed_quota"] = preConsumedQuota
 	other["actual_quota"] = actualQuota
+	attachTaskRefundStatsAdjustment(other, statsAdjustment)
 	for _, clamp := range clamps {
 		attachQuotaSaturationToOther(other, clamp)
 	}

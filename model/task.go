@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"database/sql/driver"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -12,6 +14,8 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	commonRelay "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+
+	"gorm.io/gorm"
 )
 
 type TaskStatus string
@@ -467,6 +471,40 @@ func (Task *Task) Update() error {
 
 func (t *Task) UpdateQuota() error {
 	return DB.Model(t).Update("quota", t.Quota).Error
+}
+
+// RefundTaskUsedQuota 在一个主库事务内回冲异步任务累计到用户和渠道的用量。
+// 渠道可能在任务完成前被删除，此时只回冲仍存在的用户记录。
+func RefundTaskUsedQuota(userID int, channelID int, refundQuota int) error {
+	if userID <= 0 {
+		return errors.New("task refund user id is required")
+	}
+	if refundQuota <= 0 {
+		return errors.New("task refund quota must be positive")
+	}
+
+	return DB.Transaction(func(tx *gorm.DB) error {
+		userUpdate := tx.Unscoped().Model(&User{}).
+			Where("id = ?", userID).
+			UpdateColumn("used_quota", gorm.Expr("used_quota - ?", refundQuota))
+		if userUpdate.Error != nil {
+			return userUpdate.Error
+		}
+		if userUpdate.RowsAffected != 1 {
+			return fmt.Errorf("task refund user %d was not found", userID)
+		}
+
+		if channelID <= 0 {
+			return nil
+		}
+		channelUpdate := tx.Model(&Channel{}).
+			Where("id = ?", channelID).
+			UpdateColumn("used_quota", gorm.Expr("used_quota - ?", refundQuota))
+		if channelUpdate.Error != nil {
+			return channelUpdate.Error
+		}
+		return nil
+	})
 }
 
 // UpdateWithStatus performs a conditional UPDATE guarded by fromStatus (CAS).
