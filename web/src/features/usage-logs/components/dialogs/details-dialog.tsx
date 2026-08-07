@@ -59,6 +59,7 @@ import {
   renderAuditContent,
   formatImageBillingLogContent,
 } from '../../lib/format'
+import { getLogDetailsWidthClass } from '../../lib/log-details-layout'
 import {
   getLogTypeConfig,
   isPerCallBilling,
@@ -481,6 +482,9 @@ export function DetailsDialog(props: DetailsDialogProps) {
     !isViolation &&
     other?.billing_mode === 'tiered_expr' &&
     !!other?.expr_b64
+  const billingExpr = isTieredBilling
+    ? decodeBillingExprB64(other?.expr_b64)
+    : ''
   const hasAudioTokens = other?.ws || other?.audio
   const showTiming = isTimingLogType(props.log.type)
   const showAdminIp =
@@ -617,7 +621,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
       contentClassName={cn(
         'min-w-0 overflow-hidden',
         'max-sm:max-h-[calc(100dvh-1.5rem)] max-sm:w-[calc(100vw-1.5rem)] max-sm:max-w-[calc(100vw-1.5rem)] max-sm:p-4',
-        isTieredBilling ? 'sm:max-w-4xl lg:max-w-5xl' : 'sm:max-w-lg'
+        getLogDetailsWidthClass(isTieredBilling, billingExpr)
       )}
       headerClassName='max-sm:gap-1'
       titleClassName='flex items-center gap-2 text-base'
@@ -1064,7 +1068,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
           <DetailSection label={t('Dynamic Pricing')}>
             <DynamicPricingBreakdown
               compact
-              billingExpr={decodeBillingExprB64(other.expr_b64)}
+              billingExpr={billingExpr}
               matchedTierLabel={other.matched_tier}
               hideCacheColumns={!hasAnyCacheTokens(other)}
             />
