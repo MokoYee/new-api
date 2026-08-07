@@ -1479,7 +1479,10 @@ func unifiedVideoMaterialUpstreamError(code, message string, err *videoMaterialA
 		} else if err.NotFound {
 			statusCode = http.StatusNotFound
 		}
-		if upstreamMessage := joinVideoMaterialUpstreamError(err.UpstreamCode, err.UpstreamMessage); upstreamMessage != "" {
+		if upstreamCode := strings.TrimSpace(err.UpstreamCode); upstreamCode != "" {
+			code = upstreamCode
+		}
+		if upstreamMessage := strings.TrimSpace(err.UpstreamMessage); upstreamMessage != "" {
 			message = upstreamMessage
 		}
 	}

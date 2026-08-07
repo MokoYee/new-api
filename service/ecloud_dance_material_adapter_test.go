@@ -130,6 +130,8 @@ func TestECloudDanceMaterialCreateCleansFallbackGroupOnlyAfterConfirmedRejection
 			)
 			require.NotNil(t, adapterErr)
 			assert.Equal(t, testCase.wantUnknown, adapterErr.OutcomeUnknown)
+			assert.Equal(t, "InvalidParameter", adapterErr.UpstreamCode)
+			assert.Equal(t, "invalid source URL", adapterErr.UpstreamMessage)
 			assert.Equal(t, testCase.wantGroupDelete, deleteGroupHits.Load())
 		})
 	}
@@ -140,7 +142,7 @@ func TestECloudDanceMaterialRefreshMapsTerminalStateAndError(t *testing.T) {
 		assert.Equal(t, ecloudDanceAssetPath+"/asset-upstream", r.URL.Path)
 		writeECloudDanceMaterialResponse(t, w, http.StatusOK, `{
 			"state":"OK",
-			"body":{"assetId":"asset-upstream","groupId":"group-upstream","status":"FAILED","errorMessage":"source download failed"}
+				"body":{"assetId":"asset-upstream","groupId":"group-upstream","status":"FAILED","errorCode":"SOURCE_DOWNLOAD_FAILED","errorMessage":"source download failed"}
 		}`)
 	}))
 	defer server.Close()
@@ -153,6 +155,7 @@ func TestECloudDanceMaterialRefreshMapsTerminalStateAndError(t *testing.T) {
 	)
 	require.Nil(t, adapterErr)
 	assert.Equal(t, "failed", binding.Status)
+	assert.Equal(t, "SOURCE_DOWNLOAD_FAILED", binding.ErrorCode)
 	assert.Equal(t, "source download failed", binding.Error)
 	assert.Equal(t, "fallback-group", binding.UpstreamRecordID)
 }

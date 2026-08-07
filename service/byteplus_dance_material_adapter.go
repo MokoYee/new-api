@@ -277,7 +277,8 @@ func (a bytePlusDanceVideoMaterialAdapter) RefreshAsset(ctx context.Context, cha
 		UpstreamAssetURL: model.VideoAssetURLPrefix + assetID,
 		Status:           status,
 		RawResponse:      string(response.RawBody),
-		Error:            bytePlusAssetError(upstreamAsset),
+		ErrorCode:        strings.TrimSpace(upstreamAsset.Error.Code),
+		Error:            strings.TrimSpace(upstreamAsset.Error.Message),
 	}
 	if status == "pending" {
 		binding.NextPollAt = common.GetTimestamp() + 5
@@ -394,7 +395,8 @@ func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *mode
 			Cause:           fmt.Errorf("upstream material request failed: %s", firstNonEmptyString(message, code, http.StatusText(statusCode))),
 			StatusCode:      statusCode,
 			ResponseBody:    append([]byte(nil), response.Body...),
-			UpstreamMessage: joinUpstreamError(code, message),
+			UpstreamCode:    code,
+			UpstreamMessage: message,
 			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError || (response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest),
 			NotFound:        bytePlusMaterialNotFound(response.StatusCode, code, message),
 		}
@@ -428,20 +430,6 @@ func bytePlusMaterialNotFound(statusCode int, code, message string) bool {
 	message = strings.ToLower(strings.TrimSpace(message))
 	return (strings.Contains(code, "notfound") || strings.HasPrefix(code, "invalidparameter")) &&
 		(strings.Contains(message, "not found") || strings.Contains(message, "does not exist"))
-}
-
-func bytePlusAssetError(asset bytePlusMaterialAsset) string {
-	return joinUpstreamError(strings.TrimSpace(asset.Error.Code), strings.TrimSpace(asset.Error.Message))
-}
-
-func joinUpstreamError(code, message string) string {
-	if code == "" {
-		return message
-	}
-	if message == "" || message == code {
-		return code
-	}
-	return code + ": " + message
 }
 
 func firstNonEmptyString(values ...string) string {

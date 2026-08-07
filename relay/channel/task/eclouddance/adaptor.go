@@ -347,6 +347,9 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	video.CompletedAt = task.UpdatedAt
 	video.Model = task.Properties.OriginModelName
 	video.SetMetadata("url", task.GetResultURL())
+	if task.Status == model.TaskStatusFailure && strings.TrimSpace(task.FailReason) != "" {
+		video.Error = &dto.OpenAIVideoError{Message: task.FailReason}
+	}
 	return common.Marshal(video)
 }
 

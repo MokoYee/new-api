@@ -123,7 +123,8 @@ func TestBytePlusMaterialUsesExplicitProjectAndMapsAssetFailure(t *testing.T) {
 	)
 	require.Nil(t, adapterErr)
 	assert.Equal(t, "failed", binding.Status)
-	assert.Equal(t, "DOWNLOAD_FAILED: source timed out", binding.Error)
+	assert.Equal(t, "DOWNLOAD_FAILED", binding.ErrorCode)
+	assert.Equal(t, "source timed out", binding.Error)
 }
 
 func TestBytePlusMaterialCreateUsesExplicitProject(t *testing.T) {
@@ -200,7 +201,8 @@ func TestBytePlusMaterialServerErrorIsOutcomeUnknown(t *testing.T) {
 	require.NotNil(t, adapterErr)
 	assert.True(t, adapterErr.OutcomeUnknown)
 	assert.Equal(t, http.StatusServiceUnavailable, adapterErr.StatusCode)
-	assert.Equal(t, "ServiceUnavailable: try later", adapterErr.UpstreamMessage)
+	assert.Equal(t, "ServiceUnavailable", adapterErr.UpstreamCode)
+	assert.Equal(t, "try later", adapterErr.UpstreamMessage)
 }
 
 func TestBytePlusAdapterIsRegisteredForUnifiedMaterialFlow(t *testing.T) {

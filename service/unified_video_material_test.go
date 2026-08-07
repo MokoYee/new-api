@@ -28,10 +28,14 @@ func TestUnifiedVideoMaterialErrorInternalCauseClassification(t *testing.T) {
 	assert.NoError(t, clientErr.InternalCause())
 
 	upstreamErr := unifiedVideoMaterialUpstreamError("asset_create_failed", "create failed", &videoMaterialAdapterError{
-		StatusCode: http.StatusBadRequest,
-		Cause:      fmt.Errorf("upstream rejected request"),
+		StatusCode:      http.StatusBadRequest,
+		Cause:           fmt.Errorf("upstream rejected request"),
+		UpstreamCode:    "InvalidParameter",
+		UpstreamMessage: "invalid source URL",
 	})
 	assert.NoError(t, upstreamErr.InternalCause())
+	assert.Equal(t, "InvalidParameter", upstreamErr.Code)
+	assert.Equal(t, "invalid source URL", upstreamErr.Message)
 
 	storageCause := fmt.Errorf("database unavailable")
 	storageErr := unifiedVideoMaterialStorageError("asset_state_save_failed", "save failed", storageCause)
@@ -604,9 +608,9 @@ func TestUnifiedVideoMaterialPropagatesVVDanceDeleteErrorAndRestoresState(t *tes
 
 	materialErr = DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, "")
 	require.NotNil(t, materialErr)
-	assert.Equal(t, "asset_delete_failed", materialErr.Code)
+	assert.Equal(t, "AssetBusy", materialErr.Code)
 	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
-	assert.Equal(t, "AssetBusy: asset is still processing", materialErr.Message)
+	assert.Equal(t, "asset is still processing", materialErr.Message)
 	assert.NotContains(t, materialErr.Message, "must-not-leak")
 
 	stored, found, err := model.GetVideoAssetByTokenAndPublicID(record.Asset.TokenID, record.Asset.PublicAssetID)

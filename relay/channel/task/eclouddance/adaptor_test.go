@@ -133,6 +133,17 @@ func TestParseTaskResultUsesVerifiedUpstreamContract(t *testing.T) {
 	assert.Equal(t, "CONTENT_RISK: audio rejected", failed.Reason)
 }
 
+func TestConvertToOpenAIVideoPreservesFailureReason(t *testing.T) {
+	data, err := (&TaskAdaptor{}).ConvertToOpenAIVideo(&model.Task{
+		TaskID: "task-public", Status: model.TaskStatusFailure, FailReason: "CONTENT_RISK: rejected",
+	})
+	require.NoError(t, err)
+	var response dto.OpenAIVideo
+	require.NoError(t, common.Unmarshal(data, &response))
+	require.NotNil(t, response.Error)
+	assert.Equal(t, "CONTENT_RISK: rejected", response.Error.Message)
+}
+
 func TestConfirmedMissingVideoAssetBindingsRequiresExactRegisteredAsset(t *testing.T) {
 	bindings := map[string]string{"asset-public": "asset-upstream"}
 	confirmed := (&TaskAdaptor{}).ConfirmedMissingVideoAssetBindings(&taskdto.TaskError{

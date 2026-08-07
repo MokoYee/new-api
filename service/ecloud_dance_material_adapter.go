@@ -57,6 +57,7 @@ type ecloudDanceAsset struct {
 	GroupID      string `json:"groupId"`
 	AssetURL     string `json:"assetUrl"`
 	Status       string `json:"status"`
+	ErrorCode    string `json:"errorCode"`
 	ErrorMessage string `json:"errorMessage"`
 }
 
@@ -196,6 +197,7 @@ func (a ecloudDanceVideoMaterialAdapter) RefreshAsset(ctx context.Context, chann
 		UpstreamAssetURL: model.VideoAssetURLPrefix + assetID,
 		Status:           status,
 		RawResponse:      string(response.RawBody),
+		ErrorCode:        strings.TrimSpace(upstreamAsset.ErrorCode),
 		Error:            strings.TrimSpace(upstreamAsset.ErrorMessage),
 	}
 	if status == "pending" {
@@ -278,11 +280,13 @@ func (a ecloudDanceVideoMaterialAdapter) do(ctx context.Context, channel *model.
 		if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices {
 			statusCode = http.StatusBadGateway
 		}
-		message := ecloudDanceMaterialErrorMessage(envelope)
+		code := strings.TrimSpace(envelope.ErrorCode)
+		message := strings.TrimSpace(envelope.ErrorMessage)
 		return nil, &videoMaterialAdapterError{
-			Cause:           fmt.Errorf("upstream material request failed: %s", message),
+			Cause:           fmt.Errorf("upstream material request failed: %s", ecloudDanceMaterialErrorMessage(envelope)),
 			StatusCode:      statusCode,
 			ResponseBody:    append([]byte(nil), response.Body...),
+			UpstreamCode:    code,
 			UpstreamMessage: message,
 			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError,
 			NotFound:        response.StatusCode == http.StatusNotFound,
