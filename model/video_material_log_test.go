@@ -27,9 +27,12 @@ func (legacyVideoMaterialLogSchema) TableName() string {
 func setupVideoMaterialLogModelTest(t *testing.T) {
 	t.Helper()
 	require.NoError(t, LOG_DB.AutoMigrate(&VideoMaterialLog{}))
+	require.NoError(t, DB.AutoMigrate(&VideoAsset{}))
 	require.NoError(t, LOG_DB.Exec("DELETE FROM video_material_logs").Error)
+	require.NoError(t, DB.Exec("DELETE FROM video_assets").Error)
 	t.Cleanup(func() {
 		_ = LOG_DB.Exec("DELETE FROM video_material_logs").Error
+		_ = DB.Exec("DELETE FROM video_assets").Error
 	})
 }
 
@@ -71,6 +74,48 @@ func TestVideoMaterialLogListAndDetailReturnResultSummary(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "InvalidParameter", detail.ErrorCode)
 	assert.Equal(t, "invalid source URL", detail.ErrorMessage)
+}
+
+func TestVideoMaterialLogDetailEnrichesOnlyCreateAssetSourceURL(t *testing.T) {
+	setupVideoMaterialLogModelTest(t)
+	require.NoError(t, DB.Create(&VideoAsset{
+		PublicAssetID:    "asset-source-url",
+		UserID:           11,
+		TokenID:          101,
+		Model:            "video-model",
+		ChannelID:        22,
+		SourceURL:        "https://customer.example.com/source.png?signature=private",
+		UpstreamAssetURL: "https://provider.example.com/material.png",
+		DeletedAt:        300,
+	}).Error)
+	for _, entry := range []*VideoMaterialLog{
+		{
+			RequestID: "req-material-create-source", CreatedAt: 100, TokenID: 101,
+			Mode: VideoMaterialLogModeUnified, Action: "CreateAsset", Method: "POST", Path: "/api/v3/",
+			PublicAssetID: "asset-source-url", StatusCode: 200, Outcome: VideoMaterialLogOutcomeSuccess,
+		},
+		{
+			RequestID: "req-material-update-source", CreatedAt: 101, TokenID: 101,
+			Mode: VideoMaterialLogModeUnified, Action: "UpdateAsset", Method: "POST", Path: "/api/v3/",
+			PublicAssetID: "asset-source-url", StatusCode: 200, Outcome: VideoMaterialLogOutcomeSuccess,
+		},
+	} {
+		require.NoError(t, InsertVideoMaterialLog(context.Background(), entry))
+	}
+
+	createDetail, err := GetVideoMaterialLogByRequestID(context.Background(), "req-material-create-source")
+	require.NoError(t, err)
+	assert.Equal(t, "https://customer.example.com/source.png?signature=private", createDetail.SourceURL)
+
+	updateDetail, err := GetVideoMaterialLogByRequestID(context.Background(), "req-material-update-source")
+	require.NoError(t, err)
+	assert.Empty(t, updateDetail.SourceURL)
+
+	rows, _, err := ListVideoMaterialLogs(context.Background(), VideoMaterialLogQuery{Limit: 10})
+	require.NoError(t, err)
+	for _, row := range rows {
+		assert.Empty(t, row.SourceURL)
+	}
 }
 
 func TestMarkVideoMaterialAssetCreateFailedPreservesAcceptedHTTPStatus(t *testing.T) {

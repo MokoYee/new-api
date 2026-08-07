@@ -359,7 +359,9 @@ export interface MaterialLog {
   provider?: string
 }
 
-export type MaterialLogDetail = MaterialLog
+export interface MaterialLogDetail extends MaterialLog {
+  source_url?: string
+}
 
 // ============================================================================
 // Common Log Types

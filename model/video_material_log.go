@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -40,6 +41,7 @@ type VideoMaterialLog struct {
 	Outcome       string `json:"outcome" gorm:"column:outcome;type:varchar(16);index:idx_vml_outcome_created_request,priority:1;not null"`
 	ErrorCode     string `json:"error_code" gorm:"column:error_code;type:varchar(128);default:''"`
 	ErrorMessage  string `json:"error_message,omitempty" gorm:"column:error_message;type:varchar(1024);default:''"`
+	SourceURL     string `json:"source_url,omitempty" gorm:"-"`
 }
 
 type VideoMaterialLogQuery struct {
@@ -211,6 +213,27 @@ func GetVideoMaterialLogByRequestID(ctx context.Context, requestID string) (*Vid
 		First(&entry).Error
 	if err != nil {
 		return nil, err
+	}
+	if entry.Action != "CreateAsset" || entry.TokenID <= 0 || strings.TrimSpace(entry.PublicAssetID) == "" {
+		return &entry, nil
+	}
+	if DB == nil {
+		common.SysError("failed to enrich video material log source URL: database is not initialized")
+		return &entry, nil
+	}
+	var assetSource struct {
+		SourceURL string `gorm:"column:source_url"`
+	}
+	assetErr := DB.WithContext(ctx).
+		Model(&VideoAsset{}).
+		Select("source_url").
+		Where("token_id = ? and public_asset_id = ?", entry.TokenID, NormalizeVideoAssetID(entry.PublicAssetID)).
+		Limit(1).
+		Take(&assetSource).Error
+	if assetErr == nil {
+		entry.SourceURL = strings.TrimSpace(assetSource.SourceURL)
+	} else if !errors.Is(assetErr, gorm.ErrRecordNotFound) {
+		common.SysError("failed to enrich video material log source URL: " + assetErr.Error())
 	}
 	return &entry, nil
 }

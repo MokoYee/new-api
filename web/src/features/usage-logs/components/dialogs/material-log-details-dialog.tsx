@@ -17,7 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
-import { AlertCircle, Check, Copy, Loader2, RefreshCw } from 'lucide-react'
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  ExternalLink,
+  Loader2,
+  RefreshCw,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
@@ -30,6 +37,7 @@ import { cn } from '@/lib/utils'
 
 import { getMaterialLogDetail } from '../../api'
 import type { MaterialLogDetail } from '../../types'
+import { useUsageLogsContext } from '../usage-logs-provider'
 
 interface MaterialLogDetailsDialogProps {
   requestId: string
@@ -55,6 +63,7 @@ function DetailRow(props: {
 function MaterialLogDetails({ detail }: { detail: MaterialLogDetail }) {
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
+  const { sensitiveVisible } = useUsageLogsContext()
   const tokenLabel =
     detail.token_name || (detail.token_id > 0 ? `#${detail.token_id}` : '-')
   const failureCode = [
@@ -69,33 +78,70 @@ function MaterialLogDetails({ detail }: { detail: MaterialLogDetail }) {
           .filter(Boolean)
           .join('\n')
       : ''
+  let sourceURLValue: React.ReactNode = '-'
+  if (!sensitiveVisible) {
+    sourceURLValue = '••••'
+  } else if (detail.source_url) {
+    sourceURLValue = (
+      <span className='flex min-w-0 items-center gap-1.5'>
+        <a
+          href={detail.source_url}
+          target='_blank'
+          rel='noopener noreferrer'
+          className='text-primary inline-flex min-w-0 flex-1 items-center gap-1 hover:underline'
+          title={detail.source_url}
+        >
+          <span className='truncate'>{detail.source_url}</span>
+          <ExternalLink className='size-3 shrink-0' aria-hidden />
+        </a>
+        <Button
+          type='button'
+          variant='ghost'
+          size='sm'
+          className='size-6 shrink-0 p-0'
+          onClick={() => copyToClipboard(detail.source_url || '')}
+          title={t('Copy to clipboard')}
+          aria-label={t('Copy to clipboard')}
+        >
+          {copiedText === detail.source_url ? <Check /> : <Copy />}
+        </Button>
+      </span>
+    )
+  }
 
   return (
     <div className='min-w-0 space-y-4'>
       <div className='bg-muted/20 min-w-0 space-y-1.5 rounded-md border p-3'>
-        <DetailRow label={t('Request ID')} value={detail.request_id} mono />
-        <DetailRow
-          label={t('Created At')}
-          value={formatTimestampToDate(detail.created_at, 'seconds')}
-          mono
-        />
+        <DetailRow label={t('Token')} value={tokenLabel} mono />
+        <DetailRow label={t('Group')} value={detail.group_name || '-'} />
         <DetailRow
           label={t('Endpoint')}
           value={`${detail.method || '-'} ${detail.path || '-'}`}
           mono
         />
         <DetailRow
+          label={t('Created At')}
+          value={formatTimestampToDate(detail.created_at, 'seconds')}
+          mono
+        />
+        <DetailRow label={t('Request ID')} value={detail.request_id} mono />
+        <DetailRow
           label={t('Asset ID')}
           value={detail.public_asset_id || '-'}
           mono
         />
+        {detail.action === 'CreateAsset' && (
+          <DetailRow
+            label={t('Original Material URL')}
+            value={sourceURLValue}
+            mono
+          />
+        )}
         <DetailRow
           label={t('Response Time')}
           value={`${Math.max(0, detail.duration_ms).toLocaleString()} ms`}
           mono
         />
-        <DetailRow label={t('Token')} value={tokenLabel} mono />
-        <DetailRow label={t('Group')} value={detail.group_name || '-'} />
       </div>
 
       {failureDetails && (
