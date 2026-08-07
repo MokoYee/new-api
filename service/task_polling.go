@@ -442,7 +442,7 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 	return nil
 }
 
-func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, taskId string, taskM map[string]*model.Task) error {
+func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *model.Channel, taskId string, taskM map[string]*model.Task) (returnErr error) {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -458,6 +458,12 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		logger.LogError(ctx, fmt.Sprintf("Task %s not found in taskM", taskId))
 		return fmt.Errorf("task %s not found", taskId)
 	}
+	previousSnapshot := task.Snapshot()
+	pollTrace := newVideoTaskPollTrace(ctx, ch, task, previousSnapshot.Status)
+	ctx = pollTrace.ctx
+	defer func() {
+		pollTrace.finish(returnErr)
+	}()
 	key := ch.Key
 
 	privateData := task.PrivateData
@@ -471,17 +477,42 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	if task.Properties.OriginModelName != "" {
 		fetchBody["model"] = task.Properties.OriginModelName
 	}
+	fetchBodyJSON := []byte("{}")
+	if serializedBody, marshalErr := common.Marshal(fetchBody); marshalErr != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("Failed to serialize polling request log for task %s: %s", taskId, marshalErr.Error()))
+	} else {
+		fetchBodyJSON = serializedBody
+	}
+	pollTrace.logRequest(fetchBodyJSON)
+
+	upstreamStartedAt := time.Now()
 	resp, err := adaptor.FetchTask(baseURL, key, fetchBody, proxy)
+	method, target := videoTaskPollRequestMetadata(resp, baseURL)
+	pollTrace.logUpstreamRequest(method, target, fetchBodyJSON)
 	if err != nil {
+		pollTrace.logUpstreamResponse(method, target, upstreamStartedAt, 0, nil, err)
 		return fmt.Errorf("fetchTask failed for task %s: %w", taskId, err)
+	}
+	if resp == nil {
+		err = fmt.Errorf("upstream task query returned nil response")
+		pollTrace.logUpstreamResponse(method, target, upstreamStartedAt, 0, nil, err)
+		return fmt.Errorf("fetchTask failed for task %s: %w", taskId, err)
+	}
+	pollTrace.upstreamStatusCode = resp.StatusCode
+	if resp.Body == nil {
+		err = fmt.Errorf("upstream task query returned nil response body")
+		pollTrace.logUpstreamResponse(method, target, upstreamStartedAt, resp.StatusCode, nil, err)
+		return fmt.Errorf("readAll failed for task %s: %w", taskId, err)
 	}
 	defer resp.Body.Close()
 	responseBody, err := io.ReadAll(resp.Body)
+	redactedResponseBody := redactVideoResponseBody(responseBody)
+	pollTrace.logUpstreamResponse(method, target, upstreamStartedAt, resp.StatusCode, redactedResponseBody, err)
 	if err != nil {
 		return fmt.Errorf("readAll failed for task %s: %w", taskId, err)
 	}
 
-	snap := task.Snapshot()
+	snap := previousSnapshot
 
 	taskResult := &relaycommon.TaskInfo{}
 	// try parse as New API response format
@@ -518,13 +549,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		}
 	}
 
-	redactedResponseBody := redactVideoResponseBody(responseBody)
 	task.Data = redactedResponseBody
-	var pollResponseLogBody []byte
-	nextStatus := model.TaskStatus(taskResult.Status)
-	if nextStatus != "" && (nextStatus != snap.Status || nextStatus == model.TaskStatusFailure) {
-		pollResponseLogBody = redactedResponseBody
-	}
 
 	if ch.Type == constant.ChannelTypeTurboVideo &&
 		taskResult.Status == model.TaskStatusSuccess &&
@@ -597,7 +622,6 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 
 	isDone := task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure
-	statePersisted := false
 	if isDone && snap.Status != task.Status {
 		won, err := task.UpdateWithStatus(snap.Status)
 		if err != nil {
@@ -609,23 +633,19 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			shouldRefund = false
 			shouldSettle = false
 		} else {
-			statePersisted = true
+			pollTrace.persisted = true
 		}
 	} else if !snap.Equal(task.Snapshot()) {
 		won, err := task.UpdateWithStatus(snap.Status)
 		if err != nil {
 			logger.LogError(ctx, fmt.Sprintf("Failed to update task %s: %s", task.TaskID, err.Error()))
 		} else if won {
-			statePersisted = true
+			pollTrace.persisted = true
 		}
 	} else {
 		// No changes, skip update
 		logger.LogDebug(ctx, "No update needed for task %s", task.TaskID)
 	}
-	if statePersisted && len(pollResponseLogBody) > 0 {
-		logVideoTaskPollResponse(ctx, ch, task, snap.Status, resp.StatusCode, pollResponseLogBody)
-	}
-
 	if shouldSettle {
 		settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
 	}
@@ -636,25 +656,127 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	return nil
 }
 
-// logVideoTaskPollResponse 仅记录已成功持久化的状态变化，避免轮询和多节点竞争产生重复日志。
-func logVideoTaskPollResponse(ctx context.Context, channel *model.Channel, task *model.Task, previousStatus model.TaskStatus, statusCode int, responseBody []byte) {
+type videoTaskPollTrace struct {
+	ctx                context.Context
+	channel            *model.Channel
+	task               *model.Task
+	provider           string
+	originRequestID    string
+	previousStatus     model.TaskStatus
+	startedAt          time.Time
+	upstreamStatusCode int
+	persisted          bool
+}
+
+func newVideoTaskPollTrace(parent context.Context, channel *model.Channel, task *model.Task, previousStatus model.TaskStatus) *videoTaskPollTrace {
+	originRequestID := strings.TrimSpace(task.GetRequestID())
+	traceID := originRequestID
+	if traceID == "" {
+		traceID = strings.TrimSpace(task.TaskID)
+	}
+	if traceID != "" {
+		parent = context.WithValue(parent, common.RequestIdKey, traceID)
+	}
+	return &videoTaskPollTrace{
+		ctx:             parent,
+		channel:         channel,
+		task:            task,
+		provider:        constant.GetChannelTypeName(channel.Type),
+		originRequestID: originRequestID,
+		previousStatus:  previousStatus,
+		startedAt:       time.Now(),
+	}
+}
+
+func (trace *videoTaskPollTrace) correlationFields() string {
+	return fmt.Sprintf(
+		"origin_request_id=%q public_task_id=%q upstream_task_id=%q channel_id=%d channel_name=%q provider=%q platform=%q",
+		trace.originRequestID,
+		trace.task.TaskID,
+		trace.task.GetUpstreamTaskID(),
+		trace.channel.Id,
+		trace.channel.Name,
+		trace.provider,
+		trace.task.Platform,
+	)
+}
+
+func (trace *videoTaskPollTrace) logRequest(requestBody []byte) {
+	logger.LogInfo(trace.ctx, fmt.Sprintf(
+		"video_task_poll_request %s previous_status=%q body=%s",
+		trace.correlationFields(),
+		trace.previousStatus,
+		logger.FormatPayloadForLog(string(requestBody)),
+	))
+}
+
+func videoTaskPollRequestMetadata(response *http.Response, fallbackTarget string) (string, string) {
+	method := "UNKNOWN"
+	target := strings.TrimSpace(fallbackTarget)
+	if response != nil && response.Request != nil {
+		if value := strings.TrimSpace(response.Request.Method); value != "" {
+			method = value
+		}
+		if response.Request.URL != nil {
+			target = response.Request.URL.String()
+		}
+	}
+	return method, relaycommon.SanitizeURLForLog(target)
+}
+
+func (trace *videoTaskPollTrace) logUpstreamRequest(method, target string, requestBody []byte) {
+	logger.LogInfo(trace.ctx, fmt.Sprintf(
+		"video_upstream_request stage=%q attempt=1 %s method=%q target=%q body=%s",
+		"poll",
+		trace.correlationFields(),
+		method,
+		target,
+		logger.FormatPayloadForLog(string(requestBody)),
+	))
+}
+
+func (trace *videoTaskPollTrace) logUpstreamResponse(method, target string, startedAt time.Time, statusCode int, responseBody []byte, responseErr error) {
 	message := fmt.Sprintf(
-		"video_task_poll_response public_task_id=%q upstream_task_id=%q channel_id=%d channel_name=%q platform=%q previous_status=%q status=%q status_code=%d body=%s",
-		task.TaskID,
-		task.GetUpstreamTaskID(),
-		channel.Id,
-		channel.Name,
-		task.Platform,
-		previousStatus,
-		task.Status,
+		"video_upstream_response stage=%q attempt=1 duration_ms=%d %s method=%q target=%q status_code=%d body=%s",
+		"poll",
+		time.Since(startedAt).Milliseconds(),
+		trace.correlationFields(),
+		method,
+		target,
 		statusCode,
 		logger.FormatPayloadForLog(unifiedVideoUpstreamBodyPreview(responseBody)),
 	)
-	if task.Status == model.TaskStatusFailure {
-		logger.LogWarn(ctx, message)
+	if responseErr != nil {
+		message += fmt.Sprintf(" error=%q", responseErr.Error())
+	}
+	if statusCode >= http.StatusBadRequest || responseErr != nil {
+		logger.LogWarn(trace.ctx, message)
 		return
 	}
-	logger.LogInfo(ctx, message)
+	logger.LogInfo(trace.ctx, message)
+}
+
+// finish 记录轮询解析和持久化结果，即使状态未变或 CAS 竞争失败也保留完整诊断链路。
+func (trace *videoTaskPollTrace) finish(pollErr error) {
+	message := fmt.Sprintf(
+		"video_task_poll_response duration_ms=%d %s previous_status=%q status=%q progress=%q status_changed=%t persisted=%t status_code=%d",
+		time.Since(trace.startedAt).Milliseconds(),
+		trace.correlationFields(),
+		trace.previousStatus,
+		trace.task.Status,
+		trace.task.Progress,
+		trace.previousStatus != trace.task.Status,
+		trace.persisted,
+		trace.upstreamStatusCode,
+	)
+	if pollErr != nil {
+		message += fmt.Sprintf(" error=%q", pollErr.Error())
+	}
+	if pollErr != nil || trace.task.Status == model.TaskStatusFailure || trace.upstreamStatusCode >= http.StatusBadRequest {
+		logger.LogWarn(trace.ctx, message)
+		return
+	}
+	logger.LogInfo(trace.ctx, message)
 }
 
 func redactVideoResponseBody(body []byte) []byte {

@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -28,6 +30,7 @@ type taskPollingFetchAdaptor struct {
 	mu           sync.Mutex
 	taskIDs      []string
 	responseBody []byte
+	fetchErr     error
 	fetched      chan string
 	blockTaskID  string
 	blockStarted chan struct{}
@@ -96,6 +99,9 @@ func (a *taskPollingFetchAdaptor) FetchTask(_ string, _ string, body map[string]
 		default:
 		}
 	}
+	if a.fetchErr != nil {
+		return nil, a.fetchErr
+	}
 
 	responseBody := a.responseBody
 	if len(responseBody) == 0 {
@@ -116,6 +122,7 @@ func (a *taskPollingFetchAdaptor) FetchTask(_ string, _ string, body map[string]
 	return &http.Response{
 		StatusCode: http.StatusOK,
 		Body:       io.NopCloser(bytes.NewReader(responseBody)),
+		Request:    httptest.NewRequest(http.MethodGet, "https://polling.invalid/tasks/"+taskID, nil),
 	}, nil
 }
 
@@ -156,8 +163,10 @@ func seedTaskPollingChannel(t *testing.T, id int, disableSleep bool) {
 
 func seedPollingTask(t *testing.T, channelID int, publicID string, upstreamID string) *model.Task {
 	t.Helper()
+	requestID := "req_" + publicID
 	task := &model.Task{
 		TaskID:    publicID,
+		RequestId: requestID,
 		Platform:  constant.TaskPlatform("kling"),
 		UserId:    1,
 		ChannelId: channelID,
@@ -168,6 +177,7 @@ func seedPollingTask(t *testing.T, channelID int, publicID string, upstreamID st
 		UpdatedAt: time.Now().Unix(),
 		PrivateData: model.TaskPrivateData{
 			UpstreamTaskID: upstreamID,
+			RequestId:      requestID,
 		},
 	}
 	require.NoError(t, model.DB.Create(task).Error)
@@ -522,7 +532,7 @@ func TestUpdateVideoSingleTaskPersistsTurboVideoCDNResult(t *testing.T) {
 	assert.Equal(t, "https://new-video-storage.example.net/assets/source.png", gjson.GetBytes(saved.Data, "data.data.input.asset_url").String())
 }
 
-func TestUpdateVideoSingleTaskLogsPersistedStatusTransition(t *testing.T) {
+func TestUpdateVideoSingleTaskLogsCorrelatedPollingLifecycle(t *testing.T) {
 	truncate(t)
 
 	const channelID = 402
@@ -548,16 +558,26 @@ func TestUpdateVideoSingleTaskLogsPersistedStatusTransition(t *testing.T) {
 	require.NoError(t, err)
 
 	output := logBuffer.String()
+	assert.Contains(t, output, `| req_task_public_log | video_task_poll_request`)
+	assert.Equal(t, 1, strings.Count(output, "video_task_poll_request "))
+	assert.Equal(t, 1, strings.Count(output, "video_upstream_request "))
+	assert.Equal(t, 1, strings.Count(output, "video_upstream_response "))
 	assert.Equal(t, 1, strings.Count(output, "video_task_poll_response "))
+	assert.Contains(t, output, `origin_request_id="req_task_public_log"`)
 	assert.Contains(t, output, `public_task_id="task_public_log"`)
 	assert.Contains(t, output, `upstream_task_id="task_upstream_log"`)
 	assert.Contains(t, output, `channel_id=402 channel_name="polling_log_channel"`)
-	assert.Contains(t, output, `previous_status="IN_PROGRESS" status="FAILURE" status_code=200`)
-	assert.Contains(t, output, `body={"code":"success"`)
+	assert.Contains(t, output, `video_upstream_request stage="poll"`)
+	assert.Contains(t, output, `method="GET" target="https://polling.invalid/tasks/task_upstream_log"`)
+	assert.Contains(t, output, `video_upstream_response stage="poll"`)
+	assert.Contains(t, output, `status_code=200 body={"code":"success"`)
+	assert.Contains(t, output, `previous_status="IN_PROGRESS" status="FAILURE" progress="100%" status_changed=true persisted=true`)
+	assertTaskPollingLogOrder(t, output)
 	assert.NotContains(t, output, "Task task_public_log failed:")
+	assert.NotContains(t, output, "sk-test")
 }
 
-func TestUpdateVideoSingleTaskDoesNotLogUnchangedStatus(t *testing.T) {
+func TestUpdateVideoSingleTaskLogsUnchangedPollingLifecycle(t *testing.T) {
 	truncate(t)
 
 	const channelID = 403
@@ -581,10 +601,12 @@ func TestUpdateVideoSingleTaskDoesNotLogUnchangedStatus(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	assert.NotContains(t, logBuffer.String(), "video_task_poll_response ")
+	output := logBuffer.String()
+	assertTaskPollingLogOrder(t, output)
+	assert.Contains(t, output, `previous_status="IN_PROGRESS" status="IN_PROGRESS" progress="30%" status_changed=false persisted=true`)
 }
 
-func TestUpdateVideoSingleTaskDoesNotLogLostStatusRace(t *testing.T) {
+func TestUpdateVideoSingleTaskLogsLifecycleWhenStatusRaceIsLost(t *testing.T) {
 	truncate(t)
 
 	const channelID = 404
@@ -611,7 +633,60 @@ func TestUpdateVideoSingleTaskDoesNotLogLostStatusRace(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	assert.NotContains(t, logBuffer.String(), "video_task_poll_response ")
+	output := logBuffer.String()
+	assertTaskPollingLogOrder(t, output)
+	assert.Contains(t, output, `previous_status="IN_PROGRESS" status="FAILURE" progress="100%" status_changed=true persisted=false`)
+}
+
+func TestUpdateVideoSingleTaskLogsFailedPollingLifecycle(t *testing.T) {
+	truncate(t)
+
+	const channelID = 405
+	task := seedPollingTask(t, channelID, "task_public_fetch_error", "task_upstream_fetch_error")
+	channel := &model.Channel{
+		Id:     channelID,
+		Type:   constant.ChannelTypeKling,
+		Name:   "polling_error_channel",
+		Key:    "sk-must-not-leak",
+		Status: common.ChannelStatusEnabled,
+	}
+	adaptor := &taskPollingFetchAdaptor{fetchErr: errors.New("connection refused")}
+	logBuffer := captureTaskPollingLogs(t)
+
+	err := updateVideoSingleTask(
+		context.Background(),
+		adaptor,
+		channel,
+		task.GetUpstreamTaskID(),
+		map[string]*model.Task{task.GetUpstreamTaskID(): task},
+	)
+	require.ErrorContains(t, err, "connection refused")
+
+	output := logBuffer.String()
+	assertTaskPollingLogOrder(t, output)
+	assert.Contains(t, output, `| req_task_public_fetch_error | video_task_poll_request`)
+	assert.Contains(t, output, `video_upstream_response stage="poll"`)
+	assert.Contains(t, output, `status_code=0 body=<empty> error="connection refused"`)
+	assert.Contains(t, output, `video_task_poll_response`)
+	assert.Contains(t, output, `persisted=false status_code=0 error="fetchTask failed for task task_upstream_fetch_error: connection refused"`)
+	assert.NotContains(t, output, "sk-must-not-leak")
+}
+
+func assertTaskPollingLogOrder(t *testing.T, output string) {
+	t.Helper()
+	events := []string{
+		"video_task_poll_request ",
+		"video_upstream_request ",
+		"video_upstream_response ",
+		"video_task_poll_response ",
+	}
+	previousIndex := -1
+	for _, event := range events {
+		assert.Equal(t, 1, strings.Count(output, event))
+		index := strings.Index(output, event)
+		require.Greater(t, index, previousIndex)
+		previousIndex = index
+	}
 }
 
 func captureTaskPollingLogs(t *testing.T) *bytes.Buffer {
