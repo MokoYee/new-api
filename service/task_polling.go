@@ -1048,7 +1048,7 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		RecalculateTaskQuota(ctx, task, actualQuota, "adaptor计费调整")
 		return
 	}
-	// 2. 回退到 token 重算。VVDance 的结算契约只使用 completion_tokens。
+	// 2. 回退到 token 重算。部分 Seedance 上游的结算契约只使用 completion_tokens。
 	billingTokens := taskBillingTokenCount(task, taskResult)
 	if billingTokens > 0 {
 		RecalculateTaskQuotaByTokens(ctx, task, billingTokens)
@@ -1061,7 +1061,8 @@ func taskBillingTokenCount(task *model.Task, taskResult *relaycommon.TaskInfo) i
 	if task == nil || taskResult == nil {
 		return 0
 	}
-	if task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVVDance)) {
+	if task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVVDance)) ||
+		task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeHCAtom)) {
 		return taskResult.CompletionTokens
 	}
 	return taskResult.TotalTokens

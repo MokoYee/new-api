@@ -40,6 +40,7 @@ import (
 	taskGemini "github.com/QuantumNous/new-api/relay/channel/task/gemini"
 	taskgenericvideo "github.com/QuantumNous/new-api/relay/channel/task/genericvideo"
 	"github.com/QuantumNous/new-api/relay/channel/task/hailuo"
+	taskhcatom "github.com/QuantumNous/new-api/relay/channel/task/hcatom"
 	taskjimeng "github.com/QuantumNous/new-api/relay/channel/task/jimeng"
 	"github.com/QuantumNous/new-api/relay/channel/task/kling"
 	tasksora "github.com/QuantumNous/new-api/relay/channel/task/sora"
@@ -183,6 +184,8 @@ func GetTaskAdaptor(platform constant.TaskPlatform) channel.TaskAdaptor {
 			return &taskeclouddance.TaskAdaptor{}
 		case constant.ChannelTypeBytePlusDance:
 			return &taskbyteplusdance.TaskAdaptor{}
+		case constant.ChannelTypeHCAtom:
+			return &taskhcatom.TaskAdaptor{}
 		}
 	}
 	return nil

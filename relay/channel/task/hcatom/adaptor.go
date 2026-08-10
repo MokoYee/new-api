@@ -1,0 +1,316 @@
+package hcatom
+
+import (
+	"bytes"
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	taskdto "github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
+	hcatompkg "github.com/QuantumNous/new-api/pkg/hcatom"
+	"github.com/QuantumNous/new-api/relay/channel"
+	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+	"github.com/pkg/errors"
+	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
+)
+
+type TaskAdaptor struct {
+	taskcommon.BaseBilling
+	apiKey        string
+	baseURL       string
+	credentialErr error
+}
+
+type submitRequest struct {
+	Model       string  `json:"model"`
+	CallbackURL *string `json:"callback_url,omitempty"`
+	Content     []struct {
+		Type string `json:"type"`
+	} `json:"content"`
+	Duration *int `json:"duration,omitempty"`
+}
+
+func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
+	if info == nil || info.ChannelMeta == nil {
+		a.credentialErr = fmt.Errorf("channel metadata is required")
+		return
+	}
+	baseURL, err := hcatompkg.NormalizeHTTPSOrigin(info.ChannelBaseUrl)
+	if err != nil {
+		a.credentialErr = err
+		return
+	}
+	apiKey, err := hcatompkg.NormalizeAPIKey(info.ApiKey)
+	if err != nil {
+		a.credentialErr = err
+		return
+	}
+	a.baseURL = baseURL
+	a.apiKey = apiKey
+}
+
+func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) *taskdto.TaskError {
+	if a.credentialErr != nil {
+		return service.TaskErrorWrapperLocal(a.credentialErr, "invalid_channel_credentials", http.StatusInternalServerError)
+	}
+	var request submitRequest
+	if err := common.UnmarshalBodyReusable(c, &request); err != nil {
+		return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
+	}
+	if strings.TrimSpace(request.Model) == "" {
+		return service.TaskErrorWrapperLocal(fmt.Errorf("model is required"), "invalid_request", http.StatusBadRequest)
+	}
+	if len(request.Content) == 0 {
+		return service.TaskErrorWrapperLocal(fmt.Errorf("content is required"), "invalid_request", http.StatusBadRequest)
+	}
+	if request.CallbackURL != nil && strings.TrimSpace(*request.CallbackURL) != "" {
+		// 平台尚未代理上游回调；直传客户地址会在回调中暴露上游任务 ID。
+		return service.TaskErrorWrapperLocal(fmt.Errorf("callback_url is not supported for this channel"), "invalid_request", http.StatusBadRequest)
+	}
+	if request.Duration != nil && (*request.Duration < -1 || *request.Duration > relaycommon.MaxTaskDurationSeconds) {
+		return service.TaskErrorWrapperLocal(
+			fmt.Errorf("duration must be between -1 and %d", relaycommon.MaxTaskDurationSeconds),
+			"invalid_duration",
+			http.StatusBadRequest,
+		)
+	}
+	if info.TaskRelayInfo == nil {
+		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
+	}
+	info.TaskRelayInfo.PollingKey = a.apiKey
+	info.Action = constant.TaskActionGenerate
+	return nil
+}
+
+func (a *TaskAdaptor) BuildRequestURL(*relaycommon.RelayInfo) (string, error) {
+	if a.credentialErr != nil {
+		return "", a.credentialErr
+	}
+	return a.baseURL + submitPath, nil
+}
+
+func (a *TaskAdaptor) BuildRequestHeader(_ *gin.Context, req *http.Request, _ *relaycommon.RelayInfo) error {
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+a.apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	return nil
+}
+
+func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayInfo) (io.Reader, error) {
+	storage, err := common.GetBodyStorage(c)
+	if err != nil {
+		return nil, errors.Wrap(err, "get_request_body_failed")
+	}
+	body, err := storage.Bytes()
+	if err != nil {
+		return nil, errors.Wrap(err, "read_request_body_failed")
+	}
+	if info.IsModelMapped && strings.TrimSpace(info.UpstreamModelName) != "" {
+		body, err = sjson.SetBytes(body, "model", strings.TrimSpace(info.UpstreamModelName))
+		if err != nil {
+			return nil, errors.Wrap(err, "map_model_failed")
+		}
+	}
+	return bytes.NewReader(body), nil
+}
+
+func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, requestBody io.Reader) (*http.Response, error) {
+	return channel.DoTaskApiRequest(a, c, info, requestBody)
+}
+
+func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (string, []byte, *taskdto.TaskError) {
+	responseBody, err := io.ReadAll(io.LimitReader(resp.Body, maxTaskResponseSize+1))
+	_ = resp.Body.Close()
+	if err != nil {
+		return "", nil, service.TaskErrorWrapper(err, "read_response_body_failed", http.StatusInternalServerError)
+	}
+	if len(responseBody) > maxTaskResponseSize {
+		return "", nil, service.TaskErrorWrapper(fmt.Errorf("upstream task response exceeds %d bytes", maxTaskResponseSize), "invalid_response", http.StatusBadGateway)
+	}
+	upstreamTaskID := strings.TrimSpace(gjson.GetBytes(responseBody, "id").String())
+	if upstreamTaskID == "" {
+		return "", nil, service.TaskErrorWrapper(fmt.Errorf("task identifier is empty"), "invalid_response", http.StatusBadGateway)
+	}
+	if info.TaskRelayInfo != nil {
+		info.TaskRelayInfo.UpstreamRequestID = firstNonEmptyHeader(resp.Header, "X-Request-Id", "X-Request-ID", "Request-Id")
+	}
+	video := dto.NewOpenAIVideo()
+	video.ID = info.PublicTaskID
+	video.TaskID = info.PublicTaskID
+	video.CreatedAt = time.Now().Unix()
+	video.Model = info.OriginModelName
+	c.JSON(http.StatusOK, video)
+	taskData, err := common.Marshal(video)
+	if err != nil {
+		return "", nil, service.TaskErrorWrapper(err, "marshal_task_response_failed", http.StatusInternalServerError)
+	}
+	return upstreamTaskID, taskData, nil
+}
+
+func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy string) (*http.Response, error) {
+	taskID, ok := body["task_id"].(string)
+	if !ok || strings.TrimSpace(taskID) == "" {
+		return nil, fmt.Errorf("invalid task_id")
+	}
+	baseURL, err := hcatompkg.NormalizeHTTPSOrigin(baseURL)
+	if err != nil {
+		return nil, err
+	}
+	key, err = hcatompkg.NormalizeAPIKey(key)
+	if err != nil {
+		return nil, err
+	}
+	client, err := service.GetHttpClientWithProxy(proxy)
+	if err != nil {
+		return nil, fmt.Errorf("new proxy HTTP client: %w", err)
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	target := baseURL + fmt.Sprintf(fetchPath, url.PathEscape(strings.TrimSpace(taskID)))
+	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+key)
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if (resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest) ||
+		resp.StatusCode == http.StatusRequestTimeout || resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= http.StatusInternalServerError {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("upstream task query returned retryable HTTP %d", resp.StatusCode)
+	}
+	if resp.StatusCode >= http.StatusBadRequest {
+		responseBody, readErr := io.ReadAll(io.LimitReader(resp.Body, maxTaskResponseSize+1))
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return nil, readErr
+		}
+		if len(responseBody) > maxTaskResponseSize {
+			return nil, fmt.Errorf("upstream task response exceeds %d bytes", maxTaskResponseSize)
+		}
+		if gjson.ValidBytes(responseBody) && gjson.ParseBytes(responseBody).IsObject() {
+			responseBody, err = sjson.SetBytes(responseBody, "status", "failed")
+		} else {
+			responseBody, err = common.Marshal(map[string]any{
+				"status": "failed",
+				"error":  map[string]string{"code": fmt.Sprintf("HTTP_%d", resp.StatusCode), "message": "upstream task query failed"},
+			})
+		}
+		if err != nil {
+			return nil, fmt.Errorf("normalize upstream task error response: %w", err)
+		}
+		resp.Body = io.NopCloser(bytes.NewReader(responseBody))
+		resp.ContentLength = int64(len(responseBody))
+	}
+	return resp, nil
+}
+
+func (a *TaskAdaptor) ParseTaskResult(body []byte) (*relaycommon.TaskInfo, error) {
+	if !gjson.ValidBytes(body) || !gjson.ParseBytes(body).IsObject() {
+		return nil, fmt.Errorf("invalid task response body")
+	}
+	status := normalizeStatus(strings.TrimSpace(gjson.GetBytes(body, "status").String()))
+	errorCode := strings.TrimSpace(gjson.GetBytes(body, "error.code").String())
+	errorMessage := strings.TrimSpace(gjson.GetBytes(body, "error.message").String())
+	if status == "" && (errorCode != "" || errorMessage != "") {
+		status = model.TaskStatusFailure
+	}
+	if status == "" {
+		status = model.TaskStatusInProgress
+	}
+	result := &relaycommon.TaskInfo{Status: status}
+	if progress := strings.TrimSpace(gjson.GetBytes(body, "progress").String()); progress != "" {
+		if !strings.HasSuffix(progress, "%") {
+			if value, parseErr := strconv.Atoi(progress); parseErr == nil {
+				progress = fmt.Sprintf("%d%%", value)
+			}
+		}
+		result.Progress = progress
+	}
+	if status == model.TaskStatusSuccess {
+		result.Url = strings.TrimSpace(gjson.GetBytes(body, "content.video_url").String())
+		if result.Url == "" {
+			return nil, fmt.Errorf("successful task response is missing content.video_url")
+		}
+		result.CompletionTokens, result.TotalTokens = relaycommon.ExtractTaskUsageTokens(body)
+		if result.CompletionTokens <= 0 {
+			return nil, fmt.Errorf("successful task response is missing usage.completion_tokens")
+		}
+	}
+	if status == model.TaskStatusFailure {
+		result.Reason = errorMessage
+		if errorCode != "" {
+			if result.Reason == "" {
+				result.Reason = errorCode
+			} else {
+				result.Reason = errorCode + ": " + result.Reason
+			}
+		}
+		if result.Reason == "" {
+			result.Reason = "task failed"
+		}
+	}
+	return result, nil
+}
+
+func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
+	video := dto.NewOpenAIVideo()
+	video.ID = task.TaskID
+	video.TaskID = task.TaskID
+	video.Status = task.Status.ToVideoStatus()
+	video.SetProgressStr(task.Progress)
+	video.CreatedAt = task.CreatedAt
+	video.CompletedAt = task.UpdatedAt
+	video.Model = task.Properties.OriginModelName
+	video.SetMetadata("url", task.GetResultURL())
+	if task.Status == model.TaskStatusFailure && strings.TrimSpace(task.FailReason) != "" {
+		video.Error = &dto.OpenAIVideoError{Message: task.FailReason}
+	}
+	return common.Marshal(video)
+}
+
+func (a *TaskAdaptor) GetModelList() []string { return ModelList }
+
+func (a *TaskAdaptor) GetChannelName() string { return ChannelName }
+
+func firstNonEmptyHeader(header http.Header, names ...string) string {
+	for _, name := range names {
+		if value := strings.TrimSpace(header.Get(name)); value != "" {
+			return value
+		}
+	}
+	return ""
+}
+
+func normalizeStatus(status string) string {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "queued":
+		return model.TaskStatusQueued
+	case "running":
+		return model.TaskStatusInProgress
+	case "succeeded":
+		return model.TaskStatusSuccess
+	case "failed", "cancelled", "canceled":
+		return model.TaskStatusFailure
+	default:
+		return ""
+	}
+}

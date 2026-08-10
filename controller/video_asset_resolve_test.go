@@ -677,6 +677,7 @@ func TestShouldRepairStaleVideoAssetUsesUnifiedProviderRegistry(t *testing.T) {
 		want              bool
 	}{
 		{name: "BytePlus unified task", officialVideoTask: true, provider: model.VideoAssetProviderBytePlusDance, want: true},
+		{name: "HC Atom unified task", officialVideoTask: true, provider: model.VideoAssetProviderHCAtom, want: true},
 		{name: "Turbo unified task", officialVideoTask: true, provider: model.VideoAssetProviderTurboVideo, want: true},
 		{name: "unregistered provider", officialVideoTask: true, provider: "unregistered", want: false},
 		{name: "dedicated compatibility task", officialVideoTask: false, provider: model.VideoAssetProviderBytePlusDance, want: false},

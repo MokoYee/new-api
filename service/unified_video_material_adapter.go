@@ -112,6 +112,7 @@ var videoMaterialAdapterRegistry = []videoMaterialAdapterRegistration{
 	{ChannelType: constant.ChannelTypeVVDance, Factory: func() videoMaterialAdapter { return vvdanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeECloudDance, Factory: func() videoMaterialAdapter { return ecloudDanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeBytePlusDance, Factory: func() videoMaterialAdapter { return bytePlusDanceVideoMaterialAdapter{} }},
+	{ChannelType: constant.ChannelTypeHCAtom, Factory: func() videoMaterialAdapter { return hcAtomVideoMaterialAdapter{} }},
 }
 
 // IsUnifiedVideoMaterialProvider 判断素材记录是否属于已注册的统一素材适配器。

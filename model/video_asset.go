@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	sqlitedriver "github.com/glebarez/go-sqlite"
+	"github.com/go-sql-driver/mysql"
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/gorm"
 )
 
@@ -16,6 +20,7 @@ const (
 	VideoAssetProviderTurboVideo    = "turbo_video"
 	VideoAssetProviderECloudDance   = "ecloud_dance"
 	VideoAssetProviderBytePlusDance = "byteplus_dance"
+	VideoAssetProviderHCAtom        = "hc_atom"
 	VideoAssetStatusCompleted       = "completed"
 	VideoAssetStatusStale           = "stale"
 	VideoAssetStatusRepairing       = "repairing"
@@ -77,7 +82,29 @@ func (a *VideoAsset) PublicAssetURL() string {
 }
 
 func NewVideoAssetID() string {
-	return "asset-" + common.GetTimeString() + "-" + strings.ToLower(common.GetRandomString(5))
+	return "asset-" + time.Now().UTC().Format("20060102150405") + "-" + strings.ToLower(common.GetRandomString(5))
+}
+
+// IsVideoAssetPublicIDConflict 仅识别平台素材公开 ID 的唯一索引冲突。
+// 幂等键等其他唯一约束必须交给调用方处理，不能通过更换素材 ID 掩盖。
+func IsVideoAssetPublicIDConflict(err error) bool {
+	if err == nil {
+		return false
+	}
+	const publicIDIndex = "idx_video_assets_public_asset_id"
+	var mysqlErr *mysql.MySQLError
+	if errors.As(err, &mysqlErr) {
+		return mysqlErr.Number == 1062 && strings.Contains(strings.ToLower(mysqlErr.Message), publicIDIndex)
+	}
+	var postgresErr *pgconn.PgError
+	if errors.As(err, &postgresErr) {
+		return postgresErr.Code == "23505" && strings.EqualFold(postgresErr.ConstraintName, publicIDIndex)
+	}
+	var sqliteErr *sqlitedriver.Error
+	if errors.As(err, &sqliteErr) {
+		return sqliteErr.Code() == 2067 && strings.Contains(strings.ToLower(sqliteErr.Error()), "video_assets.public_asset_id")
+	}
+	return false
 }
 
 func NormalizeVideoAssetID(value string) string {

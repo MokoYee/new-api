@@ -446,9 +446,18 @@ export const channelFormSchema = z
   })
   .superRefine((data, ctx) => {
     if (
-      [3, 8, 36, 45, CHANNEL_TYPE_NEW_API, 10020, 10021, 10022, 10023].includes(
-        data.type
-      ) &&
+      [
+        3,
+        8,
+        36,
+        45,
+        CHANNEL_TYPE_NEW_API,
+        10020,
+        10021,
+        10022,
+        10023,
+        10024,
+      ].includes(data.type) &&
       !normalizeBaseUrl(data.base_url)
     ) {
       addRequiredIssue(

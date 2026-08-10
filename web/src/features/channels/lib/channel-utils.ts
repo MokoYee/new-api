@@ -109,6 +109,7 @@ export function getChannelTypeIcon(type: number): string {
     10021: 'Doubao', // VVDance
     10022: 'Doubao', // ECloudDance
     10023: 'Doubao', // BytePlus Seedance
+    10024: 'Doubao', // HC Atom
 
     // Tools & Platforms
     37: 'Dify', // Dify

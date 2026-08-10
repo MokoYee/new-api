@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	byteplusdancepkg "github.com/QuantumNous/new-api/pkg/byteplusdance"
 	eclouddancepkg "github.com/QuantumNous/new-api/pkg/eclouddance"
+	hcatompkg "github.com/QuantumNous/new-api/pkg/hcatom"
 	vvdancepkg "github.com/QuantumNous/new-api/pkg/vvdance"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/ollama"
@@ -548,6 +549,22 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 			return fmt.Errorf("BytePlus Seedance 不支持多密钥模式")
 		}
 	}
+	if channel.Type == constant.ChannelTypeHCAtom {
+		if channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "" {
+			return fmt.Errorf("HC Atom 接入地址不能为空")
+		}
+		if _, err := hcatompkg.NormalizeHTTPSOrigin(*channel.BaseURL); err != nil {
+			return fmt.Errorf("HC Atom 接入地址格式错误：%s", err.Error())
+		}
+		if isAdd || strings.TrimSpace(channel.Key) != "" {
+			if _, err := hcatompkg.NormalizeAPIKey(channel.Key); err != nil {
+				return fmt.Errorf("HC Atom 凭证格式错误：%s", err.Error())
+			}
+		}
+		if channel.ChannelInfo.IsMultiKey {
+			return fmt.Errorf("HC Atom 不支持多密钥模式")
+		}
+	}
 
 	if channel.Type == constant.ChannelTypeNewAPI && strings.TrimSpace(channel.GetBaseURL()) == "" {
 		return fmt.Errorf("New API channel base URL cannot be empty")
@@ -750,7 +767,8 @@ func AddChannel(c *gin.Context) {
 	}
 	if (addChannelRequest.Channel.Type == constant.ChannelTypeVVDance ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeECloudDance ||
-		addChannelRequest.Channel.Type == constant.ChannelTypeBytePlusDance) && addChannelRequest.Mode != "single" {
+		addChannelRequest.Channel.Type == constant.ChannelTypeBytePlusDance ||
+		addChannelRequest.Channel.Type == constant.ChannelTypeHCAtom) && addChannelRequest.Mode != "single" {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": constant.GetChannelTypeName(addChannelRequest.Channel.Type) + " 只支持单凭证创建模式",
@@ -1173,7 +1191,7 @@ func UpdateChannel(c *gin.Context) {
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
 	if (originChannel.Type == constant.ChannelTypeVVDance || originChannel.Type == constant.ChannelTypeECloudDance ||
-		originChannel.Type == constant.ChannelTypeBytePlusDance) &&
+		originChannel.Type == constant.ChannelTypeBytePlusDance || originChannel.Type == constant.ChannelTypeHCAtom) &&
 		typeProvided &&
 		channel.Type != originChannel.Type &&
 		strings.TrimSpace(channel.Key) == "" {
@@ -1246,6 +1264,25 @@ func UpdateChannel(c *gin.Context) {
 		}
 		if _, err := byteplusdancepkg.ParseCredentials(channel.Key); err != nil {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": "BytePlus Seedance 凭证格式错误：" + err.Error()})
+			return
+		}
+	}
+	if channel.Type == constant.ChannelTypeHCAtom {
+		hasKeyMode := channel.KeyMode != nil && strings.TrimSpace(*channel.KeyMode) != ""
+		hasMultiKeyMode := channel.MultiKeyMode != nil && strings.TrimSpace(*channel.MultiKeyMode) != "" && *channel.MultiKeyMode != "single"
+		if channel.ChannelInfo.IsMultiKey || hasKeyMode || hasMultiKeyMode {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "HC Atom 不支持多密钥或密钥追加模式"})
+			return
+		}
+		if strings.TrimSpace(channel.Key) == "" {
+			if originChannel.Type != constant.ChannelTypeHCAtom {
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "切换为 HC Atom 渠道时必须填写新的 API Key"})
+				return
+			}
+			channel.Key = originChannel.Key
+		}
+		if _, err := hcatompkg.NormalizeAPIKey(channel.Key); err != nil {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "HC Atom 凭证格式错误：" + err.Error()})
 			return
 		}
 	}

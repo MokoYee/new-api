@@ -708,12 +708,14 @@ func captureTaskPollingLogs(t *testing.T) *bytes.Buffer {
 	return logBuffer
 }
 
-func TestTaskBillingTokenCountUsesVVDanceCompletionTokens(t *testing.T) {
+func TestTaskBillingTokenCountUsesProviderCompletionTokens(t *testing.T) {
 	usage := &relaycommon.TaskInfo{CompletionTokens: 110000, TotalTokens: 120000}
 	vvdanceTask := &model.Task{Platform: constant.TaskPlatform("10021")}
+	hcAtomTask := &model.Task{Platform: constant.TaskPlatform("10024")}
 	genericTask := &model.Task{Platform: constant.TaskPlatform("10001")}
 
 	assert.Equal(t, 110000, taskBillingTokenCount(vvdanceTask, usage))
+	assert.Equal(t, 110000, taskBillingTokenCount(hcAtomTask, usage))
 	assert.Equal(t, 120000, taskBillingTokenCount(genericTask, usage))
 }
 

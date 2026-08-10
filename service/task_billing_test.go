@@ -1174,6 +1174,12 @@ func TestSettle_TieredVideoBillingUsesFrozenExpressionAndUpstreamTokens(t *testi
 			totalTokens:      999999,
 		},
 		{
+			name:             "hc atom prefers completion tokens",
+			platform:         constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeHCAtom)),
+			completionTokens: 100000,
+			totalTokens:      999999,
+		},
+		{
 			name:        "turbo falls back to total tokens",
 			platform:    constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTurboVideo)),
 			totalTokens: 100000,

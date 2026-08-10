@@ -693,7 +693,6 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		groupID = group.ID
 	}
 	asset := &model.VideoAsset{
-		PublicAssetID:      model.NewVideoAssetID(),
 		UserID:             c.GetInt("id"),
 		TokenID:            c.GetInt("token_id"),
 		IdempotencyKey:     idempotencyKey,
@@ -709,9 +708,9 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 	}
 	var insertErr error
 	if group == nil {
-		insertErr = model.InsertVideoAsset(asset)
+		insertErr = insertVideoAssetWithPublicIDRetry(asset, nil)
 	} else {
-		insertErr = model.InsertVideoAssetForActiveGroup(group, asset)
+		insertErr = insertVideoAssetWithPublicIDRetry(asset, group)
 		if errors.Is(insertErr, model.ErrVideoAssetGroupBindingChanged) && policy.allowCompatibleGroupRebind {
 			latestGroup, found, lookupErr := model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
 			if lookupErr != nil {
@@ -726,7 +725,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 			}
 			asset.ChannelID = channel.Id
 			asset.Provider = adapter.Provider()
-			insertErr = model.InsertVideoAssetForActiveGroup(group, asset)
+			insertErr = insertVideoAssetWithPublicIDRetry(asset, group)
 		}
 	}
 	if insertErr != nil {

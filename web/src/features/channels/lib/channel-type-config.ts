@@ -215,6 +215,16 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       models: 'Seedance model IDs mapped to BytePlus ep- endpoint IDs',
     },
   },
+  10024: {
+    id: 10024,
+    name: CHANNEL_TYPES[10024],
+    icon: 'openai',
+    hints: {
+      baseUrl: 'Base URL is required for this channel type',
+      key: 'Enter API key for this channel',
+      models: 'Seedance model IDs exposed by this channel',
+    },
+  },
 }
 
 /**

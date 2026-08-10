@@ -18,11 +18,13 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"gorm.io/gorm"
 )
 
 const (
-	VideoAssetAdapterXingyunTC = "xingyun_tc"
-	videoAssetDefaultTimeout   = 30 * time.Second
+	VideoAssetAdapterXingyunTC       = "xingyun_tc"
+	videoAssetDefaultTimeout         = 30 * time.Second
+	videoAssetPublicIDInsertAttempts = 3
 )
 
 type VideoAssetCreateResult struct {
@@ -88,7 +90,6 @@ func CreateVideoAsset(c *gin.Context, req dto.VideoAssetCreateRequest) (*model.V
 	}
 
 	asset := &model.VideoAsset{
-		PublicAssetID:    model.NewVideoAssetID(),
 		UserID:           c.GetInt("id"),
 		TokenID:          c.GetInt("token_id"),
 		Model:            req.Model,
@@ -106,10 +107,32 @@ func CreateVideoAsset(c *gin.Context, req dto.VideoAssetCreateRequest) (*model.V
 	if asset.AssetType == "" {
 		asset.AssetType = req.AssetType
 	}
-	if err := model.InsertVideoAsset(asset); err != nil {
+	if err := insertVideoAssetWithPublicIDRetry(asset, nil); err != nil {
 		return nil, err
 	}
 	return asset, nil
+}
+
+// insertVideoAssetWithPublicIDRetry 只重试公开 ID 的极低概率碰撞。
+// 素材组状态、渠道绑定和幂等键冲突必须原样返回，避免破坏并发语义。
+func insertVideoAssetWithPublicIDRetry(asset *model.VideoAsset, group *model.VideoAssetGroup) error {
+	if asset == nil {
+		return gorm.ErrInvalidData
+	}
+	var insertErr error
+	for attempt := 0; attempt < videoAssetPublicIDInsertAttempts; attempt++ {
+		asset.ID = 0
+		asset.PublicAssetID = model.NewVideoAssetID()
+		if group == nil {
+			insertErr = model.InsertVideoAsset(asset)
+		} else {
+			insertErr = model.InsertVideoAssetForActiveGroup(group, asset)
+		}
+		if insertErr == nil || !model.IsVideoAssetPublicIDConflict(insertErr) {
+			return insertErr
+		}
+	}
+	return insertErr
 }
 
 func TokenCanUseModel(c *gin.Context, modelName string) bool {

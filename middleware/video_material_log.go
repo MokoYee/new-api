@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
@@ -96,13 +97,8 @@ func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 				if channelName == "" {
 					channelName = channel.Name
 				}
-				switch channel.Type {
-				case constant.ChannelTypeTurboVideo:
-					provider = model.VideoAssetProviderTurboVideo
-				case constant.ChannelTypeVVDance:
-					provider = model.VideoAssetProviderVVDance
-				case constant.ChannelTypeBytePlusDance:
-					provider = model.VideoAssetProviderBytePlusDance
+				if registeredProvider, ok := service.UnifiedVideoMaterialProviderForChannel(channel); ok {
+					provider = registeredProvider
 				}
 			}
 		}

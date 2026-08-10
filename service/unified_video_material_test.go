@@ -84,6 +84,15 @@ func TestUnifiedVideoMaterialAssetPublicURLUsesRegisteredAdapterResponse(t *test
 			expected: "https://assets.example.com/byteplus.png?signature=four",
 		},
 		{
+			name: "hc atom response",
+			asset: &model.VideoAsset{
+				PublicAssetID: "asset-public-hc-atom", Provider: model.VideoAssetProviderHCAtom,
+				UpstreamAssetURL: "asset://upstream-hc-atom",
+				RawResponse:      `{"code":200,"msg":"success","data":{"id":"upstream-hc-atom","url":"https://assets.example.com/hc-atom.png?signature=five","status":"Active"}}`,
+			},
+			expected: "https://assets.example.com/hc-atom.png?signature=five",
+		},
+		{
 			name: "upstream id is hidden",
 			asset: &model.VideoAsset{
 				PublicAssetID: "asset-public-fallback", Provider: model.VideoAssetProviderTurboVideo,

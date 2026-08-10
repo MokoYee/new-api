@@ -175,8 +175,11 @@ All unified material reads and writes MUST query by `token_id` and public ID.
 `user_id` is audit metadata and MUST NOT be an authorization fallback. This
 also applies when `group_id` is absent or zero.
 
-Public responses MUST NOT expose upstream IDs, source URLs, channel metadata,
-credentials, or raw upstream responses.
+Public responses MUST NOT expose upstream IDs, channel metadata, credentials,
+or raw upstream responses. `GetAsset` may return an HTTP(S) material URL that
+the adapter has confirmed from the upstream detail response. It MUST NOT use
+the client's original upload URL as a substitute when the upstream URL is
+missing or invalid.
 
 ## 7. Stateful Channel Selection
 
@@ -225,6 +228,12 @@ semantics such as:
 - retryable create rejection;
 - capacity exhausted;
 - sanitized public code and message.
+
+For a confirmed upstream business rejection, the unified response may preserve
+the upstream `code` and `message` when both values are safe for clients and do
+not contain upstream identities, channel metadata, credentials, or internal
+diagnostics. Transport failures, unknown outcomes, malformed responses, and
+internal errors MUST continue to use stable provider-neutral errors.
 
 Recognize destructive recovery conditions only from verified status and error
 signatures. A fuzzy message match is insufficient. Provider-specific status

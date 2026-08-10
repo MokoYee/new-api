@@ -334,6 +334,27 @@ func TestValidateVVDanceChannel(t *testing.T) {
 	require.ErrorContains(t, validateChannel(&multiKey, true), "不支持多密钥")
 }
 
+func TestValidateHCAtomChannel(t *testing.T) {
+	baseURL := "https://atom.example.com"
+	valid := &model.Channel{
+		Type: constant.ChannelTypeHCAtom, BaseURL: &baseURL, Key: "sk-hc-atom", Group: "default",
+	}
+	require.NoError(t, validateChannel(valid, true))
+
+	baseURLWithPath := "https://atom.example.com/v3"
+	invalidBaseURL := *valid
+	invalidBaseURL.BaseURL = &baseURLWithPath
+	require.ErrorContains(t, validateChannel(&invalidBaseURL, true), "接入地址格式错误")
+
+	invalidCredentials := *valid
+	invalidCredentials.Key = "key-one|key-two"
+	require.ErrorContains(t, validateChannel(&invalidCredentials, true), "凭证格式错误")
+
+	multiKey := *valid
+	multiKey.ChannelInfo.IsMultiKey = true
+	require.ErrorContains(t, validateChannel(&multiKey, true), "不支持多密钥")
+}
+
 func TestValidateBytePlusDanceChannel(t *testing.T) {
 	baseURL := "https://ark.ap-southeast.bytepluses.com/api/v3"
 	valid := &model.Channel{
