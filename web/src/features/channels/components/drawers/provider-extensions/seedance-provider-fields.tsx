@@ -323,11 +323,6 @@ function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
                 {...field}
               />
             </FormControl>
-            <FormDescription>
-              {t(
-                'ProjectName used for all BytePlus material requests. It is managed by the channel and never read from client requests.'
-              )}
-            </FormDescription>
             <FormMessage />
           </FormItem>
         )}

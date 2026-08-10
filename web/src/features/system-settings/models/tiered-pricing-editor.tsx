@@ -164,17 +164,17 @@ const PRESET_GROUPS: PresetGroup[] = [
     presets: [
       {
         key: 'seedance-2-standard',
-        label: 'Seedance 2.0 Standard',
+        label: 'Seedance Standard',
         expr: 'param("resolution") == "4k" ? (param("input_has_video") == true ? tier("4k_video", c * 2.4) : tier("4k", c * 4)) : param("resolution") == "1080p" ? (param("input_has_video") == true ? tier("1080p_video", c * 4.7) : tier("1080p", c * 7.7)) : param("input_has_video") == true ? tier("480p_720p_video", c * 4.3) : tier("480p_720p", c * 7)',
       },
       {
         key: 'seedance-2-fast',
-        label: 'Seedance 2.0 Fast',
+        label: 'Seedance Fast',
         expr: 'param("input_has_video") == true ? tier("video_input", c * 3.3) : tier("image_text_input", c * 5.6)',
       },
       {
         key: 'seedance-2-mini',
-        label: 'Seedance 2.0 Mini',
+        label: 'Seedance Mini',
         expr: 'param("input_has_video") == true ? tier("video_input", c * 2.1) : tier("image_text_input", c * 3.5)',
       },
       {
