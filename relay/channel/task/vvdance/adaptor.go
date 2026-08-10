@@ -69,8 +69,12 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	if len(req.Content) == 0 {
 		return service.TaskErrorWrapperLocal(fmt.Errorf("content is required"), "invalid_request", http.StatusBadRequest)
 	}
-	if req.Duration != nil && *req.Duration != -1 && (*req.Duration < 4 || *req.Duration > 15) {
-		return service.TaskErrorWrapperLocal(fmt.Errorf("duration must be -1 or between 4 and 15"), "invalid_duration", http.StatusBadRequest)
+	if req.Duration != nil && (*req.Duration < -1 || *req.Duration > relaycommon.MaxTaskDurationSeconds) {
+		return service.TaskErrorWrapperLocal(
+			fmt.Errorf("duration must be between -1 and %d", relaycommon.MaxTaskDurationSeconds),
+			"invalid_duration",
+			http.StatusBadRequest,
+		)
 	}
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}

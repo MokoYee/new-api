@@ -40,17 +40,21 @@ func TestValidateRequestStoresOnlyVideoPollingCredential(t *testing.T) {
 	assert.NotContains(t, info.TaskRelayInfo.PollingKey, "material")
 }
 
-func TestValidateRequestDurationContract(t *testing.T) {
+func TestValidateRequestOnlyEnforcesDurationSafetyBounds(t *testing.T) {
 	tests := []struct {
 		name      string
 		duration  int
 		wantError bool
 	}{
 		{name: "smart", duration: -1},
-		{name: "minimum", duration: 4},
-		{name: "maximum", duration: 15},
-		{name: "below minimum", duration: 3, wantError: true},
-		{name: "above maximum", duration: 16, wantError: true},
+		{name: "zero passes through", duration: 0},
+		{name: "below legacy minimum passes through", duration: 3},
+		{name: "legacy maximum", duration: 15},
+		{name: "extended duration", duration: 30},
+		{name: "future duration", duration: 45},
+		{name: "safety maximum", duration: relaycommon.MaxTaskDurationSeconds},
+		{name: "below smart sentinel", duration: -2, wantError: true},
+		{name: "above safety maximum", duration: relaycommon.MaxTaskDurationSeconds + 1, wantError: true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
