@@ -69,7 +69,14 @@ export interface TaskLogFilters extends CommonFilters {
   taskId?: string
   requestId?: string
   username?: string
+  status?: TaskLogStatusFilter
 }
+
+export type TaskLogStatusFilter =
+  | 'NOT_START'
+  | 'IN_PROGRESS'
+  | 'SUCCESS'
+  | 'FAILURE'
 
 /**
  * Material library log filters (admin only)
@@ -436,6 +443,7 @@ export interface GetTaskLogsParams {
   task_id?: string
   request_id?: string
   username?: string
+  status?: TaskLogStatusFilter
   start_timestamp?: number
   end_timestamp?: number
 }

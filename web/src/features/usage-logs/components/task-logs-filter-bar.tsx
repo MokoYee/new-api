@@ -19,12 +19,27 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQueryClient, useIsFetching } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+
+import { TASK_STATUS } from '../constants'
 import { buildSearchParams } from '../lib/filter'
 import { getDefaultTimeRange } from '../lib/utils'
-import type { DrawingLogFilters, LogCategory, TaskLogFilters } from '../types'
+import type {
+  DrawingLogFilters,
+  LogCategory,
+  TaskLogFilters,
+  TaskLogStatusFilter,
+} from '../types'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
 import {
   LogsFilterField,
@@ -34,6 +49,7 @@ import {
 import { useLogsViewScope } from './usage-logs-provider'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
+const ALL_STATUS_VALUE = 'all'
 
 type TaskLikeLogCategory = Extract<LogCategory, 'drawing' | 'task'>
 type TaskLogsFilters = DrawingLogFilters | TaskLogFilters
@@ -103,6 +119,9 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
             ...(isAdmin && searchParams.username
               ? { username: searchParams.username }
               : {}),
+            ...(isAdmin && searchParams.status
+              ? { status: searchParams.status }
+              : {}),
           }
 
     setFilters(next)
@@ -114,6 +133,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     searchParams.filter,
     searchParams.requestId,
     searchParams.username,
+    searchParams.status,
     isAdmin,
   ])
 
@@ -175,8 +195,23 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       : t('Filter by task ID')
   const requestId = (filters as TaskLogFilters).requestId || ''
   const username = (filters as TaskLogFilters).username || ''
+  const status = (filters as TaskLogFilters).status
   const hasAdditionalFilters =
-    !!filterValue || !!requestId || !!username || !!filters.channel
+    !!filterValue || !!requestId || !!username || !!filters.channel || !!status
+  const statusItems = useMemo(
+    () => [
+      { value: ALL_STATUS_VALUE, label: t('All Status') },
+      { value: TASK_STATUS.SUCCESS, label: t('Success') },
+      { value: TASK_STATUS.IN_PROGRESS, label: t('In Progress') },
+      { value: TASK_STATUS.FAILURE, label: t('Failed') },
+      { value: TASK_STATUS.NOT_START, label: t('Not Started') },
+    ],
+    [t]
+  )
+  const statusValue = status ?? ALL_STATUS_VALUE
+  const statusLabel =
+    statusItems.find((item) => item.value === statusValue)?.label ??
+    t('All Status')
   const dateRangeFilter = (
     <LogsFilterField wide>
       <CompactDateTimeRangePicker
@@ -236,6 +271,34 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       />
     </LogsFilterField>
   ) : null
+  const statusFilter = props.logCategory === 'task' && isAdmin && (
+    <LogsFilterField>
+      <Select
+        items={statusItems}
+        value={statusValue}
+        onValueChange={(value) => {
+          const nextStatus =
+            value == null || value === ALL_STATUS_VALUE
+              ? undefined
+              : (value as TaskLogStatusFilter)
+          setFilters((prev) => ({ ...prev, status: nextStatus }))
+        }}
+      >
+        <SelectTrigger aria-label={t('Status')}>
+          <SelectValue>{statusLabel}</SelectValue>
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          <SelectGroup>
+            {statusItems.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </LogsFilterField>
+  )
 
   return (
     <LogsFilterToolbar
@@ -247,6 +310,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
           {requestIdFilter}
           {taskIdFilter}
           {channelFilter}
+          {statusFilter}
         </>
       }
       mobilePinnedFilters={dateRangeFilter}
@@ -256,11 +320,13 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
           {requestIdFilter}
           {taskIdFilter}
           {channelFilter}
+          {statusFilter}
         </>
       }
       mobileFilterCount={
-        [filterValue, requestId, username, filters.channel].filter(Boolean)
-          .length
+        [filterValue, requestId, username, filters.channel, status].filter(
+          Boolean
+        ).length
       }
       hasActiveFilters={hasAdditionalFilters}
       onSearch={handleApply}

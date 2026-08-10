@@ -28,6 +28,7 @@ describe('task log filters', () => {
         username: 'alice',
         requestId: 'req-1',
         taskId: 'task-1',
+        status: 'FAILURE',
       },
       'task'
     )
@@ -36,6 +37,7 @@ describe('task log filters', () => {
       username: 'alice',
       requestId: 'req-1',
       filter: 'task-1',
+      status: 'FAILURE',
     })
   })
 })

@@ -338,6 +338,13 @@ export async function fetchLogsByCategory(
           ...(isAdmin && searchParams.username
             ? { username: String(searchParams.username) }
             : {}),
+          ...(isAdmin && searchParams.status
+            ? {
+                status: String(
+                  searchParams.status
+                ) as GetTaskLogsParams['status'],
+              }
+            : {}),
         }
       : {}),
   }
