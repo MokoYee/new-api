@@ -24,7 +24,6 @@ const (
 	SystemTaskTypeVVDanceAssetPoll          = "vvdance_asset_poll"
 	SystemTaskTypeVideoAssetGroupCleanup    = "video_asset_group_cleanup"
 	SystemTaskTypeGatewayTelemetryRetention = "gateway_telemetry_retention"
-	SystemTaskTypeTaskRefundStatsRepairV1   = "task_refund_stats_repair_v1"
 )
 
 var ErrSystemTaskLockLost = errors.New("system task lock lost")

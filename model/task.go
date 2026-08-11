@@ -473,6 +473,11 @@ func (t *Task) UpdateQuota() error {
 	return DB.Model(t).Update("quota", t.Quota).Error
 }
 
+const (
+	TaskRefundUserStatsAdjustedKey    = "task_refund_user_stats_adjusted"
+	TaskRefundChannelStatsAdjustedKey = "task_refund_channel_stats_adjusted"
+)
+
 // RefundTaskUsedQuota 在一个主库事务内回冲异步任务累计到用户和渠道的用量。
 // 渠道可能在任务完成前被删除，此时只回冲仍存在的用户记录。
 func RefundTaskUsedQuota(userID int, channelID int, refundQuota int) error {
