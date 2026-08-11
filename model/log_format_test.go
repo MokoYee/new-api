@@ -8,6 +8,31 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestFormatUserLogsStripsManageOperatorDetails(t *testing.T) {
+	logs := []*Log{{
+		Type: LogTypeManage,
+		Ip:   "203.0.113.10",
+		Other: common.MapToJsonStr(map[string]interface{}{
+			"op": map[string]interface{}{
+				"action": "user.quota_add",
+				"params": map[string]interface{}{"note": "visible note"},
+			},
+			"admin_info": map[string]interface{}{
+				"admin_id":       9,
+				"admin_username": "operator",
+			},
+		}),
+	}}
+
+	formatUserLogs(logs, 0)
+
+	require.Empty(t, logs[0].Ip)
+	parsed, err := common.StrToMap(logs[0].Other)
+	require.NoError(t, err)
+	require.NotContains(t, parsed, "admin_info")
+	require.Contains(t, parsed, "op")
+}
+
 // TestFormatUserLogsStripsQuotaSaturation verifies the admin-only quota
 // saturation marker (nested under other.admin_info) is removed for non-admin
 // log views, since formatUserLogs strips the whole admin_info object.

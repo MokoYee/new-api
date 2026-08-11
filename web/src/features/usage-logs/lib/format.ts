@@ -451,9 +451,9 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'user.update': 'Updated user {{username}} (ID: {{id}})',
   'user.delete': 'Deleted user {{username}} (ID: {{id}})',
   'user.manage': 'Performed {{action}} on user {{username}} (ID: {{id}})',
-  'user.quota_add': 'Increased user quota by {{quota}}',
-  'user.quota_subtract': 'Decreased user quota by {{quota}}',
-  'user.quota_override': 'Overrode user quota from {{from}} to {{to}}',
+  'user.quota_add': 'Administrator increased quota by {{quota}}',
+  'user.quota_subtract': 'Administrator decreased quota by {{quota}}',
+  'user.quota_override': 'Administrator changed quota from {{from}} to {{to}}',
   'user.binding_clear': 'Cleared {{bindingType}} binding for user {{username}}',
   'user.2fa_disable': 'Force-disabled two-factor authentication for the user',
   'user.passkey_register': 'Registered a passkey',
@@ -553,5 +553,9 @@ export function renderAuditContent(
   if (!op?.action) return null
   const template = AUDIT_TEMPLATES[op.action]
   if (!template) return null
-  return t(template, (op.params ?? {}) as Record<string, unknown>)
+  const params = (op.params ?? {}) as Record<string, unknown>
+  const content = t(template, params)
+  const note = typeof params.note === 'string' ? params.note.trim() : ''
+  if (!op.action.startsWith('user.quota_') || !note) return content
+  return `${content} · ${t('Note')}: ${note}`
 }

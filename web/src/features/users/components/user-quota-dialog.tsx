@@ -31,6 +31,13 @@ import { cn } from '@/lib/utils'
 import { adjustUserQuota } from '../api'
 import type { QuotaAdjustMode } from '../types'
 
+const USER_VISIBLE_QUOTA_NOTE_MAX_LENGTH = 200
+const QUOTA_ADJUST_MODE_LABELS = {
+  add: 'Add',
+  subtract: 'Subtract',
+  override: 'Override',
+} as const
+
 interface UserQuotaDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
@@ -43,13 +50,14 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const { t } = useTranslation()
   const [mode, setMode] = useState<QuotaAdjustMode>('add')
   const [amount, setAmount] = useState('')
+  const [note, setNote] = useState('')
   const [loading, setLoading] = useState(false)
 
   const { meta: currencyMeta } = getCurrencyDisplay()
   const currencyLabel = getCurrencyLabel()
   const tokensOnly = currencyMeta.kind === 'tokens'
 
-  const amountValue = parseFloat(amount) || 0
+  const amountValue = Number.parseFloat(amount) || 0
   const quotaValue = parseQuotaFromDollars(Math.abs(amountValue))
 
   const getPreviewText = () => {
@@ -77,17 +85,17 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
     try {
       const value =
         mode === 'override' ? parseQuotaFromDollars(amountValue) : quotaValue
+      const normalizedNote = note.trim()
       const result = await adjustUserQuota({
         id: props.userId,
         action: 'add_quota',
         mode,
         value: mode === 'override' ? value : Math.abs(value),
+        note: normalizedNote || undefined,
       })
       if (result.success) {
         toast.success(t('Quota adjusted successfully'))
-        setAmount('')
-        setMode('add')
-        props.onOpenChange(false)
+        handleOpenChange(false)
         props.onSuccess()
       } else {
         toast.error(result.message || t('Failed to adjust quota'))
@@ -99,10 +107,13 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
     }
   }
 
-  const handleCancel = () => {
-    setAmount('')
-    setMode('add')
-    props.onOpenChange(false)
+  const handleOpenChange = (open: boolean) => {
+    if (!open) {
+      setAmount('')
+      setNote('')
+      setMode('add')
+    }
+    props.onOpenChange(open)
   }
 
   const placeholder = tokensOnly
@@ -112,14 +123,14 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   return (
     <Dialog
       open={props.open}
-      onOpenChange={props.onOpenChange}
+      onOpenChange={handleOpenChange}
       title={t('Adjust Quota')}
       description={t('Select an operation mode and enter the amount')}
       contentHeight='auto'
       bodyClassName='space-y-4'
       footer={
         <>
-          <Button variant='outline' onClick={handleCancel}>
+          <Button variant='outline' onClick={() => handleOpenChange(false)}>
             {t('Cancel')}
           </Button>
           <Button onClick={handleConfirm} disabled={loading}>
@@ -149,21 +160,18 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
                   setAmount('')
                 }}
               >
-                {m === 'add'
-                  ? t('Add')
-                  : m === 'subtract'
-                    ? t('Subtract')
-                    : t('Override')}
+                {t(QUOTA_ADJUST_MODE_LABELS[m])}
               </Button>
             ))}
           </div>
         </div>
 
         <div className='space-y-2'>
-          <Label>
+          <Label htmlFor='quota-adjust-amount'>
             {t('Amount')} ({currencyLabel})
           </Label>
           <Input
+            id='quota-adjust-amount'
             type='number'
             step={tokensOnly ? 1 : 0.000001}
             min={mode === 'override' ? undefined : 0}
@@ -173,6 +181,18 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
             onKeyDown={(e) => {
               if (e.key === 'Enter') handleConfirm()
             }}
+          />
+        </div>
+
+        <div className='space-y-2'>
+          <Label htmlFor='quota-adjust-note'>
+            {t('Note (visible to user)')}
+          </Label>
+          <Input
+            id='quota-adjust-note'
+            maxLength={USER_VISIBLE_QUOTA_NOTE_MAX_LENGTH}
+            value={note}
+            onChange={(event) => setNote(event.target.value)}
           />
         </div>
       </div>

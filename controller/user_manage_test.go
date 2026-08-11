@@ -159,3 +159,130 @@ func TestManageUserDeleteReturnsImmediatelyAndUnknownActionFails(t *testing.T) {
 	assert.EqualValues(t, 1, unchanged.AuthVersion)
 	assert.Equal(t, common.UserStatusEnabled, unchanged.Status)
 }
+
+func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	testCases := []struct {
+		name            string
+		mode            string
+		value           int
+		note            string
+		expectedQuota   int
+		expectedAction  string
+		expectedContent string
+	}{
+		{
+			name:            "add with visible note",
+			mode:            "add",
+			value:           250,
+			note:            "August service credit",
+			expectedQuota:   1_250,
+			expectedAction:  "user.quota_add",
+			expectedContent: "Administrator increased quota by",
+		},
+		{
+			name:            "subtract without note",
+			mode:            "subtract",
+			value:           250,
+			expectedQuota:   750,
+			expectedAction:  "user.quota_subtract",
+			expectedContent: "Administrator decreased quota by",
+		},
+		{
+			name:            "override with visible note",
+			mode:            "override",
+			value:           2_000,
+			note:            "Renewal adjustment",
+			expectedQuota:   2_000,
+			expectedAction:  "user.quota_override",
+			expectedContent: "Administrator changed quota from",
+		},
+	}
+
+	for index, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			user := model.User{
+				Username: fmt.Sprintf("quota-target-%d", index), Password: "password",
+				Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", Quota: 1_000,
+				AffCode: fmt.Sprintf("quota-aff-%d", index),
+			}
+			require.NoError(t, db.Create(&user).Error)
+			body, err := common.Marshal(map[string]interface{}{
+				"id": user.Id, "action": "add_quota", "mode": testCase.mode,
+				"value": testCase.value, "note": testCase.note,
+			})
+			require.NoError(t, err)
+
+			recorder := performManageUserRequest(t, string(body))
+
+			assert.Contains(t, recorder.Body.String(), `"success":true`)
+			var updated model.User
+			require.NoError(t, db.First(&updated, user.Id).Error)
+			assert.Equal(t, testCase.expectedQuota, updated.Quota)
+
+			var auditLogs []model.Log
+			require.NoError(t, db.Where("user_id = ?", user.Id).Find(&auditLogs).Error)
+			require.Len(t, auditLogs, 1)
+			auditLog := auditLogs[0]
+			assert.Equal(t, model.LogTypeManage, auditLog.Type)
+			assert.Equal(t, user.Username, auditLog.Username)
+			assert.Contains(t, auditLog.Content, testCase.expectedContent)
+			if testCase.note == "" {
+				assert.NotContains(t, auditLog.Content, "Note:")
+			} else {
+				assert.Contains(t, auditLog.Content, "Note: "+testCase.note)
+			}
+
+			other, err := common.StrToMap(auditLog.Other)
+			require.NoError(t, err)
+			op, ok := other["op"].(map[string]interface{})
+			require.True(t, ok)
+			assert.Equal(t, testCase.expectedAction, op["action"])
+			params, ok := op["params"].(map[string]interface{})
+			require.True(t, ok)
+			if testCase.note == "" {
+				assert.NotContains(t, params, "note")
+			} else {
+				assert.Equal(t, testCase.note, params["note"])
+			}
+			adminInfo, ok := other["admin_info"].(map[string]interface{})
+			require.True(t, ok)
+			assert.Equal(t, "root-operator", adminInfo["admin_username"])
+
+			userLogs, total, err := model.GetUserLogs(user.Id, model.LogTypeManage, 0, 0, "", "", 0, 10, "", "", "")
+			require.NoError(t, err)
+			assert.Equal(t, int64(1), total)
+			require.Len(t, userLogs, 1)
+			assert.Empty(t, userLogs[0].Ip)
+			userOther, err := common.StrToMap(userLogs[0].Other)
+			require.NoError(t, err)
+			assert.NotContains(t, userOther, "admin_info")
+			assert.Contains(t, userOther, "op")
+		})
+	}
+}
+
+func TestManageUserQuotaAdjustmentRejectsInvalidVisibleNoteBeforeUpdate(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	user := model.User{
+		Username: "quota-invalid-note", Password: "password", Role: common.RoleCommonUser,
+		Status: common.UserStatusEnabled, Group: "default", Quota: 1_000,
+	}
+	require.NoError(t, db.Create(&user).Error)
+
+	for _, note := range []string{strings.Repeat("界", manageUserQuotaNoteMaxRunes+1), "line one\nline two"} {
+		body, err := common.Marshal(map[string]interface{}{
+			"id": user.Id, "action": "add_quota", "mode": "add", "value": 250, "note": note,
+		})
+		require.NoError(t, err)
+		recorder := performManageUserRequest(t, string(body))
+		assert.Contains(t, recorder.Body.String(), `"success":false`)
+	}
+
+	var updated model.User
+	require.NoError(t, db.First(&updated, user.Id).Error)
+	assert.Equal(t, 1_000, updated.Quota)
+	var logCount int64
+	require.NoError(t, db.Model(&model.Log{}).Count(&logCount).Error)
+	assert.Zero(t, logCount)
+}

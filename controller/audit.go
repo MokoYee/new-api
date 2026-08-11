@@ -3,6 +3,7 @@ package controller
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -20,9 +21,9 @@ var auditContentTemplates = map[string]string{
 	"user.update":                "Updated user ${username} (ID: ${id})",
 	"user.delete":                "Deleted user ${username} (ID: ${id})",
 	"user.manage":                "Performed ${action} on user ${username} (ID: ${id})",
-	"user.quota_add":             "Increased user quota by ${quota}",
-	"user.quota_subtract":        "Decreased user quota by ${quota}",
-	"user.quota_override":        "Overrode user quota from ${from} to ${to}",
+	"user.quota_add":             "Administrator increased quota by ${quota}",
+	"user.quota_subtract":        "Administrator decreased quota by ${quota}",
+	"user.quota_override":        "Administrator changed quota from ${from} to ${to}",
 	"user.binding_clear":         "Cleared ${bindingType} binding for user ${username}",
 	"user.2fa_disable":           "Force-disabled two-factor authentication for the user",
 	"user.passkey_register":      "Registered a passkey",
@@ -63,12 +64,18 @@ func auditContentEN(action string, params map[string]interface{}) string {
 	if !ok {
 		return action
 	}
-	return os.Expand(tmpl, func(key string) string {
+	content := os.Expand(tmpl, func(key string) string {
 		if v, ok := params[key]; ok {
 			return fmt.Sprintf("%v", v)
 		}
 		return ""
 	})
+	if strings.HasPrefix(action, "user.quota_") {
+		if note, ok := params["note"].(string); ok && strings.TrimSpace(note) != "" {
+			content += "; Note: " + strings.TrimSpace(note)
+		}
+	}
+	return content
 }
 
 // auditOperatorInfo 从上下文构建操作者身份信息（管理员 id/用户名/角色）。
@@ -111,6 +118,16 @@ func recordManageAuditFor(c *gin.Context, targetUserId int, action string, param
 		params["target_user_id"] = targetUserId
 	}
 	model.RecordOperationAuditLog(operatorUserId, auditContentEN(action, params), c.ClientIP(), action, params, auditOperatorInfo(c), nil)
+	markAuditLogged(c)
+}
+
+// recordUserQuotaAdjustmentAudit 将额度调整记录归属到目标用户，使用户能在自己的
+// 管理日志中查看余额变化；操作人身份仍保存在 admin_info，仅管理员可见。
+func recordUserQuotaAdjustmentAudit(c *gin.Context, targetUserId int, action string, params map[string]interface{}) {
+	if params == nil {
+		params = map[string]interface{}{}
+	}
+	model.RecordOperationAuditLog(targetUserId, auditContentEN(action, params), c.ClientIP(), action, params, auditOperatorInfo(c), nil)
 	markAuditLogged(c)
 }
 

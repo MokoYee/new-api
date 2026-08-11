@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
@@ -32,7 +34,10 @@ type LoginRequest struct {
 	Password string `json:"password"`
 }
 
-const analyticsScopeAll = "all"
+const (
+	analyticsScopeAll           = "all"
+	manageUserQuotaNoteMaxRunes = 200
+)
 
 var (
 	errUserPasswordUnset    = errors.New("user password is not set")
@@ -1202,6 +1207,7 @@ type ManageRequest struct {
 	Action string `json:"action"`
 	Value  int    `json:"value"`
 	Mode   string `json:"mode"`
+	Note   string `json:"note"`
 }
 
 // ManageUser Only admin user can do this
@@ -1284,6 +1290,11 @@ func ManageUser(c *gin.Context) {
 		}
 		user.Role = common.RoleCommonUser
 	case "add_quota":
+		note := strings.TrimSpace(req.Note)
+		if utf8.RuneCountInString(note) > manageUserQuotaNoteMaxRunes || strings.IndexFunc(note, unicode.IsControl) >= 0 {
+			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+			return
+		}
 		switch req.Mode {
 		case "add":
 			if req.Value <= 0 {
@@ -1294,9 +1305,13 @@ func ManageUser(c *gin.Context) {
 				common.ApiError(c, err)
 				return
 			}
-			recordManageAuditFor(c, user.Id, "user.quota_add", map[string]interface{}{
+			params := map[string]interface{}{
 				"quota": logger.LogQuota(req.Value),
-			})
+			}
+			if note != "" {
+				params["note"] = note
+			}
+			recordUserQuotaAdjustmentAudit(c, user.Id, "user.quota_add", params)
 		case "subtract":
 			if req.Value <= 0 {
 				common.ApiErrorI18n(c, i18n.MsgUserQuotaChangeZero)
@@ -1306,19 +1321,27 @@ func ManageUser(c *gin.Context) {
 				common.ApiError(c, err)
 				return
 			}
-			recordManageAuditFor(c, user.Id, "user.quota_subtract", map[string]interface{}{
+			params := map[string]interface{}{
 				"quota": logger.LogQuota(req.Value),
-			})
+			}
+			if note != "" {
+				params["note"] = note
+			}
+			recordUserQuotaAdjustmentAudit(c, user.Id, "user.quota_subtract", params)
 		case "override":
 			oldQuota := user.Quota
 			if err := model.DB.Model(&model.User{}).Where("id = ?", user.Id).Update("quota", req.Value).Error; err != nil {
 				common.ApiError(c, err)
 				return
 			}
-			recordManageAuditFor(c, user.Id, "user.quota_override", map[string]interface{}{
+			params := map[string]interface{}{
 				"from": logger.LogQuota(oldQuota),
 				"to":   logger.LogQuota(req.Value),
-			})
+			}
+			if note != "" {
+				params["note"] = note
+			}
+			recordUserQuotaAdjustmentAudit(c, user.Id, "user.quota_override", params)
 		default:
 			common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 			return
