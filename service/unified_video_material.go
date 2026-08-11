@@ -49,6 +49,23 @@ func (e *UnifiedVideoMaterialError) Error() string {
 	return e.Message
 }
 
+// ClientStatusCode 仅对真实上游错误应用渠道状态码映射，避免内部故障被误分类。
+func (e *UnifiedVideoMaterialError) ClientStatusCode(statusCodeMapping string) int {
+	if e == nil {
+		return http.StatusInternalServerError
+	}
+	statusCode := e.StatusCode
+	if statusCode == 0 {
+		statusCode = http.StatusInternalServerError
+	}
+	var adapterErr *videoMaterialAdapterError
+	if !errors.As(e.Cause, &adapterErr) {
+		return statusCode
+	}
+	errorSignature := strings.TrimSpace(e.Code + " " + e.Message)
+	return mappedStatusCode(statusCode, errorSignature, statusCodeMapping)
+}
+
 // InternalCause 仅返回需要额外记录的平台内部根因。
 // 客户输入错误已在客户端响应日志中体现；适配器错误已由 material_upstream_response 记录。
 func (e *UnifiedVideoMaterialError) InternalCause() error {
@@ -71,6 +88,7 @@ type unifiedVideoAssetCreatePolicy struct {
 	requiredProvider           string
 	allowCompatibleGroupRebind bool
 	requirePositiveUserQuota   bool
+	enforceUserCreateRateLimit bool
 	preserveUpstreamError      bool
 }
 
@@ -238,6 +256,7 @@ func selectUnifiedVideoMaterialChannel(c *gin.Context, modelName, requiredProvid
 		c.Set("channel_id", channel.Id)
 		c.Set("channel_name", channel.Name)
 		c.Set("video_material_provider", adapter.Provider())
+		common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
 		return channel, adapter, candidate.group, nil
 	}
 
@@ -602,8 +621,9 @@ func RequestUnifiedVideoAssetGroupCascadeDeletion(c *gin.Context, publicGroupID,
 
 func CreateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
 	return createUnifiedVideoAsset(c, req, unifiedVideoAssetCreatePolicy{
-		requirePositiveUserQuota: true,
-		preserveUpstreamError:    true,
+		requirePositiveUserQuota:   true,
+		enforceUserCreateRateLimit: true,
+		preserveUpstreamError:      true,
 	})
 }
 
@@ -670,6 +690,11 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 			http.StatusForbidden,
 			nil,
 		)
+	}
+	if policy.enforceUserCreateRateLimit {
+		if rateLimitErr := checkUnifiedVideoMaterialCreateRateLimit(c); rateLimitErr != nil {
+			return nil, rateLimitErr
+		}
 	}
 	var channel *model.Channel
 	var adapter videoMaterialAdapter
@@ -1171,6 +1196,7 @@ func loadUnifiedVideoMaterialChannel(c *gin.Context, channelID int, provider str
 	c.Set("channel_id", channel.Id)
 	c.Set("channel_name", channel.Name)
 	c.Set("video_material_provider", adapter.Provider())
+	common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
 	return channel, adapter, nil
 }
 

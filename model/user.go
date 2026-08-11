@@ -17,7 +17,10 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-const UserNameMaxLength = 20
+const (
+	UserNameMaxLength   = 20
+	MaxVideoMaterialRPM = 1_000_000
+)
 
 var userSortColumns = map[string]string{
 	"id":            "id",
@@ -95,6 +98,7 @@ type User struct {
 	Quota                 int                        `json:"quota" gorm:"type:int;default:0"`
 	UsedQuota             int                        `json:"used_quota" gorm:"type:int;default:0;column:used_quota"` // used quota
 	RequestCount          int                        `json:"request_count" gorm:"type:int;default:0;"`               // request number
+	VideoMaterialRPM      int                        `json:"video_material_rpm" gorm:"type:int;not null;default:0;column:video_material_rpm" validate:"min=0,max=1000000"`
 	Group                 string                     `json:"group" gorm:"type:varchar(64);default:'default'"`
 	AffCode               string                     `json:"aff_code" gorm:"type:varchar(32);column:aff_code;uniqueIndex"`
 	AffCount              int                        `json:"aff_count" gorm:"type:int;default:0;column:aff_count"`
@@ -116,16 +120,17 @@ type User struct {
 
 func (user *User) ToBaseUser() *UserBase {
 	cache := &UserBase{
-		Id:          user.Id,
-		Group:       user.Group,
-		Quota:       user.Quota,
-		Status:      user.Status,
-		Role:        user.Role,
-		Username:    user.Username,
-		Setting:     user.Setting,
-		Email:       user.Email,
-		AuthVersion: user.AuthVersion,
-		CacheSchema: userCacheSchemaVersion,
+		Id:               user.Id,
+		Group:            user.Group,
+		Quota:            user.Quota,
+		VideoMaterialRPM: user.VideoMaterialRPM,
+		Status:           user.Status,
+		Role:             user.Role,
+		Username:         user.Username,
+		Setting:          user.Setting,
+		Email:            user.Email,
+		AuthVersion:      user.AuthVersion,
+		CacheSchema:      userCacheSchemaVersion,
 	}
 	return cache
 }

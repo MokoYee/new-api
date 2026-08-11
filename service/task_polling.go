@@ -551,18 +551,18 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 
 	task.Data = redactedResponseBody
 
-	if ch.Type == constant.ChannelTypeTurboVideo &&
+	if (ch.Type == constant.ChannelTypeTurboVideo || ch.Type == constant.ChannelTypeBytePlusDance) &&
 		taskResult.Status == model.TaskStatusSuccess &&
 		strings.TrimSpace(channelSetting.VideoCDNBaseURL) != "" &&
 		strings.TrimSpace(taskResult.Url) != "" {
 		originalResultURL := taskResult.Url
-		rewrittenURL, rewriteErr := rewriteTurboVideoURL(originalResultURL, channelSetting.VideoCDNBaseURL)
+		rewrittenURL, rewriteErr := rewriteVideoResultURL(originalResultURL, channelSetting.VideoCDNBaseURL)
 		if rewriteErr != nil {
-			logger.LogWarn(ctx, fmt.Sprintf("Task %s kept original TurboVideo result URL: %v", taskId, rewriteErr))
+			logger.LogWarn(ctx, fmt.Sprintf("Task %s kept original video result URL: %v", taskId, rewriteErr))
 		} else {
-			rewrittenBody, bodyRewriteErr := rewriteTurboVideoResponseURLs(responseBody, originalResultURL, channelSetting.VideoCDNBaseURL)
+			rewrittenBody, bodyRewriteErr := rewriteVideoResponseURLs(responseBody, originalResultURL, channelSetting.VideoCDNBaseURL)
 			if bodyRewriteErr != nil {
-				logger.LogWarn(ctx, fmt.Sprintf("Task %s kept original TurboVideo response data: %v", taskId, bodyRewriteErr))
+				logger.LogWarn(ctx, fmt.Sprintf("Task %s kept original video response data: %v", taskId, bodyRewriteErr))
 			} else {
 				taskResult.Url = rewrittenURL
 				responseBody = rewrittenBody
@@ -813,7 +813,7 @@ func truncateBase64(s string) string {
 	return s[:maxKeep] + "..."
 }
 
-func rewriteTurboVideoResponseURLs(body []byte, sourceVideoURL string, cdnBaseURL string) ([]byte, error) {
+func rewriteVideoResponseURLs(body []byte, sourceVideoURL string, cdnBaseURL string) ([]byte, error) {
 	parsedCDNBaseURL, err := dto.ParseVideoCDNBaseURL(cdnBaseURL)
 	if err != nil {
 		return body, err
@@ -821,12 +821,12 @@ func rewriteTurboVideoResponseURLs(body []byte, sourceVideoURL string, cdnBaseUR
 	if parsedCDNBaseURL == nil {
 		return body, nil
 	}
-	parsedSourceURL, err := parseTurboVideoResultURL(sourceVideoURL)
+	parsedSourceURL, err := parseVideoResultURL(sourceVideoURL)
 	if err != nil {
 		return body, err
 	}
 
-	rewritten, changed, err := rewriteTurboVideoJSONValue(
+	rewritten, changed, err := rewriteVideoJSONValue(
 		json.RawMessage(body),
 		strings.TrimSpace(sourceVideoURL),
 		parsedSourceURL.Host,
@@ -839,7 +839,7 @@ func rewriteTurboVideoResponseURLs(body []byte, sourceVideoURL string, cdnBaseUR
 	return rewritten, nil
 }
 
-func rewriteTurboVideoJSONValue(
+func rewriteVideoJSONValue(
 	raw json.RawMessage,
 	sourceVideoURL string,
 	sourceHost string,
@@ -854,13 +854,13 @@ func rewriteTurboVideoJSONValue(
 		}
 		changed := false
 		for key, item := range value {
-			rewriteChildString := isTurboVideoResultURLField(key)
+			rewriteChildString := isVideoResultURLField(key)
 			if key == "url" {
 				var candidate string
 				rewriteChildString = rewriteString ||
 					(common.Unmarshal(item, &candidate) == nil && strings.TrimSpace(candidate) == sourceVideoURL)
 			}
-			rewritten, itemChanged, err := rewriteTurboVideoJSONValue(
+			rewritten, itemChanged, err := rewriteVideoJSONValue(
 				item,
 				sourceVideoURL,
 				sourceHost,
@@ -887,7 +887,7 @@ func rewriteTurboVideoJSONValue(
 		}
 		changed := false
 		for index, item := range value {
-			rewritten, itemChanged, err := rewriteTurboVideoJSONValue(
+			rewritten, itemChanged, err := rewriteVideoJSONValue(
 				item,
 				sourceVideoURL,
 				sourceHost,
@@ -915,7 +915,7 @@ func rewriteTurboVideoJSONValue(
 		if err := common.Unmarshal(raw, &value); err != nil {
 			return raw, false, err
 		}
-		rewritten, changed := rewriteTurboVideoURLWithBase(value, sourceHost, cdnBaseURL)
+		rewritten, changed := rewriteVideoResultURLWithBase(value, sourceHost, cdnBaseURL)
 		if !changed {
 			return raw, false, nil
 		}
@@ -926,7 +926,7 @@ func rewriteTurboVideoJSONValue(
 	}
 }
 
-func isTurboVideoResultURLField(key string) bool {
+func isVideoResultURLField(key string) bool {
 	switch key {
 	case "result_url", "resultUrl", "video_url", "videoUrl", "output_url", "outputUrl", "outputs":
 		return true
@@ -935,20 +935,20 @@ func isTurboVideoResultURLField(key string) bool {
 	}
 }
 
-func rewriteTurboVideoURL(value string, cdnBaseURL string) (string, error) {
+func rewriteVideoResultURL(value string, cdnBaseURL string) (string, error) {
 	parsedCDNBaseURL, err := dto.ParseVideoCDNBaseURL(cdnBaseURL)
 	if err != nil || parsedCDNBaseURL == nil {
 		return value, err
 	}
-	parsedSourceURL, err := parseTurboVideoResultURL(value)
+	parsedSourceURL, err := parseVideoResultURL(value)
 	if err != nil {
 		return value, err
 	}
-	rewritten, _ := rewriteTurboVideoURLWithBase(value, parsedSourceURL.Host, parsedCDNBaseURL)
+	rewritten, _ := rewriteVideoResultURLWithBase(value, parsedSourceURL.Host, parsedCDNBaseURL)
 	return rewritten, nil
 }
 
-func parseTurboVideoResultURL(value string) (*url.URL, error) {
+func parseVideoResultURL(value string) (*url.URL, error) {
 	parsedURL, err := url.Parse(strings.TrimSpace(value))
 	if err != nil ||
 		parsedURL.User != nil ||
@@ -959,7 +959,7 @@ func parseTurboVideoResultURL(value string) (*url.URL, error) {
 	return parsedURL, nil
 }
 
-func rewriteTurboVideoURLWithBase(value string, sourceHost string, cdnBaseURL *url.URL) (string, bool) {
+func rewriteVideoResultURLWithBase(value string, sourceHost string, cdnBaseURL *url.URL) (string, bool) {
 	parsedURL, err := url.Parse(strings.TrimSpace(value))
 	if err != nil ||
 		parsedURL.User != nil ||

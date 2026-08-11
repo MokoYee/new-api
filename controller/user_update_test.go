@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -71,6 +72,7 @@ func TestUpdateUserPreservesOptionalCustomFieldsWhenOmitted(t *testing.T) {
 		Role:                  common.RoleCommonUser,
 		Status:                common.UserStatusEnabled,
 		Group:                 "default",
+		VideoMaterialRPM:      17,
 		PasswordResetRequired: true,
 	}
 	user.SetSetting(dto.UserSetting{AnalyticsScope: analyticsScopeAll, Language: "zh"})
@@ -90,8 +92,79 @@ func TestUpdateUserPreservesOptionalCustomFieldsWhenOmitted(t *testing.T) {
 	require.NoError(t, db.First(&stored, user.Id).Error)
 	assert.Equal(t, "after", stored.Username)
 	assert.True(t, stored.PasswordResetRequired)
+	assert.Equal(t, 17, stored.VideoMaterialRPM)
 	assert.Equal(t, analyticsScopeAll, stored.GetSetting().AnalyticsScope)
 	assert.Equal(t, "zh", stored.GetSetting().Language)
+}
+
+func TestUpdateUserPersistsExplicitZeroVideoMaterialRPM(t *testing.T) {
+	db := setupUserUpdateControllerTestDB(t)
+	user := model.User{
+		Username:         "material-limit-user",
+		Password:         "hashed-password",
+		DisplayName:      "Material Limit User",
+		Role:             common.RoleCommonUser,
+		Status:           common.UserStatusEnabled,
+		Group:            "default",
+		VideoMaterialRPM: 30,
+	}
+	require.NoError(t, db.Create(&user).Error)
+
+	recorder, response := performUserUpdate(t, map[string]interface{}{
+		"id":                 user.Id,
+		"username":           user.Username,
+		"display_name":       user.DisplayName,
+		"role":               common.RoleCommonUser,
+		"group":              user.Group,
+		"video_material_rpm": 0,
+	})
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, true, response["success"])
+	var stored model.User
+	require.NoError(t, db.First(&stored, user.Id).Error)
+	assert.Zero(t, stored.VideoMaterialRPM)
+}
+
+func TestUpdateUserRejectsOutOfRangeVideoMaterialRPM(t *testing.T) {
+	testCases := []struct {
+		name  string
+		value int
+	}{
+		{name: "negative", value: -1},
+		{name: "above maximum", value: model.MaxVideoMaterialRPM + 1},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			db := setupUserUpdateControllerTestDB(t)
+			user := model.User{
+				Username:         "material-limit-" + strings.ReplaceAll(testCase.name, " ", "-"),
+				Password:         "hashed-password",
+				DisplayName:      "Material Limit User",
+				Role:             common.RoleCommonUser,
+				Status:           common.UserStatusEnabled,
+				Group:            "default",
+				VideoMaterialRPM: 30,
+			}
+			require.NoError(t, db.Create(&user).Error)
+
+			recorder, response := performUserUpdate(t, map[string]interface{}{
+				"id":                 user.Id,
+				"username":           user.Username,
+				"display_name":       user.DisplayName,
+				"role":               common.RoleCommonUser,
+				"group":              user.Group,
+				"video_material_rpm": testCase.value,
+			})
+
+			require.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, false, response["success"])
+			var stored model.User
+			require.NoError(t, db.First(&stored, user.Id).Error)
+			assert.Equal(t, 30, stored.VideoMaterialRPM)
+		})
+	}
 }
 
 func TestUpdateUserRollsBackBasicFieldsWhenCustomFieldUpdateFails(t *testing.T) {

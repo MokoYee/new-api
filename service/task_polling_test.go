@@ -425,7 +425,7 @@ func TestExtractVideoTaskResultURLSkipsSelfProxyURL(t *testing.T) {
 	require.Empty(t, got)
 }
 
-func TestRewriteTurboVideoResponseURLs(t *testing.T) {
+func TestRewriteVideoResponseURLs(t *testing.T) {
 	body := []byte(`{
 		"result_url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/result.mp4?X-Tos-Signature=abc%2F123",
 		"content":{"video_url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/content.mp4#preview"},
@@ -441,7 +441,7 @@ func TestRewriteTurboVideoResponseURLs(t *testing.T) {
 		"large_id":9007199254740993
 	}`)
 
-	rewritten, err := rewriteTurboVideoResponseURLs(
+	rewritten, err := rewriteVideoResponseURLs(
 		body,
 		"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/result.mp4",
 		"https://cdn.example.com",
@@ -467,10 +467,10 @@ func TestRewriteTurboVideoResponseURLs(t *testing.T) {
 	}`, string(rewritten))
 }
 
-func TestRewriteTurboVideoResponseURLsKeepsOriginalOnInvalidCDN(t *testing.T) {
+func TestRewriteVideoResponseURLsKeepsOriginalOnInvalidCDN(t *testing.T) {
 	body := []byte(`{"result_url":"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/result.mp4"}`)
 
-	rewritten, err := rewriteTurboVideoResponseURLs(
+	rewritten, err := rewriteVideoResponseURLs(
 		body,
 		"https://ark-acg-ap-southeast-1.tos-ap-southeast-1.volces.com/videos/result.mp4",
 		"http://cdn.example.com",
@@ -480,56 +480,67 @@ func TestRewriteTurboVideoResponseURLsKeepsOriginalOnInvalidCDN(t *testing.T) {
 	assert.Equal(t, body, rewritten)
 }
 
-func TestRewriteTurboVideoURLUsesDynamicSourceHost(t *testing.T) {
+func TestRewriteVideoResultURLUsesDynamicSourceHost(t *testing.T) {
 	resultURL := "https://new-video-storage.example.net/videos/result.mp4?signature=abc#preview"
 
-	rewritten, err := rewriteTurboVideoURL(resultURL, "https://cdn.example.com")
+	rewritten, err := rewriteVideoResultURL(resultURL, "https://cdn.example.com")
 
 	require.NoError(t, err)
 	assert.Equal(t, "https://cdn.example.com/videos/result.mp4?signature=abc#preview", rewritten)
 }
 
-func TestUpdateVideoSingleTaskPersistsTurboVideoCDNResult(t *testing.T) {
-	truncate(t)
-
-	const channelID = 401
-	task := seedPollingTask(t, channelID, "task_public_cdn", "task_upstream_cdn")
-	channel := &model.Channel{
-		Id:      channelID,
-		Type:    constant.ChannelTypeTurboVideo,
-		Name:    "turbo_video_cdn",
-		Key:     "sk-test",
-		BaseURL: common.GetPointer("https://video-api.example.com"),
-		Status:  common.ChannelStatusEnabled,
+func TestUpdateVideoSingleTaskPersistsConfiguredVideoCDNResult(t *testing.T) {
+	testCases := []struct {
+		name        string
+		channelID   int
+		channelType int
+	}{
+		{name: "TurboVideo", channelID: 401, channelType: constant.ChannelTypeTurboVideo},
+		{name: "BytePlus", channelID: 402, channelType: constant.ChannelTypeBytePlusDance},
 	}
-	channel.SetSetting(dto.ChannelSettings{VideoCDNBaseURL: "https://cdn.example.com"})
 
-	adaptor := &taskPollingFetchAdaptor{responseBody: []byte(`{
-		"code":"success",
-		"data":{
-			"task_id":"task_upstream_cdn",
-			"status":"SUCCESS",
-			"data":{
-				"content":{"video_url":"https://new-video-storage.example.net/videos/result.mp4?signature=abc"},
-				"input":{"asset_url":"https://new-video-storage.example.net/assets/source.png"}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			truncate(t)
+			task := seedPollingTask(t, testCase.channelID, "task_public_cdn", "task_upstream_cdn")
+			channel := &model.Channel{
+				Id:      testCase.channelID,
+				Type:    testCase.channelType,
+				Name:    "video_cdn",
+				Key:     "sk-test",
+				BaseURL: common.GetPointer("https://video-api.example.com"),
+				Status:  common.ChannelStatusEnabled,
 			}
-		}
-	}`)}
+			channel.SetSetting(dto.ChannelSettings{VideoCDNBaseURL: "https://cdn.example.com"})
 
-	err := updateVideoSingleTask(
-		context.Background(),
-		adaptor,
-		channel,
-		task.GetUpstreamTaskID(),
-		map[string]*model.Task{task.GetUpstreamTaskID(): task},
-	)
-	require.NoError(t, err)
+			adaptor := &taskPollingFetchAdaptor{responseBody: []byte(`{
+				"code":"success",
+				"data":{
+					"task_id":"task_upstream_cdn",
+					"status":"SUCCESS",
+					"data":{
+						"content":{"video_url":"https://new-video-storage.example.net/videos/result.mp4?signature=abc"},
+						"input":{"asset_url":"https://new-video-storage.example.net/assets/source.png"}
+					}
+				}
+			}`)}
 
-	var saved model.Task
-	require.NoError(t, model.DB.First(&saved, task.ID).Error)
-	assert.Equal(t, "https://cdn.example.com/videos/result.mp4?signature=abc", saved.GetResultURL())
-	assert.Equal(t, "https://cdn.example.com/videos/result.mp4?signature=abc", gjson.GetBytes(saved.Data, "data.data.content.video_url").String())
-	assert.Equal(t, "https://new-video-storage.example.net/assets/source.png", gjson.GetBytes(saved.Data, "data.data.input.asset_url").String())
+			err := updateVideoSingleTask(
+				context.Background(),
+				adaptor,
+				channel,
+				task.GetUpstreamTaskID(),
+				map[string]*model.Task{task.GetUpstreamTaskID(): task},
+			)
+			require.NoError(t, err)
+
+			var saved model.Task
+			require.NoError(t, model.DB.First(&saved, task.ID).Error)
+			assert.Equal(t, "https://cdn.example.com/videos/result.mp4?signature=abc", saved.GetResultURL())
+			assert.Equal(t, "https://cdn.example.com/videos/result.mp4?signature=abc", gjson.GetBytes(saved.Data, "data.data.content.video_url").String())
+			assert.Equal(t, "https://new-video-storage.example.net/assets/source.png", gjson.GetBytes(saved.Data, "data.data.input.asset_url").String())
+		})
+	}
 }
 
 func TestUpdateVideoSingleTaskLogsCorrelatedPollingLifecycle(t *testing.T) {

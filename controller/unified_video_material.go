@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
@@ -267,10 +268,7 @@ func writeUnifiedVideoMaterialError(c *gin.Context, action, version string, mate
 		publicCode = "InvalidParameter"
 	}
 	metadata.Error = &dto.VolcArkResponseError{Code: publicCode, Message: materialErr.Message}
-	statusCode := materialErr.StatusCode
-	if statusCode == 0 {
-		statusCode = http.StatusInternalServerError
-	}
+	statusCode := materialErr.ClientStatusCode(common.GetContextKeyString(c, constant.ContextKeyChannelStatusCodeMapping))
 	writeUnifiedVideoMaterialJSON(c, action, version, statusCode, dto.VolcArkErrorResponse{ResponseMetadata: metadata})
 }
 

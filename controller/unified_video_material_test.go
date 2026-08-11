@@ -55,6 +55,25 @@ func TestUnifiedVideoMaterialRejectsUnknownActionInVolcArkEnvelope(t *testing.T)
 	assert.False(t, gjson.GetBytes(recorder.Body.Bytes(), "Result").Exists())
 }
 
+func TestUnifiedVideoMaterialRateLimitUsesVolcArkErrorEnvelope(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Set(common.RequestIdKey, "req-material-rate-limit")
+
+	writeUnifiedVideoMaterialError(c, videoMaterialActionCreateAsset, service.UnifiedVideoMaterialVersion, &service.UnifiedVideoMaterialError{
+		Code:       "QuotaWriteQPMExceeded",
+		Message:    "Create asset rate limit exceeded, please retry later.",
+		StatusCode: http.StatusTooManyRequests,
+	})
+
+	require.Equal(t, http.StatusTooManyRequests, recorder.Code)
+	assert.Equal(t, "req-material-rate-limit", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String())
+	assert.Equal(t, videoMaterialActionCreateAsset, gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Action").String())
+	assert.Equal(t, "QuotaWriteQPMExceeded", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "Create asset rate limit exceeded, please retry later.", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
+	assert.False(t, gjson.GetBytes(recorder.Body.Bytes(), "Result").Exists())
+}
+
 func TestUnifiedVideoMaterialDeleteIsIdempotentAndReturnsEmptyResult(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))

@@ -91,6 +91,7 @@ import {
 import { BINDING_FIELDS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import {
   userFormSchema,
+  MAX_VIDEO_MATERIAL_RPM,
   type UserFormValues,
   USER_FORM_DEFAULT_VALUES,
   transformFormDataToPayload,
@@ -514,6 +515,39 @@ export function UsersMutateDrawer({
                         </div>
                         <FormDescription>
                           {formatQuota(parseQuotaFromDollars(field.value || 0))}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name='video_material_rpm'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Material upload RPM')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            min={0}
+                            max={MAX_VIDEO_MATERIAL_RPM}
+                            step={1}
+                            inputMode='numeric'
+                            value={field.value ?? 0}
+                            onBlur={field.onBlur}
+                            onChange={(event) => {
+                              const value = event.target.value
+                              field.onChange(value === '' ? 0 : Number(value))
+                            }}
+                            name={field.name}
+                            ref={field.ref}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Maximum CreateAsset requests per minute for this user. 0 means unlimited.'
+                          )}
                         </FormDescription>
                         <FormMessage />
                       </FormItem>

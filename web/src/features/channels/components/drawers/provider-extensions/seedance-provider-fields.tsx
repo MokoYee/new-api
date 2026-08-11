@@ -296,6 +296,24 @@ function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
       />
       <FormField
         control={form.control}
+        name='video_cdn_base_url'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Video CDN Base URL')}</FormLabel>
+            <FormControl>
+              <Input placeholder={t('Optional HTTPS origin')} {...field} />
+            </FormControl>
+            <FormDescription>
+              {t(
+                'Replaces the source video host in successful BytePlus task results.'
+              )}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={form.control}
         name='asset_region'
         render={({ field }) => (
           <FormItem>

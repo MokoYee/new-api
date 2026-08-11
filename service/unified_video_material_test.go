@@ -18,7 +18,9 @@ import (
 	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/alicebob/miniredis/v2"
 	"github.com/gin-gonic/gin"
+	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -40,6 +42,54 @@ func TestUnifiedVideoMaterialErrorInternalCauseClassification(t *testing.T) {
 	storageCause := fmt.Errorf("database unavailable")
 	storageErr := unifiedVideoMaterialStorageError("asset_state_save_failed", "save failed", storageCause)
 	assert.ErrorIs(t, storageErr.InternalCause(), storageCause)
+}
+
+func TestUnifiedVideoMaterialErrorClientStatusCodeMapping(t *testing.T) {
+	t.Parallel()
+
+	upstreamErr := unifiedVideoMaterialUpstreamError("asset_create_failed", "create failed", &videoMaterialAdapterError{
+		StatusCode:      http.StatusBadGateway,
+		Cause:           fmt.Errorf("upstream rejected request"),
+		UpstreamCode:    "QuotaWriteQPMExceeded",
+		UpstreamMessage: "Create asset rate limit exceeded, please retry later.",
+	})
+
+	testCases := []struct {
+		name     string
+		mapping  string
+		expected int
+	}{
+		{
+			name:     "map by upstream error code keyword",
+			mapping:  `{"502":{"code":"429","keywords":["QuotaWriteQPMExceeded"]}}`,
+			expected: http.StatusTooManyRequests,
+		},
+		{
+			name:     "map by upstream message keyword",
+			mapping:  `{"502":{"code":"429","keywords":["RATE LIMIT EXCEEDED"]}}`,
+			expected: http.StatusTooManyRequests,
+		},
+		{
+			name:     "keep status when keyword does not match",
+			mapping:  `{"502":{"code":"429","keywords":["context window"]}}`,
+			expected: http.StatusBadGateway,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.expected, upstreamErr.ClientStatusCode(testCase.mapping))
+		})
+	}
+
+	internalErr := newUnifiedVideoMaterialError(
+		"asset_state_save_failed",
+		"The asset state could not be saved.",
+		http.StatusBadGateway,
+		fmt.Errorf("database unavailable"),
+	)
+	assert.Equal(t, http.StatusBadGateway, internalErr.ClientStatusCode(`{"502":"429"}`))
 }
 
 func TestUnifiedVideoMaterialAssetPublicURLUsesRegisteredAdapterResponse(t *testing.T) {
@@ -127,6 +177,66 @@ func newUnifiedVideoMaterialTestContext(t *testing.T, tokenID int, group string)
 	common.SetContextKey(ctx, constant.ContextKeyUserGroup, group)
 	common.SetContextKey(ctx, constant.ContextKeyUsingGroup, group)
 	return ctx
+}
+
+func TestUnifiedVideoMaterialCreateRateLimitIsSharedByUser(t *testing.T) {
+	previousRedisEnabled := common.RedisEnabled
+	previousRedisClient := common.RDB
+	redisServer := miniredis.RunT(t)
+	redisClient := redis.NewClient(&redis.Options{Addr: redisServer.Addr()})
+	common.RedisEnabled = true
+	common.RDB = redisClient
+	t.Cleanup(func() {
+		_ = redisClient.Close()
+		common.RedisEnabled = previousRedisEnabled
+		common.RDB = previousRedisClient
+	})
+
+	firstToken := newUnifiedVideoMaterialTestContext(t, 101, "default")
+	common.SetContextKey(firstToken, constant.ContextKeyVideoMaterialRPM, 2)
+	require.Nil(t, checkUnifiedVideoMaterialCreateRateLimit(firstToken))
+
+	secondToken := newUnifiedVideoMaterialTestContext(t, 102, "default")
+	common.SetContextKey(secondToken, constant.ContextKeyVideoMaterialRPM, 2)
+	require.Nil(t, checkUnifiedVideoMaterialCreateRateLimit(secondToken))
+
+	limited := newUnifiedVideoMaterialTestContext(t, 103, "default")
+	common.SetContextKey(limited, constant.ContextKeyVideoMaterialRPM, 2)
+	rateLimitErr := checkUnifiedVideoMaterialCreateRateLimit(limited)
+	require.Error(t, rateLimitErr)
+	assert.Equal(t, "QuotaWriteQPMExceeded", rateLimitErr.Code)
+	assert.Equal(t, http.StatusTooManyRequests, rateLimitErr.StatusCode)
+	assert.Equal(t, "Create asset rate limit exceeded, please retry later.", rateLimitErr.Message)
+	assert.NotEmpty(t, limited.Writer.Header().Get("Retry-After"))
+
+	otherUser := newUnifiedVideoMaterialTestContext(t, 104, "default")
+	otherUser.Set("id", 8)
+	common.SetContextKey(otherUser, constant.ContextKeyVideoMaterialRPM, 2)
+	require.Nil(t, checkUnifiedVideoMaterialCreateRateLimit(otherUser))
+
+	unlimited := newUnifiedVideoMaterialTestContext(t, 105, "default")
+	common.SetContextKey(unlimited, constant.ContextKeyVideoMaterialRPM, 0)
+	require.Nil(t, checkUnifiedVideoMaterialCreateRateLimit(unlimited))
+}
+
+func TestUnifiedVideoMaterialCreateRateLimitFailsClosedWhenRedisIsUnavailable(t *testing.T) {
+	previousRedisEnabled := common.RedisEnabled
+	previousRedisClient := common.RDB
+	common.RedisEnabled = true
+	common.RDB = nil
+	t.Cleanup(func() {
+		common.RedisEnabled = previousRedisEnabled
+		common.RDB = previousRedisClient
+	})
+
+	ctx := newUnifiedVideoMaterialTestContext(t, 106, "default")
+	common.SetContextKey(ctx, constant.ContextKeyVideoMaterialRPM, 1)
+	rateLimitErr := checkUnifiedVideoMaterialCreateRateLimit(ctx)
+
+	require.Error(t, rateLimitErr)
+	assert.Equal(t, "InternalError", rateLimitErr.Code)
+	assert.Equal(t, http.StatusServiceUnavailable, rateLimitErr.StatusCode)
+	assert.Error(t, rateLimitErr.InternalCause())
 }
 
 func insertUnifiedTurboChannel(t *testing.T, id int, baseURL, group string, multiKey bool) {
@@ -917,6 +1027,8 @@ func TestSelectUnifiedVideoMaterialChannelRejectsAmbiguousAndMultiKey(t *testing
 	defer server.Close()
 	insertUnifiedTurboChannel(t, 1, server.URL, "default", false)
 	insertVVDanceAssetTestChannel(t, 2, server.URL, "default", common.ChannelStatusEnabled)
+	statusCodeMapping := `{"502":{"code":"429","keywords":["QuotaWriteQPMExceeded"]}}`
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("status_code_mapping", statusCodeMapping).Error)
 	ctx := newUnifiedVideoMaterialTestContext(t, 8, "default")
 
 	channel, _, materialErr := SelectUnifiedVideoMaterialChannel(ctx)
@@ -930,6 +1042,7 @@ func TestSelectUnifiedVideoMaterialChannelRejectsAmbiguousAndMultiKey(t *testing
 	channel, _, materialErr = SelectUnifiedVideoMaterialChannel(ctx)
 	require.Nil(t, materialErr)
 	require.Equal(t, 1, channel.Id)
+	assert.Equal(t, statusCodeMapping, common.GetContextKeyString(ctx, constant.ContextKeyChannelStatusCodeMapping))
 
 	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("channel_info", model.ChannelInfo{IsMultiKey: true}).Error)
 	channel, _, materialErr = SelectUnifiedVideoMaterialChannel(ctx)

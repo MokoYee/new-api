@@ -161,25 +161,30 @@ func ResetStatusCode(newApiErr *types.NewAPIError, statusCodeMappingStr string) 
 	if newApiErr == nil {
 		return
 	}
+	newApiErr.StatusCode = mappedStatusCode(newApiErr.StatusCode, newApiErr.Error(), statusCodeMappingStr)
+}
+
+func mappedStatusCode(statusCode int, errorMessage, statusCodeMappingStr string) int {
 	if statusCodeMappingStr == "" || statusCodeMappingStr == "{}" {
-		return
+		return statusCode
 	}
 	statusCodeMapping := make(map[string]any)
 	err := common.Unmarshal([]byte(statusCodeMappingStr), &statusCodeMapping)
 	if err != nil {
-		return
+		return statusCode
 	}
-	if newApiErr.StatusCode == http.StatusOK {
-		return
+	if statusCode == http.StatusOK {
+		return statusCode
 	}
-	codeStr := strconv.Itoa(newApiErr.StatusCode)
+	codeStr := strconv.Itoa(statusCode)
 	if value, ok := statusCodeMapping[codeStr]; ok {
-		intCode, ok := parseStatusCodeMappingValueWithError(value, newApiErr.Error())
+		intCode, ok := parseStatusCodeMappingValueWithError(value, errorMessage)
 		if !ok {
-			return
+			return statusCode
 		}
-		newApiErr.StatusCode = intCode
+		return intCode
 	}
+	return statusCode
 }
 
 func parseStatusCodeMappingValueWithError(value any, errorMessage string) (int, bool) {

@@ -671,7 +671,7 @@ export const channelFormSchema = z
     }
 
     if (
-      data.type === 10020 &&
+      (data.type === 10020 || data.type === 10023) &&
       !isOptionalHTTPSOrigin(data.video_cdn_base_url)
     ) {
       addRequiredIssue(
@@ -1057,6 +1057,9 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)
     settingObj.asset_region = formData.asset_region?.trim() || 'ap-southeast-1'
     settingObj.asset_project_name = formData.asset_project_name?.trim() || ''
+    settingObj.video_cdn_base_url = normalizeBaseUrl(
+      formData.video_cdn_base_url
+    )
   }
 
   const protocol = normalizeHttpProtocol(formData.http_protocol)

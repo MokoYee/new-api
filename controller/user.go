@@ -49,6 +49,7 @@ type updateUserRequest struct {
 	Remark                string                     `json:"remark"`
 	AnalyticsScope        *string                    `json:"analytics_scope"`
 	PasswordResetRequired *bool                      `json:"password_reset_required"`
+	VideoMaterialRPM      *int                       `json:"video_material_rpm"`
 	AdminPermissions      map[string]map[string]bool `json:"admin_permissions"`
 }
 
@@ -730,6 +731,10 @@ func UpdateUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
 		return
 	}
+	if req.VideoMaterialRPM != nil && (*req.VideoMaterialRPM < 0 || *req.VideoMaterialRPM > model.MaxVideoMaterialRPM) {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
 	updatedUser := model.User{
 		Id:               req.Id,
 		Username:         strings.TrimSpace(req.Username),
@@ -794,6 +799,9 @@ func UpdateUser(c *gin.Context) {
 			}
 			updates["setting"] = string(settingBytes)
 		}
+		if req.VideoMaterialRPM != nil {
+			updates["video_material_rpm"] = *req.VideoMaterialRPM
+		}
 		if len(updates) > 0 {
 			if err := tx.Model(&model.User{}).Where("id = ?", updatedUser.Id).Updates(updates).Error; err != nil {
 				return err
@@ -823,10 +831,14 @@ func UpdateUser(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	recordManageAuditFor(c, updatedUser.Id, "user.update", map[string]interface{}{
+	auditDetails := map[string]interface{}{
 		"username": originUser.Username,
 		"id":       updatedUser.Id,
-	})
+	}
+	if req.VideoMaterialRPM != nil {
+		auditDetails["video_material_rpm"] = *req.VideoMaterialRPM
+	}
+	recordManageAuditFor(c, updatedUser.Id, "user.update", auditDetails)
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
