@@ -157,11 +157,14 @@ func TestUnifiedVideoMaterialCreateAssetLogsCompleteSAEChain(t *testing.T) {
 
 	logBuffer := captureUnifiedVideoMaterialTestLogs(t)
 	const requestID = "req-unified-material-complete-chain"
+	const idempotencyKey = "material-idempotency-secret"
+	const idempotencyKeySHA256 = "de99c0ab51cec260d75b705641ec10d2e9d21936c6aa6dfb43036b8b95ccfb32"
 	requestBody := `{"Name":"reference","URL":"https://example.com/reference.png"}`
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=CreateAsset&Version=2024-01-01", strings.NewReader(requestBody))
 	c.Request.Header.Set("Content-Type", "application/json")
+	c.Request.Header.Set("Idempotency-Key", idempotencyKey)
 	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), common.RequestIdKey, requestID))
 	c.Set(common.RequestIdKey, requestID)
 	c.Set("id", 7)
@@ -187,9 +190,42 @@ func TestUnifiedVideoMaterialCreateAssetLogsCompleteSAEChain(t *testing.T) {
 		assert.Contains(t, logOutput, "| "+requestID+" | "+event, event)
 	}
 	assert.Contains(t, logOutput, "body="+requestBody)
+	assert.Contains(t, logOutput, `idempotency_key_present=true idempotency_key_sha256="`+idempotencyKeySHA256+`"`)
 	assert.Contains(t, logOutput, `"asset_type":"Image"`)
 	assert.Contains(t, logOutput, `"id":"upstream-material-1"`)
 	assert.NotContains(t, logOutput, "upstream-key")
+	assert.NotContains(t, logOutput, idempotencyKey)
+
+	publicAssetID := gjson.GetBytes(recorder.Body.Bytes(), "Result.Id").String()
+	logBuffer.Reset()
+	replayRecorder := httptest.NewRecorder()
+	replayContext, _ := gin.CreateTestContext(replayRecorder)
+	replayContext.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=CreateAsset&Version=2024-01-01", strings.NewReader(requestBody))
+	replayContext.Request.Header.Set("Content-Type", "application/json")
+	replayContext.Request.Header.Set("Idempotency-Key", idempotencyKey)
+	replayContext.Request = replayContext.Request.WithContext(context.WithValue(replayContext.Request.Context(), common.RequestIdKey, "req-unified-material-replay"))
+	replayContext.Set(common.RequestIdKey, "req-unified-material-replay")
+	replayContext.Set("id", 7)
+	replayContext.Set("token_id", 8)
+	common.SetContextKey(replayContext, constant.ContextKeyUserQuota, 0)
+	common.SetContextKey(replayContext, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(replayContext, constant.ContextKeyUsingGroup, "default")
+
+	UnifiedVideoMaterialVolcArk(replayContext)
+
+	require.Equal(t, http.StatusOK, replayRecorder.Code)
+	assert.Equal(t, publicAssetID, gjson.GetBytes(replayRecorder.Body.Bytes(), "Result.Id").String())
+	replayLogs := logBuffer.String()
+	assert.Equal(t, 1, strings.Count(replayLogs, "material_client_request "))
+	assert.Equal(t, 1, strings.Count(replayLogs, "material_client_response "))
+	assert.Zero(t, strings.Count(replayLogs, "material_upstream_request "))
+	assert.Zero(t, strings.Count(replayLogs, "material_upstream_response "))
+	assert.Contains(t, replayLogs, `idempotency_key_present=true idempotency_key_sha256="`+idempotencyKeySHA256+`"`)
+	assert.Contains(t, replayLogs, `idempotency_result="replayed"`)
+	assert.Contains(t, replayLogs, `existing_public_asset_id="`+publicAssetID+`"`)
+	assert.Contains(t, replayLogs, `existing_status="completed"`)
+	assert.Regexp(t, `existing_created_at=[1-9][0-9]*`, replayLogs)
+	assert.NotContains(t, replayLogs, idempotencyKey)
 }
 
 func TestUnifiedVideoMaterialCreateAssetRejectsNonPositiveUserQuota(t *testing.T) {

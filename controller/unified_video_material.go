@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"io"
@@ -295,11 +296,30 @@ func logUnifiedVideoMaterialRequest(c *gin.Context, action, version string) {
 			requestPath = c.Request.URL.Path
 		}
 	}
+	idempotencyFields := unifiedVideoMaterialIdempotencyRequestLogFields(c, action)
 	logger.LogInfo(c, fmt.Sprintf(
-		"material_client_request mode=%q action=%q version=%q user_id=%d token_id=%d method=%q path=%q body=%s",
+		"material_client_request mode=%q action=%q version=%q user_id=%d token_id=%d method=%q path=%q%s body=%s",
 		"unified", action, version, c.GetInt("id"), c.GetInt("token_id"), method, requestPath,
+		idempotencyFields,
 		logger.FormatPayloadForLog(unifiedVideoMaterialRequestBody(c)),
 	))
+}
+
+func unifiedVideoMaterialIdempotencyRequestLogFields(c *gin.Context, action string) string {
+	if action != videoMaterialActionCreateGroup && action != videoMaterialActionCreateAsset {
+		return ""
+	}
+	values := c.Request.Header.Values("Idempotency-Key")
+	present := len(values) > 0
+	digest := ""
+	if len(values) == 1 {
+		key := strings.TrimSpace(values[0])
+		if key != "" {
+			sum := sha256.Sum256([]byte(key))
+			digest = fmt.Sprintf("%x", sum)
+		}
+	}
+	return fmt.Sprintf(" idempotency_key_present=%t idempotency_key_sha256=%q", present, digest)
 }
 
 func logUnifiedVideoMaterialResponse(c *gin.Context, action, version string, statusCode int, responseBody []byte) {
@@ -311,8 +331,19 @@ func logUnifiedVideoMaterialResponse(c *gin.Context, action, version string, sta
 	if version == "" {
 		version = service.UnifiedVideoMaterialVersion
 	}
+	idempotencyFields := ""
+	if info, found := common.GetContextKeyType[service.UnifiedVideoMaterialIdempotencyLogInfo](c, constant.ContextKeyVideoMaterialIdempotencyLogInfo); found {
+		idempotencyFields = fmt.Sprintf(
+			" idempotency_result=%q existing_public_asset_id=%q existing_public_group_id=%q existing_status=%q existing_created_at=%d",
+			info.Result,
+			info.ExistingPublicAssetID,
+			info.ExistingPublicGroupID,
+			info.ExistingStatus,
+			info.ExistingCreatedAt,
+		)
+	}
 	message := fmt.Sprintf(
-		"material_client_response mode=%q action=%q version=%q duration_ms=%d user_id=%d token_id=%d channel_id=%d channel_name=%q status_code=%d body=%s",
+		"material_client_response mode=%q action=%q version=%q duration_ms=%d user_id=%d token_id=%d channel_id=%d channel_name=%q status_code=%d%s body=%s",
 		"unified",
 		action,
 		version,
@@ -322,6 +353,7 @@ func logUnifiedVideoMaterialResponse(c *gin.Context, action, version string, sta
 		c.GetInt("channel_id"),
 		c.GetString("channel_name"),
 		statusCode,
+		idempotencyFields,
 		logger.FormatPayloadForLog(truncateUnifiedVideoMaterialLogValue(string(responseBody), unifiedVideoMaterialLogBodyLimit)),
 	)
 	if statusCode >= http.StatusBadRequest {

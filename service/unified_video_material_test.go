@@ -281,6 +281,12 @@ func TestUnifiedVideoMaterialCreateGroupIsIdempotent(t *testing.T) {
 	require.Nil(t, materialErr)
 	require.Equal(t, firstGroup.PublicGroupID, secondGroup.PublicGroupID)
 	assert.Equal(t, int32(1), upstreamCalls.Load())
+	replayInfo, found := common.GetContextKeyType[UnifiedVideoMaterialIdempotencyLogInfo](secondContext, constant.ContextKeyVideoMaterialIdempotencyLogInfo)
+	require.True(t, found)
+	assert.Equal(t, videoMaterialIdempotencyResultReplayed, replayInfo.Result)
+	assert.Equal(t, firstGroup.PublicGroupID, replayInfo.ExistingPublicGroupID)
+	assert.Equal(t, model.VideoAssetGroupStatusActive, replayInfo.ExistingStatus)
+	assert.Equal(t, firstGroup.CreatedAt, replayInfo.ExistingCreatedAt)
 
 	conflictContext := newUnifiedVideoMaterialTestContext(t, 801, "default")
 	conflictContext.Request.Header.Set(videoMaterialIdempotencyHeader, "group-request-1")
@@ -290,6 +296,10 @@ func TestUnifiedVideoMaterialCreateGroupIsIdempotent(t *testing.T) {
 	assert.Equal(t, "idempotency_key_conflict", materialErr.Code)
 	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
 	assert.Equal(t, int32(1), upstreamCalls.Load())
+	conflictInfo, found := common.GetContextKeyType[UnifiedVideoMaterialIdempotencyLogInfo](conflictContext, constant.ContextKeyVideoMaterialIdempotencyLogInfo)
+	require.True(t, found)
+	assert.Equal(t, videoMaterialIdempotencyResultConflict, conflictInfo.Result)
+	assert.Equal(t, firstGroup.PublicGroupID, conflictInfo.ExistingPublicGroupID)
 }
 
 func TestConcurrentUnifiedVideoMaterialCreateGroupCallsUpstreamOnce(t *testing.T) {
@@ -327,6 +337,11 @@ func TestConcurrentUnifiedVideoMaterialCreateGroupCallsUpstreamOnce(t *testing.T
 	require.NotNil(t, materialErr)
 	assert.Equal(t, "idempotency_request_in_progress", materialErr.Code)
 	assert.Equal(t, int32(1), upstreamCalls.Load())
+	inProgressInfo, found := common.GetContextKeyType[UnifiedVideoMaterialIdempotencyLogInfo](secondContext, constant.ContextKeyVideoMaterialIdempotencyLogInfo)
+	require.True(t, found)
+	assert.Equal(t, videoMaterialIdempotencyResultInProgress, inProgressInfo.Result)
+	assert.NotEmpty(t, inProgressInfo.ExistingPublicGroupID)
+	assert.Equal(t, model.VideoAssetGroupStatusCreating, inProgressInfo.ExistingStatus)
 
 	close(releaseFirstCall)
 	require.Nil(t, <-firstError)
@@ -378,6 +393,13 @@ func TestUnifiedVideoMaterialCreateAssetIsIdempotent(t *testing.T) {
 	require.Nil(t, materialErr)
 	require.Equal(t, firstRecord.Asset.PublicAssetID, secondRecord.Asset.PublicAssetID)
 	assert.Equal(t, int32(1), assetCreateCalls.Load())
+	replayInfo, found := common.GetContextKeyType[UnifiedVideoMaterialIdempotencyLogInfo](secondContext, constant.ContextKeyVideoMaterialIdempotencyLogInfo)
+	require.True(t, found)
+	assert.Equal(t, videoMaterialIdempotencyResultReplayed, replayInfo.Result)
+	assert.Equal(t, firstRecord.Asset.PublicAssetID, replayInfo.ExistingPublicAssetID)
+	assert.Equal(t, group.PublicGroupID, replayInfo.ExistingPublicGroupID)
+	assert.Equal(t, firstRecord.Asset.Status, replayInfo.ExistingStatus)
+	assert.Equal(t, firstRecord.Asset.CreatedAt, replayInfo.ExistingCreatedAt)
 
 	conflictContext := newUnifiedVideoMaterialTestContext(t, 802, "default")
 	conflictContext.Request.Header.Set(videoMaterialIdempotencyHeader, "asset-request-1")
@@ -389,6 +411,52 @@ func TestUnifiedVideoMaterialCreateAssetIsIdempotent(t *testing.T) {
 	assert.Equal(t, "idempotency_key_conflict", materialErr.Code)
 	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
 	assert.Equal(t, int32(1), assetCreateCalls.Load())
+	conflictInfo, found := common.GetContextKeyType[UnifiedVideoMaterialIdempotencyLogInfo](conflictContext, constant.ContextKeyVideoMaterialIdempotencyLogInfo)
+	require.True(t, found)
+	assert.Equal(t, videoMaterialIdempotencyResultConflict, conflictInfo.Result)
+	assert.Equal(t, firstRecord.Asset.PublicAssetID, conflictInfo.ExistingPublicAssetID)
+}
+
+func TestUnifiedVideoMaterialFailedIdempotencyReplayRecordsExistingAsset(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	request := dto.VolcArkCreateAssetRequest{
+		Name:      "reference",
+		URL:       "https://cdn.example.com/failed.png",
+		AssetType: "Image",
+	}
+	ctx := newUnifiedVideoMaterialTestContext(t, 807, "default")
+	ctx.Request.Header.Set(videoMaterialIdempotencyHeader, "failed-asset-request")
+	idempotencyKey, fingerprint, materialErr := unifiedVideoMaterialIdempotency(ctx, videoMaterialOperationCreateAsset, dto.VolcArkCreateAssetRequest{
+		Name: request.Name, URL: request.URL, AssetType: request.AssetType, ProjectName: model.VideoAssetDefaultProjectName,
+	})
+	require.Nil(t, materialErr)
+	require.NoError(t, model.DB.Create(&model.VideoAsset{
+		PublicAssetID:      "asset-failed-idempotency",
+		UserID:             7,
+		TokenID:            807,
+		IdempotencyKey:     idempotencyKey,
+		RequestFingerprint: fingerprint,
+		ProjectName:        model.VideoAssetDefaultProjectName,
+		ChannelID:          81,
+		Provider:           model.VideoAssetProviderTurboVideo,
+		AssetType:          "Image",
+		Status:             "failed",
+		DisplayName:        request.Name,
+		SourceURL:          request.URL,
+		CreatedAt:          1_786_432_570,
+	}).Error)
+
+	record, materialErr := CreateUnifiedVideoAsset(ctx, request)
+
+	require.Nil(t, record)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "idempotency_request_failed", materialErr.Code)
+	info, found := common.GetContextKeyType[UnifiedVideoMaterialIdempotencyLogInfo](ctx, constant.ContextKeyVideoMaterialIdempotencyLogInfo)
+	require.True(t, found)
+	assert.Equal(t, videoMaterialIdempotencyResultFailed, info.Result)
+	assert.Equal(t, "asset-failed-idempotency", info.ExistingPublicAssetID)
+	assert.Equal(t, "failed", info.ExistingStatus)
+	assert.Equal(t, int64(1_786_432_570), info.ExistingCreatedAt)
 }
 
 func TestUnifiedVideoMaterialCreateAssetRejectsNonPositiveUserQuota(t *testing.T) {

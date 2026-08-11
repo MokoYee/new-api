@@ -33,6 +33,12 @@ const (
 	videoMaterialIdempotencyHeader    = "Idempotency-Key"
 	videoMaterialOperationCreateGroup = "CreateAssetGroup"
 	videoMaterialOperationCreateAsset = "CreateAsset"
+
+	videoMaterialIdempotencyResultConflict   = "conflict"
+	videoMaterialIdempotencyResultFailed     = "failed"
+	videoMaterialIdempotencyResultInProgress = "in_progress"
+	videoMaterialIdempotencyResultInvalid    = "invalid"
+	videoMaterialIdempotencyResultReplayed   = "replayed"
 )
 
 type UnifiedVideoMaterialError struct {
@@ -84,6 +90,15 @@ type UnifiedVideoAssetRecord struct {
 	Group *model.VideoAssetGroup
 }
 
+// UnifiedVideoMaterialIdempotencyLogInfo 只保存幂等命中的公开资源信息，供请求关联日志定位历史请求。
+type UnifiedVideoMaterialIdempotencyLogInfo struct {
+	Result                string
+	ExistingPublicAssetID string
+	ExistingPublicGroupID string
+	ExistingStatus        string
+	ExistingCreatedAt     int64
+}
+
 type unifiedVideoAssetCreatePolicy struct {
 	requiredProvider           string
 	allowCompatibleGroupRebind bool
@@ -116,7 +131,35 @@ func unifiedVideoMaterialIdempotency(c *gin.Context, operation string, payload a
 	return &key, hex.EncodeToString(digest[:]), nil
 }
 
-func replayUnifiedVideoAssetGroup(tokenID int, idempotencyKey *string, fingerprint string) (*model.VideoAssetGroup, bool, *UnifiedVideoMaterialError) {
+func recordUnifiedVideoMaterialIdempotencyResult(
+	c *gin.Context,
+	result string,
+	asset *model.VideoAsset,
+	group *model.VideoAssetGroup,
+) {
+	info := UnifiedVideoMaterialIdempotencyLogInfo{Result: result}
+	if asset != nil {
+		info.ExistingPublicAssetID = asset.PublicAssetID
+		info.ExistingStatus = strings.ToLower(strings.TrimSpace(asset.Status))
+		info.ExistingCreatedAt = asset.CreatedAt
+		if asset.DeletedAt != 0 {
+			info.ExistingStatus = model.VideoAssetStatusDeleted
+		}
+		if group != nil && asset.GroupID == group.ID {
+			info.ExistingPublicGroupID = group.PublicGroupID
+		}
+	} else if group != nil {
+		info.ExistingPublicGroupID = group.PublicGroupID
+		info.ExistingStatus = strings.ToLower(strings.TrimSpace(group.Status))
+		info.ExistingCreatedAt = group.CreatedAt
+		if group.DeletedAt != 0 {
+			info.ExistingStatus = model.VideoAssetGroupStatusDeleted
+		}
+	}
+	common.SetContextKey(c, constant.ContextKeyVideoMaterialIdempotencyLogInfo, info)
+}
+
+func replayUnifiedVideoAssetGroup(c *gin.Context, tokenID int, idempotencyKey *string, fingerprint string) (*model.VideoAssetGroup, bool, *UnifiedVideoMaterialError) {
 	if idempotencyKey == nil {
 		return nil, false, nil
 	}
@@ -128,18 +171,22 @@ func replayUnifiedVideoAssetGroup(tokenID int, idempotencyKey *string, fingerpri
 		return nil, false, nil
 	}
 	if group.RequestFingerprint != fingerprint {
+		recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultConflict, nil, group)
 		return nil, true, newUnifiedVideoMaterialError("idempotency_key_conflict", "Idempotency-Key has already been used with different request parameters.", http.StatusConflict, nil)
 	}
 	if group.Status == model.VideoAssetGroupStatusActive && group.DeletedAt == 0 {
+		recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultReplayed, nil, group)
 		return group, true, nil
 	}
 	if group.Status == model.VideoAssetGroupStatusCreating && group.DeletedAt == 0 {
+		recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultInProgress, nil, group)
 		return nil, true, newUnifiedVideoMaterialError("idempotency_request_in_progress", "The idempotent request is still being processed.", http.StatusConflict, nil)
 	}
+	recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultFailed, nil, group)
 	return nil, true, newUnifiedVideoMaterialError("idempotency_request_failed", "The previous idempotent request did not complete successfully. Use a new Idempotency-Key.", http.StatusConflict, nil)
 }
 
-func replayUnifiedVideoAsset(tokenID int, idempotencyKey *string, fingerprint string, group *model.VideoAssetGroup) (*UnifiedVideoAssetRecord, bool, *UnifiedVideoMaterialError) {
+func replayUnifiedVideoAsset(c *gin.Context, tokenID int, idempotencyKey *string, fingerprint string, group *model.VideoAssetGroup) (*UnifiedVideoAssetRecord, bool, *UnifiedVideoMaterialError) {
 	if idempotencyKey == nil {
 		return nil, false, nil
 	}
@@ -151,6 +198,7 @@ func replayUnifiedVideoAsset(tokenID int, idempotencyKey *string, fingerprint st
 		return nil, false, nil
 	}
 	if asset.RequestFingerprint != fingerprint {
+		recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultConflict, asset, group)
 		return nil, true, newUnifiedVideoMaterialError("idempotency_key_conflict", "Idempotency-Key has already been used with different request parameters.", http.StatusConflict, nil)
 	}
 	expectedGroupID := 0
@@ -158,18 +206,23 @@ func replayUnifiedVideoAsset(tokenID int, idempotencyKey *string, fingerprint st
 		expectedGroupID = group.ID
 	}
 	if asset.GroupID != expectedGroupID {
+		recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultInvalid, asset, nil)
 		return nil, true, unifiedVideoMaterialStorageError("asset_idempotency_state_invalid", "The asset idempotency state is invalid. Please try again later.", fmt.Errorf("idempotent asset group binding mismatch"))
 	}
 	status := strings.ToLower(strings.TrimSpace(asset.Status))
 	if asset.DeletedAt != 0 || status == "failed" || status == model.VideoAssetStatusRepairFailed || status == model.VideoAssetStatusRepairUnknown || status == model.VideoAssetStatusDeleting || status == model.VideoAssetStatusDeleted {
+		recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultFailed, asset, group)
 		return nil, true, newUnifiedVideoMaterialError("idempotency_request_failed", "The previous idempotent request did not complete successfully. Use a new Idempotency-Key.", http.StatusConflict, nil)
 	}
 	if status == model.VideoAssetStatusRepairing {
+		recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultInProgress, asset, group)
 		return nil, true, newUnifiedVideoMaterialError("idempotency_request_in_progress", "The idempotent request is still being processed.", http.StatusConflict, nil)
 	}
 	if strings.TrimSpace(asset.UpstreamRecordID) == "" && strings.TrimSpace(asset.UpstreamAssetID) == "" {
+		recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultInProgress, asset, group)
 		return nil, true, newUnifiedVideoMaterialError("idempotency_request_in_progress", "The idempotent request is still being processed.", http.StatusConflict, nil)
 	}
+	recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultReplayed, asset, group)
 	return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, true, nil
 }
 
@@ -324,7 +377,7 @@ func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 	if idempotencyErr != nil {
 		return nil, idempotencyErr
 	}
-	if existing, replayed, replayErr := replayUnifiedVideoAssetGroup(c.GetInt("token_id"), idempotencyKey, requestFingerprint); replayed {
+	if existing, replayed, replayErr := replayUnifiedVideoAssetGroup(c, c.GetInt("token_id"), idempotencyKey, requestFingerprint); replayed {
 		return existing, replayErr
 	}
 
@@ -347,7 +400,7 @@ func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 		Status:             model.VideoAssetGroupStatusCreating,
 	}
 	if err := model.InsertVideoAssetGroup(group); err != nil {
-		if existing, replayed, replayErr := replayUnifiedVideoAssetGroup(group.TokenID, idempotencyKey, requestFingerprint); replayed {
+		if existing, replayed, replayErr := replayUnifiedVideoAssetGroup(c, group.TokenID, idempotencyKey, requestFingerprint); replayed {
 			return existing, replayErr
 		}
 		return nil, newUnifiedVideoMaterialError("asset_group_create_failed", "The asset group could not be created. Please try again later.", http.StatusInternalServerError, err)
@@ -680,7 +733,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 	if idempotencyErr != nil {
 		return nil, idempotencyErr
 	}
-	if existing, replayed, replayErr := replayUnifiedVideoAsset(c.GetInt("token_id"), idempotencyKey, requestFingerprint, group); replayed {
+	if existing, replayed, replayErr := replayUnifiedVideoAsset(c, c.GetInt("token_id"), idempotencyKey, requestFingerprint, group); replayed {
 		return existing, replayErr
 	}
 	if policy.requirePositiveUserQuota && common.GetContextKeyInt(c, constant.ContextKeyUserQuota) <= 0 {
@@ -754,7 +807,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		}
 	}
 	if insertErr != nil {
-		if existing, replayed, replayErr := replayUnifiedVideoAsset(asset.TokenID, idempotencyKey, requestFingerprint, group); replayed {
+		if existing, replayed, replayErr := replayUnifiedVideoAsset(c, asset.TokenID, idempotencyKey, requestFingerprint, group); replayed {
 			return existing, replayErr
 		}
 		if errors.Is(insertErr, model.ErrVideoAssetGroupNotActive) {
