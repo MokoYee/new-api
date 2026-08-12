@@ -56,6 +56,22 @@ function parseTaskData(data: unknown): unknown[] {
   return []
 }
 
+export function resolveTaskVideoPreviewURL(log: TaskLog): string | undefined {
+  const resultUrl = log.result_url?.trim() || ''
+  const isSafeResultUrl =
+    /^https?:\/\//i.test(resultUrl) ||
+    (resultUrl.startsWith('/') && !resultUrl.startsWith('//'))
+  const supportsDirectResultURL =
+    log.platform === 'seedance' || log.platform === 'wan'
+  if (supportsDirectResultURL && isSafeResultUrl) {
+    return resultUrl
+  }
+  if (log.fail_reason?.startsWith('http')) {
+    return `/v1/videos/${log.task_id}/content`
+  }
+  return undefined
+}
+
 function AudioPreviewCell({ log }: { log: TaskLog }) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -192,6 +208,12 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
         if (!taskId) {
           return <span className='text-muted-foreground/60 text-xs'>-</span>
         }
+        let platformLabel = log.platform
+        if (log.platform === 'seedance') {
+          platformLabel = 'Seedance'
+        } else if (log.platform === 'wan') {
+          platformLabel = 'Wan'
+        }
         return (
           <div className='flex max-w-[170px] flex-col gap-0.5'>
             <StatusBadge
@@ -202,8 +224,7 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
               className='border-border/60 bg-muted/30 !text-foreground max-w-full truncate rounded-md border px-1.5 py-0.5 font-mono'
             />
             <span className='text-muted-foreground/60 truncate text-[11px]'>
-              {log.platform === 'seedance' ? t('Seedance') : t(log.platform)} ·{' '}
-              {t(taskActionMapper.getLabel(log.action))}
+              {t(platformLabel)} · {t(taskActionMapper.getLabel(log.action))}
             </span>
           </div>
         )
@@ -294,19 +315,7 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
           log.action === TASK_ACTIONS.REFERENCE_GENERATE ||
           log.action === TASK_ACTIONS.REMIX_GENERATE
         const isSuccess = status === TASK_STATUS.SUCCESS
-        const isDirectVideoTask = log.platform === 'seedance'
-        const resultUrl = log.result_url?.trim() || ''
-        const isSafeResultUrl =
-          /^https?:\/\//i.test(resultUrl) ||
-          (resultUrl.startsWith('/') && !resultUrl.startsWith('//'))
-        const isLegacyUrl = failReason?.startsWith('http')
-
-        let videoUrl: string | undefined
-        if (isDirectVideoTask && isSafeResultUrl) {
-          videoUrl = resultUrl
-        } else if (isLegacyUrl) {
-          videoUrl = `/v1/videos/${log.task_id}/content`
-        }
+        const videoUrl = resolveTaskVideoPreviewURL(log)
 
         if (isSuccess && isVideoTask && videoUrl) {
           return (

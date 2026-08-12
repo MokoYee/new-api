@@ -28,7 +28,7 @@ import {
 function bytePlusForm(videoCDNBaseURL: string) {
   return {
     ...CHANNEL_FORM_DEFAULT_VALUES,
-    name: 'Ark Seedance (VolcEngine / BytePlus)',
+    name: 'Ark Seedance',
     type: 10023,
     base_url: 'https://ark.ap-southeast.bytepluses.com/api/v3',
     asset_base_url: 'https://ark.ap-southeast-1.byteplusapi.com',

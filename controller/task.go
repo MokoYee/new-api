@@ -2,6 +2,7 @@ package controller
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -90,7 +91,11 @@ func tasksToDto(tasks []*model.Task, fillUser bool) []*dto.TaskDto {
 		if fillUser {
 			item.UpstreamTaskID = task.PrivateData.UpstreamTaskID
 		}
-		item.Platform = publicTaskPlatform(task.Platform)
+		modelName := task.Properties.OriginModelName
+		if modelName == "" {
+			modelName = task.Properties.UpstreamModelName
+		}
+		item.Platform = publicTaskPlatform(task.Platform, modelName)
 		result[i] = item
 	}
 	return result
@@ -98,11 +103,17 @@ func tasksToDto(tasks []*model.Task, fillUser bool) []*dto.TaskDto {
 
 // publicTaskPlatform 将内部渠道类型投影为稳定的公开协议名称，
 // 避免任务日志向用户暴露实际适配器及运营切换记录。
-func publicTaskPlatform(platform constant.TaskPlatform) string {
+func publicTaskPlatform(platform constant.TaskPlatform, modelName string) string {
 	value := string(platform)
 	channelType, err := strconv.Atoi(value)
 	if err != nil {
 		return value
+	}
+	if channelType == constant.ChannelTypeAli {
+		if strings.HasPrefix(strings.ToLower(strings.TrimSpace(modelName)), "wan") {
+			return "wan"
+		}
+		return "ali"
 	}
 	for _, endpointType := range common.GetEndpointTypesByChannelType(channelType, "") {
 		if endpointType == constant.EndpointTypeSeedance {

@@ -29,14 +29,21 @@ func TestPublicTaskPlatformHidesSeedanceAdapterType(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			platform := constant.TaskPlatform(strconv.Itoa(testCase.channelType))
-			assert.Equal(t, string(constant.EndpointTypeSeedance), publicTaskPlatform(platform))
+			assert.Equal(t, string(constant.EndpointTypeSeedance), publicTaskPlatform(platform, ""))
 		})
 	}
 }
 
 func TestPublicTaskPlatformPreservesOtherPlatforms(t *testing.T) {
-	assert.Equal(t, "suno", publicTaskPlatform(constant.TaskPlatformSuno))
-	assert.Equal(t, "50", publicTaskPlatform(constant.TaskPlatform("50")))
+	assert.Equal(t, "suno", publicTaskPlatform(constant.TaskPlatformSuno, ""))
+	assert.Equal(t, "50", publicTaskPlatform(constant.TaskPlatform("50"), ""))
+}
+
+func TestPublicTaskPlatformNamesAliVideoTasksAsWan(t *testing.T) {
+	platform := constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeAli))
+	assert.Equal(t, "wan", publicTaskPlatform(platform, "wan3.0-video"))
+	assert.Equal(t, "wan", publicTaskPlatform(platform, "WAN2.7-T2V"))
+	assert.Equal(t, "ali", publicTaskPlatform(platform, "happyhorse-1.1-t2v"))
 }
 
 func TestTaskLogDTOOnlyExposesUpstreamTaskIDToAdmin(t *testing.T) {

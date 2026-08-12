@@ -85,7 +85,7 @@ export const CHANNEL_TYPES = {
   10020: 'TurboVideo',
   10021: 'VVDanceVideo',
   10022: 'ECloudDance',
-  10023: 'Ark Seedance (VolcEngine / BytePlus)',
+  10023: 'Ark Seedance',
   10024: 'HC Atom',
 } as const
 
