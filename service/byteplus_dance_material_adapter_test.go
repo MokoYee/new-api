@@ -219,7 +219,7 @@ func TestBytePlusMaterialCapacityCleanupDeletesOldestSafeAssetAndReplaysOnce(t *
 		case "CreateAsset":
 			if createCalls.Add(1) == 1 {
 				writeBytePlusMaterialResponse(t, w, http.StatusForbidden, `{
-					"ResponseMetadata":{"Error":{"Code":"OperationDenied.FileQuotaExceeded","Message":"file storage quota exhausted"}}
+					"ResponseMetadata":{"Error":{"Code":"QuotaSharedPoolExceeded","Message":"Asset quota exceeded: the shared pool for projects without explicit allocation is full."}}
 				}`)
 				return
 			}
@@ -376,6 +376,44 @@ func TestBytePlusMaterialCapacityCleanupDoesNotTreatWriteQPMAsCapacity(t *testin
 	require.NotNil(t, adapterErr)
 	assert.False(t, adapterErr.CapacityExhausted)
 	assert.EqualValues(t, 1, calls.Load())
+}
+
+func TestBytePlusMaterialCapacityClassificationKeepsLegacyCompatibility(t *testing.T) {
+	tests := []struct {
+		name       string
+		statusCode int
+		code       string
+		want       bool
+	}{
+		{
+			name:       "legacy file quota error",
+			statusCode: http.StatusForbidden,
+			code:       "OperationDenied.FileQuotaExceeded",
+			want:       true,
+		},
+		{
+			name:       "official shared pool quota error",
+			statusCode: http.StatusBadRequest,
+			code:       "QuotaSharedPoolExceeded",
+			want:       true,
+		},
+		{
+			name:       "shared pool code on unknown server outcome",
+			statusCode: http.StatusInternalServerError,
+			code:       "QuotaSharedPoolExceeded",
+		},
+		{
+			name:       "similar message without exact code",
+			statusCode: http.StatusForbidden,
+			code:       "AssetQuotaExceeded",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, bytePlusMaterialCapacityExhausted(tt.statusCode, tt.code))
+		})
+	}
 }
 
 func TestBytePlusMaterialCapacityCleanupStopsWhenUpstreamDeleteFails(t *testing.T) {

@@ -516,8 +516,15 @@ func bytePlusMaterialNotFound(statusCode int, code, message string) bool {
 }
 
 func bytePlusMaterialCapacityExhausted(statusCode int, code string) bool {
-	return statusCode == http.StatusForbidden &&
-		strings.EqualFold(strings.TrimSpace(code), "OperationDenied.FileQuotaExceeded")
+	if statusCode < http.StatusBadRequest || statusCode >= http.StatusInternalServerError {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "operationdenied.filequotaexceeded", "quotasharedpoolexceeded":
+		return true
+	default:
+		return false
+	}
 }
 
 func firstNonEmptyString(values ...string) string {
