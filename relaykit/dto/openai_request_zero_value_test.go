@@ -52,6 +52,26 @@ func TestGeneralOpenAIRequestPreserveExplicitZeroValues(t *testing.T) {
 	require.True(t, gjson.GetBytes(encoded, "return_related_questions").Exists())
 }
 
+func TestGeneralOpenAIRequestPreservesMessageTools(t *testing.T) {
+	input := []byte(`{
+		"model":"gpt-4.1",
+		"messages":[{
+			"role":"assistant",
+			"content":"",
+			"tools":[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]
+		}]
+	}`)
+
+	var request GeneralOpenAIRequest
+	require.NoError(t, kitutil.Unmarshal(input, &request))
+	require.Len(t, request.Messages, 1)
+	assert.JSONEq(t, `[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]`, string(request.Messages[0].Tools))
+
+	output, err := kitutil.Marshal(request)
+	require.NoError(t, err)
+	assert.JSONEq(t, `[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]`, gjson.GetBytes(output, "messages.0.tools").Raw)
+}
+
 func TestGeneralOpenAIRequestPreserveQwenThinkingBudget(t *testing.T) {
 	raw := []byte(`{
 		"model":"qwen-plus",
