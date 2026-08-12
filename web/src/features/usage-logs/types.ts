@@ -340,7 +340,6 @@ export interface TaskLog {
 // Material Library Log Types
 // ============================================================================
 
-export type MaterialLogMode = 'unified' | 'turbo_compatible'
 export type MaterialLogOutcome = 'success' | 'failure'
 
 export interface MaterialLog {
@@ -353,7 +352,6 @@ export interface MaterialLog {
   group_name?: string
   channel_id: number
   channel_name?: string
-  mode: MaterialLogMode
   action: string
   method: string
   path: string

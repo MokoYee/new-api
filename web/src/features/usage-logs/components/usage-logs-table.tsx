@@ -57,7 +57,6 @@ const logTypeRowTint: Record<number, string> = {
 // Takes precedence over the per-type tint since it flags a billing anomaly.
 const quotaSaturationRowTint = 'bg-amber-50/60 dark:bg-amber-950/25'
 const defaultColumnVisibility: VisibilityState = {}
-const materialColumnVisibility: VisibilityState = { mode: false }
 
 function getColumnVisibilityStorageKey(
   logCategory: LogCategory,
@@ -169,10 +168,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     data: logs as Record<string, unknown>[],
     columns: columns as ColumnDef<Record<string, unknown>>[],
     columnFilters,
-    initialColumnVisibility:
-      logCategory === 'material'
-        ? materialColumnVisibility
-        : defaultColumnVisibility,
+    initialColumnVisibility: defaultColumnVisibility,
     columnVisibilityStorageKey: getColumnVisibilityStorageKey(
       logCategory,
       isAdmin

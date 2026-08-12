@@ -134,36 +134,6 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
       meta: { label: t('User') },
     },
     {
-      accessorKey: 'mode',
-      header: ({ column }) => (
-        <DataTableColumnHeader column={column} title={t('Mode')} />
-      ),
-      cell: function ModeCell({ row }) {
-        const { sensitiveVisible } = useUsageLogsContext()
-
-        if (!sensitiveVisible) {
-          return <span className='text-muted-foreground text-sm'>••••</span>
-        }
-        const isUnified = row.original.mode === 'unified'
-        return (
-          <div className='flex max-w-44 min-w-0 flex-col gap-0.5'>
-            <StatusBadge
-              label={isUnified ? t('Unified API') : t('Turbo-compatible API')}
-              variant={isUnified ? 'blue' : 'violet'}
-              size='sm'
-              type='text'
-              copyable={false}
-              className='w-fit'
-            />
-            <span className='text-muted-foreground truncate text-[11px]'>
-              {row.original.provider || row.original.action || '-'}
-            </span>
-          </div>
-        )
-      },
-      meta: { label: t('Mode') },
-    },
-    {
       accessorKey: 'request_id',
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('Request ID')} />
