@@ -41,7 +41,7 @@ import {
   updateChannelBalance,
 } from '../api'
 import { CHANNEL_STATUS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
-import type { ChannelTestResponse, CopyChannelParams } from '../types'
+import type { Channel, ChannelTestResponse, CopyChannelParams } from '../types'
 
 // ============================================================================
 // Query Keys
@@ -54,6 +54,71 @@ export const channelsQueryKeys = {
     [...channelsQueryKeys.lists(), params] as const,
   details: () => [...channelsQueryKeys.all, 'detail'] as const,
   detail: (id: number) => [...channelsQueryKeys.details(), id] as const,
+}
+
+type ChannelListCache = {
+  success: boolean
+  message?: string
+  data?: {
+    items: Channel[]
+    total: number
+    page?: number
+    page_size?: number
+    type_counts?: Record<string, number>
+  }
+}
+
+export function updateChannelStatusCache(
+  queryClient: QueryClient,
+  id: number,
+  status: number
+): void {
+  queryClient.setQueriesData<ChannelListCache>(
+    { queryKey: channelsQueryKeys.lists() },
+    (oldData) => {
+      const data = oldData?.data
+      const items = data?.items
+      if (!oldData || !data || !items?.length) return oldData
+
+      const channelIndex = items.findIndex((channel) => channel.id === id)
+      if (channelIndex === -1 || items[channelIndex]?.status === status) {
+        return oldData
+      }
+
+      const nextItems = [...items]
+      nextItems[channelIndex] = {
+        ...items[channelIndex],
+        status,
+      }
+
+      return {
+        ...oldData,
+        data: {
+          ...data,
+          items: nextItems,
+        },
+      }
+    }
+  )
+}
+
+async function refreshChannelStatusCache(
+  queryClient: QueryClient,
+  id: number,
+  status: number
+): Promise<void> {
+  updateChannelStatusCache(queryClient, id, status)
+  await queryClient
+    .invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+    .catch(() => undefined)
+
+  // 状态修改前发起的列表请求可能回写旧数据，本次已成功的状态操作应作为最终结果。
+  updateChannelStatusCache(queryClient, id, status)
+
+  // 上一次刷新可能复用了修改前的在途 GET，请求结束后再后台校准一次筛选与分页结果。
+  void queryClient
+    .invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+    .catch(() => undefined)
 }
 
 function getChannelTestResponseTime(
@@ -126,7 +191,9 @@ export async function handleEnableChannel(
     const response = await updateChannelStatus(id, CHANNEL_STATUS.ENABLED)
     if (response.success) {
       toast.success(i18next.t(SUCCESS_MESSAGES.ENABLED))
-      queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+      if (queryClient) {
+        await refreshChannelStatusCache(queryClient, id, CHANNEL_STATUS.ENABLED)
+      }
       onSuccess?.()
     } else {
       toast.error(response.message || i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
@@ -151,7 +218,13 @@ export async function handleDisableChannel(
     )
     if (response.success) {
       toast.success(i18next.t(SUCCESS_MESSAGES.DISABLED))
-      queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+      if (queryClient) {
+        await refreshChannelStatusCache(
+          queryClient,
+          id,
+          CHANNEL_STATUS.MANUAL_DISABLED
+        )
+      }
       onSuccess?.()
     } else {
       toast.error(response.message || i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
