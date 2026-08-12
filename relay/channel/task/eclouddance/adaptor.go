@@ -40,7 +40,8 @@ type submitRequest struct {
 	Content []struct {
 		Type string `json:"type"`
 	} `json:"content"`
-	Duration *int `json:"duration,omitempty"`
+	Duration              *int    `json:"duration,omitempty"`
+	OmniReferenceTaskType *string `json:"omni_reference_task_type,omitempty"`
 }
 
 type mappingRequest struct {
@@ -81,8 +82,11 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	if len(request.Content) == 0 {
 		return service.TaskErrorWrapperLocal(fmt.Errorf("content is required"), "invalid_request", http.StatusBadRequest)
 	}
-	if request.Duration != nil && (*request.Duration <= 0 || *request.Duration > relaycommon.MaxTaskDurationSeconds) {
-		return service.TaskErrorWrapperLocal(fmt.Errorf("duration must be between 1 and %d", relaycommon.MaxTaskDurationSeconds), "invalid_duration", http.StatusBadRequest)
+	if request.Duration != nil && (*request.Duration < -1 || *request.Duration > relaycommon.MaxTaskDurationSeconds) {
+		return service.TaskErrorWrapperLocal(fmt.Errorf("duration must be between -1 and %d", relaycommon.MaxTaskDurationSeconds), "invalid_duration", http.StatusBadRequest)
+	}
+	if err := taskcommon.ValidateOmniReferenceTaskType(request.OmniReferenceTaskType); err != nil {
+		return service.TaskErrorWrapperLocal(err, "invalid_omni_reference_task_type", http.StatusBadRequest)
 	}
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}

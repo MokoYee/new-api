@@ -44,6 +44,9 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 			Error:      err,
 		}
 	}
+	if err := taskcommon.ValidateOmniReferenceTaskType(req.OmniReferenceTaskType); err != nil {
+		return service.TaskErrorWrapperLocal(err, "invalid_omni_reference_task_type", http.StatusBadRequest)
+	}
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
 	}

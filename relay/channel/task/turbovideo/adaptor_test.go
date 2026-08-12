@@ -103,7 +103,7 @@ func TestBuildCreateRequestPreservesBodyAndAppliesModelMapping(t *testing.T) {
 func TestValidateRequestAllowsContentOnlyRequest(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	body := `{"model":"dreamina-seedance-2-0-260128","content":[{"type":"text","text":"cat running"}]}`
+	body := `{"model":"dreamina-seedance-2-5","content":[{"type":"text","text":"cat running"}],"omni_reference_task_type":"reference"}`
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 
@@ -115,7 +115,7 @@ func TestValidateRequestAllowsContentOnlyRequest(t *testing.T) {
 	req, err := relaycommon.GetTaskRequest(c)
 	require.NoError(t, err)
 	require.Empty(t, req.Prompt)
-	require.Equal(t, "dreamina-seedance-2-0-260128", req.Model)
+	require.Equal(t, "dreamina-seedance-2-5", req.Model)
 
 	requestBody, err := (&TaskAdaptor{}).BuildRequestBody(c, &relaycommon.RelayInfo{
 		ChannelMeta: &relaycommon.ChannelMeta{},
@@ -124,6 +124,20 @@ func TestValidateRequestAllowsContentOnlyRequest(t *testing.T) {
 	data, err := io.ReadAll(requestBody)
 	require.NoError(t, err)
 	require.JSONEq(t, body, string(data))
+}
+
+func TestValidateRequestRejectsInvalidOmniReferenceTaskType(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(
+		`{"model":"dreamina-seedance-2-5","content":[{"type":"text"}],"omni_reference_task_type":"editing"}`,
+	))
+	c.Request.Header.Set("Content-Type", "application/json")
+
+	taskErr := (&TaskAdaptor{}).ValidateRequestAndSetAction(c, &relaycommon.RelayInfo{})
+	require.NotNil(t, taskErr)
+	require.Equal(t, "invalid_omni_reference_task_type", taskErr.Code)
+	require.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 }
 
 func TestValidateRequestRejectsInvalidJSON(t *testing.T) {

@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/relay"
+	"github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -79,6 +80,9 @@ func isAsyncTaskModel(channelType int, modelName string) bool {
 		return false
 	}
 	modelName = strings.TrimSpace(modelName)
+	if matcher, ok := adaptor.(channel.TaskModelMatcher); ok && matcher.MatchesTaskModel(modelName) {
+		return true
+	}
 	for _, supportedModel := range adaptor.GetModelList() {
 		supportedModel = strings.TrimSpace(supportedModel)
 		if modelName == supportedModel || strings.HasPrefix(modelName, supportedModel+"-") {

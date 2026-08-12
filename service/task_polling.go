@@ -38,6 +38,12 @@ type TaskPollingAdaptor interface {
 	AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int
 }
 
+// taskAwarePollingResultParser 允许适配器依据任务创建时冻结的模型信息解析上游结果。
+// 仅协议版本之间存在不同结果边界时实现，其他适配器继续使用 ParseTaskResult。
+type taskAwarePollingResultParser interface {
+	ParseTaskResultForTask(body []byte, task *model.Task) (*relaycommon.TaskInfo, error)
+}
+
 // GetTaskAdaptorFunc 由 main 包注入，用于获取指定平台的任务适配器。
 // 打破 service -> relay -> relay/channel -> service 的循环依赖。
 var GetTaskAdaptorFunc func(platform constant.TaskPlatform) TaskPollingAdaptor
@@ -530,8 +536,15 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		taskResult.Reason = t.FailReason
 		taskResult.CompletionTokens, taskResult.TotalTokens = relaycommon.ExtractTaskUsageTokens(t.Data)
 		task.Data = t.Data
-	} else if taskResult, err = adaptor.ParseTaskResult(responseBody); err != nil {
-		return fmt.Errorf("parseTaskResult failed for task %s: %w", taskId, err)
+	} else {
+		if taskAwareParser, ok := adaptor.(taskAwarePollingResultParser); ok {
+			taskResult, err = taskAwareParser.ParseTaskResultForTask(responseBody, task)
+		} else {
+			taskResult, err = adaptor.ParseTaskResult(responseBody)
+		}
+		if err != nil {
+			return fmt.Errorf("parseTaskResult failed for task %s: %w", taskId, err)
+		}
 	}
 	if taskResult.Status == "" {
 		errorResult := &dto.GeneralErrorResponse{}

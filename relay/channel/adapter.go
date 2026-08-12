@@ -85,6 +85,12 @@ type TaskBillingRequestPreparer interface {
 	PrepareBillingRequest(c *gin.Context, info *relaycommon.RelayInfo) error
 }
 
+// TaskModelMatcher 允许具有稳定模型命名规则的异步适配器匹配模型族。
+// 静态 GetModelList 仍用于展示已知模型；该接口只避免未来同协议模型被渠道测试误送到同步端点。
+type TaskModelMatcher interface {
+	MatchesTaskModel(model string) bool
+}
+
 // VideoAssetErrorClassifier 是统一视频素材自愈使用的可选能力。
 // 适配器只返回上游错误中明确点名且确认不存在的素材绑定，不能按模糊关键词猜测。
 type VideoAssetErrorClassifier interface {

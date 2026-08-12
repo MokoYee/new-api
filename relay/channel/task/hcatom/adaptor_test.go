@@ -22,7 +22,7 @@ func TestHCAtomTaskValidationAndModelMapping(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(
-		`{"model":"doubao-seedance-2-5","content":[{"type":"text"}],"duration":30,"generate_audio":false}`,
+		`{"model":"doubao-seedance-2-5","content":[{"type":"text"}],"duration":30,"generate_audio":false,"omni_reference_task_type":"reference"}`,
 	))
 	ctx.Request.Header.Set("Content-Type", "application/json")
 	info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
@@ -43,7 +43,25 @@ func TestHCAtomTaskValidationAndModelMapping(t *testing.T) {
 	require.NoError(t, err)
 	body, err := io.ReadAll(requestBody)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"model":"doubao-seedance-2-5-260801","content":[{"type":"text"}],"duration":30,"generate_audio":false}`, string(body))
+	assert.JSONEq(t, `{"model":"doubao-seedance-2-5-260801","content":[{"type":"text"}],"duration":30,"generate_audio":false,"omni_reference_task_type":"reference"}`, string(body))
+}
+
+func TestHCAtomTaskRejectsInvalidOmniReferenceTaskType(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(
+		`{"model":"doubao-seedance-2-5","content":[{"type":"text"}],"omni_reference_task_type":"editing"}`,
+	))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	adaptor := &TaskAdaptor{}
+	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+		ChannelBaseUrl: "https://atom.example.com", ApiKey: "sk-hc-atom",
+	}})
+
+	taskErr := adaptor.ValidateRequestAndSetAction(ctx, &relaycommon.RelayInfo{})
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "invalid_omni_reference_task_type", taskErr.Code)
+	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 }
 
 func TestHCAtomTaskDurationUsesOnlyPlatformSafetyBoundary(t *testing.T) {

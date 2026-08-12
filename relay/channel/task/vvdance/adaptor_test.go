@@ -19,7 +19,7 @@ import (
 func TestValidateRequestAllowsContentAndSmartDuration(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/video/generations", strings.NewReader(`{"model":"dreamina-seedance-2-0","content":[{"type":"text","text":"hello"}],"duration":-1}`))
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/video/generations", strings.NewReader(`{"model":"dreamina-seedance-2-0","content":[{"type":"text","text":"hello"}],"duration":-1,"omni_reference_task_type":"edit"}`))
 	ctx.Request.Header.Set("Content-Type", "application/json")
 	info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
 	adaptor := &TaskAdaptor{}
@@ -74,14 +74,28 @@ func TestValidateRequestOnlyEnforcesVVDanceDurationSafetyBounds(t *testing.T) {
 func TestBuildRequestBodyPreservesExplicitFalseAndMapsModel(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/video/generations", strings.NewReader(`{"model":"public","content":[{"type":"text","text":"hello"}],"generate_audio":false}`))
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/video/generations", strings.NewReader(`{"model":"public","content":[{"type":"text","text":"hello"}],"generate_audio":false,"omni_reference_task_type":"reference"}`))
 	ctx.Request.Header.Set("Content-Type", "application/json")
 
 	body, err := (&TaskAdaptor{}).BuildRequestBody(ctx, &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{IsModelMapped: true, UpstreamModelName: "upstream"}})
 	require.NoError(t, err)
 	data, err := io.ReadAll(body)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"model":"upstream","content":[{"type":"text","text":"hello"}],"generate_audio":false}`, string(data))
+	assert.JSONEq(t, `{"model":"upstream","content":[{"type":"text","text":"hello"}],"generate_audio":false,"omni_reference_task_type":"reference"}`, string(data))
+}
+
+func TestValidateRequestRejectsInvalidOmniReferenceTaskType(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(
+		`{"model":"doubao-seedance-2-5","content":[{"type":"text"}],"omni_reference_task_type":"editing"}`,
+	))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+
+	taskErr := (&TaskAdaptor{}).ValidateRequestAndSetAction(ctx, &relaycommon.RelayInfo{})
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "invalid_omni_reference_task_type", taskErr.Code)
+	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 }
 
 func TestBuildRequestHeaderAlwaysUsesJSONAndAPIKeyOnly(t *testing.T) {

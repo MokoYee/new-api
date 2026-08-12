@@ -7,10 +7,12 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
@@ -61,12 +63,12 @@ type AliVideoParameters struct {
 	Resolution   string `json:"resolution,omitempty"`    // 分辨率: 480P/720P/1080P（图生视频、首尾帧生视频）
 	Size         string `json:"size,omitempty"`          // 尺寸: 如 "832*480"（文生视频）
 	Ratio        string `json:"ratio,omitempty"`         // 宽高比（HappyHorse 文生/参考生视频）
-	Duration     int    `json:"duration,omitempty"`      // 时长: 3-10秒
+	Duration     int    `json:"duration,omitempty"`      // 时长，-1 表示智能时长
 	PromptExtend *bool  `json:"prompt_extend,omitempty"` // 是否开启prompt智能改写
 	Watermark    *bool  `json:"watermark,omitempty"`     // 是否添加水印
-	Audio        *bool  `json:"audio,omitempty"`         // 是否添加音频（wan2.5）
+	Audio        *bool  `json:"audio,omitempty"`         // 是否添加音频（wan2.5/Wan 3.x）
 	AudioSetting string `json:"audio_setting,omitempty"` // 音频处理方式（HappyHorse video-edit）
-	Seed         int    `json:"seed,omitempty"`          // 随机数种子
+	Seed         *int   `json:"seed,omitempty"`          // 随机数种子；指针保留显式 0
 }
 
 // AliVideoResponse 阿里通义万相响应
@@ -139,12 +141,88 @@ func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 }
 
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *taskdto.TaskError) {
-	// ValidateMultipartDirect 负责解析并将原始 TaskSubmitReq 存入 context
-	return relaycommon.ValidateMultipartDirect(c, info)
+	if strings.HasPrefix(strings.ToLower(c.GetHeader("Content-Type")), "multipart/") {
+		return relaycommon.ValidateMultipartDirect(c, info)
+	}
+
+	var req relaycommon.TaskSubmitReq
+	if err := common.UnmarshalBodyReusable(c, &req); err != nil {
+		return service.TaskErrorWrapperLocal(err, "invalid_json", http.StatusBadRequest)
+	}
+	protocolModel := req.Model
+	if info != nil && info.ChannelMeta != nil && info.ChannelMeta.IsModelMapped {
+		protocolModel = info.ChannelMeta.UpstreamModelName
+	}
+	if !isWan3XModel(protocolModel) {
+		return relaycommon.ValidateMultipartDirect(c, info)
+	}
+	if strings.TrimSpace(req.Model) == "" {
+		return service.TaskErrorWrapperLocal(fmt.Errorf("model field is required"), "missing_model", http.StatusBadRequest)
+	}
+
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" && req.Input != nil {
+		if inputPrompt, ok := req.Input["prompt"].(string); ok {
+			prompt = strings.TrimSpace(inputPrompt)
+		}
+	}
+	hasMediaInput := req.HasImage() ||
+		strings.TrimSpace(req.Image) != "" ||
+		strings.TrimSpace(req.InputReference) != ""
+	if prompt == "" && !hasMediaInput {
+		return service.TaskErrorWrapperLocal(fmt.Errorf("prompt is required"), "invalid_request", http.StatusBadRequest)
+	}
+
+	duration := req.Duration
+	if duration == 0 && req.Seconds != "" {
+		duration, _ = strconv.Atoi(req.Seconds)
+	}
+	if (duration < 0 && duration != wan3SmartDuration) || duration > relaycommon.MaxTaskDurationSeconds {
+		return service.TaskErrorWrapperLocal(
+			fmt.Errorf("duration must be between 1 and %d, or -1 for Wan 3.x", relaycommon.MaxTaskDurationSeconds),
+			"invalid_duration",
+			http.StatusBadRequest,
+		)
+	}
+
+	if info.TaskRelayInfo == nil {
+		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
+	}
+	info.Action = constant.TaskActionTextGenerate
+	if hasMediaInput {
+		info.Action = constant.TaskActionGenerate
+	}
+	c.Set("task_request", req)
+	return nil
 }
 
 func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, error) {
-	return fmt.Sprintf("%s/api/v1/services/aigc/video-generation/video-synthesis", a.baseURL), nil
+	baseURL, err := normalizeAliTaskBaseURL(a.baseURL)
+	if err != nil {
+		return "", err
+	}
+	return baseURL + "/api/v1/services/aigc/video-generation/video-synthesis", nil
+}
+
+// normalizeAliTaskBaseURL 将 OpenAI 兼容模式地址还原为同一工作空间根地址。
+// 阿里异步任务不挂载在 /compatible-mode/v1 下，创建和轮询必须共用根地址。
+func normalizeAliTaskBaseURL(baseURL string) (string, error) {
+	parsed, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil {
+		return "", fmt.Errorf("invalid Ali task base URL: %w", err)
+	}
+	if parsed.Scheme == "" || parsed.Host == "" {
+		return "", fmt.Errorf("invalid Ali task base URL")
+	}
+	path := strings.TrimRight(parsed.Path, "/")
+	if path == "/compatible-mode/v1" {
+		path = ""
+	}
+	parsed.Path = path
+	parsed.RawPath = ""
+	parsed.RawQuery = ""
+	parsed.Fragment = ""
+	return strings.TrimRight(parsed.String(), "/"), nil
 }
 
 // BuildRequestHeader sets required headers for Ali API
@@ -586,7 +664,7 @@ func normalizeWan27Request(aliReq *AliVideoRequest, req relaycommon.TaskSubmitRe
 	return nil
 }
 
-// PrepareBillingRequest 将 Wan2.7 上游协议字段转换为统一视频计费上下文。
+// PrepareBillingRequest 将 Wan 2.7/Wan 3.x 上游协议字段转换为统一视频计费上下文。
 // 仅 tiered_expr 配置会消费该上下文，其他阿里视频模型仍沿用原计费路径。
 func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.RelayInfo) error {
 	taskReq, err := relaycommon.GetTaskRequest(c)
@@ -598,7 +676,8 @@ func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.Re
 		upstreamModel = info.ChannelMeta.UpstreamModelName
 	}
 	mode, isWan27 := wan27Mode(upstreamModel)
-	if !isWan27 {
+	isWan3 := isWan3XModel(upstreamModel)
+	if !isWan27 && !isWan3 {
 		return nil
 	}
 	aliReq, err := a.convertToAliRequest(info, taskReq)
@@ -609,14 +688,21 @@ func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.Re
 	inputHasVideo := false
 	for _, media := range aliReq.Input.Media {
 		mediaType := strings.ToLower(strings.TrimSpace(media.Type))
-		if (mode == "i2v" && mediaType == "first_clip") ||
+		if (isWan3 && mediaType == "reference_video") ||
+			(mode == "i2v" && mediaType == "first_clip") ||
 			(mode == "r2v" && mediaType == "reference_video") {
 			inputHasVideo = true
 			break
 		}
 	}
 	billingDuration := aliReq.Parameters.Duration
-	if mode == "r2v" && inputHasVideo {
+	if isWan3 {
+		if billingDuration == wan3SmartDuration || inputHasVideo {
+			// 智能时长和参考视频的最终时长只能由上游确认。按协议最大总时长预扣，
+			// 完成后使用 usage.duration 多退少补，避免未知乘数形成负费用或欠费。
+			billingDuration = wan3MaxDuration
+		}
+	} else if mode == "r2v" && inputHasVideo {
 		// 上游按“最多 5 秒参考视频 + 输出视频”计费。预扣按上界保守预留，
 		// 任务完成后再使用 usage.duration 执行多退少补。
 		billingDuration += wan27R2VInputReserve
@@ -628,7 +714,7 @@ func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.Re
 	}
 	body, err := common.Marshal(billingInput)
 	if err != nil {
-		return errors.Wrap(err, "marshal wan2.7 billing request failed")
+		return errors.Wrap(err, "marshal Ali video billing request failed")
 	}
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
@@ -636,6 +722,9 @@ func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.Re
 	info.TaskRelayInfo.BillingUsageType = relaycommon.TaskBillingUsageTypeVideoDuration
 	info.TaskRelayInfo.BillingResolution = billingInput.Resolution
 	info.TaskRelayInfo.BillingDuration = billingInput.Duration
+	if isWan3 && aliReq.Parameters.Duration == wan3SmartDuration {
+		info.TaskRelayInfo.BillingDuration = wan3SmartDuration
+	}
 	info.TaskRelayInfo.BillingInputHasVideo = common.GetPointer(billingInput.InputHasVideo)
 	info.BillingRequestInput = &billingexpr.RequestInput{Body: body}
 	return nil
@@ -648,6 +737,9 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 	}
 	if isHappyHorseModel(upstreamModel) {
 		return a.convertToHappyHorseRequest(upstreamModel, req)
+	}
+	if req.Duration < 0 && !isWan3XModel(upstreamModel) {
+		return nil, fmt.Errorf("duration must be positive for model %s", upstreamModel)
 	}
 	aliReq := &AliVideoRequest{
 		Model: upstreamModel,
@@ -664,10 +756,10 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 	// 处理分辨率映射
 	if req.Size != "" {
 		// text to video size must be contained *
-		if strings.Contains(upstreamModel, "t2v") && !isWan27Model(upstreamModel) && !strings.Contains(req.Size, "*") {
+		if strings.Contains(upstreamModel, "t2v") && !isWan27Model(upstreamModel) && !isWan3XModel(upstreamModel) && !strings.Contains(req.Size, "*") {
 			return nil, fmt.Errorf("invalid size: %s, example: %s", req.Size, "1920*1080")
 		}
-		if strings.Contains(req.Size, "*") || (isWan27Model(upstreamModel) && strings.Contains(strings.ToLower(req.Size), "x")) {
+		if strings.Contains(req.Size, "*") || ((isWan27Model(upstreamModel) || isWan3XModel(upstreamModel)) && strings.Contains(strings.ToLower(req.Size), "x")) {
 			aliReq.Parameters.Size = req.Size
 		} else {
 			resolution := strings.ToUpper(req.Size)
@@ -679,7 +771,9 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 		}
 	} else {
 		// 根据模型设置默认分辨率
-		if isWan27Model(upstreamModel) {
+		if isWan3XModel(upstreamModel) {
+			aliReq.Parameters.Resolution = wan3DefaultResolution
+		} else if isWan27Model(upstreamModel) {
 			aliReq.Parameters.Resolution = wan27DefaultResolution
 		} else if strings.Contains(upstreamModel, "t2v") { // text to video
 			if strings.HasPrefix(req.Model, "wan2.5") {
@@ -705,7 +799,7 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 	}
 
 	// 处理时长
-	if req.Duration > 0 {
+	if req.Duration > 0 || (isWan3XModel(upstreamModel) && req.Duration == wan3SmartDuration) {
 		aliReq.Parameters.Duration = req.Duration
 	} else if req.Seconds != "" {
 		seconds, err := strconv.Atoi(req.Seconds)
@@ -715,7 +809,7 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 			aliReq.Parameters.Duration = seconds
 		}
 	}
-	if aliReq.Parameters.Duration <= 0 {
+	if aliReq.Parameters.Duration <= 0 && !(isWan3XModel(upstreamModel) && aliReq.Parameters.Duration == wan3SmartDuration) {
 		aliReq.Parameters.Duration = 5 // 默认5秒
 	}
 
@@ -735,6 +829,9 @@ func (a *TaskAdaptor) convertToAliRequest(info *relaycommon.RelayInfo, req relay
 		return nil, errors.New("can't change model with metadata")
 	}
 
+	if err := normalizeWan3Request(aliReq, req); err != nil {
+		return nil, err
+	}
 	if err := normalizeWan27Request(aliReq, req); err != nil {
 		return nil, err
 	}
@@ -850,7 +947,11 @@ func (a *TaskAdaptor) FetchTask(baseUrl, key string, body map[string]any, proxy 
 		return nil, fmt.Errorf("invalid task_id")
 	}
 
-	uri := fmt.Sprintf("%s/api/v1/tasks/%s", baseUrl, taskID)
+	baseUrl, err := normalizeAliTaskBaseURL(baseUrl)
+	if err != nil {
+		return nil, err
+	}
+	uri := fmt.Sprintf("%s/api/v1/tasks/%s", baseUrl, url.PathEscape(taskID))
 
 	req, err := http.NewRequest(http.MethodGet, uri, nil)
 	if err != nil {
@@ -870,12 +971,36 @@ func (a *TaskAdaptor) GetModelList() []string {
 	return ModelList
 }
 
+func (a *TaskAdaptor) MatchesTaskModel(model string) bool {
+	return isWan3XModel(model)
+}
+
 func (a *TaskAdaptor) GetChannelName() string {
 	return ChannelName
 }
 
 // ParseTaskResult 解析任务结果
 func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, error) {
+	return a.parseTaskResultWithUsageBounds(respBody, wan27MaxDuration, map[int]struct{}{720: {}, 1080: {}})
+}
+
+// ParseTaskResultForTask 根据任务创建时的模型协议隔离终态用量边界。
+// Wan 3.x 支持 480P 和 30 秒，既有 Wan 2.7 仍保持原有范围，避免异常上游用量扩大结算。
+func (a *TaskAdaptor) ParseTaskResultForTask(respBody []byte, task *model.Task) (*relaycommon.TaskInfo, error) {
+	modelName := ""
+	if task != nil {
+		modelName = strings.TrimSpace(task.Properties.UpstreamModelName)
+		if modelName == "" {
+			modelName = strings.TrimSpace(task.Properties.OriginModelName)
+		}
+	}
+	if isWan3XModel(modelName) {
+		return a.parseTaskResultWithUsageBounds(respBody, wan3MaxDuration, map[int]struct{}{480: {}, 720: {}, 1080: {}})
+	}
+	return a.ParseTaskResult(respBody)
+}
+
+func (a *TaskAdaptor) parseTaskResultWithUsageBounds(respBody []byte, maxDuration int, resolutions map[int]struct{}) (*relaycommon.TaskInfo, error) {
 	var aliResp AliVideoResponse
 	if err := common.Unmarshal(respBody, &aliResp); err != nil {
 		return nil, errors.Wrap(err, "unmarshal task result failed")
@@ -902,10 +1027,10 @@ func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, e
 			}
 			durationValue, durationErr := strconv.ParseFloat(strings.TrimSpace(string(usage.Duration)), 64)
 			resolution := int(usage.SR)
+			_, supportedResolution := resolutions[resolution]
 			if durationErr == nil && !math.IsNaN(durationValue) && !math.IsInf(durationValue, 0) &&
 				durationValue == math.Trunc(durationValue) &&
-				durationValue >= wan27MinDuration && durationValue <= wan27MaxDuration &&
-				(resolution == 720 || resolution == 1080) {
+				durationValue >= wan27MinDuration && durationValue <= float64(maxDuration) && supportedResolution {
 				taskResult.BillingDuration = int(durationValue)
 				taskResult.BillingResolution = fmt.Sprintf("%dp", resolution)
 			}

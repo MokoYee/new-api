@@ -35,9 +35,10 @@ type TaskAdaptor struct {
 }
 
 type submitRequest struct {
-	Model       string  `json:"model"`
-	CallbackURL *string `json:"callback_url,omitempty"`
-	Content     []struct {
+	Model                 string  `json:"model"`
+	CallbackURL           *string `json:"callback_url,omitempty"`
+	OmniReferenceTaskType *string `json:"omni_reference_task_type,omitempty"`
+	Content               []struct {
 		Type string `json:"type"`
 	} `json:"content"`
 	Duration *int `json:"duration,omitempty"`
@@ -86,6 +87,9 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 			"invalid_duration",
 			http.StatusBadRequest,
 		)
+	}
+	if err := taskcommon.ValidateOmniReferenceTaskType(request.OmniReferenceTaskType); err != nil {
+		return service.TaskErrorWrapperLocal(err, "invalid_omni_reference_task_type", http.StatusBadRequest)
 	}
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}

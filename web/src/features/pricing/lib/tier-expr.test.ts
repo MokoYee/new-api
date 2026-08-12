@@ -47,6 +47,8 @@ const emptyExtraTokens: ExtraTokenValues = {
 
 const wan27PerSecondExpr =
   'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.6)) : tier("1080p", fixed(param("duration") * 1))'
+const wan3PerSecondExpr =
+  'param("resolution") == "480p" ? tier("480p", fixed(param("duration") * 0.3)) : param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.6)) : tier("1080p", fixed(param("duration") * 1))'
 
 describe('per-second video pricing expressions', () => {
   test('round-trips the Wan 2.7 resolution matrix', () => {
@@ -90,6 +92,21 @@ describe('per-second video pricing expressions', () => {
       assert.equal(result.cost, testCase.expectedCost)
       assert.equal(result.matchedTier, testCase.expectedTier)
     }
+  })
+
+  test('round-trips the Wan 3.x three-resolution matrix', () => {
+    const config = tryParsePerSecondVideoPricingConfig(wan3PerSecondExpr)
+
+    assert.ok(config)
+    assert.deepEqual(config.rows, [
+      { resolution: '480p', tier: '480p', pricePerSecond: 0.3 },
+      { resolution: '720p', tier: '720p', pricePerSecond: 0.6 },
+      { resolution: '1080p', tier: '1080p', pricePerSecond: 1 },
+    ])
+    assert.equal(
+      generateExprFromPerSecondVideoPricingConfig(config),
+      wan3PerSecondExpr
+    )
   })
 })
 

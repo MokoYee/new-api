@@ -183,6 +183,12 @@ const PRESET_GROUPS: PresetGroup[] = [
         // fixed() 使用 USD；模板按项目固定口径 1 USD = 6.8 CNY 换算官方人民币价格。
         expr: 'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.08823529411764706)) : tier("1080p", fixed(param("duration") * 0.14705882352941177))',
       },
+      {
+        key: 'wan-3.x-video',
+        label: 'Wan 3.x Video',
+        // 邀测协议未提供公开价格，模板只建立三档结构，由管理员填写实际 USD/秒价格。
+        expr: 'param("resolution") == "480p" ? tier("480p", fixed(param("duration") * 0)) : param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0)) : tier("1080p", fixed(param("duration") * 0))',
+      },
     ],
   },
   {
@@ -1610,7 +1616,7 @@ function PresetSection({ applyPreset }: PresetSectionProps) {
                 className='h-7 text-xs'
                 onClick={() => applyPreset(preset)}
               >
-                {preset.label}
+                {t(preset.label)}
               </Button>
             ))}
           </div>

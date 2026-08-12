@@ -249,6 +249,17 @@ describe('Seedream pricing editor mode switching', () => {
       'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.08823529411764706)) : tier("1080p", fixed(param("duration") * 0.14705882352941177))'
     )
 
+    const wan3Preset = [...container.querySelectorAll('button')].find(
+      (button) => button.textContent === 'Wan 3.x Video'
+    )
+    assert.ok(wan3Preset)
+    await act(async () => wan3Preset.click())
+    assert.equal(
+      expressionOutput.textContent,
+      'param("resolution") == "480p" ? tier("480p", fixed(param("duration") * 0)) : param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0)) : tier("1080p", fixed(param("duration") * 0))'
+    )
+    assert.equal(container.textContent?.includes('480p'), true)
+
     const moreTemplates = [...container.querySelectorAll('button')].find(
       (button) => button.textContent === 'More templates...'
     )

@@ -24,7 +24,7 @@ func TestValidateRequestSetsOnlyVideoPollingCredential(t *testing.T) {
 	ctx.Request = httptest.NewRequest(
 		http.MethodPost,
 		"/api/v3/contents/generations/tasks",
-		strings.NewReader(`{"model":"doubao-seedance-2.0","content":[{"type":"text"}],"duration":4}`),
+		strings.NewReader(`{"model":"doubao-seedance-2.5","content":[{"type":"text"}],"duration":-1,"omni_reference_task_type":"edit"}`),
 	)
 	ctx.Request.Header.Set("Content-Type", "application/json")
 	info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
@@ -67,7 +67,7 @@ func TestBuildRequestBodyPreservesOptionalFalseAndMapsConfiguredModel(t *testing
 	ctx.Request = httptest.NewRequest(
 		http.MethodPost,
 		"/api/v3/contents/generations/tasks",
-		strings.NewReader(`{"model":"public-model","content":[{"type":"text"}],"generate_audio":false,"watermark":false}`),
+		strings.NewReader(`{"model":"public-model","content":[{"type":"text"}],"generate_audio":false,"watermark":false,"omni_reference_task_type":"reference"}`),
 	)
 	ctx.Request.Header.Set("Content-Type", "application/json")
 
@@ -77,7 +77,21 @@ func TestBuildRequestBodyPreservesOptionalFalseAndMapsConfiguredModel(t *testing
 	require.NoError(t, err)
 	body, err := io.ReadAll(requestBody)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"model":"doubao-seedance-2.0","content":[{"type":"text"}],"generate_audio":false,"watermark":false}`, string(body))
+	assert.JSONEq(t, `{"model":"doubao-seedance-2.0","content":[{"type":"text"}],"generate_audio":false,"watermark":false,"omni_reference_task_type":"reference"}`, string(body))
+}
+
+func TestValidateRequestRejectsInvalidOmniReferenceTaskType(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(
+		`{"model":"doubao-seedance-2-5","content":[{"type":"text"}],"omni_reference_task_type":"editing"}`,
+	))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+
+	taskErr := (&TaskAdaptor{}).ValidateRequestAndSetAction(ctx, &relaycommon.RelayInfo{})
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "invalid_omni_reference_task_type", taskErr.Code)
+	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 }
 
 func TestDoResponseReturnsOnlyPlatformTaskIdentity(t *testing.T) {

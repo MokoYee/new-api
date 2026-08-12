@@ -23,7 +23,7 @@ func TestValidateRequestStoresOnlyVideoPollingCredential(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(
-		`{"model":"dreamina-seedance-2-0","content":[{"type":"text"}],"duration":4}`,
+		`{"model":"dreamina-seedance-2-0","content":[{"type":"text"}],"duration":-1,"omni_reference_task_type":"edit"}`,
 	))
 	ctx.Request.Header.Set("Content-Type", "application/json")
 	info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
@@ -87,7 +87,7 @@ func TestBuildRequestBodyRequiresMappedEndpointAndPreservesFalse(t *testing.T) {
 	newContext := func() *gin.Context {
 		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 		ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(
-			`{"model":"dreamina-seedance-2-0","content":[{"type":"text"}],"generate_audio":false,"watermark":false}`,
+			`{"model":"dreamina-seedance-2-0","content":[{"type":"text"}],"generate_audio":false,"watermark":false,"omni_reference_task_type":"reference"}`,
 		))
 		ctx.Request.Header.Set("Content-Type", "application/json")
 		return ctx
@@ -99,10 +99,24 @@ func TestBuildRequestBodyRequiresMappedEndpointAndPreservesFalse(t *testing.T) {
 	require.NoError(t, err)
 	body, err := io.ReadAll(requestBody)
 	require.NoError(t, err)
-	assert.JSONEq(t, `{"model":"ep-20260717162146-972mz","content":[{"type":"text"}],"generate_audio":false,"watermark":false}`, string(body))
+	assert.JSONEq(t, `{"model":"ep-20260717162146-972mz","content":[{"type":"text"}],"generate_audio":false,"watermark":false,"omni_reference_task_type":"reference"}`, string(body))
 
 	_, err = (&TaskAdaptor{}).BuildRequestBody(newContext(), &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}})
 	assert.ErrorContains(t, err, "ep- endpoint ID")
+}
+
+func TestValidateRequestRejectsInvalidOmniReferenceTaskType(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(
+		`{"model":"doubao-seedance-2-5","content":[{"type":"text"}],"omni_reference_task_type":"editing"}`,
+	))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+
+	taskErr := (&TaskAdaptor{}).ValidateRequestAndSetAction(ctx, &relaycommon.RelayInfo{})
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "invalid_omni_reference_task_type", taskErr.Code)
+	assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 }
 
 func TestDoResponseHidesBytePlusTaskAndEndpointIDs(t *testing.T) {

@@ -64,6 +64,45 @@ func TestBuildRequestHeaderSetsDataInspectionOnlyForSingaporeEndpoints(t *testin
 	}
 }
 
+func TestNormalizeAliTaskBaseURLSupportsCompatibleModeEndpoint(t *testing.T) {
+	tests := []struct {
+		name    string
+		baseURL string
+		want    string
+	}{
+		{
+			name:    "workspace root",
+			baseURL: "https://workspace.cn-beijing.maas.aliyuncs.com/",
+			want:    "https://workspace.cn-beijing.maas.aliyuncs.com",
+		},
+		{
+			name:    "compatible mode endpoint",
+			baseURL: "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1",
+			want:    "https://workspace.cn-beijing.maas.aliyuncs.com",
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			baseURL, err := normalizeAliTaskBaseURL(testCase.baseURL)
+			require.NoError(t, err)
+			require.Equal(t, testCase.want, baseURL)
+		})
+	}
+}
+
+func TestBuildRequestURLUsesWorkspaceRootForCompatibleModeEndpoint(t *testing.T) {
+	adaptor := &TaskAdaptor{baseURL: "https://workspace.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"}
+
+	requestURL, err := adaptor.BuildRequestURL(&relaycommon.RelayInfo{})
+
+	require.NoError(t, err)
+	require.Equal(t,
+		"https://workspace.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
+		requestURL,
+	)
+}
+
 func testRelayInfo() *relaycommon.RelayInfo {
 	return &relaycommon.RelayInfo{
 		ChannelMeta: &relaycommon.ChannelMeta{},

@@ -38,6 +38,16 @@ type taskPollingFetchAdaptor struct {
 	blockOnce    sync.Once
 }
 
+type taskAwarePollingFetchAdaptor struct {
+	taskPollingFetchAdaptor
+	parsedTask *model.Task
+}
+
+func (a *taskAwarePollingFetchAdaptor) ParseTaskResultForTask(_ []byte, task *model.Task) (*relaycommon.TaskInfo, error) {
+	a.parsedTask = task
+	return &relaycommon.TaskInfo{Status: model.TaskStatusInProgress}, nil
+}
+
 type sunoFailurePollingAdaptor struct {
 	failReason string
 }
@@ -541,6 +551,32 @@ func TestUpdateVideoSingleTaskPersistsConfiguredVideoCDNResult(t *testing.T) {
 			assert.Equal(t, "https://new-video-storage.example.net/assets/source.png", gjson.GetBytes(saved.Data, "data.data.input.asset_url").String())
 		})
 	}
+}
+
+func TestUpdateVideoSingleTaskUsesTaskAwareResultParser(t *testing.T) {
+	truncate(t)
+	const channelID = 406
+	task := seedPollingTask(t, channelID, "task_public_aware", "task_upstream_aware")
+	task.Properties.OriginModelName = "wan3.0-video"
+	require.NoError(t, model.DB.Model(&model.Task{}).Where("id = ?", task.ID).Update("properties", task.Properties).Error)
+	channel := &model.Channel{
+		Id: channelID, Type: constant.ChannelTypeAli, Name: "task_aware", Key: "sk-test", Status: common.ChannelStatusEnabled,
+	}
+	adaptor := &taskAwarePollingFetchAdaptor{taskPollingFetchAdaptor: taskPollingFetchAdaptor{
+		responseBody: []byte(`{"provider_status":"running"}`),
+	}}
+
+	err := updateVideoSingleTask(
+		context.Background(),
+		adaptor,
+		channel,
+		task.GetUpstreamTaskID(),
+		map[string]*model.Task{task.GetUpstreamTaskID(): task},
+	)
+
+	require.NoError(t, err)
+	require.Same(t, task, adaptor.parsedTask)
+	assert.Equal(t, "wan3.0-video", adaptor.parsedTask.Properties.OriginModelName)
 }
 
 func TestUpdateVideoSingleTaskLogsCorrelatedPollingLifecycle(t *testing.T) {

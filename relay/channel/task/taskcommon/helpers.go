@@ -3,6 +3,7 @@ package taskcommon
 import (
 	"encoding/base64"
 	"fmt"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -80,6 +81,20 @@ const (
 // ---------------------------------------------------------------------------
 
 type BaseBilling struct{}
+
+// ValidateOmniReferenceTaskType 校验 Seedance 2.5 全模态参考任务的官方任务类型引导值。
+// 该字段只负责前置引导上游判型，适配层不应据此改写用户的比例或时长。
+func ValidateOmniReferenceTaskType(value *string) error {
+	if value == nil {
+		return nil
+	}
+	switch *value {
+	case "auto", "reference", "edit", "extend":
+		return nil
+	default:
+		return fmt.Errorf("omni_reference_task_type must be auto, reference, edit, or extend: %s", strings.TrimSpace(*value))
+	}
+}
 
 // EstimateBilling returns nil (no extra ratios; use base model price).
 func (BaseBilling) EstimateBilling(_ *gin.Context, _ *relaycommon.RelayInfo) map[string]float64 {
