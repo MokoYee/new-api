@@ -554,8 +554,24 @@ export function renderAuditContent(
   const template = AUDIT_TEMPLATES[op.action]
   if (!template) return null
   const params = (op.params ?? {}) as Record<string, unknown>
-  const content = t(template, params)
-  const note = typeof params.note === 'string' ? params.note.trim() : ''
-  if (!op.action.startsWith('user.quota_') || !note) return content
-  return `${content} · ${t('Note')}: ${note}`
+  return t(template, params)
+}
+
+/**
+ * 选择管理日志的详情正文。结构化操作已经通过独立行展示本地化文案，因此隐藏
+ * 英文兜底内容；额度调整备注仍作为唯一正文向用户展示。
+ */
+export function getManageAuditDetailsContent(
+  logType: number,
+  rawContent: string,
+  other: LogOtherData | null | undefined
+): string {
+  if (logType !== 3) return rawContent
+
+  const op = other?.op
+  if (!op?.action || !AUDIT_TEMPLATES[op.action]) return rawContent
+  if (!op.action.startsWith('user.quota_')) return ''
+
+  const note = op.params?.note
+  return typeof note === 'string' ? note.trim() : ''
 }

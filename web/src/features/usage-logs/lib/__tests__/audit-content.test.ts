@@ -21,7 +21,7 @@ import { describe, test } from 'node:test'
 
 import type { TFunction } from 'i18next'
 
-import { renderAuditContent } from '../format'
+import { getManageAuditDetailsContent, renderAuditContent } from '../format'
 
 const translate = ((key: string, options?: Record<string, unknown>) =>
   key.replaceAll(/{{(\w+)}}/g, (_, name: string) =>
@@ -29,7 +29,7 @@ const translate = ((key: string, options?: Record<string, unknown>) =>
   )) as TFunction
 
 describe('quota adjustment audit content', () => {
-  test('appends the user-visible note to a quota adjustment', () => {
+  test('keeps the user-visible note out of the operation text', () => {
     const content = renderAuditContent(
       {
         op: {
@@ -40,10 +40,7 @@ describe('quota adjustment audit content', () => {
       translate
     )
 
-    assert.equal(
-      content,
-      'Administrator increased quota by $10 · Note: Customer-visible reason'
-    )
+    assert.equal(content, 'Administrator increased quota by $10')
   })
 
   test('keeps the default operation description when the note is empty', () => {
@@ -58,5 +55,58 @@ describe('quota adjustment audit content', () => {
     )
 
     assert.equal(content, 'Administrator decreased quota by $5')
+  })
+})
+
+describe('audit detail content', () => {
+  test('shows only the user-visible note for a structured quota adjustment', () => {
+    const details = getManageAuditDetailsContent(
+      3,
+      'Administrator increased quota by $10; Note: Customer-visible reason',
+      {
+        op: {
+          action: 'user.quota_add',
+          params: { quota: '$10', note: '  Customer-visible reason  ' },
+        },
+      }
+    )
+
+    assert.equal(details, 'Customer-visible reason')
+  })
+
+  test('hides fallback content for a structured audit without a note', () => {
+    const details = getManageAuditDetailsContent(
+      3,
+      'Administrator decreased quota by $5',
+      {
+        op: {
+          action: 'user.quota_subtract',
+          params: { quota: '$5', note: '   ' },
+        },
+      }
+    )
+
+    assert.equal(details, '')
+  })
+
+  test('hides fallback content for another recognized structured audit', () => {
+    const details = getManageAuditDetailsContent(3, 'Updated user 123', {
+      op: {
+        action: 'user.update',
+        params: { id: 123 },
+      },
+    })
+
+    assert.equal(details, '')
+  })
+
+  test('keeps raw content for a legacy audit without a structured operation', () => {
+    const details = getManageAuditDetailsContent(
+      3,
+      'Legacy audit details',
+      null
+    )
+
+    assert.equal(details, 'Legacy audit details')
   })
 })

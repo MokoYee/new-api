@@ -58,6 +58,7 @@ import {
   getResponseTimeColor,
   renderAuditContent,
   formatImageBillingLogContent,
+  getManageAuditDetailsContent,
 } from '../../lib/format'
 import { getLogDetailsWidthClass } from '../../lib/log-details-layout'
 import {
@@ -464,10 +465,15 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const { t } = useTranslation()
   const { copiedText, copyToClipboard } = useCopyToClipboard({ notify: false })
   const other = parseLogOther(props.log.other)
-  const details = formatImageBillingLogContent(
+  const rawDetails = formatImageBillingLogContent(
     props.log.content ?? '',
     other,
     t
+  )
+  const details = getManageAuditDetailsContent(
+    props.log.type,
+    rawDetails,
+    other
   )
   const typeConfig = getLogTypeConfig(props.log.type)
 
