@@ -314,6 +314,28 @@ export function hasAnyCacheTokens(
   )
 }
 
+/**
+ * 根据实际缓存 Token 判断普通按 Token 计费应展示的缓存价格项。
+ * 聚合写入量扣除 5m/1h 分段后仍有剩余时，才额外展示普通写入价格。
+ */
+export function getCachePricingUsage(other: LogOtherData | null | undefined): {
+  read: boolean
+  creation: boolean
+  creation5m: boolean
+  creation1h: boolean
+} {
+  const creationTokens = Math.max(other?.cache_creation_tokens || 0, 0)
+  const creation5mTokens = Math.max(other?.cache_creation_tokens_5m || 0, 0)
+  const creation1hTokens = Math.max(other?.cache_creation_tokens_1h || 0, 0)
+
+  return {
+    read: (other?.cache_tokens || 0) > 0,
+    creation: creationTokens > creation5mTokens + creation1hTokens,
+    creation5m: creation5mTokens > 0,
+    creation1h: creation1hTokens > 0,
+  }
+}
+
 export function getTieredBillingSummary(
   other: LogOtherData | null
 ): TieredBillingSummary | null {
