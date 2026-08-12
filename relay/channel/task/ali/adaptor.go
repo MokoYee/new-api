@@ -129,15 +129,17 @@ type AliMetadata struct {
 
 type TaskAdaptor struct {
 	taskcommon.BaseBilling
-	ChannelType int
-	apiKey      string
-	baseURL     string
+	ChannelType           int
+	apiKey                string
+	baseURL               string
+	disableDataInspection bool
 }
 
 func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 	a.ChannelType = info.ChannelType
 	a.baseURL = info.ChannelBaseUrl
 	a.apiKey = info.ApiKey
+	a.disableDataInspection = info.ChannelOtherSettings.DisableDataInspection
 }
 
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) (taskErr *taskdto.TaskError) {
@@ -231,9 +233,8 @@ func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, info
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-DashScope-Async", "enable") // 阿里异步任务必须设置
 	req.Header.Del("X-DashScope-DataInspection")
-	host := strings.ToLower(req.URL.Hostname())
-	if host == "dashscope-intl.aliyuncs.com" || strings.HasSuffix(host, ".ap-southeast-1.maas.aliyuncs.com") {
-		req.Header.Set("X-DashScope-DataInspection", `{"input":"disable","output":"disable"}`) // 仅新加坡地域支持关闭数据审查
+	if a.disableDataInspection {
+		req.Header.Set("X-DashScope-DataInspection", `{"input":"disable","output":"disable"}`)
 	}
 	return nil
 }

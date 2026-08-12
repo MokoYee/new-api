@@ -7,45 +7,49 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relaykitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
 
-func TestBuildRequestHeaderSetsDataInspectionOnlyForSingaporeEndpoints(t *testing.T) {
+func TestBuildRequestHeaderSetsDataInspectionOnlyWhenChannelEnablesIt(t *testing.T) {
 	tests := []struct {
 		name               string
 		url                string
+		disableInspection  bool
 		wantDataInspection bool
 	}{
 		{
-			name:               "legacy Singapore endpoint",
-			url:                "https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
-			wantDataInspection: true,
+			name: "Singapore endpoint defaults to inspection enabled",
+			url:  "https://dashscope-intl.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
 		},
 		{
-			name:               "workspace Singapore endpoint",
+			name:               "authorized Singapore workspace disables inspection",
 			url:                "https://workspace-123.ap-southeast-1.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
+			disableInspection:  true,
 			wantDataInspection: true,
 		},
 		{
-			name: "legacy Beijing endpoint",
-			url:  "https://dashscope.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
-		},
-		{
-			name: "workspace Beijing endpoint",
-			url:  "https://workspace-123.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
-		},
-		{
-			name: "lookalike endpoint",
-			url:  "https://workspace-123.ap-southeast-1.maas.aliyuncs.com.evil.example/api/v1/services/aigc/video-generation/video-synthesis",
+			name:               "authorized Beijing workspace disables inspection",
+			url:                "https://workspace-123.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/video-generation/video-synthesis",
+			disableInspection:  true,
+			wantDataInspection: true,
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			adaptor := &TaskAdaptor{apiKey: "test-key"}
+			adaptor := &TaskAdaptor{}
+			adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelType: constant.ChannelTypeAli,
+				ApiKey:      "test-key",
+				ChannelOtherSettings: relaykitdto.ChannelOtherSettings{
+					DisableDataInspection: tt.disableInspection,
+				},
+			}})
 			req := httptest.NewRequest(http.MethodPost, tt.url, nil)
 			req.Header.Set("X-DashScope-DataInspection", "stale-value")
 
