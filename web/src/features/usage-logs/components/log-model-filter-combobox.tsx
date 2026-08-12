@@ -126,6 +126,7 @@ export function LogModelFilterCombobox(props: LogModelFilterComboboxProps) {
       </PopoverTrigger>
       <PopoverContent
         align='start'
+        positionerClassName='z-[80]'
         className='w-[var(--anchor-width)] min-w-72 overflow-hidden p-0'
         onWheel={(event) => event.stopPropagation()}
         onTouchMove={(event) => event.stopPropagation()}

@@ -81,6 +81,7 @@ export const STATIC_I18N_KEYS = [
   'Super Admin',
   'Admin',
   'User',
+  'All Users',
   'Guest',
 
   // API Keys
@@ -550,6 +551,7 @@ export const STATIC_I18N_KEYS = [
 
   // Dashboard flow stages (labels/descriptions passed to t at runtime)
   'User',
+  'All Users',
   'Node',
   'Token',
   'Group',
@@ -570,6 +572,8 @@ export const STATIC_I18N_KEYS = [
   'Untitled',
   'Open in new tab',
   'Failed to load',
+  'Search usernames...',
+  'No users found',
   'Expired at',
   'Cancelled at',
   'Too many active login sessions. On a device where you are already signed in, open Login sessions and use “Sign out other sessions” to revoke them. If you cannot access a signed-in device, reset your password to sign out all sessions.',

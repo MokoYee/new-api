@@ -31,6 +31,7 @@ function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
 
 function PopoverContent({
   className,
+  positionerClassName,
   align = 'center',
   alignOffset = 0,
   side = 'bottom',
@@ -39,8 +40,9 @@ function PopoverContent({
   collisionBoundary,
   collisionAvoidance,
   ...props
-}: PopoverPrimitive.Popup.Props &
-  Pick<
+}: PopoverPrimitive.Popup.Props & {
+  positionerClassName?: string
+} & Pick<
     PopoverPrimitive.Positioner.Props,
     | 'align'
     | 'alignOffset'
@@ -60,7 +62,7 @@ function PopoverContent({
         collisionPadding={collisionPadding}
         collisionBoundary={collisionBoundary}
         collisionAvoidance={collisionAvoidance}
-        className='isolate z-50'
+        className={cn('isolate z-50', positionerClassName)}
       >
         <PopoverPrimitive.Popup
           data-slot='popover-content'

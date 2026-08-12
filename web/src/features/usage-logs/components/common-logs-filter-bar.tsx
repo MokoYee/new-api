@@ -45,6 +45,7 @@ import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
 import { LogModelFilterCombobox } from './log-model-filter-combobox'
+import { LogUsernameFilterCombobox } from './log-username-filter-combobox'
 import {
   LogsFilterField,
   LogsFilterInput,
@@ -386,12 +387,9 @@ export function CommonLogsFilterBar<TData>(
       </LogsFilterField>
       {isAdmin && (
         <LogsFilterField>
-          <LogsFilterInput
-            placeholder={t('Username')}
-            type={sensitiveType}
+          <LogUsernameFilterCombobox
             value={filters.username || ''}
-            onChange={(e) => handleChange('username', e.target.value)}
-            onKeyDown={handleKeyDown}
+            onValueChange={(value) => handleChange('username', value)}
           />
         </LogsFilterField>
       )}
