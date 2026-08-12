@@ -2,12 +2,14 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -203,6 +205,266 @@ func TestBytePlusMaterialServerErrorIsOutcomeUnknown(t *testing.T) {
 	assert.Equal(t, http.StatusServiceUnavailable, adapterErr.StatusCode)
 	assert.Equal(t, "ServiceUnavailable", adapterErr.UpstreamCode)
 	assert.Equal(t, "try later", adapterErr.UpstreamMessage)
+}
+
+func TestBytePlusMaterialCapacityCleanupDeletesOldestSafeAssetAndReplaysOnce(t *testing.T) {
+	setupVVDanceAssetTestDB(t)
+	var createCalls atomic.Int32
+	var deleteCalls atomic.Int32
+	var deletedAssetID string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		switch r.URL.Query().Get("Action") {
+		case "CreateAsset":
+			if createCalls.Add(1) == 1 {
+				writeBytePlusMaterialResponse(t, w, http.StatusForbidden, `{
+					"ResponseMetadata":{"Error":{"Code":"OperationDenied.FileQuotaExceeded","Message":"file storage quota exhausted"}}
+				}`)
+				return
+			}
+			writeBytePlusMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-created"}}`)
+		case "DeleteAsset":
+			deleteCalls.Add(1)
+			var request struct {
+				ID string `json:"Id"`
+			}
+			require.NoError(t, common.Unmarshal(body, &request))
+			deletedAssetID = request.ID
+			writeBytePlusMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useBytePlusMaterialTestClient(t, server)
+
+	channel := bytePlusDanceTestChannel(server.URL)
+	channel.Id = 142
+	fixtures := []model.VideoAsset{
+		{
+			PublicAssetID: "asset-other-channel", UserID: 1, TokenID: 1, ChannelID: 141,
+			Provider: model.VideoAssetProviderBytePlusDance, Status: model.VideoAssetStatusCompleted,
+			UpstreamAssetID: "asset-other-channel", UpstreamAssetURL: "asset://asset-other-channel", CreatedAt: 1,
+		},
+		{
+			PublicAssetID: "asset-pending", UserID: 1, TokenID: 1, ChannelID: channel.Id,
+			Provider: model.VideoAssetProviderBytePlusDance, Status: "pending",
+			UpstreamAssetID: "asset-pending", UpstreamAssetURL: "asset://asset-pending", CreatedAt: 2,
+		},
+		{
+			PublicAssetID: "asset-other-provider", UserID: 1, TokenID: 1, ChannelID: channel.Id,
+			Provider: model.VideoAssetProviderVVDance, Status: model.VideoAssetStatusCompleted,
+			UpstreamAssetID: "asset-other-provider", UpstreamAssetURL: "asset://asset-other-provider", CreatedAt: 3,
+		},
+		{
+			PublicAssetID: "asset-shared-completed", UserID: 1, TokenID: 1, ChannelID: channel.Id,
+			Provider: model.VideoAssetProviderBytePlusDance, Status: model.VideoAssetStatusCompleted,
+			UpstreamAssetID: "asset-shared", UpstreamAssetURL: "asset://asset-shared", CreatedAt: 3,
+		},
+		{
+			PublicAssetID: "asset-shared-pending", UserID: 2, TokenID: 2, ChannelID: channel.Id,
+			Provider: model.VideoAssetProviderBytePlusDance, Status: "pending",
+			UpstreamAssetID: "asset-shared", UpstreamAssetURL: "asset://asset-shared", CreatedAt: 6,
+		},
+		{
+			PublicAssetID: "asset-oldest-safe", UserID: 1, TokenID: 1, ChannelID: channel.Id,
+			Provider: model.VideoAssetProviderBytePlusDance, Status: model.VideoAssetStatusCompleted,
+			UpstreamAssetID: "asset-oldest-safe", UpstreamAssetURL: "asset://asset-oldest-safe", CreatedAt: 4,
+		},
+		{
+			PublicAssetID: "asset-newer-safe", UserID: 1, TokenID: 1, ChannelID: channel.Id,
+			Provider: model.VideoAssetProviderBytePlusDance, Status: model.VideoAssetStatusCompleted,
+			UpstreamAssetID: "asset-newer-safe", UpstreamAssetURL: "asset://asset-newer-safe", CreatedAt: 5,
+		},
+	}
+	for i := range fixtures {
+		require.NoError(t, model.DB.Create(&fixtures[i]).Error)
+	}
+	ctx := context.WithValue(context.Background(), common.RequestIdKey, "req-ark-capacity")
+
+	binding, adapterErr := createVideoMaterialAssetWithRetry(ctx, bytePlusDanceVideoMaterialAdapter{}, channel, videoMaterialAssetInput{
+		UpstreamGroupID: "group-upstream",
+		Name:            "replacement",
+		URL:             "https://source.example.com/replacement.png",
+		AssetType:       "Image",
+	})
+
+	require.Nil(t, adapterErr)
+	require.NotNil(t, binding)
+	assert.Equal(t, "asset-created", binding.UpstreamAssetID)
+	assert.Equal(t, "asset-oldest-safe", deletedAssetID)
+	assert.EqualValues(t, 2, createCalls.Load())
+	assert.EqualValues(t, 1, deleteCalls.Load())
+	var evicted model.VideoAsset
+	require.NoError(t, model.DB.Where("public_asset_id = ?", "asset-oldest-safe").First(&evicted).Error)
+	assert.Equal(t, model.VideoAssetStatusStale, evicted.Status)
+	var retained model.VideoAsset
+	require.NoError(t, model.DB.Where("public_asset_id = ?", "asset-newer-safe").First(&retained).Error)
+	assert.Equal(t, model.VideoAssetStatusCompleted, retained.Status)
+}
+
+func TestBytePlusMaterialCapacityCleanupHonorsChannelLease(t *testing.T) {
+	setupVVDanceAssetTestDB(t)
+	var createCalls atomic.Int32
+	var deleteCalls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("Action") {
+		case "CreateAsset":
+			createCalls.Add(1)
+			writeBytePlusMaterialResponse(t, w, http.StatusForbidden, `{
+				"ResponseMetadata":{"Error":{"Code":"OperationDenied.FileQuotaExceeded","Message":"file storage quota exhausted"}}
+			}`)
+		case "DeleteAsset":
+			deleteCalls.Add(1)
+			writeBytePlusMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useBytePlusMaterialTestClient(t, server)
+
+	channel := bytePlusDanceTestChannel(server.URL)
+	channel.Id = 144
+	require.NoError(t, model.DB.Create(&model.VideoAsset{
+		PublicAssetID: "asset-lease-protected", UserID: 1, TokenID: 1, ChannelID: channel.Id,
+		Provider: model.VideoAssetProviderBytePlusDance, Status: model.VideoAssetStatusCompleted,
+		UpstreamAssetID: "asset-lease-protected", UpstreamAssetURL: "asset://asset-lease-protected", CreatedAt: 1,
+	}).Error)
+	leaseName := fmt.Sprintf("asset-capacity-channel-%d", channel.Id)
+	locked, err := model.AcquireNamedLease(context.Background(), leaseName, "other-instance", time.Minute)
+	require.NoError(t, err)
+	require.True(t, locked)
+	t.Cleanup(func() {
+		_ = model.ReleaseNamedLease(context.Background(), leaseName, "other-instance")
+	})
+
+	binding, adapterErr := createVideoMaterialAssetWithRetry(
+		context.WithValue(context.Background(), common.RequestIdKey, "req-lease-protected"),
+		bytePlusDanceVideoMaterialAdapter{},
+		channel,
+		videoMaterialAssetInput{UpstreamGroupID: "group-upstream", Name: "asset", URL: "https://source.example.com/a.jpg", AssetType: "Image"},
+	)
+
+	require.Nil(t, binding)
+	require.NotNil(t, adapterErr)
+	assert.True(t, adapterErr.CapacityExhausted)
+	assert.EqualValues(t, 1, createCalls.Load())
+	assert.EqualValues(t, 0, deleteCalls.Load())
+}
+
+func TestBytePlusMaterialCapacityCleanupDoesNotTreatWriteQPMAsCapacity(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		writeBytePlusMaterialResponse(t, w, http.StatusTooManyRequests, `{
+			"ResponseMetadata":{"Error":{"Code":"QuotaWriteQPMExceeded","Message":"Create asset rate limit exceeded, please retry later."}}
+		}`)
+	}))
+	defer server.Close()
+	useBytePlusMaterialTestClient(t, server)
+
+	binding, adapterErr := createVideoMaterialAssetWithRetry(
+		context.Background(),
+		bytePlusDanceVideoMaterialAdapter{},
+		bytePlusDanceTestChannel(server.URL),
+		videoMaterialAssetInput{UpstreamGroupID: "group-upstream", Name: "asset", URL: "https://source.example.com/a.jpg", AssetType: "Image"},
+	)
+
+	require.Nil(t, binding)
+	require.NotNil(t, adapterErr)
+	assert.False(t, adapterErr.CapacityExhausted)
+	assert.EqualValues(t, 1, calls.Load())
+}
+
+func TestBytePlusMaterialCapacityCleanupStopsWhenUpstreamDeleteFails(t *testing.T) {
+	setupVVDanceAssetTestDB(t)
+	var createCalls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("Action") {
+		case "CreateAsset":
+			createCalls.Add(1)
+			writeBytePlusMaterialResponse(t, w, http.StatusForbidden, `{
+				"ResponseMetadata":{"Error":{"Code":"OperationDenied.FileQuotaExceeded","Message":"file storage quota exhausted"}}
+			}`)
+		case "DeleteAsset":
+			writeBytePlusMaterialResponse(t, w, http.StatusServiceUnavailable, `{
+				"ResponseMetadata":{"Error":{"Code":"ServiceUnavailable","Message":"try later"}}
+			}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useBytePlusMaterialTestClient(t, server)
+
+	channel := bytePlusDanceTestChannel(server.URL)
+	channel.Id = 143
+	require.NoError(t, model.DB.Create(&model.VideoAsset{
+		PublicAssetID: "asset-delete-fails", UserID: 1, TokenID: 1, ChannelID: channel.Id,
+		Provider: model.VideoAssetProviderBytePlusDance, Status: model.VideoAssetStatusCompleted,
+		UpstreamAssetID: "asset-delete-fails", UpstreamAssetURL: "asset://asset-delete-fails", CreatedAt: 1,
+	}).Error)
+
+	binding, adapterErr := createVideoMaterialAssetWithRetry(
+		context.WithValue(context.Background(), common.RequestIdKey, fmt.Sprintf("req-delete-fails-%d", channel.Id)),
+		bytePlusDanceVideoMaterialAdapter{},
+		channel,
+		videoMaterialAssetInput{UpstreamGroupID: "group-upstream", Name: "asset", URL: "https://source.example.com/a.jpg", AssetType: "Image"},
+	)
+
+	require.Nil(t, binding)
+	require.NotNil(t, adapterErr)
+	assert.True(t, adapterErr.CapacityExhausted)
+	assert.EqualValues(t, 1, createCalls.Load())
+	var retained model.VideoAsset
+	require.NoError(t, model.DB.Where("public_asset_id = ?", "asset-delete-fails").First(&retained).Error)
+	assert.Equal(t, model.VideoAssetStatusDeleting, retained.Status)
+}
+
+func TestBytePlusMaterialCapacityCleanupRestoresCandidateAfterDefinitiveDeleteRejection(t *testing.T) {
+	setupVVDanceAssetTestDB(t)
+	var createCalls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("Action") {
+		case "CreateAsset":
+			createCalls.Add(1)
+			writeBytePlusMaterialResponse(t, w, http.StatusForbidden, `{
+				"ResponseMetadata":{"Error":{"Code":"OperationDenied.FileQuotaExceeded","Message":"file storage quota exhausted"}}
+			}`)
+		case "DeleteAsset":
+			writeBytePlusMaterialResponse(t, w, http.StatusForbidden, `{
+				"ResponseMetadata":{"Error":{"Code":"OperationDenied","Message":"delete rejected"}}
+			}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useBytePlusMaterialTestClient(t, server)
+
+	channel := bytePlusDanceTestChannel(server.URL)
+	channel.Id = 145
+	require.NoError(t, model.DB.Create(&model.VideoAsset{
+		PublicAssetID: "asset-delete-rejected", UserID: 1, TokenID: 1, ChannelID: channel.Id,
+		Provider: model.VideoAssetProviderBytePlusDance, Status: model.VideoAssetStatusCompleted,
+		UpstreamAssetID: "asset-delete-rejected", UpstreamAssetURL: "asset://asset-delete-rejected", CreatedAt: 1,
+	}).Error)
+
+	binding, adapterErr := createVideoMaterialAssetWithRetry(
+		context.WithValue(context.Background(), common.RequestIdKey, "req-delete-rejected"),
+		bytePlusDanceVideoMaterialAdapter{},
+		channel,
+		videoMaterialAssetInput{UpstreamGroupID: "group-upstream", Name: "asset", URL: "https://source.example.com/a.jpg", AssetType: "Image"},
+	)
+
+	require.Nil(t, binding)
+	require.NotNil(t, adapterErr)
+	assert.EqualValues(t, 1, createCalls.Load())
+	var retained model.VideoAsset
+	require.NoError(t, model.DB.Where("public_asset_id = ?", "asset-delete-rejected").First(&retained).Error)
+	assert.Equal(t, model.VideoAssetStatusCompleted, retained.Status)
 }
 
 func TestBytePlusAdapterIsRegisteredForUnifiedMaterialFlow(t *testing.T) {

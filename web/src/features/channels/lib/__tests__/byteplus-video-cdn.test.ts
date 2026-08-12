@@ -28,7 +28,7 @@ import {
 function bytePlusForm(videoCDNBaseURL: string) {
   return {
     ...CHANNEL_FORM_DEFAULT_VALUES,
-    name: 'BytePlus Seedance',
+    name: 'Ark Seedance (VolcEngine / BytePlus)',
     type: 10023,
     base_url: 'https://ark.ap-southeast.bytepluses.com/api/v3',
     asset_base_url: 'https://ark.ap-southeast-1.byteplusapi.com',
@@ -42,7 +42,7 @@ function bytePlusForm(videoCDNBaseURL: string) {
   }
 }
 
-describe('BytePlus video CDN base URL', () => {
+describe('Ark Seedance video CDN base URL', () => {
   test('persists a validated HTTPS origin in channel settings', () => {
     const form = bytePlusForm(' https://cdn.example.com/ ')
 

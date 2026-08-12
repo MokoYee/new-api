@@ -195,7 +195,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeTurboVideo:     "TurboVideo",
 	ChannelTypeVVDance:        "VVDance",
 	ChannelTypeECloudDance:    "ECloudDance",
-	ChannelTypeBytePlusDance:  "BytePlus Seedance",
+	ChannelTypeBytePlusDance:  "Ark Seedance (VolcEngine / BytePlus)",
 	ChannelTypeHCAtom:         "HC Atom",
 }
 

@@ -532,21 +532,21 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	}
 	if channel.Type == constant.ChannelTypeBytePlusDance {
 		if channel.BaseURL == nil || strings.TrimRight(strings.TrimSpace(*channel.BaseURL), "/") == "" {
-			return fmt.Errorf("BytePlus Seedance 视频 API 地址不能为空")
+			return fmt.Errorf("Ark Seedance 视频 API 地址不能为空")
 		}
 		if _, err := byteplusdancepkg.NormalizeHTTPSBaseURL(*channel.BaseURL); err != nil {
-			return fmt.Errorf("BytePlus Seedance 视频 API 地址格式错误：%s", err.Error())
+			return fmt.Errorf("Ark Seedance 视频 API 地址格式错误：%s", err.Error())
 		}
 		if err := validateBytePlusDanceMaterialSettings(channel); err != nil {
 			return err
 		}
 		if isAdd || strings.TrimSpace(channel.Key) != "" {
 			if _, err := byteplusdancepkg.ParseCredentials(channel.Key); err != nil {
-				return fmt.Errorf("BytePlus Seedance 凭证格式错误：%s", err.Error())
+				return fmt.Errorf("Ark Seedance 凭证格式错误：%s", err.Error())
 			}
 		}
 		if channel.ChannelInfo.IsMultiKey {
-			return fmt.Errorf("BytePlus Seedance 不支持多密钥模式")
+			return fmt.Errorf("Ark Seedance 不支持多密钥模式")
 		}
 	}
 	if channel.Type == constant.ChannelTypeHCAtom {
@@ -644,20 +644,20 @@ func validateECloudDanceMaterialSettings(channel *model.Channel) error {
 func validateBytePlusDanceMaterialSettings(channel *model.Channel) error {
 	setting := channel.GetSetting()
 	if strings.TrimSpace(setting.AssetBaseURL) == "" {
-		return fmt.Errorf("BytePlus Seedance 素材库地址不能为空")
+		return fmt.Errorf("Ark Seedance 素材库地址不能为空")
 	}
 	if _, err := byteplusdancepkg.NormalizeHTTPSOrigin(setting.AssetBaseURL); err != nil {
-		return fmt.Errorf("BytePlus Seedance 素材库地址格式错误：%s", err.Error())
+		return fmt.Errorf("Ark Seedance 素材库地址格式错误：%s", err.Error())
 	}
 	region := strings.TrimSpace(setting.AssetRegion)
 	if region == "" {
 		region = byteplusdancepkg.DefaultMaterialRegion
 	}
 	if _, err := byteplusdancepkg.NormalizeRegion(region); err != nil {
-		return fmt.Errorf("BytePlus Seedance 素材 Region 格式错误：%s", err.Error())
+		return fmt.Errorf("Ark Seedance 素材 Region 格式错误：%s", err.Error())
 	}
 	if _, err := byteplusdancepkg.NormalizeProjectName(setting.AssetProjectName); err != nil {
-		return fmt.Errorf("BytePlus Seedance 素材 ProjectName 格式错误：%s", err.Error())
+		return fmt.Errorf("Ark Seedance 素材 ProjectName 格式错误：%s", err.Error())
 	}
 	return nil
 }
@@ -1252,18 +1252,18 @@ func UpdateChannel(c *gin.Context) {
 		hasKeyMode := channel.KeyMode != nil && strings.TrimSpace(*channel.KeyMode) != ""
 		hasMultiKeyMode := channel.MultiKeyMode != nil && strings.TrimSpace(*channel.MultiKeyMode) != "" && *channel.MultiKeyMode != "single"
 		if channel.ChannelInfo.IsMultiKey || hasKeyMode || hasMultiKeyMode {
-			c.JSON(http.StatusOK, gin.H{"success": false, "message": "BytePlus Seedance 不支持多密钥或密钥追加模式"})
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ark Seedance 不支持多密钥或密钥追加模式"})
 			return
 		}
 		if strings.TrimSpace(channel.Key) == "" {
 			if originChannel.Type != constant.ChannelTypeBytePlusDance {
-				c.JSON(http.StatusOK, gin.H{"success": false, "message": "切换为 BytePlus Seedance 渠道时必须同时填写视频 API Key、素材 AccessKey 和素材 SecretKey"})
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "切换为 Ark Seedance 渠道时必须同时填写视频 API Key、素材 AccessKey 和素材 SecretKey"})
 				return
 			}
 			channel.Key = originChannel.Key
 		}
 		if _, err := byteplusdancepkg.ParseCredentials(channel.Key); err != nil {
-			c.JSON(http.StatusOK, gin.H{"success": false, "message": "BytePlus Seedance 凭证格式错误：" + err.Error()})
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "Ark Seedance 凭证格式错误：" + err.Error()})
 			return
 		}
 	}

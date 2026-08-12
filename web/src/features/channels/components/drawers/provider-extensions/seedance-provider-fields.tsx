@@ -269,7 +269,7 @@ function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
               />
             </FormControl>
             <FormDescription>
-              {t('Base URL for BytePlus ModelArk video task requests.')}
+              {t('Base URL for Ark video task requests.')}
             </FormDescription>
             <FormMessage />
           </FormItem>
@@ -288,7 +288,7 @@ function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
               />
             </FormControl>
             <FormDescription>
-              {t('Base URL for BytePlus material group and asset requests.')}
+              {t('Base URL for Ark material group and asset requests.')}
             </FormDescription>
             <FormMessage />
           </FormItem>
@@ -305,7 +305,7 @@ function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
             </FormControl>
             <FormDescription>
               {t(
-                'Replaces the source video host in successful BytePlus task results.'
+                'Replaces the source video host in successful Ark task results.'
               )}
             </FormDescription>
             <FormMessage />
@@ -322,7 +322,7 @@ function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
               <Input placeholder='ap-southeast-1' {...field} />
             </FormControl>
             <FormDescription>
-              {t('Region used to sign BytePlus material requests.')}
+              {t('Region used to sign Ark material requests.')}
             </FormDescription>
             <FormMessage />
           </FormItem>
@@ -526,7 +526,7 @@ function MaterialBackedCredentialFields(props: SeedanceCredentialFieldsProps) {
             </FormControl>
             <FormDescription>
               {isBytePlus
-                ? t('Bearer credential used for BytePlus video task requests.')
+                ? t('Bearer credential used for Ark video task requests.')
                 : t(
                     'Bearer credential used only for encrypted video task requests.'
                   )}

@@ -210,9 +210,9 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
     icon: 'openai',
     defaultBaseUrl: 'https://ark.ap-southeast.bytepluses.com/api/v3',
     hints: {
-      baseUrl: 'BytePlus ModelArk video API base URL',
-      key: 'BytePlus video API key and material credentials',
-      models: 'Seedance model IDs mapped to BytePlus ep- endpoint IDs',
+      baseUrl: 'Ark video API base URL',
+      key: 'Ark video API key and material credentials',
+      models: 'Seedance model IDs mapped to Ark ep- endpoint IDs',
     },
   },
   10024: {

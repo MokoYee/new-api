@@ -615,7 +615,7 @@ export const channelFormSchema = z
         addRequiredIssue(
           ctx,
           'multi_key_mode',
-          'BytePlus Seedance channels only support single credential mode'
+          'Ark Seedance channels only support single credential mode'
         )
       }
       if (
@@ -626,7 +626,7 @@ export const channelFormSchema = z
         addRequiredIssue(
           ctx,
           'key',
-          'BytePlus credentials cannot contain separators or line breaks'
+          'Ark credentials cannot contain separators or line breaks'
         )
       }
       if (!isOptionalHTTPSBaseURL(data.base_url)) {
@@ -640,7 +640,7 @@ export const channelFormSchema = z
         addRequiredIssue(
           ctx,
           'asset_base_url',
-          'Material Base URL is required for BytePlus Seedance'
+          'Material Base URL is required for Ark Seedance'
         )
       } else if (!isOptionalHTTPSOrigin(data.asset_base_url)) {
         addRequiredIssue(

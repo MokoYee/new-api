@@ -255,6 +255,97 @@ func GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs(tokenID int, publicAsset
 	return assets, err
 }
 
+// FindOldestEvictableVideoAsset 查找当前渠道最旧且可安全回收的已完成素材。
+// 候选必须仍有明确的上游素材 ID，且不能被其他本地记录共享，避免删除仍被引用的上游资源。
+func FindOldestEvictableVideoAsset(ctx context.Context, channelID int, provider string) (*VideoAsset, bool, error) {
+	provider = strings.TrimSpace(provider)
+	if channelID <= 0 || provider == "" {
+		return nil, false, gorm.ErrInvalidData
+	}
+
+	sharedBinding := DB.WithContext(ctx).
+		Table("video_assets AS shared_binding").
+		Select("1").
+		Where("shared_binding.id <> video_assets.id").
+		Where("shared_binding.channel_id = video_assets.channel_id").
+		Where("shared_binding.provider = video_assets.provider").
+		Where("shared_binding.upstream_asset_id = video_assets.upstream_asset_id").
+		Where("shared_binding.deleted_at = ?", 0)
+
+	var asset VideoAsset
+	result := DB.WithContext(ctx).
+		Select("id", "public_asset_id", "token_id", "channel_id", "provider", "upstream_record_id", "upstream_asset_id", "binding_version", "status", "created_at").
+		Where("channel_id = ? and provider = ? and status = ? and deleted_at = ?", channelID, provider, VideoAssetStatusCompleted, 0).
+		Where("upstream_asset_id <> ?", "").
+		Where("NOT EXISTS (?)", sharedBinding).
+		// 自增主键稳定表达创建先后；渠道租约保证同一渠道每次只选择一个候选。
+		Order("id asc").
+		Limit(1).
+		Find(&asset)
+	if result.Error != nil {
+		return nil, false, result.Error
+	}
+	if result.RowsAffected == 0 {
+		return nil, false, nil
+	}
+	return &asset, true, nil
+}
+
+// ClaimVideoAssetCapacityEviction 使用候选快照原子声明容量淘汰。
+// 渠道、上游绑定或版本在查询后发生变化时必须放弃，禁止拿新绑定去旧渠道执行删除。
+func ClaimVideoAssetCapacityEviction(asset *VideoAsset) (bool, error) {
+	if asset == nil || asset.ID <= 0 || asset.TokenID <= 0 || asset.ChannelID <= 0 ||
+		strings.TrimSpace(asset.PublicAssetID) == "" || strings.TrimSpace(asset.Provider) == "" ||
+		strings.TrimSpace(asset.UpstreamAssetID) == "" || asset.BindingVersion < 0 {
+		return false, gorm.ErrInvalidData
+	}
+	result := DB.Model(&VideoAsset{}).
+		Where(
+			"id = ? and token_id = ? and public_asset_id = ? and channel_id = ? and provider = ? and upstream_asset_id = ? and binding_version = ? and status = ? and deleted_at = ?",
+			asset.ID,
+			asset.TokenID,
+			NormalizeVideoAssetID(asset.PublicAssetID),
+			asset.ChannelID,
+			strings.TrimSpace(asset.Provider),
+			NormalizeVideoAssetID(asset.UpstreamAssetID),
+			asset.BindingVersion,
+			VideoAssetStatusCompleted,
+			0,
+		).
+		Updates(map[string]any{
+			"status":       VideoAssetStatusDeleting,
+			"error":        "",
+			"next_poll_at": 0,
+			"updated_at":   common.GetTimestamp(),
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
+// CompleteVideoAssetCapacityEviction 完成已声明的容量淘汰，将逻辑素材保留为可修复状态。
+// 只有成功进入 deleting 的同一记录可以完成该迁移，避免覆盖人工删除或并发修复结果。
+func CompleteVideoAssetCapacityEviction(tokenID int, publicAssetID string) (bool, error) {
+	publicAssetID = NormalizeVideoAssetID(publicAssetID)
+	if tokenID <= 0 || publicAssetID == "" {
+		return false, gorm.ErrInvalidData
+	}
+	now := common.GetTimestamp()
+	result := DB.Model(&VideoAsset{}).
+		Where(
+			"token_id = ? and public_asset_id = ? and status = ? and deleted_at = ?",
+			tokenID,
+			publicAssetID,
+			VideoAssetStatusDeleting,
+			0,
+		).
+		Updates(map[string]any{
+			"status":       VideoAssetStatusStale,
+			"error":        "upstream asset evicted for capacity recovery",
+			"next_poll_at": 0,
+			"updated_at":   now,
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
 // TurboVideoAssetMappingUpdate 描述一次上游素材状态快照更新。
 type TurboVideoAssetMappingUpdate struct {
 	UpstreamAssetID  string

@@ -85,7 +85,7 @@ export const CHANNEL_TYPES = {
   10020: 'TurboVideo',
   10021: 'VVDanceVideo',
   10022: 'ECloudDance',
-  10023: 'BytePlus Seedance',
+  10023: 'Ark Seedance (VolcEngine / BytePlus)',
   10024: 'HC Atom',
 } as const
 
@@ -411,7 +411,7 @@ export const TYPE_TO_KEY_PROMPT: Record<number, string> = {
   60: 'Enter API key for this channel',
   10021: 'Enter the VVDance API Key',
   10022: 'Enter the ECloudDance video API key',
-  10023: 'Enter the BytePlus video API key',
+  10023: 'Enter the Ark video API key',
   10024: 'Enter API key for this channel',
 }
 
