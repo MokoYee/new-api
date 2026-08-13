@@ -325,6 +325,7 @@ export interface TaskLog {
   channel_id: number
   submit_time: number // seconds
   finish_time?: number // seconds
+  duration?: number // Requested output duration in seconds; -1 means automatic.
   progress?: string
   progress_message_en?: string
   data?: string // JSON string

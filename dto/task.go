@@ -50,6 +50,7 @@ type TaskDto struct {
 	SubmitTime     int64           `json:"submit_time"`
 	StartTime      int64           `json:"start_time"`
 	FinishTime     int64           `json:"finish_time"`
+	Duration       int             `json:"duration,omitempty"`
 	Progress       string          `json:"progress"`
 	Properties     any             `json:"properties"`
 	Username       string          `json:"username,omitempty"`

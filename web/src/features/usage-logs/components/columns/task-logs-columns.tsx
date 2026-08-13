@@ -41,6 +41,7 @@ import {
   createDurationColumn,
   createChannelColumn,
   createProgressColumn,
+  getVideoTaskDurationThresholds,
 } from './column-helpers'
 
 function parseTaskData(data: unknown): unknown[] {
@@ -264,6 +265,7 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
       headerLabel: t('Duration'),
       warningThresholdSec: 300,
       dangerThresholdSec: 900,
+      resolveThresholds: (log) => getVideoTaskDurationThresholds(log.duration),
       colorTone: 'subtle',
     }),
     {

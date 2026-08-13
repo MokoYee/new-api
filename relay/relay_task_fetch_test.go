@@ -310,6 +310,23 @@ func TestOfficialVideoTaskFailureResponseRedactsProviderDetails(t *testing.T) {
 	}
 }
 
+func TestTaskModel2DtoReturnsRequestedVideoDuration(t *testing.T) {
+	task := &model.Task{
+		PrivateData: model.TaskPrivateData{
+			BillingContext: &model.TaskBillingContext{Duration: 30},
+		},
+	}
+
+	assert.Equal(t, 30, TaskModel2Dto(task).Duration)
+
+	task.PrivateData.BillingContext = nil
+	task.PrivateData.VolcArkContext = &model.VolcArkTaskContext{Duration: 15}
+	assert.Equal(t, 15, TaskModel2Dto(task).Duration)
+
+	task.PrivateData.VolcArkContext = nil
+	assert.Zero(t, TaskModel2Dto(task).Duration)
+}
+
 func TestOfficialVideoTaskFailureResponseFallsBackWithoutReason(t *testing.T) {
 	response := TaskModel2VideoGenerationTask(&model.Task{
 		TaskID: "task_public",

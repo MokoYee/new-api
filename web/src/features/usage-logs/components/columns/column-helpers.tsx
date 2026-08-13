@@ -37,6 +37,10 @@ import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
 
 type DurationStatusVariant = 'success' | 'warning' | 'danger'
 type DurationColorTone = 'default' | 'subtle'
+type DurationThresholds = {
+  warningThresholdSec: number
+  dangerThresholdSec: number
+}
 
 const durationColorClasses: Record<
   DurationColorTone,
@@ -132,6 +136,7 @@ export function createDurationColumn<T>(config: {
   headerLabel: string
   warningThresholdSec?: number
   dangerThresholdSec?: number
+  resolveThresholds?: (row: T) => DurationThresholds
   colorTone?: DurationColorTone
 }): ColumnDef<T> {
   const {
@@ -141,6 +146,7 @@ export function createDurationColumn<T>(config: {
     headerLabel,
     warningThresholdSec = 60,
     dangerThresholdSec = warningThresholdSec,
+    resolveThresholds,
     colorTone = 'default',
   } = config
 
@@ -161,10 +167,14 @@ export function createDurationColumn<T>(config: {
         return <span className='text-muted-foreground/60 text-xs'>-</span>
       }
 
+      const thresholds = resolveThresholds?.(row.original) ?? {
+        warningThresholdSec,
+        dangerThresholdSec,
+      }
       const variant = getDurationStatusVariant(
         duration.durationSec,
-        warningThresholdSec,
-        dangerThresholdSec
+        thresholds.warningThresholdSec,
+        thresholds.dangerThresholdSec
       )
 
       return (
@@ -181,6 +191,19 @@ export function createDurationColumn<T>(config: {
       )
     },
     meta: { label: headerLabel },
+  }
+}
+
+export function getVideoTaskDurationThresholds(
+  requestedDurationSec?: number
+): DurationThresholds {
+  const dangerThresholdSec =
+    requestedDurationSec && requestedDurationSec > 0
+      ? Math.max(900, requestedDurationSec * 60)
+      : 900
+  return {
+    warningThresholdSec: dangerThresholdSec / 3,
+    dangerThresholdSec,
   }
 }
 

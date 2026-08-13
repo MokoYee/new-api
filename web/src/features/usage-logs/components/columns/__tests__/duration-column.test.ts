@@ -18,7 +18,10 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { describe, expect, test } from 'bun:test'
 
-import { getDurationStatusVariant } from '../column-helpers'
+import {
+  getDurationStatusVariant,
+  getVideoTaskDurationThresholds,
+} from '../column-helpers'
 
 describe('video task duration presentation', () => {
   test('keeps durations up to five minutes green', () => {
@@ -32,5 +35,24 @@ describe('video task duration presentation', () => {
 
   test('uses muted red only after fifteen minutes', () => {
     expect(getDurationStatusVariant(900.1, 300, 900)).toBe('danger')
+  })
+
+  test('scales thresholds for thirty-second videos', () => {
+    expect(getVideoTaskDurationThresholds(30)).toEqual({
+      warningThresholdSec: 600,
+      dangerThresholdSec: 1800,
+    })
+    expect(getDurationStatusVariant(600, 600, 1800)).toBe('success')
+    expect(getDurationStatusVariant(600.1, 600, 1800)).toBe('warning')
+    expect(getDurationStatusVariant(1800.1, 600, 1800)).toBe('danger')
+  })
+
+  test('keeps legacy thresholds for short, automatic, and unknown durations', () => {
+    for (const duration of [15, 0, -1, undefined]) {
+      expect(getVideoTaskDurationThresholds(duration)).toEqual({
+        warningThresholdSec: 300,
+        dangerThresholdSec: 900,
+      })
+    }
   })
 })

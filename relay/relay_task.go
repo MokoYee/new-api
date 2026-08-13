@@ -617,6 +617,12 @@ func mapTaskStatusToSimple(status model.TaskStatus) string {
 }
 
 func TaskModel2Dto(task *model.Task) *taskdto.TaskDto {
+	duration := 0
+	if task.PrivateData.BillingContext != nil {
+		duration = task.PrivateData.BillingContext.Duration
+	} else if task.PrivateData.VolcArkContext != nil {
+		duration = task.PrivateData.VolcArkContext.Duration
+	}
 	return &taskdto.TaskDto{
 		ID:         task.ID,
 		CreatedAt:  task.CreatedAt,
@@ -634,6 +640,7 @@ func TaskModel2Dto(task *model.Task) *taskdto.TaskDto {
 		SubmitTime: task.SubmitTime,
 		StartTime:  task.StartTime,
 		FinishTime: task.FinishTime,
+		Duration:   duration,
 		Progress:   task.Progress,
 		Properties: task.Properties,
 		Username:   task.Username,
