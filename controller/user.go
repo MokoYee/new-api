@@ -425,7 +425,21 @@ func GetAllUsers(c *gin.Context) {
 
 func SearchUsers(c *gin.Context) {
 	keyword := c.Query("keyword")
-	group := c.Query("group")
+	selectedGroups := make([]string, 0)
+	for _, group := range c.QueryArray("group") {
+		if group = strings.TrimSpace(group); group != "" {
+			selectedGroups = append(selectedGroups, group)
+		}
+	}
+	var groups []string
+	if len(selectedGroups) > 0 {
+		userGroups, err := model.GetDistinctUserGroups()
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		groups = service.ResolveUserGroupsMatchingUsableGroups(userGroups, selectedGroups)
+	}
 	var role *int
 	if roleStr := c.Query("role"); roleStr != "" {
 		if parsed, err := strconv.Atoi(roleStr); err == nil {
@@ -439,8 +453,14 @@ func SearchUsers(c *gin.Context) {
 		}
 	}
 	pageInfo := common.GetPageQuery(c)
+	if len(selectedGroups) > 0 && len(groups) == 0 {
+		pageInfo.SetTotal(0)
+		pageInfo.SetItems([]*model.User{})
+		common.ApiSuccess(c, pageInfo)
+		return
+	}
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
-	users, total, err := model.SearchUsers(keyword, group, role, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
+	users, total, err := model.SearchUsers(keyword, groups, role, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
 	if err != nil {
 		common.ApiError(c, err)
 		return

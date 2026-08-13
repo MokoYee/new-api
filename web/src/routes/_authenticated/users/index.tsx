@@ -23,7 +23,7 @@ import { Users } from '@/features/users'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
-const usersSearchSchema = z.object({
+export const usersSearchSchema = z.object({
   page: z.number().optional().catch(1),
   pageSize: z.number().optional().catch(undefined),
   filter: z.string().optional().catch(''),
@@ -35,7 +35,11 @@ const usersSearchSchema = z.object({
     .array(z.enum(['1', '10', '100']))
     .optional()
     .catch([]),
-  group: z.string().optional().catch(''),
+  group: z.preprocess((value) => {
+    if (value === undefined) return []
+    if (typeof value === 'string') return [value]
+    return value
+  }, z.array(z.string()).catch([])),
 })
 
 export const Route = createFileRoute('/_authenticated/users/')({

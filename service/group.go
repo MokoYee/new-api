@@ -1,6 +1,7 @@
 package service
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -38,6 +39,51 @@ func GetUserUsableGroups(userGroup string) map[string]string {
 		}
 	}
 	return groupsCopy
+}
+
+func ResolveUserGroupsMatchingUsableGroups(userGroups []string, selectedGroups []string) []string {
+	selectedTargets := make(map[string]struct{}, len(selectedGroups))
+	orderedTargets := make([]string, 0, len(selectedGroups))
+	for _, group := range selectedGroups {
+		group = strings.TrimSpace(group)
+		if group == "" {
+			continue
+		}
+		if _, exists := selectedTargets[group]; exists {
+			continue
+		}
+		selectedTargets[group] = struct{}{}
+		orderedTargets = append(orderedTargets, group)
+	}
+	if len(orderedTargets) == 0 {
+		return nil
+	}
+
+	seenUserGroups := make(map[string]struct{}, len(userGroups))
+	matchingUserGroups := make([]string, 0, len(userGroups))
+	for _, userGroup := range userGroups {
+		userGroup = strings.TrimSpace(userGroup)
+		if userGroup == "" {
+			continue
+		}
+		if _, exists := seenUserGroups[userGroup]; exists {
+			continue
+		}
+		seenUserGroups[userGroup] = struct{}{}
+		usableGroups := GetUserUsableGroups(userGroup)
+		matchesAny := false
+		for _, targetGroup := range orderedTargets {
+			if _, granted := usableGroups[targetGroup]; granted {
+				matchesAny = true
+				break
+			}
+		}
+		if matchesAny {
+			matchingUserGroups = append(matchingUserGroups, userGroup)
+		}
+	}
+	sort.Strings(matchingUserGroups)
+	return matchingUserGroups
 }
 
 func GroupInUserUsableGroups(userGroup, groupName string) bool {
