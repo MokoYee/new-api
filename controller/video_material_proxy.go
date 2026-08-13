@@ -51,16 +51,11 @@ func ProxyVideoMaterialAvatarSessionStatus(c *gin.Context) {
 }
 
 func ProxyVideoMaterialVolcArk(c *gin.Context) {
-	if common.GetContextKeyBool(c, constant.ContextKeyUnifiedVideoMaterial) {
-		UnifiedVideoMaterialVolcArk(c)
+	if !common.GetContextKeyBool(c, constant.ContextKeyUnifiedVideoMaterial) {
+		videoMaterialProxyError(c, http.StatusUnauthorized, "Ark material authentication is required")
 		return
 	}
-	resp, proxyErr := service.ProxySignedVideoMaterial(c, c.Request.URL.Path)
-	if proxyErr != nil {
-		videoMaterialProxyError(c, proxyErr.StatusCode, proxyErr.Message)
-		return
-	}
-	c.Data(videoMaterialPublicStatus(resp.StatusCode), resp.ContentType, resp.Body)
+	UnifiedVideoMaterialVolcArk(c)
 }
 
 func proxyVideoMaterial(c *gin.Context, upstreamPath string) {

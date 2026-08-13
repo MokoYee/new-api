@@ -1,62 +1,297 @@
 package middleware
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/vvdance"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
-func TestVideoMaterialAuthDispatchNeverFallsBackFromBearer(t *testing.T) {
+const (
+	arkMaterialTestAccessKey = "AKAPark-material-auth-test-access-key"
+	arkMaterialTestSecretKey = "ark-material-auth-test-secret-key"
+)
+
+func setupArkMaterialAuthTestDB(t *testing.T) (*model.User, *model.Token, *model.ArkCredential) {
+	t.Helper()
+	previousDB := model.DB
+	previousType := common.MainDatabaseType()
+	previousRedis := common.RedisEnabled
+	db, err := gorm.Open(sqlite.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Token{}, &model.ArkCredential{}))
+	model.DB = db
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	common.RedisEnabled = false
+	t.Cleanup(func() {
+		model.DB = previousDB
+		common.SetMainDatabaseType(previousType)
+		common.RedisEnabled = previousRedis
+		sqlDB, dbErr := db.DB()
+		if dbErr == nil {
+			_ = sqlDB.Close()
+		}
+	})
+
+	user := &model.User{
+		Username: "ark-material-user-" + strings.ReplaceAll(t.Name(), "/", "-"),
+		Password: "password-placeholder",
+		Status:   common.UserStatusEnabled,
+		Role:     common.RoleCommonUser,
+		Group:    "default",
+		Quota:    1000,
+		AffCode:  "ark-material-aff-" + strings.ReplaceAll(t.Name(), "/", "-"),
+	}
+	require.NoError(t, db.Create(user).Error)
+	token := &model.Token{
+		UserId:         user.Id,
+		Key:            "ark-material-token-" + strings.ReplaceAll(t.Name(), "/", "-"),
+		Name:           "Ark material token",
+		Status:         common.TokenStatusEnabled,
+		ExpiredTime:    -1,
+		UnlimitedQuota: true,
+	}
+	require.NoError(t, db.Create(token).Error)
+	credential := &model.ArkCredential{
+		UserId:      user.Id,
+		TokenId:     token.Id,
+		AccessKey:   arkMaterialTestAccessKey,
+		SecretKey:   arkMaterialTestSecretKey,
+		CreatedTime: common.GetTimestamp(),
+	}
+	require.NoError(t, db.Create(credential).Error)
+	return user, token, credential
+}
+
+func signArkMaterialTestRequest(t *testing.T, request *http.Request, body []byte, accessKey, secretKey string, now time.Time) {
+	t.Helper()
+	headers, err := vvdance.SignMaterialRequest(request.Method, request.URL, body, vvdance.Credentials{
+		APIKey: accessKey, APISecret: secretKey,
+	}, arkMaterialRegion, arkMaterialService, now)
+	require.NoError(t, err)
+	vvdance.ApplyMaterialHeaders(request, headers)
+}
+
+func arkMaterialErrorCode(t *testing.T, recorder *httptest.ResponseRecorder) string {
+	t.Helper()
+	var response dto.VolcArkErrorResponse
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.NotNil(t, response.ResponseMetadata.Error)
+	return response.ResponseMetadata.Error.Code
+}
+
+func TestVerifyArkMaterialSignatureMatchesOfficialReferenceVector(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	body := []byte(`{"GroupId":"group-test","ProjectName":"default"}`)
+	now := time.Date(2026, time.August, 5, 8, 31, 46, 0, time.UTC)
+	request := httptest.NewRequest(http.MethodPost, "https://vvdance.yongmuai.com/?Action=CreateAsset&Version=2024-01-01", strings.NewReader(string(body)))
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("X-Date", "20260805T083146Z")
+	request.Header.Set("X-Content-Sha256", "df1be21bde063e7aef90dd7e7e27cf9f9d97ff6b4d9f28f94fe604c0697586da")
+	authorization := "HMAC-SHA256 Credential=access-key/20260805/cn-beijing/ark/request, SignedHeaders=content-type;host;x-content-sha256;x-date, Signature=c04c85ade370e76ba44c3d5740cc3062b29b014b1d78db30838324643d293589"
+	request.Header.Set("Authorization", authorization)
+	recorder := httptest.NewRecorder()
+	context, _ := gin.CreateTestContext(recorder)
+	context.Request = request
+	t.Cleanup(func() { common.CleanupBodyStorage(context) })
+
+	parsed, authErr := parseArkMaterialAuthorization(authorization)
+	require.Nil(t, authErr)
+	require.Nil(t, verifyArkMaterialSignature(context, parsed, "secret-key", now))
+	restoredBody, err := io.ReadAll(context.Request.Body)
+	require.NoError(t, err)
+	assert.Equal(t, body, restoredBody)
+}
+
+func TestVideoMaterialAuthDispatchAuthenticatesHMACAndRestoresTokenContext(t *testing.T) {
+	_, token, credential := setupArkMaterialAuthTestDB(t)
+	gin.SetMode(gin.TestMode)
+	body := []byte(`{"ProjectName":"default","PageNumber":1}`)
+	var bodySeenByHandler []byte
+	router := gin.New()
+	router.Use(BodyStorageCleanup())
+	router.POST("/api/v3/", VideoMaterialAuthDispatch(), func(c *gin.Context) {
+		assert.Equal(t, token.UserId, c.GetInt("id"))
+		assert.Equal(t, token.Id, c.GetInt("token_id"))
+		assert.Equal(t, token.Key, c.GetString("token_key"))
+		assert.Equal(t, "default", common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
+		assert.True(t, common.GetContextKeyBool(c, constant.ContextKeyUnifiedVideoMaterial))
+		var err error
+		bodySeenByHandler, err = io.ReadAll(c.Request.Body)
+		require.NoError(t, err)
+		c.Status(http.StatusNoContent)
+	})
+	request := httptest.NewRequest(http.MethodPost, "https://gateway.example/api/v3/?Action=ListAssets&Version=2024-01-01", strings.NewReader(string(body)))
+	signArkMaterialTestRequest(t, request, body, credential.AccessKey, credential.SecretKey, time.Now().UTC())
+	recorder := httptest.NewRecorder()
+
+	router.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusNoContent, recorder.Code)
+	assert.Equal(t, body, bodySeenByHandler)
+}
+
+func TestVideoMaterialAuthDispatchNeverFallsBackFromMalformedBearer(t *testing.T) {
 	nextCalled := false
-	engine := gin.New()
-	engine.POST("/api/v3/", VideoMaterialAuthDispatch(), func(c *gin.Context) {
+	router := gin.New()
+	router.POST("/api/v3/", VideoMaterialAuthDispatch(), func(c *gin.Context) {
 		nextCalled = true
 		c.Status(http.StatusNoContent)
 	})
-	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodPost, "/api/v3/?Action=ListAssets&Version=2024-01-01", strings.NewReader(`{}`))
 	request.Header.Set("Authorization", "Bearer sk-invalid unexpected")
-	engine.ServeHTTP(recorder, request)
+	recorder := httptest.NewRecorder()
+
+	router.ServeHTTP(recorder, request)
 
 	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
-	assert.False(t, nextCalled, "Bearer 认证失败后不能进入签名代理")
+	assert.JSONEq(t, `{"error":{"message":"invalid authorization scheme","type":"authentication_error"}}`, recorder.Body.String())
+	assert.False(t, nextCalled, "Bearer 认证失败后不能进入 HMAC 或素材业务链路")
 }
 
-func TestVideoMaterialAuthDispatchAcceptsOnlyExactSignatureScheme(t *testing.T) {
+func TestVideoMaterialAuthDispatchPreservesLegacyErrorsOutsideHMAC(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tests := []struct {
-		name           string
-		headers        []string
-		wantStatus     int
-		wantNextCalled bool
+		name    string
+		headers []string
 	}{
-		{name: "signature", headers: []string{"HMAC-SHA256 Credential=ak/test, SignedHeaders=host, Signature=abc"}, wantStatus: http.StatusNoContent, wantNextCalled: true},
-		{name: "unknown", headers: []string{"Basic abc"}, wantStatus: http.StatusUnauthorized},
-		{name: "malformed bearer", headers: []string{"Bearer"}, wantStatus: http.StatusUnauthorized},
-		{name: "duplicate", headers: []string{"HMAC-SHA256 Credential=a", "HMAC-SHA256 Credential=b"}, wantStatus: http.StatusUnauthorized},
-		{name: "missing", wantStatus: http.StatusUnauthorized},
+		{name: "missing authorization"},
+		{name: "duplicate authorization", headers: []string{"Bearer first", "Bearer second"}},
+		{name: "unknown scheme", headers: []string{"Basic credential"}},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
 			nextCalled := false
-			engine := gin.New()
-			engine.POST("/api/v3/", VideoMaterialAuthDispatch(), func(c *gin.Context) {
+			router := gin.New()
+			router.POST("/api/v3/", VideoMaterialAuthDispatch(), func(c *gin.Context) {
 				nextCalled = true
 				c.Status(http.StatusNoContent)
 			})
-			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodPost, "/api/v3/", nil)
-			for _, header := range tt.headers {
+			request := httptest.NewRequest(http.MethodPost, "/api/v3/?Action=ListAssets&Version=2024-01-01", strings.NewReader(`{}`))
+			for _, header := range test.headers {
 				request.Header.Add("Authorization", header)
 			}
-			engine.ServeHTTP(recorder, request)
+			recorder := httptest.NewRecorder()
 
-			assert.Equal(t, tt.wantStatus, recorder.Code)
-			assert.Equal(t, tt.wantNextCalled, nextCalled)
+			router.ServeHTTP(recorder, request)
+
+			assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+			assert.JSONEq(t, `{"error":{"message":"invalid authorization scheme","type":"authentication_error"}}`, recorder.Body.String())
+			assert.False(t, nextCalled)
 		})
 	}
+}
+
+func TestVideoMaterialAuthDispatchRejectsInvalidHMACRequests(t *testing.T) {
+	_, token, credential := setupArkMaterialAuthTestDB(t)
+	gin.SetMode(gin.TestMode)
+	now := time.Now().UTC()
+	body := []byte(`{"ProjectName":"default"}`)
+
+	tests := []struct {
+		name       string
+		prepare    func(*http.Request)
+		wantStatus int
+		wantCode   string
+	}{
+		{
+			name: "unknown access key",
+			prepare: func(request *http.Request) {
+				signArkMaterialTestRequest(t, request, body, "AKAPunknown-access-key", credential.SecretKey, now)
+			},
+			wantStatus: http.StatusUnauthorized,
+			wantCode:   "InvalidAccessKey",
+		},
+		{
+			name: "tampered body",
+			prepare: func(request *http.Request) {
+				signArkMaterialTestRequest(t, request, []byte(`{"ProjectName":"other"}`), credential.AccessKey, credential.SecretKey, now)
+			},
+			wantStatus: http.StatusUnauthorized,
+			wantCode:   "SignatureDoesNotMatch",
+		},
+		{
+			name: "expired timestamp",
+			prepare: func(request *http.Request) {
+				signArkMaterialTestRequest(t, request, body, credential.AccessKey, credential.SecretKey, now.Add(-16*time.Minute))
+			},
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "InvalidTimestamp",
+		},
+		{
+			name: "invalid credential scope",
+			prepare: func(request *http.Request) {
+				signArkMaterialTestRequest(t, request, body, credential.AccessKey, credential.SecretKey, now)
+				request.Header.Set("Authorization", strings.Replace(request.Header.Get("Authorization"), "/cn-beijing/ark/request", "/ap-southeast-1/ark/request", 1))
+			},
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "InvalidCredential",
+		},
+		{
+			name: "missing date",
+			prepare: func(request *http.Request) {
+				signArkMaterialTestRequest(t, request, body, credential.AccessKey, credential.SecretKey, now)
+				request.Header.Del("X-Date")
+			},
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "MissingRequestInfo",
+		},
+		{
+			name: "missing content type",
+			prepare: func(request *http.Request) {
+				signArkMaterialTestRequest(t, request, body, credential.AccessKey, credential.SecretKey, now)
+				request.Header.Del("Content-Type")
+			},
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "MissingRequestInfo",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			nextCalled := false
+			router := gin.New()
+			router.Use(BodyStorageCleanup())
+			router.POST("/api/v3/", VideoMaterialAuthDispatch(), func(c *gin.Context) {
+				nextCalled = true
+				c.Status(http.StatusNoContent)
+			})
+			request := httptest.NewRequest(http.MethodPost, "https://gateway.example/api/v3/?Action=ListAssets&Version=2024-01-01", strings.NewReader(string(body)))
+			test.prepare(request)
+			recorder := httptest.NewRecorder()
+
+			router.ServeHTTP(recorder, request)
+
+			assert.Equal(t, test.wantStatus, recorder.Code)
+			assert.Equal(t, test.wantCode, arkMaterialErrorCode(t, recorder))
+			assert.False(t, nextCalled)
+		})
+	}
+
+	require.NoError(t, model.DB.Model(&model.Token{}).Where("id = ?", token.Id).Update("status", common.TokenStatusDisabled).Error)
+	router := gin.New()
+	router.Use(BodyStorageCleanup())
+	router.POST("/api/v3/", VideoMaterialAuthDispatch(), func(c *gin.Context) { c.Status(http.StatusNoContent) })
+	request := httptest.NewRequest(http.MethodPost, "https://gateway.example/api/v3/?Action=ListAssets&Version=2024-01-01", strings.NewReader(string(body)))
+	signArkMaterialTestRequest(t, request, body, credential.AccessKey, credential.SecretKey, now)
+	recorder := httptest.NewRecorder()
+
+	router.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+	assert.Equal(t, "InvalidAccessKey", arkMaterialErrorCode(t, recorder))
 }

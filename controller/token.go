@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -15,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 type tokenAutoGroupsInput struct {
@@ -188,6 +190,73 @@ func GetTokenKey(c *gin.Context) {
 	}
 	common.ApiSuccess(c, gin.H{
 		"key": token.GetFullKey(),
+	})
+}
+
+type arkCredentialStatusResponse struct {
+	Exists      bool   `json:"exists"`
+	AccessKey   string `json:"access_key,omitempty"`
+	CreatedTime int64  `json:"created_time,omitempty"`
+}
+
+type arkCredentialCreateResponse struct {
+	AccessKey   string `json:"access_key"`
+	SecretKey   string `json:"secret_key"`
+	CreatedTime int64  `json:"created_time"`
+}
+
+// GetTokenArkCredential 返回令牌关联的 Ark AccessKey；SecretKey 永不支持二次读取。
+func GetTokenArkCredential(c *gin.Context) {
+	tokenId, err := strconv.Atoi(c.Param("id"))
+	userId := c.GetInt("id")
+	if err != nil || tokenId <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	if _, err := model.GetTokenByIds(tokenId, userId); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	credential, err := model.GetArkCredentialByTokenAndUser(tokenId, userId)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		common.ApiSuccess(c, arkCredentialStatusResponse{Exists: false})
+		return
+	}
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, arkCredentialStatusResponse{
+		Exists:      true,
+		AccessKey:   credential.AccessKey,
+		CreatedTime: credential.CreatedTime,
+	})
+}
+
+// CreateTokenArkCredential 只允许首次签发，并仅在本次响应中返回 SecretKey。
+func CreateTokenArkCredential(c *gin.Context) {
+	tokenId, err := strconv.Atoi(c.Param("id"))
+	userId := c.GetInt("id")
+	if err != nil || tokenId <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	credential, err := model.CreateArkCredentialForToken(tokenId, userId)
+	if errors.Is(err, model.ErrArkCredentialExists) {
+		c.JSON(http.StatusConflict, gin.H{
+			"success": false,
+			"message": err.Error(),
+		})
+		return
+	}
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, arkCredentialCreateResponse{
+		AccessKey:   credential.AccessKey,
+		SecretKey:   credential.SecretKey,
+		CreatedTime: credential.CreatedTime,
 	})
 }
 

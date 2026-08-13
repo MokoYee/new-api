@@ -9,6 +9,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/bytedance/gopkg/util/gopool"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type Token struct {
@@ -257,6 +258,22 @@ func ValidateUserToken(key string) (token *Token, err error) {
 	return nil, fmt.Errorf("%w: %v", ErrDatabase, err)
 }
 
+// ValidateUserTokenById 从主库解析令牌 Key 后复用现有认证入口。
+// 额度的最终判断仍由 ValidateUserToken 读取 Redis/缓存中的实时值，避免批量更新期间使用滞后的数据库额度。
+func ValidateUserTokenById(id int) (*Token, error) {
+	if id <= 0 {
+		return nil, ErrTokenInvalid
+	}
+	var token Token
+	if err := DB.Select("key").Where("id = ?", id).First(&token).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrTokenInvalid
+		}
+		return nil, fmt.Errorf("%w: %v", ErrDatabase, err)
+	}
+	return ValidateUserToken(token.Key)
+}
+
 func GetTokenByIds(id int, userId int) (*Token, error) {
 	if id == 0 || userId == 0 {
 		return nil, errors.New("id 或 userId 为空！")
@@ -304,7 +321,7 @@ func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
 		// Don't return error - fall through to DB
 	}
 	fromDB = true
-	err = DB.Where(commonKeyCol+" = ?", key).First(&token).Error
+	err = DB.Where(clause.Eq{Column: clause.Column{Name: "key"}, Value: key}).First(&token).Error
 	return token, err
 }
 
@@ -345,17 +362,27 @@ func (token *Token) SelectUpdate() (err error) {
 }
 
 func (token *Token) Delete() (err error) {
-	defer func() {
-		if shouldUpdateRedis(true, err) {
-			gopool.Go(func() {
-				err := cacheDeleteToken(token.Key)
-				if err != nil {
-					common.SysLog("failed to delete token cache: " + err.Error())
-				}
-			})
+	if token.Id <= 0 {
+		return errors.New("id 为空！")
+	}
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		var current Token
+		if err := lockForUpdate(tx).Where("id = ?", token.Id).First(&current).Error; err != nil {
+			return err
 		}
-	}()
-	err = DB.Delete(token).Error
+		token.Key = current.Key
+		if err := deleteArkCredentialsByTokenIdsWithTx(tx, []int{token.Id}); err != nil {
+			return err
+		}
+		return tx.Delete(&current).Error
+	})
+	if shouldUpdateRedis(true, err) {
+		gopool.Go(func() {
+			if cacheErr := cacheDeleteToken(token.Key); cacheErr != nil {
+				common.SysLog("failed to delete token cache: " + cacheErr.Error())
+			}
+		})
+	}
 	return err
 }
 
@@ -394,12 +421,24 @@ func DeleteTokenById(id int, userId int) (err error) {
 	if id == 0 || userId == 0 {
 		return errors.New("id 或 userId 为空！")
 	}
-	token := Token{Id: id, UserId: userId}
-	err = DB.Where(token).First(&token).Error
-	if err != nil {
-		return err
+	var token Token
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Where("id = ? AND user_id = ?", id, userId).First(&token).Error; err != nil {
+			return err
+		}
+		if err := deleteArkCredentialsByTokenIdsWithTx(tx, []int{id}); err != nil {
+			return err
+		}
+		return tx.Delete(&token).Error
+	})
+	if shouldUpdateRedis(true, err) {
+		gopool.Go(func() {
+			if cacheErr := cacheDeleteToken(token.Key); cacheErr != nil {
+				common.SysLog("failed to delete token cache: " + cacheErr.Error())
+			}
+		})
 	}
-	return token.Delete()
+	return err
 }
 
 func IncreaseTokenQuota(tokenId int, key string, quota int) (err error) {
@@ -475,20 +514,24 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 		return 0, errors.New("ids 不能为空！")
 	}
 
-	tx := DB.Begin()
-
 	var tokens []Token
-	if err := tx.Where("user_id = ? AND id IN (?)", userId, ids).Find(&tokens).Error; err != nil {
-		tx.Rollback()
-		return 0, err
-	}
-
-	if err := tx.Where("user_id = ? AND id IN (?)", userId, ids).Delete(&Token{}).Error; err != nil {
-		tx.Rollback()
-		return 0, err
-	}
-
-	if err := tx.Commit().Error; err != nil {
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := lockForUpdate(tx).Where("user_id = ? AND id IN ?", userId, ids).Find(&tokens).Error; err != nil {
+			return err
+		}
+		tokenIds := make([]int, 0, len(tokens))
+		for _, token := range tokens {
+			tokenIds = append(tokenIds, token.Id)
+		}
+		if err := deleteArkCredentialsByTokenIdsWithTx(tx, tokenIds); err != nil {
+			return err
+		}
+		if len(tokenIds) == 0 {
+			return nil
+		}
+		return tx.Where("user_id = ? AND id IN ?", userId, tokenIds).Delete(&Token{}).Error
+	})
+	if err != nil {
 		return 0, err
 	}
 

@@ -25,7 +25,9 @@ func TestHardDeleteUserFailsClosedWhenAuthFenceCannotPublish(t *testing.T) {
 	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
 		return ClaimExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, user.TelegramId, user.Id)
 	}))
-	require.NoError(t, DB.Create(&Token{UserId: user.Id, Key: "hard-delete-token"}).Error)
+	failureToken := &Token{UserId: user.Id, Key: "hard-delete-token"}
+	require.NoError(t, DB.Create(failureToken).Error)
+	require.NoError(t, DB.Create(&ArkCredential{UserId: user.Id, TokenId: failureToken.Id, AccessKey: "AKAP-hard-delete-failure", SecretKey: "secret", CreatedTime: 1}).Error)
 	require.NoError(t, DB.Create(&TwoFA{UserId: user.Id, Secret: "secret", IsEnabled: true}).Error)
 	require.NoError(t, DB.Create(&TwoFABackupCode{UserId: user.Id, CodeHash: "hash"}).Error)
 	require.NoError(t, DB.Create(&PasskeyCredential{UserID: user.Id, CredentialID: "credential", PublicKey: "public-key"}).Error)
@@ -60,6 +62,7 @@ func TestHardDeleteUserFailsClosedWhenAuthFenceCannotPublish(t *testing.T) {
 	assert.EqualValues(t, 1, count)
 	for _, record := range []any{
 		&Token{},
+		&ArkCredential{},
 		&TwoFA{},
 		&TwoFABackupCode{},
 		&PasskeyCredential{},
@@ -85,7 +88,9 @@ func TestHardDeleteUserPublishesTombstoneAndPurgesAuthenticationData(t *testing.
 	require.NoError(t, DB.Transaction(func(tx *gorm.DB) error {
 		return ClaimExternalIdentityWithTx(tx, ExternalIdentityProviderTelegram, user.TelegramId, user.Id)
 	}))
-	require.NoError(t, DB.Create(&Token{UserId: user.Id, Key: "hard-delete-success-token"}).Error)
+	successToken := &Token{UserId: user.Id, Key: "hard-delete-success-token"}
+	require.NoError(t, DB.Create(successToken).Error)
+	require.NoError(t, DB.Create(&ArkCredential{UserId: user.Id, TokenId: successToken.Id, AccessKey: "AKAP-hard-delete-success", SecretKey: "secret", CreatedTime: 1}).Error)
 	require.NoError(t, DB.Create(&TwoFA{UserId: user.Id, Secret: "secret", IsEnabled: true}).Error)
 	require.NoError(t, DB.Create(&TwoFABackupCode{UserId: user.Id, CodeHash: "hash"}).Error)
 	require.NoError(t, DB.Create(&PasskeyCredential{UserID: user.Id, CredentialID: "credential-success", PublicKey: "public-key"}).Error)
@@ -111,6 +116,7 @@ func TestHardDeleteUserPublishesTombstoneAndPurgesAuthenticationData(t *testing.
 	assert.Zero(t, count)
 	for _, record := range []any{
 		&Token{},
+		&ArkCredential{},
 		&TwoFA{},
 		&TwoFABackupCode{},
 		&PasskeyCredential{},

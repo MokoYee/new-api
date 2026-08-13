@@ -904,10 +904,9 @@ func (user *User) HardDelete() error {
 		if err != nil {
 			return err
 		}
-		if common.RedisEnabled {
-			if err := tx.Unscoped().Select("id", commonKeyCol).Where("user_id = ?", user.Id).Find(&tokens).Error; err != nil {
-				return err
-			}
+		// 与 Ark 凭证签发锁住同一批令牌行，防止凭证清理后又并发插入孤儿记录。
+		if err := lockForUpdate(tx.Unscoped()).Select("id", "key").Where("user_id = ?", user.Id).Find(&tokens).Error; err != nil {
+			return err
 		}
 		if err := deleteUserAuthenticationData(tx, user.Id); err != nil {
 			return err
@@ -939,6 +938,7 @@ func deleteUserAuthenticationData(tx *gorm.DB, userId int) error {
 		&UserSession{},
 		&AuthFlow{},
 		&PasskeyCredential{},
+		&ArkCredential{},
 		&Token{},
 	} {
 		if err := tx.Unscoped().Where("user_id = ?", userId).Delete(authenticationData).Error; err != nil {

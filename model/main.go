@@ -267,6 +267,7 @@ func migrateDB() error {
 	err := DB.AutoMigrate(
 		&Channel{},
 		&Token{},
+		&ArkCredential{},
 		&User{},
 		&UserSession{},
 		&AuthFlow{},
@@ -337,6 +338,7 @@ func migrateDBFast() error {
 	}{
 		{&Channel{}, "Channel"},
 		{&Token{}, "Token"},
+		{&ArkCredential{}, "ArkCredential"},
 		{&User{}, "User"},
 		{&UserSession{}, "UserSession"},
 		{&AuthFlow{}, "AuthFlow"},

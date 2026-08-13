@@ -258,6 +258,8 @@ func SetApiRouter(router *gin.Engine) {
 			tokenRoute.GET("/auto-groups", controller.GetTokenAutoGroups)
 			tokenRoute.GET("/:id", controller.GetToken)
 			tokenRoute.POST("/:id/key", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.GetTokenKey)
+			tokenRoute.GET("/:id/ark-credential", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.GetTokenArkCredential)
+			tokenRoute.POST("/:id/ark-credential", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.CreateTokenArkCredential)
 			tokenRoute.POST("/", controller.AddToken)
 			tokenRoute.PUT("/", controller.UpdateToken)
 			tokenRoute.DELETE("/:id", controller.DeleteToken)

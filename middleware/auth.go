@@ -443,62 +443,80 @@ func TokenAuth() func(c *gin.Context) {
 			return
 		}
 
-		allowIps := token.GetIpLimits()
-		if len(allowIps) > 0 {
-			clientIp := c.ClientIP()
-			logger.LogDebug(c, "Token has IP restrictions, checking client IP %s", clientIp)
-			ip := net.ParseIP(clientIp)
-			if ip == nil {
-				abortWithOpenAiMessage(c, http.StatusForbidden, "无法解析客户端 IP 地址")
-				return
+		failure := setupAuthenticatedTokenContext(c, token, parts...)
+		if failure != nil {
+			if failure.code == "" {
+				abortWithOpenAiMessage(c, failure.statusCode, failure.message)
+			} else {
+				abortWithOpenAiMessage(c, failure.statusCode, failure.message, failure.code)
 			}
-			if common.IsIpInCIDRList(ip, allowIps) == false {
-				abortWithOpenAiMessage(c, http.StatusForbidden, "您的 IP 不在令牌允许访问的列表中", types.ErrorCodeAccessDenied)
-				return
-			}
-			logger.LogDebug(c, "Client IP %s passed the token IP restrictions check", clientIp)
-		}
-
-		userCache, err := model.GetUserCache(token.UserId)
-		if err != nil {
-			common.SysLog(fmt.Sprintf("TokenAuth GetUserCache error for user %d: %v", token.UserId, err))
-			abortWithOpenAiMessage(c, http.StatusInternalServerError,
-				common.TranslateMessage(c, i18n.MsgDatabaseError))
 			return
 		}
-		userEnabled := userCache.Status == common.UserStatusEnabled
-		if !userEnabled {
-			abortWithOpenAiMessage(c, http.StatusForbidden, common.TranslateMessage(c, i18n.MsgAuthUserBanned))
-			return
-		}
-
-		userCache.WriteContext(c)
-
-		userGroup := userCache.Group
-		tokenGroup := token.Group
-		if tokenGroup != "" {
-			// check common.UserUsableGroups[userGroup]
-			if _, ok := service.GetUserUsableGroups(userGroup)[tokenGroup]; !ok {
-				abortWithOpenAiMessage(c, http.StatusForbidden, fmt.Sprintf("无权访问 %s 分组", tokenGroup))
-				return
-			}
-			// check group in common.GroupRatio
-			if !ratio_setting.ContainsGroupRatio(tokenGroup) {
-				if tokenGroup != "auto" {
-					abortWithOpenAiMessage(c, http.StatusForbidden, fmt.Sprintf("分组 %s 已被弃用", tokenGroup))
-					return
-				}
-			}
-			userGroup = tokenGroup
-		}
-		common.SetContextKey(c, constant.ContextKeyUsingGroup, userGroup)
-
-		err = SetupContextForToken(c, token, parts...)
-		if err != nil {
+		if c.IsAborted() {
 			return
 		}
 		c.Next()
 	}
+}
+
+type tokenAuthFailure struct {
+	statusCode int
+	message    string
+	code       types.ErrorCode
+}
+
+// setupAuthenticatedTokenContext 统一完成令牌认证后的权限校验与上下文装配。
+// Bearer 与 Ark AK/SK 必须复用同一路径，避免两种凭证产生不同的额度、IP 或分组语义。
+func setupAuthenticatedTokenContext(c *gin.Context, token *model.Token, parts ...string) *tokenAuthFailure {
+	if token == nil {
+		return &tokenAuthFailure{statusCode: http.StatusInternalServerError, message: common.TranslateMessage(c, i18n.MsgDatabaseError)}
+	}
+
+	allowIps := token.GetIpLimits()
+	if len(allowIps) > 0 {
+		clientIp := c.ClientIP()
+		logger.LogDebug(c, "Token has IP restrictions, checking client IP %s", clientIp)
+		ip := net.ParseIP(clientIp)
+		if ip == nil {
+			return &tokenAuthFailure{statusCode: http.StatusForbidden, message: "无法解析客户端 IP 地址"}
+		}
+		if !common.IsIpInCIDRList(ip, allowIps) {
+			return &tokenAuthFailure{
+				statusCode: http.StatusForbidden,
+				message:    "您的 IP 不在令牌允许访问的列表中",
+				code:       types.ErrorCodeAccessDenied,
+			}
+		}
+		logger.LogDebug(c, "Client IP %s passed the token IP restrictions check", clientIp)
+	}
+
+	userCache, err := model.GetUserCache(token.UserId)
+	if err != nil {
+		common.SysLog(fmt.Sprintf("token authentication GetUserCache error for user %d: %v", token.UserId, err))
+		return &tokenAuthFailure{statusCode: http.StatusInternalServerError, message: common.TranslateMessage(c, i18n.MsgDatabaseError)}
+	}
+	if userCache.Status != common.UserStatusEnabled {
+		return &tokenAuthFailure{statusCode: http.StatusForbidden, message: common.TranslateMessage(c, i18n.MsgAuthUserBanned)}
+	}
+
+	userCache.WriteContext(c)
+	userGroup := userCache.Group
+	tokenGroup := token.Group
+	if tokenGroup != "" {
+		if _, ok := service.GetUserUsableGroups(userGroup)[tokenGroup]; !ok {
+			return &tokenAuthFailure{statusCode: http.StatusForbidden, message: fmt.Sprintf("无权访问 %s 分组", tokenGroup)}
+		}
+		if !ratio_setting.ContainsGroupRatio(tokenGroup) && tokenGroup != "auto" {
+			return &tokenAuthFailure{statusCode: http.StatusForbidden, message: fmt.Sprintf("分组 %s 已被弃用", tokenGroup)}
+		}
+		userGroup = tokenGroup
+	}
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, userGroup)
+
+	if err := SetupContextForToken(c, token, parts...); err != nil && !c.IsAborted() {
+		return &tokenAuthFailure{statusCode: http.StatusInternalServerError, message: common.TranslateMessage(c, i18n.MsgDatabaseError)}
+	}
+	return nil
 }
 
 func SetupContextForToken(c *gin.Context, token *model.Token, parts ...string) error {
