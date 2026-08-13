@@ -148,12 +148,15 @@ func (b *videoUpstreamCapturedBody) finishOnce(readErr error) {
 	})
 }
 
-func logVideoUpstreamRequest(c *gin.Context, info *relaycommon.RelayInfo, provider string, attempt int, target string, preview []byte, total int64, complete bool, readErr error) {
+func logVideoUpstreamRequest(c *gin.Context, info *relaycommon.RelayInfo, provider string, attempt int, target string, preview []byte, total int64, complete bool, readErr error, filterFlag *bool) {
 	message := fmt.Sprintf(
 		"video_upstream_request stage=%q attempt=%d channel_id=%d channel_name=%q provider=%q method=%q target=%q body=%s",
 		"submit", attempt, info.ChannelId, c.GetString("channel_name"), provider,
 		c.Request.Method, relaycommon.SanitizeURLForLog(target), logger.FormatPayloadForLog(videoUpstreamBodyPreview(preview, total, complete)),
 	)
+	if filterFlag != nil {
+		message += fmt.Sprintf(" filter_flag=%t", *filterFlag)
+	}
 	if readErr != nil && !errors.Is(readErr, io.EOF) {
 		message += fmt.Sprintf(" read_error=%q", readErr.Error())
 		logger.LogWarn(c, message)

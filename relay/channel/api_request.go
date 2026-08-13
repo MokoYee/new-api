@@ -568,16 +568,21 @@ func DoTaskApiRequest(a TaskAdaptor, c *gin.Context, info *common.RelayInfo, req
 	if err != nil {
 		return nil, fmt.Errorf("setup request header failed: %w", err)
 	}
+	var filterFlag *bool
+	if a.GetChannelName() == "ali" {
+		enabled := req.Header.Get("X-DashScope-DataInspection") != ""
+		filterFlag = &enabled
+	}
 	if logUpstream {
 		if req.Body == nil {
-			logVideoUpstreamRequest(c, info, a.GetChannelName(), attempt, fullRequestURL, nil, 0, true, nil)
+			logVideoUpstreamRequest(c, info, a.GetChannelName(), attempt, fullRequestURL, nil, 0, true, nil, filterFlag)
 		} else {
 			req.Body = &videoUpstreamCapturedBody{
 				ReadCloser: req.Body,
 				limit:      videoUpstreamLogBodyLimit,
 				expected:   req.ContentLength,
 				finish: func(preview []byte, total int64, complete bool, readErr error) {
-					logVideoUpstreamRequest(c, info, a.GetChannelName(), attempt, fullRequestURL, preview, total, complete, readErr)
+					logVideoUpstreamRequest(c, info, a.GetChannelName(), attempt, fullRequestURL, preview, total, complete, readErr, filterFlag)
 				},
 			}
 		}

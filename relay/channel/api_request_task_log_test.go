@@ -11,9 +11,11 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/relay/channel/task/ali"
 	"github.com/QuantumNous/new-api/relay/channel/task/turbovideo"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	relaykitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -73,11 +75,68 @@ func TestDoTaskApiRequestLogsUnifiedUpstreamRequestAndResponse(t *testing.T) {
 	assert.Contains(t, requestLine, `channel_name="seedance-primary"`)
 	assert.Contains(t, requestLine, `provider="turbo-video"`)
 	assert.Contains(t, requestLine, "body="+requestBody)
+	assert.NotContains(t, requestLine, "filter_flag=")
 	assert.Contains(t, responseLine, `method="POST" target="`+server.URL+`/api/v3/contents/generations/tasks" status_code=400 body={"error":{"code":"InvalidParameter","message":"invalid material"}}`)
 	assert.Less(t, strings.Index(logOutput, "video_upstream_request "), strings.Index(logOutput, "video_upstream_response "))
 	assert.Equal(t, 1, strings.Count(logOutput, "video_upstream_request "))
 	assert.Equal(t, 1, strings.Count(logOutput, "video_upstream_response "))
 	assert.NotContains(t, logOutput, "upstream-secret")
+}
+
+func TestDoTaskApiRequestLogsAliFilterFlag(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	service.InitHttpClient()
+
+	for _, testCase := range []struct {
+		name                  string
+		disableDataInspection bool
+		wantFilterFlag        string
+	}{
+		{name: "default inspection", wantFilterFlag: "false"},
+		{name: "authorized inspection bypass", disableDataInspection: true, wantFilterFlag: "true"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			logBuffer := captureTaskUpstreamLogs(t)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, err := io.Copy(io.Discard, r.Body)
+				require.NoError(t, err)
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(`{"output":{"task_id":"upstream-task"}}`))
+			}))
+			defer server.Close()
+
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, relayconstant.OfficialVideoTaskPath, nil)
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Set(common.RequestIdKey, "req-ali-filter-flag")
+			c.Set("channel_name", "wan-primary")
+			c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), common.RequestIdKey, "req-ali-filter-flag"))
+
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelType:    constant.ChannelTypeAli,
+				ChannelId:      95,
+				ChannelBaseUrl: server.URL,
+				ApiKey:         "ali-upstream-secret",
+				ChannelOtherSettings: relaykitdto.ChannelOtherSettings{
+					DisableDataInspection: testCase.disableDataInspection,
+				},
+			}}
+			adaptor := &ali.TaskAdaptor{}
+			adaptor.Init(info)
+
+			resp, err := adaptor.DoRequest(c, info, strings.NewReader(`{"model":"wan3.0-video"}`))
+			require.NoError(t, err)
+			require.NotNil(t, resp)
+			_, err = io.Copy(io.Discard, resp.Body)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+
+			requestLine := taskUpstreamLogLine(t, logBuffer.String(), "video_upstream_request")
+			assert.Contains(t, requestLine, "filter_flag="+testCase.wantFilterFlag)
+			assert.NotContains(t, requestLine, "ali-upstream-secret")
+			assert.NotContains(t, requestLine, "X-DashScope-DataInspection")
+		})
+	}
 }
 
 func captureTaskUpstreamLogs(t *testing.T) *bytes.Buffer {
