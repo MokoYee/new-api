@@ -32,6 +32,7 @@ function PopoverTrigger({ ...props }: PopoverPrimitive.Trigger.Props) {
 function PopoverContent({
   className,
   positionerClassName,
+  portalContainer,
   align = 'center',
   alignOffset = 0,
   side = 'bottom',
@@ -42,6 +43,9 @@ function PopoverContent({
   ...props
 }: PopoverPrimitive.Popup.Props & {
   positionerClassName?: string
+  portalContainer?: React.ComponentProps<
+    typeof PopoverPrimitive.Portal
+  >['container']
 } & Pick<
     PopoverPrimitive.Positioner.Props,
     | 'align'
@@ -53,7 +57,7 @@ function PopoverContent({
     | 'collisionAvoidance'
   >) {
   return (
-    <PopoverPrimitive.Portal>
+    <PopoverPrimitive.Portal container={portalContainer}>
       <PopoverPrimitive.Positioner
         align={align}
         alignOffset={alignOffset}

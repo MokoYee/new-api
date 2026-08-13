@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Check, ChevronsUpDown } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState, type CompositionEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
@@ -35,6 +35,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover'
+import { useDebounce } from '@/hooks/use-debounce'
 import { cn } from '@/lib/utils'
 
 import { searchUsers } from '../../users/api'
@@ -44,14 +45,40 @@ type LogUsernameFilterComboboxProps = {
   onValueChange: (value: string | undefined) => void
 }
 
+const usernameSearchDebounceMs = 400
+
+function formatUsernameOptionLabel(
+  username: string,
+  displayName: string
+): string {
+  const normalizedDisplayName = displayName.trim()
+  if (
+    !normalizedDisplayName ||
+    normalizedDisplayName.toLowerCase() === username.toLowerCase()
+  ) {
+    return username
+  }
+  return `${username} (${normalizedDisplayName})`
+}
+
 export function LogUsernameFilterCombobox(
   props: LogUsernameFilterComboboxProps
 ) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
+  const [pendingSearchValue, setPendingSearchValue] = useState('')
+  const isComposingRef = useRef(false)
+  const triggerRef = useRef<HTMLButtonElement>(null)
 
-  const keyword = searchValue.trim()
+  const currentKeyword = searchValue.trim()
+  const drawerContainer = triggerRef.current?.closest<HTMLElement>(
+    '[data-slot="drawer-content"]'
+  )
+  const keyword = useDebounce(
+    pendingSearchValue,
+    usernameSearchDebounceMs
+  ).trim()
   const { data } = useQuery({
     queryKey: ['log-username-options', keyword],
     queryFn: async () => {
@@ -65,14 +92,15 @@ export function LogUsernameFilterCombobox(
       if (!result?.success) return []
       return result.data?.items || []
     },
-    enabled: open && keyword.length > 0,
+    enabled: open && keyword.length > 0 && keyword === currentKeyword,
     staleTime: 60 * 1000,
   })
 
   const usernameOptions = useMemo(() => {
     const seen = new Set<string>()
+    const stableData = keyword === currentKeyword ? data : undefined
     const options =
-      data
+      stableData
         ?.map((user) => {
           const username = String(user.username || '').trim()
           if (!username || seen.has(username)) return null
@@ -80,7 +108,7 @@ export function LogUsernameFilterCombobox(
           const displayName = String(user.display_name || '').trim()
           return {
             value: username,
-            label: displayName ? `${username} (${displayName})` : username,
+            label: formatUsernameOptionLabel(username, displayName),
           }
         })
         .filter((user): user is { value: string; label: string } =>
@@ -90,18 +118,38 @@ export function LogUsernameFilterCombobox(
       options.unshift({ value: props.value, label: props.value })
     }
     return options
-  }, [data, props.value])
+  }, [currentKeyword, data, keyword, props.value])
 
   const handleSelect = (username: string) => {
     props.onValueChange(username)
     setSearchValue('')
+    setPendingSearchValue('')
     setOpen(false)
   }
 
   const handleClear = () => {
     props.onValueChange(undefined)
     setSearchValue('')
+    setPendingSearchValue('')
     setOpen(false)
+  }
+
+  const handleSearchChange = (value: string) => {
+    setSearchValue(value)
+    if (!isComposingRef.current) {
+      setPendingSearchValue(value)
+    }
+  }
+
+  const handleCompositionStart = () => {
+    isComposingRef.current = true
+  }
+
+  const handleCompositionEnd = (event: CompositionEvent<HTMLInputElement>) => {
+    isComposingRef.current = false
+    const value = event.currentTarget.value
+    setSearchValue(value)
+    setPendingSearchValue(value)
   }
 
   return (
@@ -109,12 +157,17 @@ export function LogUsernameFilterCombobox(
       open={open}
       onOpenChange={(nextOpen) => {
         setOpen(nextOpen)
-        if (!nextOpen) setSearchValue('')
+        if (!nextOpen) {
+          isComposingRef.current = false
+          setSearchValue('')
+          setPendingSearchValue('')
+        }
       }}
     >
       <PopoverTrigger
         render={
           <Button
+            ref={triggerRef}
             type='button'
             variant='outline'
             role='combobox'
@@ -135,6 +188,7 @@ export function LogUsernameFilterCombobox(
         <ChevronsUpDown className='text-muted-foreground size-3.5 shrink-0' />
       </PopoverTrigger>
       <PopoverContent
+        portalContainer={drawerContainer ?? undefined}
         align='start'
         positionerClassName='z-[80]'
         className='w-[var(--anchor-width)] min-w-72 overflow-hidden p-0'
@@ -146,7 +200,9 @@ export function LogUsernameFilterCombobox(
           <CommandInput
             placeholder={t('Search usernames...')}
             value={searchValue}
-            onValueChange={setSearchValue}
+            onValueChange={handleSearchChange}
+            onCompositionStart={handleCompositionStart}
+            onCompositionEnd={handleCompositionEnd}
           />
           <CommandList className='max-h-72'>
             <CommandEmpty>{t('No users found')}</CommandEmpty>
