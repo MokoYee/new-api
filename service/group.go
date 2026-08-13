@@ -1,6 +1,7 @@
 package service
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -38,6 +39,61 @@ func GetUserUsableGroups(userGroup string) map[string]string {
 		}
 	}
 	return groupsCopy
+}
+
+func ResolveUserGroupsMatchingUsableGroups(selectedGroups []string) []string {
+	selectedTargets := make(map[string]struct{}, len(selectedGroups))
+	orderedTargets := make([]string, 0, len(selectedGroups))
+	for _, group := range selectedGroups {
+		if group == "" {
+			continue
+		}
+		if _, exists := selectedTargets[group]; exists {
+			continue
+		}
+		selectedTargets[group] = struct{}{}
+		orderedTargets = append(orderedTargets, group)
+	}
+	if len(orderedTargets) == 0 {
+		return nil
+	}
+
+	specialRules := ratio_setting.GetGroupRatioSetting().GroupSpecialUsableGroup.ReadAll()
+	specialUserGroups := make([]string, 0, len(specialRules))
+	for userGroup := range specialRules {
+		if _, directGroup := selectedTargets[userGroup]; !directGroup {
+			specialUserGroups = append(specialUserGroups, userGroup)
+		}
+	}
+	sort.Strings(specialUserGroups)
+	candidates := append(orderedTargets, specialUserGroups...)
+
+	matchingUserGroups := make([]string, 0, len(candidates))
+	for _, userGroup := range candidates {
+		grantedGroups := make(map[string]struct{})
+		for rawGroup := range specialRules[userGroup] {
+			if strings.HasPrefix(rawGroup, "-:") {
+				continue
+			}
+			grantedGroups[strings.TrimPrefix(rawGroup, "+:")] = struct{}{}
+		}
+
+		matchesAll := true
+		for _, targetGroup := range orderedTargets {
+			if userGroup == targetGroup {
+				continue
+			}
+			if _, granted := grantedGroups[targetGroup]; granted {
+				continue
+			}
+			matchesAll = false
+			break
+		}
+		if matchesAll {
+			matchingUserGroups = append(matchingUserGroups, userGroup)
+		}
+	}
+	return matchingUserGroups
 }
 
 func GroupInUserUsableGroups(userGroup, groupName string) bool {

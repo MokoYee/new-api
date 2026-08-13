@@ -60,7 +60,7 @@ export async function searchUsers(
 ): Promise<GetUsersResponse> {
   const {
     keyword = '',
-    group = '',
+    group = [],
     role = '',
     status = '',
     p = 1,
@@ -70,7 +70,7 @@ export async function searchUsers(
   } = params
   const queryParams = new URLSearchParams()
   queryParams.set('keyword', keyword)
-  queryParams.set('group', group)
+  group.forEach((groupName) => queryParams.append('group', groupName))
   if (role) queryParams.set('role', role)
   if (status) queryParams.set('status', status)
   queryParams.set('p', String(p))
