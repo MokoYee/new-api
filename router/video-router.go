@@ -53,6 +53,16 @@ func SetVideoRouter(router *gin.Engine) {
 		volcArkVideoRouter.GET("/contents/generations/tasks/:task_id", controller.RelayTaskFetch)
 	}
 
+	volcArkVideoDeleteRouter := router.Group("/ark/api/v3")
+	volcArkVideoDeleteRouter.Use(middleware.RouteTag("relay"))
+	volcArkVideoDeleteRouter.Use(middleware.VideoProxyLog("task"))
+	volcArkVideoDeleteRouter.Use(middleware.VolcArkTaskContract())
+	volcArkVideoDeleteRouter.Use(middleware.SystemPerformanceCheck())
+	volcArkVideoDeleteRouter.Use(middleware.TokenAuth())
+	{
+		volcArkVideoDeleteRouter.DELETE("/contents/generations/tasks/:task_id", controller.DeleteVolcArkVideoTask)
+	}
+
 	turboVideoMaterialRouter := router.Group("/api/v3")
 	turboVideoMaterialRouter.Use(middleware.RouteTag("relay"))
 	turboVideoMaterialRouter.Use(middleware.SystemPerformanceCheck())

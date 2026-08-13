@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -27,7 +28,7 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
 	model.DB = db
-	require.NoError(t, db.AutoMigrate(&model.Task{}))
+	require.NoError(t, db.AutoMigrate(&model.Task{}, &model.VolcArkTaskDeletion{}))
 	t.Cleanup(func() {
 		model.DB = originalDB
 		sqlDB, dbErr := db.DB()
@@ -37,6 +38,7 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 	})
 
 	platform := constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTurboVideo))
+	now := time.Now().Unix()
 	tasks := []model.Task{
 		{
 			TaskID:    "task_shared_id",
@@ -103,8 +105,8 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 			UserId:    202,
 			Platform:  platform,
 			Status:    model.TaskStatusInProgress,
-			CreatedAt: 410,
-			UpdatedAt: 420,
+			CreatedAt: now,
+			UpdatedAt: now,
 			Properties: model.Properties{
 				OriginModelName: "doubao-seedance-2-0-260128",
 			},
@@ -240,6 +242,24 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 	assert.Equal(t, "running", gjson.GetBytes(arkBody, "status").String())
 	assert.False(t, gjson.GetBytes(arkBody, "task_id").Exists())
 
+	arkTask := tasks[len(tasks)-1]
+	require.NoError(t, model.MarkVolcArkTaskDeleted(arkTask.PrivateData.TokenId, arkTask.ID, now))
+	_, taskErr = videoFetchByIDRespBodyBuilder(arkContext)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "ResourceNotFound", taskErr.Code)
+	assert.Equal(t, http.StatusNotFound, taskErr.StatusCode)
+
+	unifiedContext := newVideoTaskFetchContext(
+		arkTask.TaskID,
+		arkTask.UserId,
+		arkTask.PrivateData.TokenId,
+		"/api/v3/contents/generations/tasks/"+arkTask.TaskID,
+	)
+	unifiedBody, taskErr := videoFetchByIDRespBodyBuilder(unifiedContext)
+	require.Nil(t, taskErr)
+	assert.Equal(t, arkTask.TaskID, gjson.GetBytes(unifiedBody, "id").String())
+	assert.Equal(t, "running", gjson.GetBytes(unifiedBody, "status").String())
+
 	arkOtherTokenContext := newVideoTaskFetchContext(
 		"cgt-20260730175939-nbf6p",
 		202,
@@ -248,7 +268,7 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 	)
 	_, taskErr = videoFetchByIDRespBodyBuilder(arkOtherTokenContext)
 	require.NotNil(t, taskErr)
-	assert.Equal(t, "task_not_exist", taskErr.Code)
+	assert.Equal(t, "ResourceNotFound", taskErr.Code)
 
 	legacyTaskOnArkContext := newVideoTaskFetchContext(
 		"task_succeeded",
@@ -258,7 +278,7 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 	)
 	_, taskErr = videoFetchByIDRespBodyBuilder(legacyTaskOnArkContext)
 	require.NotNil(t, taskErr)
-	assert.Equal(t, "task_not_exist", taskErr.Code)
+	assert.Equal(t, "ResourceNotFound", taskErr.Code)
 }
 
 func TestOfficialVideoTaskFailureResponseRedactsProviderDetails(t *testing.T) {

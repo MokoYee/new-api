@@ -166,7 +166,7 @@ func TestVolcArkVideoTaskStatusCollapsesNonTerminalStatesToRunning(t *testing.T)
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			task := &model.Task{Status: tt.status, Data: []byte(tt.data)}
-			assert.Equal(t, tt.want, volcArkVideoTaskStatus(task))
+			assert.Equal(t, tt.want, VolcArkVideoTaskStatus(task))
 		})
 	}
 }

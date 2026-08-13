@@ -69,3 +69,18 @@ func TestVolcArkTaskContractPassesSuccessBodyUnchanged(t *testing.T) {
 	assert.Equal(t, http.StatusOK, recorder.Code)
 	assert.JSONEq(t, `{"id":"cgt-20260730175939-nbf6p"}`, recorder.Body.String())
 }
+
+func TestVolcArkTaskContractKeepsNoContentBodyEmpty(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Use(VolcArkTaskContract())
+	engine.DELETE("/test", func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodDelete, "/test", nil))
+
+	assert.Equal(t, http.StatusNoContent, recorder.Code)
+	assert.Empty(t, recorder.Body.String())
+	assert.Empty(t, recorder.Header().Get("Content-Type"))
+}

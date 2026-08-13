@@ -29,7 +29,7 @@ func TaskModel2VolcArkVideoTask(task *model.Task) *dto.VolcArkVideoTaskResponse 
 	if response.Model == "" && task.PrivateData.BillingContext != nil {
 		response.Model = strings.TrimSpace(task.PrivateData.BillingContext.OriginModelName)
 	}
-	response.Status = volcArkVideoTaskStatus(task)
+	response.Status = VolcArkVideoTaskStatus(task)
 	response.CreatedAt = task.CreatedAt
 	if response.CreatedAt == 0 {
 		response.CreatedAt = task.SubmitTime
@@ -82,8 +82,8 @@ func TaskModel2VolcArkVideoTask(task *model.Task) *dto.VolcArkVideoTaskResponse 
 	return response
 }
 
-// volcArkVideoTaskStatus 禁止透传供应商私有状态，并将所有非终态统一对外表达为 running。
-func volcArkVideoTaskStatus(task *model.Task) string {
+// VolcArkVideoTaskStatus 禁止透传供应商私有状态，并将所有非终态统一对外表达为 running。
+func VolcArkVideoTaskStatus(task *model.Task) string {
 	if task == nil {
 		return "running"
 	}

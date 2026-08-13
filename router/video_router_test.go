@@ -30,8 +30,9 @@ func TestVolcArkVideoTaskRoutesAreRegistered(t *testing.T) {
 	SetVideoRouter(engine)
 
 	wanted := map[string]string{
-		http.MethodPost + " /ark/api/v3/contents/generations/tasks":         "controller.RelayTask",
-		http.MethodGet + " /ark/api/v3/contents/generations/tasks/:task_id": "controller.RelayTaskFetch",
+		http.MethodPost + " /ark/api/v3/contents/generations/tasks":            "controller.RelayTask",
+		http.MethodGet + " /ark/api/v3/contents/generations/tasks/:task_id":    "controller.RelayTaskFetch",
+		http.MethodDelete + " /ark/api/v3/contents/generations/tasks/:task_id": "controller.DeleteVolcArkVideoTask",
 	}
 	for _, route := range engine.Routes() {
 		key := route.Method + " " + route.Path

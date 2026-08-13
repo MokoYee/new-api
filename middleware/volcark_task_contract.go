@@ -74,6 +74,11 @@ func VolcArkTaskContract() gin.HandlerFunc {
 			body = normalizeVolcArkTaskMiddlewareError(statusCode, body)
 		}
 		originalWriter.Header().Del("Content-Length")
+		if statusCode == http.StatusNoContent {
+			originalWriter.Header().Del("Content-Type")
+			originalWriter.WriteHeader(statusCode)
+			return
+		}
 		originalWriter.Header().Set("Content-Type", "application/json; charset=utf-8")
 		originalWriter.WriteHeader(statusCode)
 		_, _ = originalWriter.Write(body)
@@ -120,7 +125,9 @@ func normalizeVolcArkTaskMiddlewareError(statusCode int, body []byte) []byte {
 		if message != "" {
 			response.Error.Message = message
 		}
-		response.Error.Param = firstVolcArkTaskMiddlewareField(parsed, "error.param", "param", "data.param")
+		if param := firstVolcArkTaskMiddlewareField(parsed, "error.param", "param", "data.param"); param != "" {
+			response.Error.Param = &param
+		}
 	}
 	normalized, err := common.Marshal(response)
 	if err != nil {

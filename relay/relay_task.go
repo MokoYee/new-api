@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -403,12 +404,23 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *t
 	}
 	userId := c.GetInt("id")
 
-	originTask, exist, err := model.GetByTaskId(userId, taskId)
+	var originTask *model.Task
+	var exist bool
+	var err error
+	if relayconstant.IsVolcArkVideoTaskDetailPath(c.Request.URL.Path) {
+		originTask, exist, err = service.FindVisibleVolcArkTask(userId, c.GetInt("token_id"), taskId, time.Now())
+	} else {
+		originTask, exist, err = model.GetByTaskId(userId, taskId)
+	}
 	if err != nil {
 		taskResp = service.TaskErrorWrapper(err, "get_task_failed", http.StatusInternalServerError)
 		return
 	}
 	if !exist {
+		if relayconstant.IsVolcArkVideoTaskDetailPath(c.Request.URL.Path) {
+			taskResp = taskdto.NewVolcArkTaskResourceNotFound(taskId, c.GetString(common.RequestIdKey))
+			return
+		}
 		taskResp = service.TaskErrorWrapperLocal(errors.New("task_not_exist"), "task_not_exist", http.StatusBadRequest)
 		return
 	}
@@ -431,11 +443,6 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *t
 			return
 		}
 		if relayconstant.IsVolcArkVideoTaskDetailPath(c.Request.URL.Path) {
-			// 独立兼容路由只允许查询由该路由创建的 cgt 任务，避免意外暴露旧契约任务。
-			if originTask.PrivateData.VolcArkContext == nil || !strings.HasPrefix(originTask.TaskID, "cgt-") {
-				taskResp = service.TaskErrorWrapperLocal(errors.New("task_not_exist"), "task_not_exist", http.StatusBadRequest)
-				return
-			}
 			respBody, err = common.Marshal(TaskModel2VolcArkVideoTask(originTask))
 			if err != nil {
 				taskResp = service.TaskErrorWrapper(err, "marshal_response_failed", http.StatusInternalServerError)

@@ -3,10 +3,13 @@ package controller
 import (
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
@@ -96,6 +99,11 @@ func volcArkTaskErrorResponse(taskErr *dto.TaskError) (int, dto.VolcArkTaskError
 	if message := strings.TrimSpace(taskErr.Message); message != "" {
 		response.Error.Message = message
 	}
+	if taskErr.Code == "ResourceNotFound" || taskErr.Code == "InvalidAction.RunningTaskDeletion" {
+		response.Error.Code = taskErr.Code
+		emptyParam := ""
+		response.Error.Param = &emptyParam
+	}
 	if taskErr.LocalError {
 		return statusCode, response
 	}
@@ -113,9 +121,40 @@ func volcArkTaskErrorResponse(taskErr *dto.TaskError) (int, dto.VolcArkTaskError
 		} else if errorValue := upstreamError.Get("error"); errorValue.Type == gjson.String && strings.TrimSpace(errorValue.String()) != "" {
 			response.Error.Message = strings.TrimSpace(errorValue.String())
 		}
-		response.Error.Param = firstVolcArkErrorField(upstreamError, "error.param", "param", "data.param")
+		if param := firstVolcArkErrorField(upstreamError, "error.param", "param", "data.param"); param != "" {
+			response.Error.Param = &param
+		}
 	}
 	return statusCode, response
+}
+
+// DeleteVolcArkVideoTask 仅更新严格 Ark 协议的记录可见性，不改变真实任务生命周期。
+func DeleteVolcArkVideoTask(c *gin.Context) {
+	taskID := strings.TrimSpace(c.Param("task_id"))
+	requestID := strings.TrimSpace(c.GetString(common.RequestIdKey))
+	if requestID == "" {
+		requestID = common.NewRequestId()
+		c.Set(common.RequestIdKey, requestID)
+	}
+	task, visible, err := service.FindVisibleVolcArkTask(c.GetInt("id"), c.GetInt("token_id"), taskID, time.Now())
+	if err != nil {
+		respondTaskError(c, service.TaskErrorWrapperLocal(err, "delete_task_failed", http.StatusInternalServerError))
+		return
+	}
+	if !visible {
+		respondTaskError(c, dto.NewVolcArkTaskResourceNotFound(taskID, requestID))
+		return
+	}
+	arkStatus := relay.VolcArkVideoTaskStatus(task)
+	if arkStatus != "succeeded" && arkStatus != "failed" && arkStatus != "expired" {
+		respondTaskError(c, dto.NewVolcArkRunningTaskDeletionError(taskID, requestID))
+		return
+	}
+	if err := model.MarkVolcArkTaskDeleted(task.PrivateData.TokenId, task.ID, time.Now().Unix()); err != nil {
+		respondTaskError(c, service.TaskErrorWrapperLocal(err, "delete_task_failed", http.StatusInternalServerError))
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func firstVolcArkErrorField(value gjson.Result, paths ...string) string {

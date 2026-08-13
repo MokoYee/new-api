@@ -1,6 +1,10 @@
 package dto
 
-import "net/http"
+import (
+	"fmt"
+	"net/http"
+	"strings"
+)
 
 const (
 	VolcArkDefaultServiceTier           = "default"
@@ -70,10 +74,30 @@ type VolcArkTaskErrorResponse struct {
 }
 
 type VolcArkTaskError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
-	Param   string `json:"param,omitempty"`
-	Type    string `json:"type"`
+	Code    string  `json:"code"`
+	Message string  `json:"message"`
+	Param   *string `json:"param,omitempty"`
+	Type    string  `json:"type"`
+}
+
+// NewVolcArkTaskResourceNotFound 构造严格 Ark 协议的任务不存在错误。
+func NewVolcArkTaskResourceNotFound(taskID string, requestID string) *TaskError {
+	return &TaskError{
+		Code:       "ResourceNotFound",
+		Message:    fmt.Sprintf("The specified resource `%s` is not found. Request id: %s", strings.TrimSpace(taskID), strings.TrimSpace(requestID)),
+		StatusCode: http.StatusNotFound,
+		LocalError: true,
+	}
+}
+
+// NewVolcArkRunningTaskDeletionError 构造严格 Ark 协议的运行中任务删除冲突错误。
+func NewVolcArkRunningTaskDeletionError(taskID string, requestID string) *TaskError {
+	return &TaskError{
+		Code:       "InvalidAction.RunningTaskDeletion",
+		Message:    fmt.Sprintf("Cannot delete task `%s` because it is currently running. Request id: %s", strings.TrimSpace(taskID), strings.TrimSpace(requestID)),
+		StatusCode: http.StatusConflict,
+		LocalError: true,
+	}
 }
 
 // NewVolcArkTaskFallbackError 将平台无法直接映射的错误收敛为火山方舟通用错误语义。
