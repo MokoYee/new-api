@@ -213,14 +213,19 @@ describe('Ark credential dialog', () => {
     }
 
     await renderDialog(true, (open) => openChanges.push(open))
-    await waitForText('Credentials have not been generated')
+    await waitForText('Ark credentials have not been generated')
     assert.equal(
       document.body.textContent?.includes(
-        'Each API key can generate credentials only once, and the Secret Key is shown only once.'
+        'Each API key keeps one active credential. The Secret Key is shown only once.'
       ),
       true
     )
-    assert.equal(document.body.textContent?.includes('Ark credentials'), false)
+    assert.equal(
+      document.body.textContent?.includes(
+        'Ark credentials have not been generated'
+      ),
+      true
+    )
     assert.equal(getCalls.length, 1)
     assert.equal(getCalls[0][0], '/api/token/42/ark-credential')
     assert.deepEqual(getCalls[0][1], {
@@ -294,7 +299,7 @@ describe('Ark credential dialog', () => {
       })
 
     await renderDialog(true, (open) => openChanges.push(open))
-    await waitForText('Credentials have not been generated')
+    await waitForText('Ark credentials have not been generated')
     await act(async () => {
       findButton('Generate AK/SK').click()
       await Promise.resolve()
@@ -350,6 +355,78 @@ describe('Ark credential dialog', () => {
     assert.equal(document.body.textContent?.includes('Production key'), false)
     assert.equal(document.body.textContent?.includes('Generate AK/SK'), false)
     assert.equal(document.body.textContent?.includes('Reset'), false)
+    assert.ok(findButton('Regenerate AK/SK'))
+  })
+
+  test('requires confirmation before rotating and shows the new secret once', async () => {
+    const postCalls: unknown[][] = []
+    const openChanges: boolean[] = []
+    apiClient.get = async () => ({
+      data: {
+        success: true,
+        data: {
+          exists: true,
+          access_key: 'AKAP-existing',
+          created_time: 1_786_600_000,
+        },
+      },
+    })
+    apiClient.post = async (...args) => {
+      postCalls.push(args)
+      return {
+        data: {
+          success: true,
+          data: {
+            access_key: 'AKAP-rotated',
+            secret_key: 'rotated-secret==',
+            created_time: 1_786_600_100,
+          },
+        },
+      }
+    }
+
+    await renderDialog(true, (open) => openChanges.push(open))
+    await waitForText('AKAP-existing')
+    await act(async () => findButton('Regenerate AK/SK').click())
+    await waitForText('Regenerate AK/SK?')
+    assert.equal(postCalls.length, 0)
+    assert.equal(
+      document.body.textContent?.includes(
+        'The current AK/SK will stop working immediately. The new Secret Key will be shown only once.'
+      ),
+      true
+    )
+
+    await act(async () => findButton('Cancel').click())
+    assert.equal(postCalls.length, 0)
+    assert.equal(document.body.textContent?.includes('AKAP-existing'), true)
+
+    await act(async () => findButton('Regenerate AK/SK').click())
+    await waitForText('Regenerate AK/SK?')
+    await act(async () => {
+      findButton('Regenerate').click()
+      await Promise.resolve()
+    })
+    await waitForText('rotated-secret==')
+    assert.equal(postCalls.length, 1)
+    assert.equal(postCalls[0][0], '/api/token/42/ark-credential/rotate')
+    assert.deepEqual(postCalls[0][1], { access_key: 'AKAP-existing' })
+    assert.deepEqual(postCalls[0][2], {
+      headers: { 'Cache-Control': 'no-store' },
+      skipBusinessError: true,
+      skipErrorHandler: true,
+    })
+    assert.equal(document.body.textContent?.includes('AKAP-existing'), false)
+    assert.equal(document.body.textContent?.includes('AKAP-rotated'), true)
+    assert.equal(
+      document.querySelector('[data-slot="dialog-close"]'),
+      null,
+      'one-time rotated secret must not expose the standard close button'
+    )
+
+    await act(async () => findButton('I have saved it').click())
+    assert.deepEqual(openChanges, [false])
+    assert.equal(document.body.textContent?.includes('rotated-secret=='), false)
   })
 
   test('shows one server message for a failed credential creation request', async () => {
@@ -368,7 +445,7 @@ describe('Ark credential dialog', () => {
     }
 
     await renderDialog(true, () => undefined)
-    await waitForText('Credentials have not been generated')
+    await waitForText('Ark credentials have not been generated')
     await act(async () => {
       findButton('Generate AK/SK').click()
       await Promise.resolve()

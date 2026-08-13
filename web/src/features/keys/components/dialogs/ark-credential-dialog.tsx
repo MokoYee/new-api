@@ -17,10 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import axios from 'axios'
-import { KeyRound, Loader2, ShieldAlert } from 'lucide-react'
+import { KeyRound, Loader2, RotateCw, ShieldAlert } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { ConfirmDialog } from '@/components/confirm-dialog'
 import { CopyButton } from '@/components/copy-button'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
@@ -34,7 +35,11 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatTimestampToDate } from '@/lib/format'
 
-import { createArkCredential, getArkCredential } from '../../api'
+import {
+  createArkCredential,
+  getArkCredential,
+  rotateArkCredential,
+} from '../../api'
 import { ERROR_MESSAGES } from '../../constants'
 import type {
   ApiKey,
@@ -91,6 +96,7 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
     useState<ArkCredentialSecret | null>(null)
   const [isLoading, setIsLoading] = useState(false)
   const [isCreating, setIsCreating] = useState(false)
+  const [isRotateConfirmOpen, setIsRotateConfirmOpen] = useState(false)
   const [loadError, setLoadError] = useState('')
   const [createError, setCreateError] = useState('')
   const requestSequence = useRef(0)
@@ -134,6 +140,7 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
       setCreatedCredential(null)
       setIsLoading(false)
       setIsCreating(false)
+      setIsRotateConfirmOpen(false)
       setLoadError('')
       setCreateError('')
       return
@@ -164,6 +171,34 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
         getRequestErrorMessage(error, t(ERROR_MESSAGES.UNEXPECTED))
       )
     } finally {
+      setIsCreating(false)
+    }
+  }
+
+  const handleRotate = async () => {
+    if (!apiKeyId || !metadata?.access_key || isCreating) return
+
+    setIsCreating(true)
+    setCreateError('')
+    try {
+      const result = await rotateArkCredential(apiKeyId, metadata.access_key)
+      if (result.success && result.data?.access_key && result.data.secret_key) {
+        setCreatedCredential(result.data)
+        setMetadata({
+          exists: true,
+          access_key: result.data.access_key,
+          created_time: result.data.created_time,
+        })
+        setIsRotateConfirmOpen(false)
+        return
+      }
+      setCreateError(result.message || t(ERROR_MESSAGES.UNEXPECTED))
+    } catch (error) {
+      setCreateError(
+        getRequestErrorMessage(error, t(ERROR_MESSAGES.UNEXPECTED))
+      )
+    } finally {
+      setIsRotateConfirmOpen(false)
       setIsCreating(false)
     }
   }
@@ -211,7 +246,9 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
       <div className='space-y-4'>
         <Alert>
           <KeyRound />
-          <AlertTitle>{t('Credentials have not been generated')}</AlertTitle>
+          <AlertTitle>
+            {t('Ark credentials have not been generated')}
+          </AlertTitle>
           <AlertDescription>
             <span className='block'>
               {t(
@@ -220,7 +257,7 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
             </span>
             <span className='mt-1 block font-medium'>
               {t(
-                'Each API key can generate credentials only once, and the Secret Key is shown only once.'
+                'Each API key keeps one active credential. The Secret Key is shown only once.'
               )}
             </span>
           </AlertDescription>
@@ -267,6 +304,22 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
             {t('Created at')}: {formatTimestampToDate(createdTime)}
           </p>
         ) : null}
+        {!createdCredential ? (
+          <>
+            {createError ? (
+              <Alert variant='destructive'>
+                <AlertDescription>{createError}</AlertDescription>
+              </Alert>
+            ) : null}
+            <Button
+              variant='outline'
+              onClick={() => setIsRotateConfirmOpen(true)}
+            >
+              <RotateCw />
+              {t('Regenerate AK/SK')}
+            </Button>
+          </>
+        ) : null}
       </div>
     )
   }
@@ -278,7 +331,7 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
         showCloseButton={!isCreating && !createdCredential}
       >
         <DialogHeader>
-          <DialogTitle>{t('AK/SK')}</DialogTitle>
+          <DialogTitle>{t('Ark AK/SK')}</DialogTitle>
         </DialogHeader>
         {content}
         {createdCredential ? (
@@ -295,6 +348,21 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
           </DialogFooter>
         ) : null}
       </DialogContent>
+      <ConfirmDialog
+        open={isRotateConfirmOpen}
+        onOpenChange={(open) => {
+          if (!open && isCreating) return
+          setIsRotateConfirmOpen(open)
+        }}
+        title={t('Regenerate AK/SK?')}
+        desc={t(
+          'The current AK/SK will stop working immediately. The new Secret Key will be shown only once.'
+        )}
+        confirmText={isCreating ? t('Generating...') : t('Regenerate')}
+        destructive
+        isLoading={isCreating}
+        handleConfirm={handleRotate}
+      />
     </Dialog>
   )
 }

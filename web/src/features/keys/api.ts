@@ -149,3 +149,19 @@ export async function createArkCredential(
   })
   return res.data
 }
+
+export async function rotateArkCredential(
+  id: number,
+  accessKey: string
+): Promise<ApiResponse<ArkCredentialSecret>> {
+  const res = await api.post(
+    `/api/token/${id}/ark-credential/rotate`,
+    { access_key: accessKey },
+    {
+      headers: { 'Cache-Control': 'no-store' },
+      skipBusinessError: true,
+      skipErrorHandler: true,
+    }
+  )
+  return res.data
+}

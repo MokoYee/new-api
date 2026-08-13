@@ -110,3 +110,19 @@ describe('audit detail content', () => {
     assert.equal(details, 'Legacy audit details')
   })
 })
+
+describe('credential rotation audit content', () => {
+  test('shows the API key ID without exposing credential values', () => {
+    const content = renderAuditContent(
+      {
+        op: {
+          action: 'user.ark_credential_rotate',
+          params: { token_id: 42 },
+        },
+      },
+      translate
+    )
+
+    assert.equal(content, 'Regenerated Ark AK/SK for API key 42')
+  })
+})
