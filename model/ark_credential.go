@@ -15,7 +15,7 @@ import (
 
 const (
 	arkAccessKeyPrefix       = "AKAP"
-	arkAccessKeyRandomBytes  = 32
+	arkAccessKeyRandomBytes  = 16
 	arkSecretKeyRandomBytes  = 16
 	arkCredentialCreateTries = 5
 )
@@ -47,7 +47,8 @@ func generateArkCredentialKeyPair() (string, string, error) {
 		return "", "", fmt.Errorf("generate Ark secret key: %w", err)
 	}
 	secretKeyPayload := base64.RawURLEncoding.EncodeToString([]byte(hex.EncodeToString(secretKeyBytes)))
-	return arkAccessKeyPrefix + base64.RawURLEncoding.EncodeToString(accessKeyBytes),
+	accessKeyPayload := base64.RawURLEncoding.EncodeToString([]byte(hex.EncodeToString(accessKeyBytes)))
+	return arkAccessKeyPrefix + accessKeyPayload,
 		base64.StdEncoding.EncodeToString([]byte(secretKeyPayload)), nil
 }
 
