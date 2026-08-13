@@ -352,6 +352,32 @@ func TestAggregateUsageDailyStatsRestoresCostBaseFromHistoricalGroupRatio(t *tes
 	assert.EqualValues(t, 520, rows[0].GrossProfitQuota)
 }
 
+func TestAggregateUsageDailyStatsCountsTaskSettlementAsAmountOnly(t *testing.T) {
+	rows := aggregateUsageDailyStats("2026-06-01", []Log{
+		{
+			UserId: 1, TokenId: 10, ChannelId: 20, ModelName: "dreamina-seedance-2-0",
+			Type: LogTypeConsume, Quota: 100, PromptTokens: 10, CompletionTokens: 5, UseTime: 2,
+			Other: `{"is_task":true,"task_id":"task-1","cache_tokens":3}`,
+		},
+		{
+			UserId: 1, TokenId: 10, ChannelId: 20, ModelName: "dreamina-seedance-2-0",
+			Type: LogTypeConsume, Quota: 20, PromptTokens: 99, CompletionTokens: 88, UseTime: 30,
+			Other: `{"task_id":"task-1","pre_consumed_quota":100,"actual_quota":120,"cache_tokens":77}`,
+		},
+	}, nil)
+
+	require.Len(t, rows, 1)
+	row := rows[0]
+	assert.EqualValues(t, 1, row.RequestCount)
+	assert.EqualValues(t, 10, row.PromptTokens)
+	assert.EqualValues(t, 5, row.CompletionTokens)
+	assert.EqualValues(t, 15, row.TotalTokens)
+	assert.EqualValues(t, 3, row.CacheReadTokens)
+	assert.EqualValues(t, 2, row.UseTimeSum)
+	assert.EqualValues(t, 120, row.GrossQuota)
+	assert.EqualValues(t, 120, row.NetQuota)
+}
+
 func TestRebuildUsageDailyStatsForDateStreamsLogsBeforeWritingSameSQLiteDatabase(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
 	date := time.Date(2026, time.January, 15, 0, 0, 0, 0, time.Local)

@@ -2,6 +2,7 @@ package model
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -249,19 +250,23 @@ type UsageProfitTotals struct {
 }
 
 type usageLogOtherStats struct {
-	UpstreamModelName    string  `json:"upstream_model_name"`
-	BillingSource        string  `json:"billing_source"`
-	CacheReadTokens      int64   `json:"cache_tokens"`
-	CacheWriteTokens     int64   `json:"cache_creation_tokens"`
-	CacheWrite5mTokens   int64   `json:"cache_creation_tokens_5m"`
-	CacheWrite1hTokens   int64   `json:"cache_creation_tokens_1h"`
-	AudioInputTokens     int64   `json:"audio_input"`
-	AudioOutputTokens    int64   `json:"audio_output"`
-	ImageInputTokens     int64   `json:"image_input"`
-	ImageOutputTokens    int64   `json:"image_output"`
-	FirstResponseTimeRaw float64 `json:"frt"`
-	GroupRatio           float64 `json:"group_ratio"`
-	UserGroupRatio       float64 `json:"user_group_ratio"`
+	UpstreamModelName    string          `json:"upstream_model_name"`
+	BillingSource        string          `json:"billing_source"`
+	CacheReadTokens      int64           `json:"cache_tokens"`
+	CacheWriteTokens     int64           `json:"cache_creation_tokens"`
+	CacheWrite5mTokens   int64           `json:"cache_creation_tokens_5m"`
+	CacheWrite1hTokens   int64           `json:"cache_creation_tokens_1h"`
+	AudioInputTokens     int64           `json:"audio_input"`
+	AudioOutputTokens    int64           `json:"audio_output"`
+	ImageInputTokens     int64           `json:"image_input"`
+	ImageOutputTokens    int64           `json:"image_output"`
+	FirstResponseTimeRaw float64         `json:"frt"`
+	GroupRatio           float64         `json:"group_ratio"`
+	UserGroupRatio       float64         `json:"user_group_ratio"`
+	IsTask               bool            `json:"is_task"`
+	TaskID               json.RawMessage `json:"task_id"`
+	PreConsumedQuota     json.RawMessage `json:"pre_consumed_quota"`
+	ActualQuota          json.RawMessage `json:"actual_quota"`
 }
 
 func todayDateString() string {
@@ -1180,7 +1185,14 @@ func (accumulator *usageDailyStatsAccumulator) add(log Log) {
 		accumulator.stats[key] = row
 	}
 
-	if log.Type == LogTypeConsume {
+	businessKind := billingBusinessKindFromSignals(log.ModelName, other.IsTask, len(other.TaskID) > 0)
+	_, businessRequestCount := billingEventSemanticsFromSignals(
+		log.Type,
+		businessKind,
+		len(other.PreConsumedQuota) > 0,
+		len(other.ActualQuota) > 0,
+	)
+	if businessRequestCount > 0 {
 		row.RequestCount++
 		if log.IsStream {
 			row.StreamCount++

@@ -171,7 +171,14 @@ func aggregateUsageIntradayUserBucket(ctx context.Context, bucketStart time.Time
 			stats[key] = row
 		}
 
-		if log.Type == LogTypeConsume {
+		businessKind := billingBusinessKindFromSignals(log.ModelName, other.IsTask, len(other.TaskID) > 0)
+		_, businessRequestCount := billingEventSemanticsFromSignals(
+			log.Type,
+			businessKind,
+			len(other.PreConsumedQuota) > 0,
+			len(other.ActualQuota) > 0,
+		)
+		if businessRequestCount > 0 {
 			row.RequestCount++
 			if log.IsStream {
 				row.StreamCount++

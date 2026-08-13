@@ -76,6 +76,41 @@ func TestRebuildUsageIntradayUserStatsBucketIsIdempotent(t *testing.T) {
 	assert.EqualValues(t, 13, row.FirstResponseTimeSum)
 }
 
+func TestRebuildUsageIntradayUserStatsCountsTaskSettlementAsAmountOnly(t *testing.T) {
+	prepareUsageIntradayTestTables(t)
+	bucketStart := time.Date(2031, 2, 3, 11, 0, 0, 0, time.Local)
+	bucketEnd := bucketStart.Add(5 * time.Minute)
+	require.NoError(t, LOG_DB.Where("created_at >= ? AND created_at < ?", bucketStart.Unix(), bucketEnd.Unix()).Delete(&Log{}).Error)
+	require.NoError(t, LOG_DB.Create(&[]Log{
+		{
+			UserId: 41, CreatedAt: bucketStart.Add(time.Minute).Unix(), Type: LogTypeConsume,
+			PromptTokens: 20, CompletionTokens: 10, Quota: 100, UseTime: 4,
+			ChannelId: 7, TokenId: 9, ModelName: "dreamina-seedance-2-0", Group: "default",
+			Other: `{"is_task":true,"task_id":"task-1","cache_tokens":5}`,
+		},
+		{
+			UserId: 41, CreatedAt: bucketStart.Add(2 * time.Minute).Unix(), Type: LogTypeConsume,
+			PromptTokens: 200, CompletionTokens: 100, Quota: 20, UseTime: 40,
+			ChannelId: 7, TokenId: 9, ModelName: "dreamina-seedance-2-0", Group: "default",
+			Other: `{"task_id":"task-1","pre_consumed_quota":100,"actual_quota":120,"cache_tokens":50}`,
+		},
+	}).Error)
+
+	rowCount, err := RebuildUsageIntradayUserStatsBucket(context.Background(), bucketStart, bucketEnd)
+	require.NoError(t, err)
+	assert.Equal(t, 1, rowCount)
+	var row UsageIntradayUserStats
+	require.NoError(t, DB.Where("bucket_start = ?", bucketStart.Unix()).First(&row).Error)
+	assert.EqualValues(t, 1, row.RequestCount)
+	assert.EqualValues(t, 20, row.PromptTokens)
+	assert.EqualValues(t, 10, row.CompletionTokens)
+	assert.EqualValues(t, 30, row.TotalTokens)
+	assert.EqualValues(t, 5, row.CacheReadTokens)
+	assert.EqualValues(t, 4, row.UseTimeSum)
+	assert.EqualValues(t, 120, row.GrossQuota)
+	assert.EqualValues(t, 120, row.NetQuota)
+}
+
 func TestUsageIntradayUserStatsQueryHonorsGroupingAndFilters(t *testing.T) {
 	prepareUsageIntradayTestTables(t)
 	statDate := "2032-04-05"

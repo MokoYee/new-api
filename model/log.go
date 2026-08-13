@@ -488,11 +488,12 @@ func billingBusinessKind(modelName string, other map[string]interface{}) string 
 			isTask = true
 		}
 	}
-	if !isTask {
-		if _, ok := other["task_id"]; ok {
-			isTask = true
-		}
-	}
+	_, hasTaskID := other["task_id"]
+	return billingBusinessKindFromSignals(modelName, isTask, hasTaskID)
+}
+
+func billingBusinessKindFromSignals(modelName string, isTask bool, hasTaskID bool) string {
+	isTask = isTask || hasTaskID
 	if !isTask {
 		return "relay"
 	}
@@ -506,6 +507,12 @@ func billingBusinessKind(modelName string, other map[string]interface{}) string 
 }
 
 func billingEventSemantics(logType int, businessKind string, other map[string]interface{}) (string, int) {
+	_, hasPreConsumedQuota := other["pre_consumed_quota"]
+	_, hasActualQuota := other["actual_quota"]
+	return billingEventSemanticsFromSignals(logType, businessKind, hasPreConsumedQuota, hasActualQuota)
+}
+
+func billingEventSemanticsFromSignals(logType int, businessKind string, hasPreConsumedQuota bool, hasActualQuota bool) (string, int) {
 	eventType := billingEventTypeFromLogType(logType)
 	if businessKind == "relay" {
 		switch eventType {
@@ -518,8 +525,6 @@ func billingEventSemantics(logType int, businessKind string, other map[string]in
 		}
 	}
 
-	_, hasPreConsumedQuota := other["pre_consumed_quota"]
-	_, hasActualQuota := other["actual_quota"]
 	if hasPreConsumedQuota || hasActualQuota {
 		return "task_settlement", 0
 	}
