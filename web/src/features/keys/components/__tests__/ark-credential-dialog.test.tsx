@@ -346,12 +346,8 @@ describe('Ark credential dialog', () => {
     await renderDialog(true, () => undefined)
     await waitForText('AKAP-existing')
 
-    assert.equal(
-      document.body.textContent?.includes(
-        'The Secret Key was shown only when these credentials were created.'
-      ),
-      true
-    )
+    assert.equal(document.body.textContent?.includes('Secret Key'), false)
+    assert.equal(document.body.textContent?.includes('Production key'), false)
     assert.equal(document.body.textContent?.includes('Generate AK/SK'), false)
     assert.equal(document.body.textContent?.includes('Reset'), false)
   })

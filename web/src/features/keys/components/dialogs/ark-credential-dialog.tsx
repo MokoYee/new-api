@@ -261,18 +261,7 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
             value={createdCredential.secret_key}
             copyLabel={t('Copy Secret Key')}
           />
-        ) : (
-          <div className='space-y-1.5'>
-            <div className='text-muted-foreground text-xs font-medium'>
-              {t('Secret Key')}
-            </div>
-            <p className='text-muted-foreground text-sm'>
-              {t(
-                'The Secret Key was shown only when these credentials were created.'
-              )}
-            </p>
-          </div>
-        )}
+        ) : null}
         {createdTime ? (
           <p className='text-muted-foreground text-xs'>
             {t('Created at')}: {formatTimestampToDate(createdTime)}
