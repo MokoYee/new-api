@@ -35,11 +35,10 @@ export const usersSearchSchema = z.object({
     .array(z.enum(['1', '10', '100']))
     .optional()
     .catch([]),
-  group: z.preprocess((value) => {
-    if (value === undefined) return []
-    if (typeof value === 'string') return [value]
-    return value
-  }, z.array(z.string()).catch([])),
+  group: z
+    .union([z.string().transform((value) => [value]), z.array(z.string())])
+    .optional()
+    .catch([]),
 })
 
 export const Route = createFileRoute('/_authenticated/users/')({

@@ -13,7 +13,7 @@ describe('usersSearchSchema', () => {
     ).toEqual(['vip', 'default'])
   })
 
-  it('defaults an absent group filter to an empty list', () => {
-    expect(usersSearchSchema.parse({}).group).toEqual([])
+  it('keeps an absent group filter optional', () => {
+    expect(usersSearchSchema.parse({}).group).toBeUndefined()
   })
 })

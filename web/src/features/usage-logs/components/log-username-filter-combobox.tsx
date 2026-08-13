@@ -85,7 +85,6 @@ export function LogUsernameFilterCombobox(
       if (!keyword) return []
       const result = await searchUsers({
         keyword,
-        group: '',
         p: 1,
         page_size: 20,
       })
