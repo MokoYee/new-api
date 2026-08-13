@@ -310,16 +310,15 @@ func unifiedVideoMaterialIdempotencyRequestLogFields(c *gin.Context, action stri
 		return ""
 	}
 	values := c.Request.Header.Values("Idempotency-Key")
-	present := len(values) > 0
-	digest := ""
-	if len(values) == 1 {
-		key := strings.TrimSpace(values[0])
-		if key != "" {
-			sum := sha256.Sum256([]byte(key))
-			digest = fmt.Sprintf("%x", sum)
-		}
+	if len(values) != 1 {
+		return ""
 	}
-	return fmt.Sprintf(" idempotency_key_present=%t idempotency_key_sha256=%q", present, digest)
+	key := strings.TrimSpace(values[0])
+	if key == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(key))
+	return fmt.Sprintf(" idempotency_key_hash=%q", fmt.Sprintf("%x", sum[:6]))
 }
 
 func logUnifiedVideoMaterialResponse(c *gin.Context, action, version string, statusCode int, responseBody []byte) {

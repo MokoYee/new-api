@@ -158,7 +158,7 @@ func TestUnifiedVideoMaterialCreateAssetLogsCompleteSAEChain(t *testing.T) {
 	logBuffer := captureUnifiedVideoMaterialTestLogs(t)
 	const requestID = "req-unified-material-complete-chain"
 	const idempotencyKey = "material-idempotency-secret"
-	const idempotencyKeySHA256 = "de99c0ab51cec260d75b705641ec10d2e9d21936c6aa6dfb43036b8b95ccfb32"
+	const idempotencyKeyHash = "de99c0ab51ce"
 	requestBody := `{"Name":"reference","URL":"https://example.com/reference.png"}`
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -190,7 +190,9 @@ func TestUnifiedVideoMaterialCreateAssetLogsCompleteSAEChain(t *testing.T) {
 		assert.Contains(t, logOutput, "| "+requestID+" | "+event, event)
 	}
 	assert.Contains(t, logOutput, "body="+requestBody)
-	assert.Contains(t, logOutput, `idempotency_key_present=true idempotency_key_sha256="`+idempotencyKeySHA256+`"`)
+	assert.Contains(t, logOutput, `idempotency_key_hash="`+idempotencyKeyHash+`"`)
+	assert.NotContains(t, logOutput, "idempotency_key_present=")
+	assert.NotContains(t, logOutput, "idempotency_key_sha256=")
 	assert.Contains(t, logOutput, `"asset_type":"Image"`)
 	assert.Contains(t, logOutput, `"id":"upstream-material-1"`)
 	assert.NotContains(t, logOutput, "upstream-key")
@@ -220,7 +222,7 @@ func TestUnifiedVideoMaterialCreateAssetLogsCompleteSAEChain(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(replayLogs, "material_client_response "))
 	assert.Zero(t, strings.Count(replayLogs, "material_upstream_request "))
 	assert.Zero(t, strings.Count(replayLogs, "material_upstream_response "))
-	assert.Contains(t, replayLogs, `idempotency_key_present=true idempotency_key_sha256="`+idempotencyKeySHA256+`"`)
+	assert.Contains(t, replayLogs, `idempotency_key_hash="`+idempotencyKeyHash+`"`)
 	assert.Contains(t, replayLogs, `idempotency_result="replayed"`)
 	assert.Contains(t, replayLogs, `existing_public_asset_id="`+publicAssetID+`"`)
 	assert.Contains(t, replayLogs, `existing_status="completed"`)
