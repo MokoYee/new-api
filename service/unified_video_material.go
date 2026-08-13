@@ -46,6 +46,7 @@ type UnifiedVideoMaterialError struct {
 	Message    string
 	StatusCode int
 	Cause      error
+	arkCode    string
 }
 
 func (e *UnifiedVideoMaterialError) Error() string {
@@ -75,7 +76,7 @@ func (e *UnifiedVideoMaterialError) ClientStatusCode(statusCodeMapping string) i
 // InternalCause 仅返回需要额外记录的平台内部根因。
 // 客户输入错误已在客户端响应日志中体现；适配器错误已由 material_upstream_response 记录。
 func (e *UnifiedVideoMaterialError) InternalCause() error {
-	if e == nil || e.Cause == nil || e.Code == "invalid_request" {
+	if e == nil || e.Cause == nil || e.Code == "invalid_request" || e.Code == "missing_parameter" {
 		return nil
 	}
 	var adapterErr *videoMaterialAdapterError
@@ -83,6 +84,37 @@ func (e *UnifiedVideoMaterialError) InternalCause() error {
 		return nil
 	}
 	return e.Cause
+}
+
+// ArkErrorCode 返回统一 Ark Action 协议已确认的公开错误码提示。
+// Service 内部错误码保持稳定，避免复用该 Service 的旧兼容接口被 Ark 契约反向污染。
+func (e *UnifiedVideoMaterialError) ArkErrorCode() string {
+	if e == nil {
+		return ""
+	}
+	return e.arkCode
+}
+
+// IsUpstreamError 标识错误是否来自素材适配器的真实上游响应或调用结果。
+func (e *UnifiedVideoMaterialError) IsUpstreamError() bool {
+	if e == nil {
+		return false
+	}
+	var adapterErr *videoMaterialAdapterError
+	return errors.As(e.Cause, &adapterErr)
+}
+
+// HasStructuredUpstreamError 仅在上游同时给出公开 Code 和 Message 时返回 true。
+// 缺少任一字段时不能把平台兜底码伪装成上游契约。
+func (e *UnifiedVideoMaterialError) HasStructuredUpstreamError() bool {
+	if e == nil {
+		return false
+	}
+	var adapterErr *videoMaterialAdapterError
+	if !errors.As(e.Cause, &adapterErr) || adapterErr == nil {
+		return false
+	}
+	return strings.TrimSpace(adapterErr.UpstreamCode) != "" && strings.TrimSpace(adapterErr.UpstreamMessage) != ""
 }
 
 type UnifiedVideoAssetRecord struct {
@@ -480,7 +512,7 @@ func ListUnifiedVideoAssetGroups(c *gin.Context, req dto.VolcArkListAssetGroupsR
 			return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_group_list_failed", "The asset group list could not be queried. Please try again later.", lookupErr)
 		}
 		if owned != int64(len(ids)) {
-			return nil, 0, 0, 0, unifiedVideoMaterialNotFound("One or more asset groups do not exist or are not accessible.")
+			return nil, 0, 0, 0, unifiedVideoMaterialGroupNotFound("One or more asset groups do not exist or are not accessible.")
 		}
 	}
 	groupType, err := normalizeUnifiedVideoMaterialGroupType(req.Filter.GroupType, "Filter.GroupType")
@@ -506,6 +538,9 @@ func ListUnifiedVideoAssetGroups(c *gin.Context, req dto.VolcArkListAssetGroupsR
 }
 
 func GetUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, requestedProjectName string) (*model.VideoAssetGroup, *UnifiedVideoMaterialError) {
+	if strings.TrimSpace(publicGroupID) == "" {
+		return nil, missingUnifiedVideoMaterialParameter(fmt.Errorf("Id is required"))
+	}
 	publicGroupID, idErr := normalizeUnifiedVideoMaterialID(publicGroupID, "Id")
 	if idErr != nil {
 		return nil, invalidUnifiedVideoMaterialRequest(idErr)
@@ -519,7 +554,7 @@ func GetUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, requestedProjectNa
 		return nil, unifiedVideoMaterialStorageError("asset_group_get_failed", "The asset group could not be queried. Please try again later.", err)
 	}
 	if !found || group.ProjectName != projectName {
-		return nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
+		return nil, unifiedVideoMaterialGroupNotFound("The asset group does not exist or is not accessible.")
 	}
 	return group, nil
 }
@@ -704,7 +739,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, nil)
 		}
 		if policy.allowCompatibleGroupRebind && !isTurboVideoCompatibleMaterialProvider(group.Provider) {
-			return nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
+			return nil, unifiedVideoMaterialGroupNotFound("The asset group does not exist or is not accessible.")
 		}
 		projectName = group.ProjectName
 	}
@@ -756,7 +791,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		channel, adapter, _, channelErr = selectUnifiedVideoMaterialChannel(c, "", policy.requiredProvider)
 	} else {
 		if policy.requiredProvider != "" && group.Provider != policy.requiredProvider {
-			return nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
+			return nil, unifiedVideoMaterialGroupNotFound("The asset group does not exist or is not accessible.")
 		}
 		channel, adapter, channelErr = loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true)
 		if channelErr != nil && policy.allowCompatibleGroupRebind {
@@ -918,7 +953,7 @@ func ListUnifiedVideoAssets(c *gin.Context, req dto.VolcArkListAssetsRequest) ([
 			return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_list_failed", "The asset list could not be queried. Please try again later.", lookupErr)
 		}
 		if groupCount != int64(len(publicGroupIDs)) {
-			return nil, 0, 0, 0, unifiedVideoMaterialNotFound("One or more asset groups do not exist or are not accessible.")
+			return nil, 0, 0, 0, unifiedVideoMaterialGroupNotFound("One or more asset groups do not exist or are not accessible.")
 		}
 		for _, group := range groups {
 			groupIDs = append(groupIDs, group.ID)
@@ -977,9 +1012,31 @@ func ListUnifiedVideoAssets(c *gin.Context, req dto.VolcArkListAssetsRequest) ([
 }
 
 func GetUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName string) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
+	return getUnifiedVideoAsset(c, publicAssetID, requestedProjectName, false)
+}
+
+// GetUnifiedVideoAssetForUnifiedAPI 按统一 Action 契约查询真实上游状态。
+// 上游明确不存在时返回 404，不以本地 stale 快照伪装为成功详情。
+func GetUnifiedVideoAssetForUnifiedAPI(c *gin.Context, publicAssetID, requestedProjectName string) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
+	return getUnifiedVideoAsset(c, publicAssetID, requestedProjectName, true)
+}
+
+func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName string, strictUpstreamNotFound bool) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
+	if strings.TrimSpace(publicAssetID) == "" {
+		if !strictUpstreamNotFound {
+			return nil, invalidUnifiedVideoMaterialRequest(fmt.Errorf("Id is required"))
+		}
+		return nil, invalidUnifiedVideoMaterialRequestWithArkCode(
+			fmt.Errorf("Id is required"),
+			"MissingParameter.AssetID",
+		)
+	}
 	publicAssetID, idErr := normalizeUnifiedVideoMaterialID(publicAssetID, "Id")
 	if idErr != nil {
-		return nil, invalidUnifiedVideoMaterialRequest(idErr)
+		if !strictUpstreamNotFound {
+			return nil, invalidUnifiedVideoMaterialRequest(idErr)
+		}
+		return nil, invalidUnifiedVideoMaterialRequestWithArkCode(idErr, "InvalidParameter.AssetID")
 	}
 	projectName, projectErr := normalizeUnifiedVideoMaterialProjectName(requestedProjectName)
 	if projectErr != nil {
@@ -990,7 +1047,10 @@ func GetUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		return nil, unifiedVideoMaterialStorageError("asset_get_failed", "The asset could not be queried. Please try again later.", err)
 	}
 	if !found || asset.ProjectName != projectName {
-		return nil, unifiedVideoMaterialNotFound("The asset does not exist or is not accessible.")
+		if !strictUpstreamNotFound {
+			return nil, unifiedVideoMaterialNotFound("The asset does not exist or is not accessible.")
+		}
+		return nil, unifiedVideoMaterialAssetNotFound("The asset does not exist or is not accessible.")
 	}
 	var group *model.VideoAssetGroup
 	if asset.GroupID > 0 {
@@ -999,7 +1059,10 @@ func GetUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 			return nil, unifiedVideoMaterialStorageError("asset_get_failed", "The asset could not be queried. Please try again later.", err)
 		}
 		if !found || group.ProjectName != projectName {
-			return nil, unifiedVideoMaterialNotFound("The asset does not exist or is not accessible.")
+			if !strictUpstreamNotFound {
+				return nil, unifiedVideoMaterialNotFound("The asset does not exist or is not accessible.")
+			}
+			return nil, unifiedVideoMaterialAssetNotFound("The asset does not exist or is not accessible.")
 		}
 	}
 
@@ -1021,8 +1084,21 @@ func GetUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 				asset.Status = "stale"
 				asset.Error = "upstream asset is not available"
 			}
+			if strictUpstreamNotFound {
+				return nil, unifiedVideoMaterialAssetNotFound("The asset does not exist or is not accessible.")
+			}
+		} else if adapterErr != nil && strings.TrimSpace(adapterErr.UpstreamCode) != "" && strings.TrimSpace(adapterErr.UpstreamMessage) != "" {
+			if !strictUpstreamNotFound {
+				logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed trace_id=%s token_id=%d asset_id=%s err=%v", c.GetString(common.RequestIdKey), asset.TokenID, asset.PublicAssetID, adapterErr))
+				return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
+			}
+			return nil, unifiedVideoMaterialUpstreamError("asset_get_failed", "The asset could not be queried. Please try again later.", adapterErr)
 		} else if adapterErr != nil {
-			logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed trace_id=%s token_id=%d asset_id=%s err=%v", c.GetString(common.RequestIdKey), asset.TokenID, asset.PublicAssetID, adapterErr))
+			if !strictUpstreamNotFound {
+				logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed trace_id=%s token_id=%d asset_id=%s err=%v", c.GetString(common.RequestIdKey), asset.TokenID, asset.PublicAssetID, adapterErr))
+				return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
+			}
+			return nil, unifiedVideoMaterialUpstreamError("asset_get_failed", "The asset could not be queried. Please try again later.", adapterErr)
 		} else if binding != nil {
 			if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding); applyErr != nil {
 				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", applyErr)
@@ -1036,7 +1112,7 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 	if req.Name == nil {
 		return nil, invalidUnifiedVideoMaterialRequest(fmt.Errorf("Name is required"))
 	}
-	record, assetErr := GetUnifiedVideoAsset(c, req.ID, req.ProjectName)
+	record, assetErr := GetUnifiedVideoAssetForUnifiedAPI(c, req.ID, req.ProjectName)
 	if assetErr != nil {
 		return nil, assetErr
 	}
@@ -1075,7 +1151,7 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 }
 
 func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) *UnifiedVideoMaterialError {
-	record, assetErr := GetUnifiedVideoAsset(c, publicAssetID, projectName)
+	record, assetErr := GetUnifiedVideoAssetForUnifiedAPI(c, publicAssetID, projectName)
 	if assetErr != nil {
 		if assetErr.StatusCode == http.StatusNotFound {
 			return nil
@@ -1148,7 +1224,7 @@ func isTurboVideoCompatibleMaterialProvider(provider string) bool {
 // 仅在原绑定已退出当前 Token 路由时切换到唯一可用的统一素材渠道。
 func loadOrRebindTurboVideoCompatibleGroupChannel(c *gin.Context, group *model.VideoAssetGroup) (*model.VideoAssetGroup, *model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {
 	if group == nil || group.TokenID != c.GetInt("token_id") || !isTurboVideoCompatibleMaterialProvider(group.Provider) {
-		return nil, nil, nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
+		return nil, nil, nil, unifiedVideoMaterialGroupNotFound("The asset group does not exist or is not accessible.")
 	}
 	if group.Status != model.VideoAssetGroupStatusActive {
 		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, nil)
@@ -1196,7 +1272,7 @@ func loadOrRebindTurboVideoCompatibleGroupChannel(c *gin.Context, group *model.V
 	}
 	if current == nil {
 		discardUnboundVideoMaterialGroup(c, targetChannel, targetAdapter, upstreamGroupID)
-		return nil, nil, nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
+		return nil, nil, nil, unifiedVideoMaterialGroupNotFound("The asset group does not exist or is not accessible.")
 	}
 	if current.Status != model.VideoAssetGroupStatusActive {
 		discardUnboundVideoMaterialGroup(c, targetChannel, targetAdapter, upstreamGroupID)
@@ -1541,8 +1617,30 @@ func invalidUnifiedVideoMaterialRequest(err error) *UnifiedVideoMaterialError {
 	return newUnifiedVideoMaterialError("invalid_request", err.Error(), http.StatusBadRequest, err)
 }
 
+func missingUnifiedVideoMaterialParameter(err error) *UnifiedVideoMaterialError {
+	return newUnifiedVideoMaterialError("missing_parameter", err.Error(), http.StatusBadRequest, err)
+}
+
+func invalidUnifiedVideoMaterialRequestWithArkCode(err error, arkCode string) *UnifiedVideoMaterialError {
+	materialErr := invalidUnifiedVideoMaterialRequest(err)
+	materialErr.arkCode = strings.TrimSpace(arkCode)
+	return materialErr
+}
+
 func unifiedVideoMaterialNotFound(message string) *UnifiedVideoMaterialError {
 	return newUnifiedVideoMaterialError("asset_not_found", message, http.StatusNotFound, nil)
+}
+
+func unifiedVideoMaterialAssetNotFound(message string) *UnifiedVideoMaterialError {
+	materialErr := unifiedVideoMaterialNotFound(message)
+	materialErr.arkCode = "NotFound.asset_id"
+	return materialErr
+}
+
+func unifiedVideoMaterialGroupNotFound(message string) *UnifiedVideoMaterialError {
+	materialErr := unifiedVideoMaterialNotFound(message)
+	materialErr.arkCode = "ResourceNotFound"
+	return materialErr
 }
 
 func unifiedVideoMaterialStorageError(code, message string, err error) *UnifiedVideoMaterialError {

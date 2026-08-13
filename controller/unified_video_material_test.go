@@ -3,6 +3,7 @@ package controller
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -51,8 +52,35 @@ func TestUnifiedVideoMaterialRejectsUnknownActionInVolcArkEnvelope(t *testing.T)
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	assert.Equal(t, "req-action-test", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String())
 	assert.Equal(t, "UnknownAssetAction", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Action").String())
-	assert.Equal(t, "invalid_action", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "InvalidAction", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
 	assert.False(t, gjson.GetBytes(recorder.Body.Bytes(), "Result").Exists())
+}
+
+func TestUnifiedVideoMaterialRejectsMissingActionAndVersion(t *testing.T) {
+	tests := []struct {
+		name string
+		url  string
+	}{
+		{name: "missing action", url: "/api/v3/?Version=2024-01-01"},
+		{name: "missing version", url: "/api/v3/?Action=GetAsset"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, test.url, strings.NewReader(`{}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+
+			UnifiedVideoMaterialVolcArk(c)
+
+			require.Equal(t, http.StatusBadRequest, recorder.Code)
+			assert.Equal(t, "MissingParameter", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+			requestID := gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String()
+			assert.NotEmpty(t, requestID)
+			assert.Equal(t, requestID, recorder.Header().Get(common.RequestIdKey))
+		})
+	}
 }
 
 func TestUnifiedVideoMaterialRateLimitUsesVolcArkErrorEnvelope(t *testing.T) {
@@ -72,6 +100,154 @@ func TestUnifiedVideoMaterialRateLimitUsesVolcArkErrorEnvelope(t *testing.T) {
 	assert.Equal(t, "QuotaWriteQPMExceeded", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
 	assert.Equal(t, "Create asset rate limit exceeded, please retry later.", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
 	assert.False(t, gjson.GetBytes(recorder.Body.Bytes(), "Result").Exists())
+}
+
+func TestUnifiedVideoMaterialPublicErrorContract(t *testing.T) {
+	tests := []struct {
+		name        string
+		action      string
+		materialErr *service.UnifiedVideoMaterialError
+		wantCode    string
+		wantStatus  int
+	}{
+		{
+			name:        "asset not found",
+			action:      videoMaterialActionGetAsset,
+			materialErr: &service.UnifiedVideoMaterialError{Code: "asset_not_found", Message: "missing", StatusCode: http.StatusNotFound},
+			wantCode:    "NotFound.asset_id",
+			wantStatus:  http.StatusNotFound,
+		},
+		{
+			name:        "update asset uses common not found code",
+			action:      videoMaterialActionUpdateAsset,
+			materialErr: &service.UnifiedVideoMaterialError{Code: "asset_not_found", Message: "missing", StatusCode: http.StatusNotFound},
+			wantCode:    "ResourceNotFound",
+			wantStatus:  http.StatusNotFound,
+		},
+		{
+			name:        "group not found",
+			action:      videoMaterialActionGetGroup,
+			materialErr: &service.UnifiedVideoMaterialError{Code: "asset_not_found", Message: "missing", StatusCode: http.StatusNotFound},
+			wantCode:    "ResourceNotFound",
+			wantStatus:  http.StatusNotFound,
+		},
+		{
+			name:        "storage failure",
+			action:      videoMaterialActionGetAsset,
+			materialErr: &service.UnifiedVideoMaterialError{Code: "asset_get_failed", Message: "must not leak", StatusCode: http.StatusInternalServerError, Cause: errors.New("database host must not leak")},
+			wantCode:    "InternalError",
+			wantStatus:  http.StatusInternalServerError,
+		},
+		{
+			name:        "platform idempotency extension",
+			action:      videoMaterialActionCreateAsset,
+			materialErr: &service.UnifiedVideoMaterialError{Code: "idempotency_key_conflict", Message: "conflict", StatusCode: http.StatusConflict},
+			wantCode:    "idempotency_key_conflict",
+			wantStatus:  http.StatusConflict,
+		},
+		{
+			name:        "idempotency internal failure is hidden",
+			action:      videoMaterialActionCreateAsset,
+			materialErr: &service.UnifiedVideoMaterialError{Code: "idempotency_fingerprint_failed", Message: "must not leak", StatusCode: http.StatusInternalServerError, Cause: errors.New("marshal implementation details")},
+			wantCode:    "InternalError",
+			wantStatus:  http.StatusInternalServerError,
+		},
+		{
+			name:        "unknown channel internal failure is hidden",
+			action:      videoMaterialActionCreateAsset,
+			materialErr: &service.UnifiedVideoMaterialError{Code: "asset_channel_lookup_failed", Message: "must not leak", StatusCode: http.StatusInternalServerError, Cause: errors.New("channel database details")},
+			wantCode:    "InternalError",
+			wantStatus:  http.StatusInternalServerError,
+		},
+		{
+			name:        "platform asset state extension",
+			action:      videoMaterialActionDeleteAsset,
+			materialErr: &service.UnifiedVideoMaterialError{Code: "asset_not_ready", Message: "processing", StatusCode: http.StatusConflict},
+			wantCode:    "asset_not_ready",
+			wantStatus:  http.StatusConflict,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			code, message, status := unifiedVideoMaterialPublicError(test.action, test.materialErr, "")
+			assert.Equal(t, test.wantCode, code)
+			assert.Equal(t, test.wantStatus, status)
+			if test.wantCode == "InternalError" {
+				assert.NotContains(t, message, "database")
+				assert.NotContains(t, message, "must not leak")
+			}
+		})
+	}
+}
+
+func TestUnifiedVideoMaterialInternalErrorKeepsRequestIDSearchable(t *testing.T) {
+	logBuffer := captureUnifiedVideoMaterialTestLogs(t)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=GetAsset&Version=2024-01-01", strings.NewReader(`{}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(common.RequestIdKey, "req-material-internal")
+
+	writeUnifiedVideoMaterialError(c, videoMaterialActionGetAsset, service.UnifiedVideoMaterialVersion, &service.UnifiedVideoMaterialError{
+		Code: "asset_get_failed", Message: "database details", StatusCode: http.StatusInternalServerError, Cause: errors.New("dial tcp database.internal:3306"),
+	})
+
+	require.Equal(t, http.StatusInternalServerError, recorder.Code)
+	assert.Equal(t, "req-material-internal", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String())
+	assert.Equal(t, "InternalError", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.NotContains(t, recorder.Body.String(), "database")
+	assert.Contains(t, logBuffer.String(), `| req-material-internal | material_internal_error`)
+	assert.Contains(t, logBuffer.String(), `request_id="req-material-internal"`)
+	assert.Contains(t, logBuffer.String(), `code="asset_get_failed"`)
+	assert.Contains(t, logBuffer.String(), "database.internal:3306")
+}
+
+func TestUnifiedVideoMaterialPreservesStructuredUpstreamServerError(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, http.MethodPost, r.Method)
+		require.Equal(t, "/api/v1/assets", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadGateway)
+		_, _ = w.Write([]byte(`{"error":{"code":"InternalError","message":"upstream asset service unavailable"}}`))
+	}))
+	t.Cleanup(server.Close)
+	setting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: server.URL})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Create(&model.Channel{
+		Id:      9902,
+		Type:    constant.ChannelTypeTurboVideo,
+		Key:     "upstream-key",
+		Status:  common.ChannelStatusEnabled,
+		Name:    "turbo-material-upstream-error-test",
+		Group:   "default",
+		Setting: common.GetPointer(string(setting)),
+	}).Error)
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(
+		http.MethodPost,
+		"/api/v3/?Action=CreateAsset&Version=2024-01-01",
+		strings.NewReader(`{"Name":"reference","URL":"https://example.com/reference.png"}`),
+	)
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(common.RequestIdKey, "req-structured-upstream-5xx")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	common.SetContextKey(c, constant.ContextKeyUserQuota, 1)
+	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	require.Equal(t, http.StatusBadGateway, recorder.Code)
+	assert.Equal(t, "req-structured-upstream-5xx", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String())
+	assert.Equal(t, "InternalError", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "upstream asset service unavailable", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
 }
 
 func TestUnifiedVideoMaterialDeleteIsIdempotentAndReturnsEmptyResult(t *testing.T) {
@@ -368,24 +544,40 @@ func TestUnifiedVideoMaterialCreateGroupRequiresOfficialName(t *testing.T) {
 	UnifiedVideoMaterialVolcArk(c)
 
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
-	assert.Equal(t, "InvalidParameter", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "MissingParameter", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
 	assert.Equal(t, "Name is required", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
+}
+
+func TestUnifiedVideoMaterialCreateAssetRequiresURL(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=CreateAsset&Version=2024-01-01", strings.NewReader(`{"Name":"reference"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Equal(t, "MissingParameter", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "URL is required", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
 }
 
 func TestUnifiedVideoMaterialRejectsMissingResourceIDs(t *testing.T) {
 	tests := []struct {
-		name   string
-		action string
-		body   string
+		name     string
+		action   string
+		body     string
+		wantCode string
 	}{
-		{name: "get group", action: videoMaterialActionGetGroup, body: `{}`},
-		{name: "update group", action: videoMaterialActionUpdateGroup, body: `{"Name":"renamed"}`},
-		{name: "delete group", action: videoMaterialActionDeleteGroup, body: `{}`},
-		{name: "get asset", action: videoMaterialActionGetAsset, body: `{}`},
-		{name: "update asset", action: videoMaterialActionUpdateAsset, body: `{"Name":"renamed"}`},
-		{name: "delete asset", action: videoMaterialActionDeleteAsset, body: `{}`},
-		{name: "empty group filter", action: videoMaterialActionListGroups, body: `{"Filter":{"GroupIds":[""]}}`},
-		{name: "empty asset group filter", action: videoMaterialActionListAssets, body: `{"Filter":{"GroupIds":[""]}}`},
+		{name: "get group", action: videoMaterialActionGetGroup, body: `{}`, wantCode: "MissingParameter"},
+		{name: "update group", action: videoMaterialActionUpdateGroup, body: `{"Name":"renamed"}`, wantCode: "MissingParameter"},
+		{name: "delete group", action: videoMaterialActionDeleteGroup, body: `{}`, wantCode: "MissingParameter"},
+		{name: "get asset", action: videoMaterialActionGetAsset, body: `{}`, wantCode: "MissingParameter.AssetID"},
+		{name: "update asset", action: videoMaterialActionUpdateAsset, body: `{"Name":"renamed"}`, wantCode: "MissingParameter"},
+		{name: "delete asset", action: videoMaterialActionDeleteAsset, body: `{}`, wantCode: "MissingParameter"},
+		{name: "empty group filter", action: videoMaterialActionListGroups, body: `{"Filter":{"GroupIds":[""]}}`, wantCode: "InvalidParameter"},
+		{name: "empty asset group filter", action: videoMaterialActionListAssets, body: `{"Filter":{"GroupIds":[""]}}`, wantCode: "InvalidParameter"},
 	}
 
 	for _, test := range tests {
@@ -400,7 +592,7 @@ func TestUnifiedVideoMaterialRejectsMissingResourceIDs(t *testing.T) {
 			UnifiedVideoMaterialVolcArk(c)
 
 			assert.Equal(t, http.StatusBadRequest, recorder.Code)
-			assert.Equal(t, "InvalidParameter", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+			assert.Equal(t, test.wantCode, gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
 			assert.Contains(t, gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String(), "required")
 		})
 	}
