@@ -3,6 +3,7 @@ package model
 import (
 	"crypto/rand"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 
@@ -15,7 +16,7 @@ import (
 const (
 	arkAccessKeyPrefix       = "AKAP"
 	arkAccessKeyRandomBytes  = 32
-	arkSecretKeyRandomBytes  = 43
+	arkSecretKeyRandomBytes  = 16
 	arkCredentialCreateTries = 5
 )
 
@@ -45,8 +46,9 @@ func generateArkCredentialKeyPair() (string, string, error) {
 	if _, err := rand.Read(secretKeyBytes); err != nil {
 		return "", "", fmt.Errorf("generate Ark secret key: %w", err)
 	}
+	secretKeyPayload := base64.RawURLEncoding.EncodeToString([]byte(hex.EncodeToString(secretKeyBytes)))
 	return arkAccessKeyPrefix + base64.RawURLEncoding.EncodeToString(accessKeyBytes),
-		base64.StdEncoding.EncodeToString(secretKeyBytes), nil
+		base64.StdEncoding.EncodeToString([]byte(secretKeyPayload)), nil
 }
 
 func GetArkCredentialByAccessKey(accessKey string) (*ArkCredential, error) {

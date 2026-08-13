@@ -276,7 +276,7 @@ export function DataTableRowActions<TData>({
             setOpen('ark-credential')
           }}
         >
-          {t('Ark AK/SK')}
+          {t('AK/SK')}
           <DropdownMenuShortcut>
             <KeyRound size={16} />
           </DropdownMenuShortcut>

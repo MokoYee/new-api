@@ -27,7 +27,6 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -183,13 +182,13 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
   const accessKey = createdCredential?.access_key ?? metadata?.access_key
   const createdTime = createdCredential?.created_time ?? metadata?.created_time
   const combinedCredential = createdCredential
-    ? `BYTEPLUS_ACCESS_KEY_ID=${createdCredential.access_key}\nBYTEPLUS_ACCESS_KEY_SECRET=${createdCredential.secret_key}`
+    ? `${createdCredential.access_key}\n${createdCredential.secret_key}`
     : ''
 
   let content = null
   if (isLoading) {
     content = (
-      <div className='space-y-3' aria-label={t('Loading Ark credentials')}>
+      <div className='space-y-3' aria-label={t('Loading credentials')}>
         <Skeleton className='h-5 w-32' />
         <Skeleton className='h-10 w-full' />
         <Skeleton className='h-16 w-full' />
@@ -198,7 +197,7 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
   } else if (loadError) {
     content = (
       <Alert variant='destructive'>
-        <AlertTitle>{t('Unable to load Ark credentials')}</AlertTitle>
+        <AlertTitle>{t('Unable to load credentials')}</AlertTitle>
         <AlertDescription className='mt-2 space-y-2'>
           <p>{loadError}</p>
           <Button variant='outline' size='sm' onClick={loadCredential}>
@@ -212,18 +211,16 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
       <div className='space-y-4'>
         <Alert>
           <KeyRound />
-          <AlertTitle>
-            {t('Ark credentials have not been generated')}
-          </AlertTitle>
+          <AlertTitle>{t('Credentials have not been generated')}</AlertTitle>
           <AlertDescription>
             <span className='block'>
               {t(
-                'Generate credentials for signing Ark material API requests with this API key.'
+                'Generate credentials for signing asset API requests with this API key.'
               )}
             </span>
             <span className='mt-1 block font-medium'>
               {t(
-                'Each API key can generate Ark credentials only once, and the Secret Key is shown only once.'
+                'Each API key can generate credentials only once, and the Secret Key is shown only once.'
               )}
             </span>
           </AlertDescription>
@@ -235,7 +232,7 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
         ) : null}
         <Button onClick={handleCreate} disabled={isCreating}>
           {isCreating ? <Loader2 className='animate-spin' /> : <KeyRound />}
-          {isCreating ? t('Generating...') : t('Generate Ark AK/SK')}
+          {isCreating ? t('Generating...') : t('Generate AK/SK')}
         </Button>
       </div>
     )
@@ -292,12 +289,7 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
         showCloseButton={!isCreating && !createdCredential}
       >
         <DialogHeader>
-          <DialogTitle>{t('Ark AK/SK')}</DialogTitle>
-          <DialogDescription>
-            {t('Credentials associated with API key {{name}}.', {
-              name: props.apiKey?.name ?? '',
-            })}
-          </DialogDescription>
+          <DialogTitle>{t('AK/SK')}</DialogTitle>
         </DialogHeader>
         {content}
         {createdCredential ? (

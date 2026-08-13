@@ -82,7 +82,7 @@ export function ApiKeysMultiDeleteDialog<TData>({
           })}{' '}
           <br />
           {t(
-            'This action cannot be undone, and associated Ark credentials will be permanently revoked.'
+            'This action cannot be undone, and associated credentials will be permanently revoked.'
           )}
         </>
       }

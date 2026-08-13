@@ -185,6 +185,15 @@ describe('Ark credential dialog', () => {
     const getCalls: unknown[][] = []
     const postCalls: unknown[][] = []
     const openChanges: boolean[] = []
+    const copiedValues: string[] = []
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (value: string) => {
+          copiedValues.push(value)
+        },
+      },
+    })
     apiClient.get = async (...args) => {
       getCalls.push(args)
       return { data: { success: true, data: { exists: false } } }
@@ -204,13 +213,14 @@ describe('Ark credential dialog', () => {
     }
 
     await renderDialog(true, (open) => openChanges.push(open))
-    await waitForText('Ark credentials have not been generated')
+    await waitForText('Credentials have not been generated')
     assert.equal(
       document.body.textContent?.includes(
-        'Each API key can generate Ark credentials only once, and the Secret Key is shown only once.'
+        'Each API key can generate credentials only once, and the Secret Key is shown only once.'
       ),
       true
     )
+    assert.equal(document.body.textContent?.includes('Ark credentials'), false)
     assert.equal(getCalls.length, 1)
     assert.equal(getCalls[0][0], '/api/token/42/ark-credential')
     assert.deepEqual(getCalls[0][1], {
@@ -220,13 +230,21 @@ describe('Ark credential dialog', () => {
     })
 
     await act(async () => {
-      findButton('Generate Ark AK/SK').click()
+      findButton('Generate AK/SK').click()
       await Promise.resolve()
     })
     await waitForText('test-secret==')
     assert.equal(postCalls.length, 1)
     assert.equal(postCalls[0][0], '/api/token/42/ark-credential')
     assert.equal(document.body.textContent?.includes('AKAP-test-access'), true)
+    const copyAllButton = findButton('Copy all')
+    assert.equal(
+      copyAllButton.getAttribute('aria-label'),
+      'Copy all credentials'
+    )
+    await act(async () => copyAllButton.click())
+    assert.deepEqual(copiedValues, ['AKAP-test-access\ntest-secret=='])
+    assert.equal(copiedValues[0].includes('BYTEPLUS_'), false)
     assert.equal(document.body.textContent?.includes('Reset'), false)
     assert.equal(
       document.querySelector('[data-slot="dialog-close"]'),
@@ -276,9 +294,9 @@ describe('Ark credential dialog', () => {
       })
 
     await renderDialog(true, (open) => openChanges.push(open))
-    await waitForText('Ark credentials have not been generated')
+    await waitForText('Credentials have not been generated')
     await act(async () => {
-      findButton('Generate Ark AK/SK').click()
+      findButton('Generate AK/SK').click()
       await Promise.resolve()
     })
 
@@ -334,10 +352,7 @@ describe('Ark credential dialog', () => {
       ),
       true
     )
-    assert.equal(
-      document.body.textContent?.includes('Generate Ark AK/SK'),
-      false
-    )
+    assert.equal(document.body.textContent?.includes('Generate AK/SK'), false)
     assert.equal(document.body.textContent?.includes('Reset'), false)
   })
 
@@ -357,9 +372,9 @@ describe('Ark credential dialog', () => {
     }
 
     await renderDialog(true, () => undefined)
-    await waitForText('Ark credentials have not been generated')
+    await waitForText('Credentials have not been generated')
     await act(async () => {
-      findButton('Generate Ark AK/SK').click()
+      findButton('Generate AK/SK').click()
       await Promise.resolve()
     })
     await waitForText('Ark credential already exists')

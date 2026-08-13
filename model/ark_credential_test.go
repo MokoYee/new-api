@@ -1,6 +1,8 @@
 package model
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"strings"
 	"sync"
@@ -35,6 +37,14 @@ func TestCreateArkCredentialHasOfficialShapeAndSingleTokenOwnership(t *testing.T
 	assert.True(t, strings.HasPrefix(credential.AccessKey, "AKAP"))
 	assert.Len(t, credential.SecretKey, 60)
 	assert.True(t, strings.HasSuffix(credential.SecretKey, "=="))
+	secretPayload, err := base64.StdEncoding.DecodeString(credential.SecretKey)
+	require.NoError(t, err)
+	assert.Len(t, secretPayload, 43)
+	secretHex, err := base64.RawURLEncoding.DecodeString(string(secretPayload))
+	require.NoError(t, err)
+	assert.Len(t, secretHex, 32)
+	_, err = hex.DecodeString(string(secretHex))
+	require.NoError(t, err)
 	assert.Positive(t, credential.CreatedTime)
 
 	stored, err := GetArkCredentialByAccessKey(credential.AccessKey)
