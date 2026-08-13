@@ -20,7 +20,10 @@ const (
 	arkCredentialCreateTries = 5
 )
 
-var ErrArkCredentialExists = errors.New("Ark credential already exists")
+var (
+	ErrArkCredentialExists  = errors.New("Ark credential already exists")
+	ErrArkCredentialChanged = errors.New("Ark credential has changed")
+)
 
 // ArkCredential 将 Ark 素材签名凭证绑定到现有平台令牌。
 // SecretKey 必须供服务端验签使用，但严禁通过任何 JSON 响应序列化。
@@ -129,6 +132,40 @@ func CreateArkCredentialForToken(tokenId, userId int) (*ArkCredential, error) {
 		return nil, err
 	}
 	return created, nil
+}
+
+// RotateArkCredentialForToken 原子替换令牌关联的签名凭证。
+// expectedAccessKey 是客户端读取到的版本条件，防止重试或并发操作连续轮换凭证。
+func RotateArkCredentialForToken(tokenId, userId int, expectedAccessKey string) (*ArkCredential, error) {
+	if tokenId <= 0 || userId <= 0 || expectedAccessKey == "" {
+		return nil, gorm.ErrRecordNotFound
+	}
+
+	accessKey, secretKey, err := generateArkCredentialKeyPair()
+	if err != nil {
+		return nil, err
+	}
+	rotated := &ArkCredential{
+		UserId:      userId,
+		TokenId:     tokenId,
+		AccessKey:   accessKey,
+		SecretKey:   secretKey,
+		CreatedTime: common.GetTimestamp(),
+	}
+
+	// DEBUG 模式也不能让 GORM 将 SecretKey 写入 SQL 日志。
+	credentialDB := DB.Session(&gorm.Session{Logger: logger.Default.LogMode(logger.Silent)})
+	result := credentialDB.Model(&ArkCredential{}).
+		Where("token_id = ? AND user_id = ? AND access_key = ?", tokenId, userId, expectedAccessKey).
+		Select("access_key", "secret_key", "created_time").
+		Updates(rotated)
+	if result.Error != nil {
+		return nil, result.Error
+	}
+	if result.RowsAffected != 1 {
+		return nil, ErrArkCredentialChanged
+	}
+	return rotated, nil
 }
 
 func deleteArkCredentialsByTokenIdsWithTx(tx *gorm.DB, tokenIds []int) error {

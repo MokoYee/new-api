@@ -100,6 +100,52 @@ func TestCreateArkCredentialConcurrentRequestsCreateExactlyOne(t *testing.T) {
 	assert.EqualValues(t, 1, count)
 }
 
+func TestRotateArkCredentialReplacesKeysAndRejectsStaleRequest(t *testing.T) {
+	truncateTables(t)
+	token := createArkCredentialTestToken(t, 706, "ark-rotate-token")
+	original, err := CreateArkCredentialForToken(token.Id, token.UserId)
+	require.NoError(t, err)
+
+	rotated, err := RotateArkCredentialForToken(token.Id, token.UserId, original.AccessKey)
+	require.NoError(t, err)
+	assert.NotEqual(t, original.AccessKey, rotated.AccessKey)
+	assert.NotEqual(t, original.SecretKey, rotated.SecretKey)
+	assert.Len(t, rotated.AccessKey, 47)
+	assert.Len(t, rotated.SecretKey, 60)
+
+	_, err = GetArkCredentialByAccessKey(original.AccessKey)
+	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	persisted, err := GetArkCredentialByAccessKey(rotated.AccessKey)
+	require.NoError(t, err)
+	assert.Equal(t, token.Id, persisted.TokenId)
+	assert.Equal(t, token.UserId, persisted.UserId)
+	assert.Equal(t, rotated.SecretKey, persisted.SecretKey)
+
+	_, err = RotateArkCredentialForToken(token.Id, token.UserId, original.AccessKey)
+	assert.ErrorIs(t, err, ErrArkCredentialChanged)
+	unchanged, err := GetArkCredentialByTokenAndUser(token.Id, token.UserId)
+	require.NoError(t, err)
+	assert.Equal(t, rotated.AccessKey, unchanged.AccessKey)
+	assert.Equal(t, rotated.SecretKey, unchanged.SecretKey)
+}
+
+func TestRotateArkCredentialRequiresOwnerAndExistingCredential(t *testing.T) {
+	truncateTables(t)
+	token := createArkCredentialTestToken(t, 707, "ark-rotate-owner-token")
+	original, err := CreateArkCredentialForToken(token.Id, token.UserId)
+	require.NoError(t, err)
+
+	_, err = RotateArkCredentialForToken(token.Id, 708, original.AccessKey)
+	assert.ErrorIs(t, err, ErrArkCredentialChanged)
+	_, err = RotateArkCredentialForToken(token.Id+1, token.UserId, original.AccessKey)
+	assert.ErrorIs(t, err, ErrArkCredentialChanged)
+
+	persisted, err := GetArkCredentialByTokenAndUser(token.Id, token.UserId)
+	require.NoError(t, err)
+	assert.Equal(t, original.AccessKey, persisted.AccessKey)
+	assert.Equal(t, original.SecretKey, persisted.SecretKey)
+}
+
 func TestDeleteTokenAndBatchDeleteRemoveArkCredentials(t *testing.T) {
 	truncateTables(t)
 	single := createArkCredentialTestToken(t, 703, "ark-single-delete-token")

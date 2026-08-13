@@ -205,6 +205,10 @@ type arkCredentialCreateResponse struct {
 	CreatedTime int64  `json:"created_time"`
 }
 
+type arkCredentialRotateRequest struct {
+	AccessKey string `json:"access_key"`
+}
+
 // GetTokenArkCredential 返回令牌关联的 Ark AccessKey；SecretKey 永不支持二次读取。
 func GetTokenArkCredential(c *gin.Context) {
 	tokenId, err := strconv.Atoi(c.Param("id"))
@@ -253,6 +257,43 @@ func CreateTokenArkCredential(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
+	common.ApiSuccess(c, arkCredentialCreateResponse{
+		AccessKey:   credential.AccessKey,
+		SecretKey:   credential.SecretKey,
+		CreatedTime: credential.CreatedTime,
+	})
+}
+
+// RotateTokenArkCredential 原子轮换令牌关联的 AK/SK，并仅在本次响应中返回新 SecretKey。
+func RotateTokenArkCredential(c *gin.Context) {
+	tokenId, err := strconv.Atoi(c.Param("id"))
+	userId := c.GetInt("id")
+	var request arkCredentialRotateRequest
+	if err != nil || tokenId <= 0 || c.ShouldBindJSON(&request) != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	request.AccessKey = strings.TrimSpace(request.AccessKey)
+	if request.AccessKey == "" || len(request.AccessKey) > 64 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+
+	credential, err := model.RotateArkCredentialForToken(tokenId, userId, request.AccessKey)
+	if errors.Is(err, model.ErrArkCredentialChanged) {
+		c.JSON(http.StatusConflict, gin.H{
+			"success": false,
+			"message": err.Error(),
+		})
+		return
+	}
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	recordUserSecurityAudit(c, userId, "user.ark_credential_rotate", map[string]interface{}{
+		"token_id": tokenId,
+	})
 	common.ApiSuccess(c, arkCredentialCreateResponse{
 		AccessKey:   credential.AccessKey,
 		SecretKey:   credential.SecretKey,

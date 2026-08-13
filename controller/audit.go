@@ -28,6 +28,7 @@ var auditContentTemplates = map[string]string{
 	"user.2fa_disable":           "Force-disabled two-factor authentication for the user",
 	"user.passkey_register":      "Registered a passkey",
 	"user.passkey_delete":        "Deleted a passkey",
+	"user.ark_credential_rotate": "Regenerated Ark AK/SK for API key ${token_id}",
 	"user.reset_passkey":         "Reset the user passkey",
 	"option.update":              "Updated system setting ${key}",
 	"usage_stats.export.channel": "Exported channel usage statistics (${startDate} to ${endDate})",
