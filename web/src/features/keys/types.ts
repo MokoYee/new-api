@@ -101,6 +101,18 @@ export interface TokenAutoGroupsConfig {
   max_count: number
 }
 
+export interface ArkCredentialMetadata {
+  exists: boolean
+  access_key?: string
+  created_time?: number
+}
+
+export interface ArkCredentialSecret {
+  access_key: string
+  secret_key: string
+  created_time: number
+}
+
 // ============================================================================
 // Dialog Types
 // ============================================================================
@@ -111,3 +123,4 @@ export type ApiKeysDialogType =
   | 'delete'
   | 'batch-delete'
   | 'cc-switch'
+  | 'ark-credential'

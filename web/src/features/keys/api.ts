@@ -26,6 +26,8 @@ import type {
   SearchApiKeysParams,
   ApiKeyFormData,
   TokenAutoGroupsConfig,
+  ArkCredentialMetadata,
+  ArkCredentialSecret,
 } from './types'
 
 // ============================================================================
@@ -123,5 +125,27 @@ export async function fetchTokenKeysBatch(ids: number[]): Promise<{
   data?: { keys: Record<number, string> }
 }> {
   const res = await api.post('/api/token/batch/keys', { ids })
+  return res.data
+}
+
+export async function getArkCredential(
+  id: number
+): Promise<ApiResponse<ArkCredentialMetadata>> {
+  const res = await api.get(`/api/token/${id}/ark-credential`, {
+    headers: { 'Cache-Control': 'no-store' },
+    skipBusinessError: true,
+    skipErrorHandler: true,
+  })
+  return res.data
+}
+
+export async function createArkCredential(
+  id: number
+): Promise<ApiResponse<ArkCredentialSecret>> {
+  const res = await api.post(`/api/token/${id}/ark-credential`, undefined, {
+    headers: { 'Cache-Control': 'no-store' },
+    skipBusinessError: true,
+    skipErrorHandler: true,
+  })
   return res.data
 }

@@ -71,7 +71,9 @@ export function ApiKeysDeleteDialog() {
           <AlertDialogDescription>
             {t('This will permanently delete API key')}{' '}
             <span className='font-semibold'>{currentRow?.name}</span>
-            {t('. This action cannot be undone.')}
+            {t(
+              '. This action cannot be undone, and its associated Ark credentials will be permanently revoked.'
+            )}
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
