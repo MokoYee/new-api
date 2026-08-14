@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Pencil, Trash2 } from 'lucide-react'
+import { Copy, Pencil, Trash2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -32,7 +32,10 @@ type StaticRowActionsProps = {
   menuLabel: string
   onEdit: () => void
   onDelete: () => void
+  copyLabel?: string
+  onCopy?: () => void
   editDisabled?: boolean
+  copyDisabled?: boolean
   deleteDisabled?: boolean
 }
 
@@ -49,6 +52,17 @@ export function StaticRowActions(props: StaticRowActionsProps) {
         <Pencil />
       </Button>
       <DataTableRowActionMenu ariaLabel={props.menuLabel}>
+        {props.copyLabel && props.onCopy ? (
+          <DropdownMenuItem
+            onClick={props.onCopy}
+            disabled={props.copyDisabled}
+          >
+            {props.copyLabel}
+            <DropdownMenuShortcut>
+              <Copy size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        ) : null}
         <DropdownMenuItem
           onClick={props.onDelete}
           disabled={props.deleteDisabled}

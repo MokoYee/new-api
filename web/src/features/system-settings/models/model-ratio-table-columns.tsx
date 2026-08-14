@@ -43,6 +43,8 @@ const filterBySelectedValues = (
 type BuildModelRatioColumnsOptions = {
   onDelete: (name: string) => void
   onEdit: (model: ModelRow) => void
+  onCopy: (model: ModelRow) => void
+  copyDisabled?: boolean
   deleteDisabled?: boolean
   t: (key: string) => string
 }
@@ -50,6 +52,8 @@ type BuildModelRatioColumnsOptions = {
 export function buildModelRatioColumns({
   onDelete,
   onEdit,
+  onCopy,
+  copyDisabled,
   deleteDisabled,
   t,
 }: BuildModelRatioColumnsOptions): ColumnDef<ModelRow>[] {
@@ -150,10 +154,13 @@ export function buildModelRatioColumns({
       cell: ({ row }) => (
         <StaticRowActions
           editLabel={t('Edit')}
+          copyLabel={t('Copy')}
           deleteLabel={t('Delete')}
           menuLabel={t('Open menu')}
           onEdit={() => onEdit(row.original)}
+          onCopy={() => onCopy(row.original)}
           onDelete={() => onDelete(row.original.name)}
+          copyDisabled={copyDisabled}
           deleteDisabled={deleteDisabled}
         />
       ),

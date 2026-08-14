@@ -51,6 +51,8 @@ import { combineBillingExpr } from '@/features/pricing/lib/billing-expr'
 import { useMediaQuery } from '@/hooks'
 
 import { safeJsonParse } from '../utils/json-parser'
+import { copyModelPricingData } from './model-pricing-copy'
+import { ModelPricingCopyDialog } from './model-pricing-copy-dialog'
 import type { PricingMode } from './model-pricing-core'
 import {
   ModelPricingEditorPanel,
@@ -101,6 +103,31 @@ export type ModelRatioVisualEditorHandle = {
 
 const STORAGE_KEY = 'model-ratio-column-visibility'
 
+function getEditablePricingData(model: ModelRow): ModelRatioData {
+  const editableModel = model.draft ?? model.saved ?? model
+  let billingMode: PricingMode = 'per-token'
+  if (editableModel.billingMode === 'tiered_expr') {
+    billingMode = 'tiered_expr'
+  } else if (editableModel.price && editableModel.price !== '') {
+    billingMode = 'per-request'
+  }
+
+  return {
+    name: editableModel.name,
+    price: editableModel.price,
+    ratio: editableModel.ratio,
+    cacheRatio: editableModel.cacheRatio,
+    createCacheRatio: editableModel.createCacheRatio,
+    completionRatio: editableModel.completionRatio,
+    imageRatio: editableModel.imageRatio,
+    audioRatio: editableModel.audioRatio,
+    audioCompletionRatio: editableModel.audioCompletionRatio,
+    billingMode,
+    billingExpr: editableModel.billingExpr,
+    requestRuleExpr: editableModel.requestRuleExpr,
+  }
+}
+
 const ModelRatioVisualEditorComponent = forwardRef<
   ModelRatioVisualEditorHandle,
   ModelRatioVisualEditorProps
@@ -140,11 +167,14 @@ const ModelRatioVisualEditorComponent = forwardRef<
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editData, setEditData] = useState<ModelRatioData | null>(null)
+  const [copySource, setCopySource] = useState<ModelRatioData | null>(null)
+  const [copyDialogOpen, setCopyDialogOpen] = useState(false)
   const [sorting, setSorting] = useState<SortingState>([])
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [globalFilter, setGlobalFilter] = useState('')
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
   const editorPanelRef = useRef<ModelPricingEditorPanelHandle>(null)
+  const pendingFocusNameRef = useRef<string | null>(null)
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: 20,
@@ -290,27 +320,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
 
   const handleEdit = useCallback(
     (model: ModelRow) => {
-      const editableModel = model.draft ?? model.saved ?? model
-      let editBillingMode: PricingMode = 'per-token'
-      if (editableModel.billingMode === 'tiered_expr') {
-        editBillingMode = 'tiered_expr'
-      } else if (editableModel.price && editableModel.price !== '') {
-        editBillingMode = 'per-request'
-      }
-      setEditData({
-        name: editableModel.name,
-        price: editableModel.price,
-        ratio: editableModel.ratio,
-        cacheRatio: editableModel.cacheRatio,
-        createCacheRatio: editableModel.createCacheRatio,
-        completionRatio: editableModel.completionRatio,
-        imageRatio: editableModel.imageRatio,
-        audioRatio: editableModel.audioRatio,
-        audioCompletionRatio: editableModel.audioCompletionRatio,
-        billingMode: editBillingMode,
-        billingExpr: editableModel.billingExpr,
-        requestRuleExpr: editableModel.requestRuleExpr,
-      })
+      setEditData(getEditablePricingData(model))
       setEditorOpen(true)
       if (isMobile) setSheetOpen(true)
     },
@@ -322,6 +332,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
     setEditorOpen(true)
     if (isMobile) setSheetOpen(true)
   }, [isMobile])
+
+  const handleCopy = useCallback((model: ModelRow) => {
+    setCopySource(getEditablePricingData(model))
+    setCopyDialogOpen(true)
+  }, [])
 
   const handleGlobalFilterChange = useCallback<OnChangeFn<string>>(
     (updater) => {
@@ -439,10 +454,12 @@ const ModelRatioVisualEditorComponent = forwardRef<
       buildModelRatioColumns({
         onDelete: handleDelete,
         onEdit: handleEdit,
+        onCopy: handleCopy,
+        copyDisabled: filterMode === 'unset',
         deleteDisabled: filterMode === 'unset',
         t,
       }),
-    [handleEdit, handleDelete, filterMode, t]
+    [handleEdit, handleCopy, handleDelete, filterMode, t]
   )
 
   const ensurePageInRange = useCallback((pageCount: number) => {
@@ -477,6 +494,23 @@ const ModelRatioVisualEditorComponent = forwardRef<
       return row.original.name.toLowerCase().includes(searchValue)
     },
   })
+
+  useEffect(() => {
+    const pendingName = pendingFocusNameRef.current
+    if (!pendingName) return
+    if (!models.some((model) => model.name === pendingName)) return
+
+    pendingFocusNameRef.current = null
+    const rowIndex = table
+      .getFilteredRowModel()
+      .rows.findIndex((row) => row.original.name === pendingName)
+    if (rowIndex < 0) return
+
+    const pageIndex = Math.floor(rowIndex / pagination.pageSize)
+    setPagination((previous) =>
+      previous.pageIndex === pageIndex ? previous : { ...previous, pageIndex }
+    )
+  }, [models, pagination.pageSize, table])
 
   const persistPricingData = useCallback(
     (data: ModelRatioData, targetNames: string[] = [data.name]) => {
@@ -527,7 +561,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
         value: string | undefined
       ) => {
         if (!value || value === '') return
-        const parsed = parseFloat(value)
+        const parsed = Number.parseFloat(value)
         if (Number.isFinite(parsed)) target[name] = parsed
       }
 
@@ -612,6 +646,20 @@ const ModelRatioVisualEditorComponent = forwardRef<
     ]
   )
 
+  const handleCopyConfirm = useCallback(
+    (name: string) => {
+      if (!copySource) return
+
+      const copiedData = copyModelPricingData(copySource, name)
+      pendingFocusNameRef.current = copiedData.name
+      persistPricingData(copiedData)
+      setEditData(copiedData)
+      setEditorOpen(true)
+      if (isMobile) setSheetOpen(true)
+    },
+    [copySource, isMobile, persistPricingData]
+  )
+
   const handleBatchCopy = useCallback(async () => {
     if (!editData) {
       toast.error(t('Open a source model first'))
@@ -665,6 +713,10 @@ const ModelRatioVisualEditorComponent = forwardRef<
   )
 
   const hasRows = table.getRowModel().rows.length > 0
+  const existingModelNames = useMemo(
+    () => models.map((model) => model.name),
+    [models]
+  )
 
   let emptyStateText = t('No models configured. Use Add model to get started.')
   if (table.getState().globalFilter) {
@@ -829,6 +881,14 @@ const ModelRatioVisualEditorComponent = forwardRef<
           isSaving={isSaving}
         />
       )}
+
+      <ModelPricingCopyDialog
+        open={copyDialogOpen}
+        sourceName={copySource?.name ?? ''}
+        existingModelNames={existingModelNames}
+        onOpenChange={setCopyDialogOpen}
+        onCopy={handleCopyConfirm}
+      />
     </div>
   )
 })
