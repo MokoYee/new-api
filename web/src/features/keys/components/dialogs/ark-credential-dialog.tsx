@@ -244,32 +244,33 @@ export function ArkCredentialDialog(props: ArkCredentialDialogProps) {
   } else if (metadata && !metadata.exists) {
     content = (
       <div className='space-y-4'>
-        <Alert>
-          <KeyRound />
-          <AlertTitle>
-            {t('Ark credentials have not been generated')}
-          </AlertTitle>
-          <AlertDescription>
-            <span className='block'>
+        <div className='flex items-start gap-3 py-1'>
+          <div className='bg-muted text-muted-foreground flex size-9 shrink-0 items-center justify-center rounded-md'>
+            <KeyRound className='size-4' aria-hidden='true' />
+          </div>
+          <div className='min-w-0 space-y-1'>
+            <p className='text-sm font-medium'>
+              {t('Credentials have not been created')}
+            </p>
+            <p className='text-muted-foreground text-sm leading-5'>
               {t(
-                'Generate credentials for signing asset API requests with this API key.'
+                'Each API key keeps one active credential. The Secret Key is shown only when created.'
               )}
-            </span>
-            <span className='mt-1 block font-medium'>
-              {t(
-                'Each API key keeps one active credential. The Secret Key is shown only once.'
-              )}
-            </span>
-          </AlertDescription>
-        </Alert>
+            </p>
+          </div>
+        </div>
         {createError ? (
           <Alert variant='destructive'>
             <AlertDescription>{createError}</AlertDescription>
           </Alert>
         ) : null}
-        <Button onClick={handleCreate} disabled={isCreating}>
+        <Button
+          className='w-full sm:w-auto'
+          onClick={handleCreate}
+          disabled={isCreating}
+        >
           {isCreating ? <Loader2 className='animate-spin' /> : <KeyRound />}
-          {isCreating ? t('Generating...') : t('Generate AK/SK')}
+          {isCreating ? t('Creating...') : t('Create credentials')}
         </Button>
       </div>
     )

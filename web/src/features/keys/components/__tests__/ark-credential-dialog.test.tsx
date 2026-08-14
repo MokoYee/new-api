@@ -213,18 +213,22 @@ describe('Ark credential dialog', () => {
     }
 
     await renderDialog(true, (open) => openChanges.push(open))
-    await waitForText('Ark credentials have not been generated')
+    await waitForText('Credentials have not been created')
     assert.equal(
       document.body.textContent?.includes(
-        'Each API key keeps one active credential. The Secret Key is shown only once.'
+        'Each API key keeps one active credential. The Secret Key is shown only when created.'
       ),
       true
     )
     assert.equal(
-      document.body.textContent?.includes(
-        'Ark credentials have not been generated'
-      ),
+      document.body.textContent?.includes('Credentials have not been created'),
       true
+    )
+    assert.equal(
+      document.body.textContent?.includes(
+        'Generate credentials for signing asset API requests with this API key.'
+      ),
+      false
     )
     assert.equal(getCalls.length, 1)
     assert.equal(getCalls[0][0], '/api/token/42/ark-credential')
@@ -235,7 +239,7 @@ describe('Ark credential dialog', () => {
     })
 
     await act(async () => {
-      findButton('Generate AK/SK').click()
+      findButton('Create credentials').click()
       await Promise.resolve()
     })
     await waitForText('test-secret==')
@@ -299,9 +303,9 @@ describe('Ark credential dialog', () => {
       })
 
     await renderDialog(true, (open) => openChanges.push(open))
-    await waitForText('Ark credentials have not been generated')
+    await waitForText('Credentials have not been created')
     await act(async () => {
-      findButton('Generate AK/SK').click()
+      findButton('Create credentials').click()
       await Promise.resolve()
     })
 
@@ -353,7 +357,10 @@ describe('Ark credential dialog', () => {
 
     assert.equal(document.body.textContent?.includes('Secret Key'), false)
     assert.equal(document.body.textContent?.includes('Production key'), false)
-    assert.equal(document.body.textContent?.includes('Generate AK/SK'), false)
+    assert.equal(
+      document.body.textContent?.includes('Create credentials'),
+      false
+    )
     assert.equal(document.body.textContent?.includes('Reset'), false)
     assert.ok(findButton('Regenerate AK/SK'))
   })
@@ -445,9 +452,9 @@ describe('Ark credential dialog', () => {
     }
 
     await renderDialog(true, () => undefined)
-    await waitForText('Ark credentials have not been generated')
+    await waitForText('Credentials have not been created')
     await act(async () => {
-      findButton('Generate AK/SK').click()
+      findButton('Create credentials').click()
       await Promise.resolve()
     })
     await waitForText('Ark credential already exists')
