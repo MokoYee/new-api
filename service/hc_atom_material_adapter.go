@@ -96,6 +96,21 @@ func (hcAtomVideoMaterialAdapter) ValidateChannel(channel *model.Channel) error 
 	return err
 }
 
+func (a hcAtomVideoMaterialAdapter) MaterialLibraryIdentity(channel *model.Channel) (string, error) {
+	if err := a.ValidateChannel(channel); err != nil {
+		return "", err
+	}
+	apiKey, err := hcatompkg.NormalizeAPIKey(channel.Key)
+	if err != nil {
+		return "", err
+	}
+	baseURL, err := hcatompkg.NormalizeHTTPSOrigin(channel.GetBaseURL())
+	if err != nil {
+		return "", err
+	}
+	return materialLibraryIdentity(a.Provider(), baseURL, apiKey)
+}
+
 func (a hcAtomVideoMaterialAdapter) CreateGroup(ctx context.Context, channel *model.Channel, input videoMaterialGroupInput) (string, *videoMaterialAdapterError) {
 	body, err := common.Marshal(hcAtomCreateGroupRequest{Name: input.Name, Description: input.Description})
 	if err != nil {

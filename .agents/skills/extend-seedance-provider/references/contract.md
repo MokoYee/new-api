@@ -132,6 +132,7 @@ The adapter contract covers:
 ```text
 Provider
 ValidateChannel
+MaterialLibraryIdentity
 CreateGroup
 UpdateGroup
 DeleteGroup
@@ -189,13 +190,30 @@ groups and optional fixed-channel restriction.
 ```text
 no configured candidate       -> asset_channel_not_configured
 no usable candidate           -> asset_channel_unavailable
-multiple usable candidates    -> asset_channel_ambiguous
-exactly one usable candidate  -> persist the binding
+one physical material library -> priority, then channel ID
+multiple material libraries   -> asset_channel_ambiguous
 ```
 
-Do not use weighted random selection for stateful material creation. Reject a
-multi-key channel unless the exact credential identity is persisted for future
-operations.
+This multi-candidate rule applies only while creating a new material group or
+an ungrouped material. An adapter must derive a secret-free physical-library
+identity from every field that determines material visibility, including the
+material endpoint, material credential or tenant, region, project, pool, or
+equivalent namespace. Duplicate channels may be collapsed only when that
+identity is equal. Persist the selected channel before the upstream write and
+never replay that write to another library.
+
+An existing material group or material always keeps its persisted channel.
+Task submission resolves `asset://` through that binding. Task-time repair may
+select another channel only under the repair contract; if more than one repair
+target remains possible, return `asset_channel_ambiguous` instead of applying
+the new-resource selection rules.
+
+Do not use weighted random selection or cross-request success affinity for
+stateful material creation. Reject a multi-key channel unless the exact
+credential identity is persisted for future operations. Candidate ordering must
+not grant channel access, override auto-group order, or mutate existing resource
+bindings. Never expose the physical-library identity or credential-derived
+fingerprints in client errors or ordinary logs.
 
 Errors MUST remain provider-neutral and MUST NOT reveal channel IDs, channel
 names, base URLs, or credentials.

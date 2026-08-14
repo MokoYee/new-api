@@ -91,6 +91,20 @@ func (ecloudDanceVideoMaterialAdapter) ValidateChannel(channel *model.Channel) e
 	return ecloudpkg.ValidateMaterialPoolID(ecloudDanceMaterialPoolID(channel))
 }
 
+func (a ecloudDanceVideoMaterialAdapter) MaterialLibraryIdentity(channel *model.Channel) (string, error) {
+	if err := a.ValidateChannel(channel); err != nil {
+		return "", err
+	}
+	credentials, err := ecloudpkg.ParseCredentials(channel.Key)
+	if err != nil {
+		return "", err
+	}
+	return materialLibraryIdentity(
+		a.Provider(), ecloudDanceMaterialBaseURL(channel), ecloudDanceMaterialPoolID(channel),
+		credentials.MaterialAccessKey, credentials.MaterialSecretKey,
+	)
+}
+
 func (a ecloudDanceVideoMaterialAdapter) CreateGroup(ctx context.Context, channel *model.Channel, input videoMaterialGroupInput) (string, *videoMaterialAdapterError) {
 	body, err := common.Marshal(ecloudDanceCreateGroupRequest{
 		GroupType: "AIGC", GroupName: input.Name, Description: input.Description,

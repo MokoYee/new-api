@@ -116,6 +116,24 @@ func (bytePlusDanceVideoMaterialAdapter) ValidateChannel(channel *model.Channel)
 	return err
 }
 
+func (a bytePlusDanceVideoMaterialAdapter) MaterialLibraryIdentity(channel *model.Channel) (string, error) {
+	if err := a.ValidateChannel(channel); err != nil {
+		return "", err
+	}
+	credentials, err := bytepluspkg.ParseCredentials(channel.Key)
+	if err != nil {
+		return "", err
+	}
+	projectName, err := bytePlusMaterialProjectName(channel)
+	if err != nil {
+		return "", err
+	}
+	return materialLibraryIdentity(
+		a.Provider(), bytePlusMaterialBaseURL(channel), bytePlusMaterialRegion(channel), projectName,
+		credentials.MaterialAccessKey, credentials.MaterialSecretKey,
+	)
+}
+
 func (a bytePlusDanceVideoMaterialAdapter) CreateGroup(ctx context.Context, channel *model.Channel, input videoMaterialGroupInput) (string, *videoMaterialAdapterError) {
 	projectName, err := bytePlusMaterialProjectName(channel)
 	if err != nil {

@@ -125,6 +125,17 @@ func (vvdanceVideoMaterialAdapter) ValidateChannel(channel *model.Channel) error
 	return err
 }
 
+func (a vvdanceVideoMaterialAdapter) MaterialLibraryIdentity(channel *model.Channel) (string, error) {
+	client, err := newVVDanceMaterialClient(channel)
+	if err != nil {
+		return "", err
+	}
+	return materialLibraryIdentity(
+		a.Provider(), client.baseURL, client.region, vvdanceMaterialProjectName,
+		client.credentials.APIKey, client.credentials.APISecret,
+	)
+}
+
 func (vvdanceVideoMaterialAdapter) do(ctx context.Context, channel *model.Channel, action string, body []byte) (*vvdanceMaterialResponse, *videoMaterialAdapterError) {
 	client, err := newVVDanceMaterialClient(channel)
 	if err != nil {

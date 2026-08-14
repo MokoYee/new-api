@@ -63,8 +63,14 @@ the unified public protocol.
   and credentials internal.
 - Persist the selected stateful material channel and reuse it for later material
   operations and tasks referencing those materials.
-- Reject unavailable or ambiguous stateful channel selection with stable,
-  provider-neutral errors.
+- Let adapters derive a secret-free physical material-library identity from
+  their endpoint, material credentials, region, project, pool, or equivalent
+  namespace. New material resources may collapse duplicate channels only when
+  that identity is equal, then select deterministically by priority and channel
+  ID. Different libraries remain ambiguous. Do not persist a cross-request
+  routing preference or replay a write across libraries. Existing material
+  bindings and task-time repair must still reject ambiguous migration targets
+  with stable, provider-neutral errors.
 - Use model-level `tiered_expr` pricing and the frozen billing snapshot for video
   pre-consume, settlement, adjustment, and refunds. Do not add adapter-local
   price tables, hidden ratios, or a fixed-price fallback.

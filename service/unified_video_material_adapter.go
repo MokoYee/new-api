@@ -65,11 +65,28 @@ func (e *videoMaterialAdapterError) Error() string {
 type videoMaterialAdapter interface {
 	Provider() string
 	ValidateChannel(channel *model.Channel) error
+	MaterialLibraryIdentity(channel *model.Channel) (string, error)
 	CreateGroup(ctx context.Context, channel *model.Channel, input videoMaterialGroupInput) (string, *videoMaterialAdapterError)
 	DeleteGroup(ctx context.Context, channel *model.Channel, upstreamGroupID string) *videoMaterialAdapterError
 	CreateAsset(ctx context.Context, channel *model.Channel, input videoMaterialAssetInput) (*videoMaterialAssetBinding, *videoMaterialAdapterError)
 	RefreshAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) (*videoMaterialAssetBinding, *videoMaterialAdapterError)
 	DeleteAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError
+}
+
+func materialLibraryIdentity(provider string, parts ...string) (string, error) {
+	provider = strings.TrimSpace(provider)
+	if provider == "" || len(parts) == 0 {
+		return "", fmt.Errorf("material library identity is incomplete")
+	}
+	canonical := provider
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			return "", fmt.Errorf("material library identity is incomplete")
+		}
+		canonical += "\x00" + part
+	}
+	return fmt.Sprintf("%x", common.Sha256Raw([]byte(canonical))), nil
 }
 
 // 上游并非都支持素材名称更新。统一层只对实现该能力的适配器发起远端更新，
@@ -267,6 +284,17 @@ func (turboVideoMaterialAdapter) ValidateChannel(channel *model.Channel) error {
 		return fmt.Errorf("material base URL is empty")
 	}
 	return nil
+}
+
+func (a turboVideoMaterialAdapter) MaterialLibraryIdentity(channel *model.Channel) (string, error) {
+	if err := a.ValidateChannel(channel); err != nil {
+		return "", err
+	}
+	key, err := videoMaterialChannelKey(channel)
+	if err != nil {
+		return "", err
+	}
+	return materialLibraryIdentity(a.Provider(), videoMaterialBaseURL(channel), key)
 }
 
 func (a turboVideoMaterialAdapter) CreateGroup(ctx context.Context, channel *model.Channel, input videoMaterialGroupInput) (string, *videoMaterialAdapterError) {

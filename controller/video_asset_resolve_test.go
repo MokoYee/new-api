@@ -450,6 +450,73 @@ func TestResolveVideoAssetsForTaskRewritesBodyAndLocksChannel(t *testing.T) {
 	require.Equal(t, "key-10", common.GetContextKeyString(ctx, constant.ContextKeyChannelKey))
 }
 
+func TestResolveVideoAssetsForTaskReusesAssetAcrossArkChannelsSharingMaterialLibrary(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+
+	const (
+		model20 = "doubao-seedance-2-0"
+		model25 = "doubao-seedance-2-5"
+	)
+	channelSetting, err := common.Marshal(relaydto.ChannelSettings{
+		AssetBaseURL:     "https://ark.cn-beijing.volces.com",
+		AssetRegion:      "cn-beijing",
+		AssetProjectName: "default",
+	})
+	require.NoError(t, err)
+	for _, channel := range []*model.Channel{
+		{
+			Id: 81, Type: constant.ChannelTypeBytePlusDance,
+			Key:    "video-key-2.0|shared-material-ak|shared-material-sk",
+			Status: common.ChannelStatusEnabled, Name: "seedance-2.0", Group: "default",
+			BaseURL: common.GetPointer("https://ark.cn-beijing.volces.com/api/v3"),
+			Setting: common.GetPointer(string(channelSetting)),
+		},
+		{
+			Id: 82, Type: constant.ChannelTypeBytePlusDance,
+			Key:    "video-key-2.5|shared-material-ak|shared-material-sk",
+			Status: common.ChannelStatusEnabled, Name: "seedance-2.5", Group: "default",
+			BaseURL: common.GetPointer("https://ark.cn-beijing.volces.com/api/v3"),
+			Setting: common.GetPointer(string(channelSetting)),
+		},
+	} {
+		require.NoError(t, model.DB.Create(channel).Error)
+	}
+	priority := int64(1)
+	for _, ability := range []*model.Ability{
+		{Group: "default", Model: model20, ChannelId: 81, Enabled: true, Priority: &priority},
+		{Group: "default", Model: model25, ChannelId: 82, Enabled: true, Priority: &priority},
+	} {
+		require.NoError(t, model.DB.Create(ability).Error)
+	}
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID: "asset-public-shared-library", UserID: 7, TokenID: 8,
+		Model: model25, ChannelID: 82, Provider: model.VideoAssetProviderBytePlusDance,
+		AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+		SourceURL:       "https://example.com/reference.png",
+		UpstreamAssetID: "asset-upstream-shared-library", UpstreamAssetURL: "asset://asset-upstream-shared-library",
+	}))
+	ctx := newVideoAssetResolveContext(t, `{
+		"model":"doubao-seedance-2-0",
+		"content":[{"type":"image_url","image_url":{"url":"asset://asset-public-shared-library"}}]
+	}`)
+	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+	info := &relaycommon.RelayInfo{OriginModelName: model20}
+
+	taskErr := resolveVideoAssetsForTask(ctx, info)
+
+	require.Nil(t, taskErr)
+	require.JSONEq(t, `{
+		"model":"doubao-seedance-2-0",
+		"content":[{"type":"image_url","image_url":{"url":"asset://asset-upstream-shared-library"}}]
+	}`, readVideoAssetResolveBody(t, ctx))
+	locked, ok := info.LockedChannel.(*model.Channel)
+	require.True(t, ok)
+	require.Equal(t, 81, locked.Id)
+	require.NotNil(t, info.TaskRelayInfo)
+	require.Equal(t, 81, info.TaskRelayInfo.VideoAssetRepairTargetChannel)
+	require.Equal(t, model.VideoAssetProviderBytePlusDance, info.TaskRelayInfo.VideoAssetRepairTargetProvider)
+}
+
 func TestResolveVideoAssetsForTaskBuildsRepairContext(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 

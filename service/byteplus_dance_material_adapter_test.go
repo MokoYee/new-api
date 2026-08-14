@@ -33,6 +33,76 @@ func bytePlusDanceTestChannel(baseURL string) *model.Channel {
 	return channel
 }
 
+func TestBytePlusMaterialLibraryIdentityExcludesVideoRoutingFields(t *testing.T) {
+	adapter := bytePlusDanceVideoMaterialAdapter{}
+	first := bytePlusDanceTestChannel("https://ark.ap-southeast-1.byteplusapi.com")
+	first.Key = "video-key-2.0|material-access|material-secret"
+	first.Models = "doubao-seedance-2-0"
+	second := bytePlusDanceTestChannel("https://ark.ap-southeast-1.byteplusapi.com")
+	second.Key = "video-key-2.5|material-access|material-secret"
+	second.Models = "doubao-seedance-2-5"
+
+	firstIdentity, err := adapter.MaterialLibraryIdentity(first)
+	require.NoError(t, err)
+	secondIdentity, err := adapter.MaterialLibraryIdentity(second)
+	require.NoError(t, err)
+
+	assert.NotEmpty(t, firstIdentity)
+	assert.Equal(t, firstIdentity, secondIdentity)
+	assert.NotContains(t, firstIdentity, "material-access")
+	assert.NotContains(t, firstIdentity, "material-secret")
+}
+
+func TestBytePlusMaterialLibraryIdentityIncludesVisibilityNamespace(t *testing.T) {
+	adapter := bytePlusDanceVideoMaterialAdapter{}
+	base := bytePlusDanceTestChannel("https://ark.ap-southeast-1.byteplusapi.com")
+	baseIdentity, err := adapter.MaterialLibraryIdentity(base)
+	require.NoError(t, err)
+
+	testCases := []struct {
+		name   string
+		mutate func(*model.Channel)
+	}{
+		{name: "material endpoint", mutate: func(channel *model.Channel) {
+			channel.SetSetting(dto.ChannelSettings{
+				AssetBaseURL:     "https://ark.cn-beijing.volces.com",
+				AssetRegion:      "ap-southeast-1",
+				AssetProjectName: "production",
+			})
+		}},
+		{name: "region", mutate: func(channel *model.Channel) {
+			channel.SetSetting(dto.ChannelSettings{
+				AssetBaseURL:     "https://ark.ap-southeast-1.byteplusapi.com",
+				AssetRegion:      "cn-beijing",
+				AssetProjectName: "production",
+			})
+		}},
+		{name: "project", mutate: func(channel *model.Channel) {
+			channel.SetSetting(dto.ChannelSettings{
+				AssetBaseURL:     "https://ark.ap-southeast-1.byteplusapi.com",
+				AssetRegion:      "ap-southeast-1",
+				AssetProjectName: "staging",
+			})
+		}},
+		{name: "material access key", mutate: func(channel *model.Channel) {
+			channel.Key = "video-key|other-material-access|material-secret"
+		}},
+		{name: "material secret key", mutate: func(channel *model.Channel) {
+			channel.Key = "video-key|material-access|other-material-secret"
+		}},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			candidate := bytePlusDanceTestChannel("https://ark.ap-southeast-1.byteplusapi.com")
+			testCase.mutate(candidate)
+			identity, identityErr := adapter.MaterialLibraryIdentity(candidate)
+			require.NoError(t, identityErr)
+			assert.NotEqual(t, baseIdentity, identity)
+		})
+	}
+}
+
 func useBytePlusMaterialTestClient(t *testing.T, server *httptest.Server) {
 	t.Helper()
 	originalClient := httpClient
