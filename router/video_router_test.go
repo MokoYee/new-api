@@ -57,3 +57,82 @@ func TestVVDancePrivateAssetRouteIsNotRegistered(t *testing.T) {
 		require.NotEqual(t, "/api/open/v1/local-assets", route.Path, "VVDance 私有素材公网路由必须保持下线")
 	}
 }
+
+func TestTurboPrivateMaterialRoutesUseRetiredHandler(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	SetVideoRouter(engine)
+
+	wanted := map[string]struct{}{
+		http.MethodPost + " /api/v1/groups":              {},
+		http.MethodGet + " /api/v1/groups":               {},
+		http.MethodGet + " /api/v1/groups/:id":           {},
+		http.MethodPut + " /api/v1/groups/:id":           {},
+		http.MethodDelete + " /api/v1/groups/:id":        {},
+		http.MethodPost + " /api/v1/assets":              {},
+		http.MethodGet + " /api/v1/assets":               {},
+		http.MethodPost + " /api/v1/assets/:id/recreate": {},
+		http.MethodGet + " /api/v1/assets/:id":           {},
+		http.MethodPut + " /api/v1/assets/:id":           {},
+		http.MethodDelete + " /api/v1/assets/:id":        {},
+	}
+	for _, route := range engine.Routes() {
+		key := route.Method + " " + route.Path
+		if _, exists := wanted[key]; !exists {
+			continue
+		}
+		assert.Contains(t, route.Handler, "controller.RetiredTurboVideoMaterialEndpoint")
+		delete(wanted, key)
+	}
+	assert.Empty(t, wanted)
+}
+
+func TestTurboAuxiliaryRoutesRemainProxied(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	SetVideoRouter(engine)
+
+	wanted := map[string]string{
+		http.MethodGet + " /api/v1/auth/me":                              "controller.ProxyVideoMaterialAuthMe",
+		http.MethodPost + " /api/v1/credentials":                         "controller.ProxyVideoMaterialCredentials",
+		http.MethodPost + " /api/v1/avatars/sessions":                    "controller.ProxyVideoMaterialAvatarSessions",
+		http.MethodGet + " /api/v1/avatars/sessions/:byted_token/result": "controller.ProxyVideoMaterialAvatarSessionResult",
+		http.MethodGet + " /api/v1/avatars/sessions/:byted_token/status": "controller.ProxyVideoMaterialAvatarSessionStatus",
+	}
+	for _, route := range engine.Routes() {
+		key := route.Method + " " + route.Path
+		handler, exists := wanted[key]
+		if !exists {
+			continue
+		}
+		assert.Contains(t, route.Handler, handler)
+		assert.NotContains(t, route.Handler, "controller.RetiredTurboVideoMaterialEndpoint")
+		delete(wanted, key)
+	}
+	assert.Empty(t, wanted)
+}
+
+func TestUnifiedMaterialAndSharedVideoRoutesRemainRegistered(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	SetVideoRouter(engine)
+
+	wanted := map[string]string{
+		http.MethodPost + " /api/v3":                                    "controller.ProxyVideoMaterialVolcArk",
+		http.MethodPost + " /api/v3/":                                   "controller.ProxyVideoMaterialVolcArk",
+		http.MethodPost + " /api/v3/contents/generations/tasks":         "controller.RelayTask",
+		http.MethodGet + " /api/v3/contents/generations/tasks/:task_id": "controller.RelayTaskFetch",
+		http.MethodPost + " /v1/video/generations":                      "controller.RelayTask",
+		http.MethodGet + " /v1/video/generations/:task_id":              "controller.RelayTaskFetch",
+	}
+	for _, route := range engine.Routes() {
+		key := route.Method + " " + route.Path
+		handler, exists := wanted[key]
+		if !exists {
+			continue
+		}
+		assert.Contains(t, route.Handler, handler)
+		delete(wanted, key)
+	}
+	assert.Empty(t, wanted)
+}

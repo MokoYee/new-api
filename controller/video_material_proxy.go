@@ -10,24 +10,15 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func ProxyVideoMaterialGroups(c *gin.Context) {
-	proxyVideoMaterial(c, "/api/v1/groups")
-}
-
-func ProxyVideoMaterialGroup(c *gin.Context) {
-	proxyVideoMaterial(c, "/api/v1/groups/"+url.PathEscape(c.Param("id")))
-}
-
-func ProxyVideoMaterialAssets(c *gin.Context) {
-	proxyVideoMaterial(c, "/api/v1/assets")
-}
-
-func ProxyVideoMaterialAsset(c *gin.Context) {
-	proxyVideoMaterial(c, "/api/v1/assets/"+url.PathEscape(c.Param("id")))
-}
-
-func ProxyVideoMaterialAssetRecreate(c *gin.Context) {
-	proxyVideoMaterial(c, "/api/v1/assets/"+url.PathEscape(c.Param("id"))+"/recreate")
+// RetiredTurboVideoMaterialEndpoint 保留一个发布周期的路由壳，明确告知旧客户端迁移。
+// 此处理器不读取请求体、不访问数据库业务记录，也不会调用任何上游渠道。
+func RetiredTurboVideoMaterialEndpoint(c *gin.Context) {
+	c.JSON(http.StatusGone, gin.H{
+		"error": gin.H{
+			"type":    "deprecated_endpoint",
+			"message": "This endpoint has been retired. Use the unified video material API.",
+		},
+	})
 }
 
 func ProxyVideoMaterialAuthMe(c *gin.Context) {
@@ -67,7 +58,7 @@ func proxyVideoMaterial(c *gin.Context, upstreamPath string) {
 	c.Data(videoMaterialPublicStatus(resp.StatusCode), resp.ContentType, resp.Body)
 }
 
-// videoMaterialPublicStatus 保持素材链路的历史客户端契约：所有成功响应统一为 200，
+// videoMaterialPublicStatus 保持辅助代理链路的历史客户端契约：所有成功响应统一为 200，
 // 上游原始状态仍由服务层日志记录；错误状态码不做转换。
 func videoMaterialPublicStatus(status int) int {
 	if status >= http.StatusOK && status < http.StatusMultipleChoices {

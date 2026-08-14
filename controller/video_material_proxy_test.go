@@ -2,10 +2,29 @@ package controller
 
 import (
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 )
+
+func TestRetiredTurboVideoMaterialEndpointReturnsGone(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/assets", nil)
+
+	RetiredTurboVideoMaterialEndpoint(ctx)
+
+	assert.Equal(t, http.StatusGone, recorder.Code)
+	assert.JSONEq(t, `{
+		"error": {
+			"type": "deprecated_endpoint",
+			"message": "This endpoint has been retired. Use the unified video material API."
+		}
+	}`, recorder.Body.String())
+}
 
 func TestVideoMaterialPublicStatusNormalizesSuccessfulResponses(t *testing.T) {
 	tests := []struct {
