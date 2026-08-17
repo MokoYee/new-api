@@ -696,9 +696,8 @@ export const channelFormSchema = z
       }
       const projectName = data.asset_project_name?.trim() || ''
       if (
-        !projectName ||
-        [...projectName].length > 255 ||
-        /[\r\n]/.test(projectName)
+        projectName &&
+        ([...projectName].length > 255 || /[\r\n]/.test(projectName))
       ) {
         addRequiredIssue(
           ctx,

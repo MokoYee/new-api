@@ -228,7 +228,7 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
   10025: {
     id: 10025,
     name: CHANNEL_TYPES[10025],
-    icon: 'openai',
+    icon: 'doubao',
     defaultBaseUrl: 'https://ai.k23.cn/seedance',
     hints: {
       baseUrl: 'K23 Seedance API base URL',

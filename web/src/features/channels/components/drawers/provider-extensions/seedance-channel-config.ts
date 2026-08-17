@@ -121,7 +121,7 @@ const SEEDANCE_CHANNEL_EDITOR_CONFIGS: Record<
     requiresMaterialCredential: false,
     requiresAssetBaseUrl: false,
     requiresAssetRegion: false,
-    requiresAssetProjectName: true,
+    requiresAssetProjectName: false,
     requiresAssetPoolId: false,
     usesCustomEndpointFields: true,
     usesCustomCredentialFields: false,

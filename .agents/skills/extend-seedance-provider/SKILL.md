@@ -74,8 +74,10 @@ the unified public protocol.
 - Return platform group, material, and task IDs by default. The K23 Ark
   compatibility contract is the only exception: its successful create calls
   persist the initial upstream group, material, and task IDs as the stable
-  public IDs. Later material repair may replace the private upstream binding
-  but MUST NOT change that public ID. Credentials remain internal.
+  public IDs. For Ark Action material requests, this contract applies to both
+  Bearer API key and AK/SK authentication. Later material repair may replace
+  the private upstream binding but MUST NOT change that public ID. Credentials
+  remain internal.
 - Persist the selected stateful material channel and reuse it for later material
   operations and tasks referencing those materials.
 - Let adapters derive a secret-free physical material-library identity from

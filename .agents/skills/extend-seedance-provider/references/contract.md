@@ -182,9 +182,10 @@ also applies when `group_id` is absent or zero.
 Public responses MUST NOT expose upstream IDs, channel metadata, credentials,
 or raw upstream responses. The sole exception is K23 through the Ark
 compatibility contract: the upstream ID returned by the initial successful
-create becomes the persisted public ID for that group, material, or task.
-Material repair keeps this initial public ID while replacing only the private
-upstream binding. `GetAsset` may return an HTTP(S) material URL that
+create becomes the persisted public ID for that group, material, or task. Ark
+Action material requests follow this rule with either Bearer API key or AK/SK
+authentication. Material repair keeps this initial public ID while replacing
+only the private upstream binding. `GetAsset` may return an HTTP(S) material URL that
 the adapter has confirmed from the upstream detail response. It MUST NOT use
 the client's original upload URL as a substitute when the upstream URL is
 missing or invalid.

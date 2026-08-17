@@ -118,9 +118,9 @@ type videoMaterialTaskSubmitRefresher interface {
 	refreshPendingAssetOnTaskSubmit()
 }
 
-// videoMaterialArkUpstreamPublicIDProvider 声明适配器在 Ark AK/SK 协议下
-// 使用首次创建得到的上游 ID 作为稳定公开 ID。后续素材修复只替换内部上游绑定，
-// 不改变已经返回给客户的公开 ID。
+// videoMaterialArkUpstreamPublicIDProvider 声明适配器在 Ark Action 素材协议下
+// 使用首次创建得到的上游 ID 作为稳定公开 ID。认证方式不影响 ID 契约；后续素材修复
+// 只替换内部上游绑定，不改变已经返回给客户的公开 ID。
 type videoMaterialArkUpstreamPublicIDProvider interface {
 	useUpstreamPublicIDsForArk()
 }
@@ -163,7 +163,7 @@ func UnifiedVideoMaterialProviderForChannel(channel *model.Channel) (string, boo
 }
 
 func useUpstreamVideoMaterialPublicIDsForArk(c *gin.Context, adapter videoMaterialAdapter) bool {
-	if c == nil || !common.GetContextKeyBool(c, constant.ContextKeyVolcArkVideoMaterial) || adapter == nil {
+	if c == nil || !common.GetContextKeyBool(c, constant.ContextKeyUnifiedVideoMaterial) || adapter == nil {
 		return false
 	}
 	_, supported := adapter.(videoMaterialArkUpstreamPublicIDProvider)
