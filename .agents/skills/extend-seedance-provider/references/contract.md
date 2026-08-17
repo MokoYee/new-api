@@ -111,8 +111,11 @@ The adapter MUST implement:
 - normalized usage or completion facts needed by shared billing adjustment;
 - supported model metadata.
 
-Public responses use the platform task ID. Store the upstream task ID only in
-task private data. Polling MUST continue through the task's persisted channel.
+Public responses use the platform task ID by default. K23 through the Ark
+compatibility route is the sole exception: after a successful create, persist
+and return the initial upstream task ID as the task's public ID. Also retain the
+upstream binding needed by polling, which MUST continue through the task's
+persisted channel.
 
 Every upstream terminal failure MUST map to the internal failure state so the
 shared asynchronous refund path executes.
@@ -177,7 +180,11 @@ All unified material reads and writes MUST query by `token_id` and public ID.
 also applies when `group_id` is absent or zero.
 
 Public responses MUST NOT expose upstream IDs, channel metadata, credentials,
-or raw upstream responses. `GetAsset` may return an HTTP(S) material URL that
+or raw upstream responses. The sole exception is K23 through the Ark
+compatibility contract: the upstream ID returned by the initial successful
+create becomes the persisted public ID for that group, material, or task.
+Material repair keeps this initial public ID while replacing only the private
+upstream binding. `GetAsset` may return an HTTP(S) material URL that
 the adapter has confirmed from the upstream detail response. It MUST NOT use
 the client's original upload URL as a substitute when the upstream URL is
 missing or invalid.

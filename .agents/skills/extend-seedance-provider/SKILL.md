@@ -24,7 +24,11 @@ the unified public protocol.
 
 ## Integration Workflow
 
-1. Define the channel type and channel-configured credentials/base URL.
+1. Define the channel type and channel-configured credentials/base URL. Treat
+   protocol compatibility as separate from provider identity: when the upstream
+   has different authentication, material namespace, endpoint shape, or error
+   semantics, implement an independent provider even if its task JSON resembles
+   Doubao or BytePlus.
 2. Implement `channel.TaskAdaptor` for task validation, conversion, submission,
    polling, terminal-state mapping, and normalized billing inputs.
 3. Implement `videoMaterialAdapter` for supported material-group and material
@@ -47,6 +51,10 @@ the unified public protocol.
   decisions.
 - Do not hardcode upstream domains, credentials, or provider-specific
   environment variables. Read them from channel configuration.
+- Validate model-specific request limits before pre-consume. Seedance 2.5
+  integrations must explicitly verify `output_format`, `bitrate_mode`, and
+  `omni_reference_task_type`; do not assume every Seedance generation supports
+  the same duration or resolution set.
 - Parse provider-specific status codes, error codes, response paths, and recovery
   protocols only inside that provider's adapter. Return structured, provider-
   neutral error semantics to shared orchestration.
@@ -57,10 +65,17 @@ the unified public protocol.
 - Retry or replay a material write only after a confirmed upstream rejection.
   Never replay a transport error, timeout, malformed success, or 5xx result with
   an unknown outcome. Bound every automatic replay to one attempt.
+- Do not implement material repair, capacity cleanup, or replay classification
+  from undocumented status values or fuzzy message matching. Add those
+  capabilities only after preserving a real upstream response sample in a
+  deterministic adapter test.
 - Use `token_id` as the material ownership boundary. Do not authorize unified
   materials by `user_id`, including materials without a group.
-- Return only platform group, material, and task IDs. Keep upstream identities
-  and credentials internal.
+- Return platform group, material, and task IDs by default. The K23 Ark
+  compatibility contract is the only exception: its successful create calls
+  persist the initial upstream group, material, and task IDs as the stable
+  public IDs. Later material repair may replace the private upstream binding
+  but MUST NOT change that public ID. Credentials remain internal.
 - Persist the selected stateful material channel and reuse it for later material
   operations and tasks referencing those materials.
 - Let adapters derive a secret-free physical material-library identity from
