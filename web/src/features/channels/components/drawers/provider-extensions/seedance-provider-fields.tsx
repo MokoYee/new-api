@@ -349,6 +349,56 @@ function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
   )
 }
 
+function K23SeedanceEndpointFields(props: { sensitiveLocked: boolean }) {
+  const { t } = useTranslation()
+  const form = useFormContext<ChannelFormValues>()
+
+  return (
+    <>
+      <FormField
+        control={form.control}
+        name='base_url'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Video API Base URL *')}</FormLabel>
+            <FormControl>
+              <Input
+                placeholder='https://ai.k23.cn/seedance'
+                disabled={props.sensitiveLocked}
+                {...field}
+              />
+            </FormControl>
+            <FormDescription>
+              {t('Base URL shared by K23 video task and material requests.')}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={form.control}
+        name='asset_project_name'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Material ProjectName *')}</FormLabel>
+            <FormControl>
+              <Input
+                placeholder='default'
+                disabled={props.sensitiveLocked}
+                {...field}
+              />
+            </FormControl>
+            <FormDescription>
+              {t('ProjectName used for all K23 material requests.')}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+    </>
+  )
+}
+
 function VVDanceCredentialFields(props: SeedanceCredentialFieldsProps) {
   const { t } = useTranslation()
   const form = useFormContext<ChannelFormValues>()
@@ -566,6 +616,9 @@ export function SeedanceEndpointFields(props: SeedanceEndpointFieldsProps) {
     return (
       <BytePlusDanceEndpointFields sensitiveLocked={props.sensitiveLocked} />
     )
+  }
+  if (props.channelType === SEEDANCE_CHANNEL_TYPES.k23Seedance) {
+    return <K23SeedanceEndpointFields sensitiveLocked={props.sensitiveLocked} />
   }
   return null
 }

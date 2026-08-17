@@ -458,6 +458,7 @@ export const channelFormSchema = z
         10022,
         10023,
         10024,
+        10025,
       ].includes(data.type) &&
       !normalizeBaseUrl(data.base_url)
     ) {
@@ -655,6 +656,42 @@ export const channelFormSchema = z
           ctx,
           'asset_region',
           'Material Region must contain 1 to 63 lowercase letters, numbers, or hyphens'
+        )
+      }
+      const projectName = data.asset_project_name?.trim() || ''
+      if (
+        !projectName ||
+        [...projectName].length > 255 ||
+        /[\r\n]/.test(projectName)
+      ) {
+        addRequiredIssue(
+          ctx,
+          'asset_project_name',
+          'Material ProjectName must contain 1 to 255 characters without line breaks'
+        )
+      }
+    }
+
+    if (data.type === 10025) {
+      if (data.multi_key_mode && data.multi_key_mode !== 'single') {
+        addRequiredIssue(
+          ctx,
+          'multi_key_mode',
+          'K23 Seedance channels only support single credential mode'
+        )
+      }
+      if (/[|\r\n]/.test(data.key || '')) {
+        addRequiredIssue(
+          ctx,
+          'key',
+          'K23 API key cannot contain separators or line breaks'
+        )
+      }
+      if (!isOptionalHTTPSBaseURL(data.base_url)) {
+        addRequiredIssue(
+          ctx,
+          'base_url',
+          'K23 Base URL must be a valid HTTPS URL'
         )
       }
       const projectName = data.asset_project_name?.trim() || ''
@@ -1010,6 +1047,10 @@ export function transformChannelToFormDefaults(
     key_mode: 'append', // Default to append mode for editing multi-key channels
     // Channel extra settings
     ...extraSettings,
+    asset_project_name:
+      channel.type === 10025
+        ? extraSettings.asset_project_name || 'default'
+        : extraSettings.asset_project_name,
     // Type-specific settings
     is_enterprise_account: isEnterpriseAccount,
     vertex_key_type: vertexKeyType,
@@ -1065,6 +1106,10 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     settingObj.video_cdn_base_url = normalizeBaseUrl(
       formData.video_cdn_base_url
     )
+  }
+  if (formData.type === 10025) {
+    settingObj.asset_project_name =
+      formData.asset_project_name?.trim() || 'default'
   }
 
   const protocol = normalizeHttpProtocol(formData.http_protocol)

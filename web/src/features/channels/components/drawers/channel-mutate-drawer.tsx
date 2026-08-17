@@ -1380,6 +1380,15 @@ export function ChannelMutateDrawer({
       }
     }
 
+    if (currentType === SEEDANCE_CHANNEL_TYPES.k23Seedance) {
+      if (!form.getValues('base_url')) {
+        form.setValue('base_url', 'https://ai.k23.cn/seedance')
+      }
+      if (!form.getValues('asset_project_name')) {
+        form.setValue('asset_project_name', 'default')
+      }
+    }
+
     // Type 18 (Xunfei) - set default other (version)
     if (currentType === 18) {
       const currentOther = form.getValues('other')

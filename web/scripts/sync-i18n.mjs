@@ -57,6 +57,7 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'GitHub',
   'Jimeng',
   'JustSong',
+  'K23 Seedance',
   'LingYiWanWu',
   'LinuxDO',
   'MjProxy',

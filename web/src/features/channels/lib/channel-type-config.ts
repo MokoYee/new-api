@@ -225,6 +225,17 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       models: 'Seedance model IDs exposed by this channel',
     },
   },
+  10025: {
+    id: 10025,
+    name: CHANNEL_TYPES[10025],
+    icon: 'openai',
+    defaultBaseUrl: 'https://ai.k23.cn/seedance',
+    hints: {
+      baseUrl: 'K23 Seedance API base URL',
+      key: 'K23 Bearer API key',
+      models: 'Seedance model IDs exposed by this channel',
+    },
+  },
 }
 
 /**
