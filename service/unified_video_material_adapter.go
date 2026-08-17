@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
 )
 
 type videoMaterialGroupInput struct {
@@ -99,6 +100,12 @@ type videoMaterialAssetUpdater interface {
 	UpdateAsset(ctx context.Context, channel *model.Channel, upstreamAssetID, name string) *videoMaterialAdapterError
 }
 
+// videoMaterialAssetInputValidator 用于收紧特定上游的素材能力边界。
+// 统一协议可以接收多种素材类型，但上游不支持的类型必须在创建本地记录前拒绝。
+type videoMaterialAssetInputValidator interface {
+	ValidateAssetInput(input videoMaterialAssetInput) error
+}
+
 // videoMaterialCapacityReclaimer 是上游容量回收的可选协议能力。
 // 是否清理、是否重放以及重放次数由统一层控制，适配器只执行上游协议操作。
 type videoMaterialCapacityReclaimer interface {
@@ -109,6 +116,13 @@ type videoMaterialCapacityReclaimer interface {
 // 统一层只消费能力，不识别具体 Provider，避免新增渠道时修改公共任务编排。
 type videoMaterialTaskSubmitRefresher interface {
 	refreshPendingAssetOnTaskSubmit()
+}
+
+// videoMaterialArkUpstreamPublicIDProvider 声明适配器在 Ark AK/SK 协议下
+// 使用首次创建得到的上游 ID 作为稳定公开 ID。后续素材修复只替换内部上游绑定，
+// 不改变已经返回给客户的公开 ID。
+type videoMaterialArkUpstreamPublicIDProvider interface {
+	useUpstreamPublicIDsForArk()
 }
 
 // videoMaterialAssetPublicURLResolver 从适配器私有响应中提取官方素材访问地址。
@@ -130,6 +144,7 @@ var videoMaterialAdapterRegistry = []videoMaterialAdapterRegistration{
 	{ChannelType: constant.ChannelTypeECloudDance, Factory: func() videoMaterialAdapter { return ecloudDanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeBytePlusDance, Factory: func() videoMaterialAdapter { return bytePlusDanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeHCAtom, Factory: func() videoMaterialAdapter { return hcAtomVideoMaterialAdapter{} }},
+	{ChannelType: constant.ChannelTypeK23Seedance, Factory: func() videoMaterialAdapter { return k23SeedanceVideoMaterialAdapter{} }},
 }
 
 // IsUnifiedVideoMaterialProvider 判断素材记录是否属于已注册的统一素材适配器。
@@ -145,6 +160,14 @@ func UnifiedVideoMaterialProviderForChannel(channel *model.Channel) (string, boo
 	}
 	provider := strings.TrimSpace(adapter.Provider())
 	return provider, provider != ""
+}
+
+func useUpstreamVideoMaterialPublicIDsForArk(c *gin.Context, adapter videoMaterialAdapter) bool {
+	if c == nil || !common.GetContextKeyBool(c, constant.ContextKeyVolcArkVideoMaterial) || adapter == nil {
+		return false
+	}
+	_, supported := adapter.(videoMaterialArkUpstreamPublicIDProvider)
+	return supported
 }
 
 // UnifiedVideoMaterialAssetPublicURL 返回官方素材详情中的可访问 URL。

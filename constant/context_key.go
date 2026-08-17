@@ -58,6 +58,7 @@ const (
 
 	ContextKeySystemPromptOverride            ContextKey = "system_prompt_override"
 	ContextKeyUnifiedVideoMaterial            ContextKey = "unified_video_material"
+	ContextKeyVolcArkVideoMaterial            ContextKey = "volc_ark_video_material"
 	ContextKeyVideoMaterialIdempotencyLogInfo ContextKey = "video_material_idempotency_log_info"
 
 	// ContextKeyFileSourcesToCleanup stores file sources that need cleanup when request ends

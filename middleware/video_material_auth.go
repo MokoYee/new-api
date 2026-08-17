@@ -95,6 +95,7 @@ func VideoMaterialAuthDispatch() gin.HandlerFunc {
 				return
 			}
 			common.SetContextKey(c, constant.ContextKeyUnifiedVideoMaterial, true)
+			common.SetContextKey(c, constant.ContextKeyVolcArkVideoMaterial, true)
 			c.Next()
 		default:
 			abortInvalidVideoMaterialAuthorization(c)

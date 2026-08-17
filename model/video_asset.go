@@ -21,6 +21,7 @@ const (
 	VideoAssetProviderECloudDance   = "ecloud_dance"
 	VideoAssetProviderBytePlusDance = "byteplus_dance"
 	VideoAssetProviderHCAtom        = "hc_atom"
+	VideoAssetProviderK23Seedance   = "k23_seedance"
 	VideoAssetStatusCompleted       = "completed"
 	VideoAssetStatusStale           = "stale"
 	VideoAssetStatusRepairing       = "repairing"
@@ -522,6 +523,7 @@ func ListVideoAssetsByTokenAndGroup(query VideoAssetGroupAssetListQuery) ([]*Vid
 
 // VideoAssetUpdate 通过指针保留显式空字符串和零值更新语义。
 type VideoAssetUpdate struct {
+	PublicAssetID    *string
 	GroupID          *int
 	ProjectName      *string
 	DisplayName      *string
@@ -837,7 +839,14 @@ func UpdateVideoAssetByTokenAndPublicID(tokenID int, publicAssetID string, updat
 	if tokenID <= 0 || publicAssetID == "" {
 		return false, nil
 	}
-	updates := make(map[string]any, 12)
+	updates := make(map[string]any, 13)
+	if update.PublicAssetID != nil {
+		replacement := NormalizeVideoAssetID(*update.PublicAssetID)
+		if replacement == "" {
+			return false, gorm.ErrInvalidData
+		}
+		updates["public_asset_id"] = replacement
+	}
 	if update.GroupID != nil {
 		updates["group_id"] = *update.GroupID
 	}

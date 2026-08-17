@@ -1,10 +1,12 @@
 package service
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -40,6 +42,31 @@ func TestFindVisibleVolcArkTaskEnforcesRetentionAndOwnership(t *testing.T) {
 	}
 
 	task, visible, err = FindVisibleVolcArkTask(82, 801, "cgt-at-boundary", now)
+	require.NoError(t, err)
+	assert.False(t, visible)
+	assert.Nil(t, task)
+}
+
+func TestFindVisibleVolcArkTaskSupportsK23UpstreamIDWithTokenIsolation(t *testing.T) {
+	db := setupVolcArkTaskVisibilityTestDB(t)
+	now := time.Unix(1786611600, 0)
+	k23Platform := constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeK23Seedance))
+	first := newVolcArkVisibilityTask("k23-upstream-task", 81, 801, now.Unix())
+	first.Platform = k23Platform
+	first.PrivateData.UpstreamTaskID = first.TaskID
+	second := newVolcArkVisibilityTask("k23-upstream-task", 81, 802, now.Unix())
+	second.Platform = k23Platform
+	second.PrivateData.UpstreamTaskID = second.TaskID
+	require.NoError(t, db.Create(&first).Error)
+	require.NoError(t, db.Create(&second).Error)
+
+	task, visible, err := FindVisibleVolcArkTask(81, 801, "k23-upstream-task", now)
+	require.NoError(t, err)
+	require.True(t, visible)
+	assert.Equal(t, first.ID, task.ID)
+	assert.Equal(t, 801, task.PrivateData.TokenId)
+
+	task, visible, err = FindVisibleVolcArkTask(81, 803, "k23-upstream-task", now)
 	require.NoError(t, err)
 	assert.False(t, visible)
 	assert.Nil(t, task)

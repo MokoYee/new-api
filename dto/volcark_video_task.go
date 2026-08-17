@@ -80,11 +80,11 @@ type VolcArkTaskError struct {
 	Type    string  `json:"type"`
 }
 
-// NewVolcArkTaskResourceNotFound 构造严格 Ark 协议的任务不存在错误。
-func NewVolcArkTaskResourceNotFound(taskID string, requestID string) *TaskError {
+// NewVolcArkTaskNotFound 构造严格 Ark 协议的任务不存在错误。
+func NewVolcArkTaskNotFound(taskID string) *TaskError {
 	return &TaskError{
-		Code:       "ResourceNotFound",
-		Message:    fmt.Sprintf("The specified resource `%s` is not found. Request id: %s", strings.TrimSpace(taskID), strings.TrimSpace(requestID)),
+		Code:       "NotFound.TaskId",
+		Message:    fmt.Sprintf("The specified Task %s is not found.", strings.TrimSpace(taskID)),
 		StatusCode: http.StatusNotFound,
 		LocalError: true,
 	}

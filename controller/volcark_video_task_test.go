@@ -239,8 +239,8 @@ func TestDeleteVolcArkVideoTaskReturnsNotFoundOutsideTokenAndAfterDeletion(t *te
 
 func assertVolcArkTaskNotFound(t *testing.T, recorder *httptest.ResponseRecorder, taskID string) {
 	t.Helper()
-	assert.Equal(t, "ResourceNotFound", gjson.Get(recorder.Body.String(), "error.code").String())
-	assert.Equal(t, "The specified resource `"+taskID+"` is not found. Request id: req-delete-test", gjson.Get(recorder.Body.String(), "error.message").String())
+	assert.Equal(t, "NotFound.TaskId", gjson.Get(recorder.Body.String(), "error.code").String())
+	assert.Equal(t, "The specified Task "+taskID+" is not found.", gjson.Get(recorder.Body.String(), "error.message").String())
 	assert.Equal(t, "", gjson.Get(recorder.Body.String(), "error.param").String())
 	assert.Equal(t, "NotFound", gjson.Get(recorder.Body.String(), "error.type").String())
 }

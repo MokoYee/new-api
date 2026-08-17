@@ -31,7 +31,8 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 	case constant.ChannelTypeSora, constant.ChannelTypeGenericVideo:
 		endpointTypes = []constant.EndpointType{constant.EndpointTypeOpenAIVideo}
 	case constant.ChannelTypeDoubaoVideo, constant.ChannelTypeTurboVideo, constant.ChannelTypeVVDance,
-		constant.ChannelTypeECloudDance, constant.ChannelTypeBytePlusDance, constant.ChannelTypeHCAtom:
+		constant.ChannelTypeECloudDance, constant.ChannelTypeBytePlusDance, constant.ChannelTypeHCAtom,
+		constant.ChannelTypeK23Seedance:
 		endpointTypes = []constant.EndpointType{constant.EndpointTypeSeedance}
 	case constant.ChannelTypeSub2API, constant.ChannelTypeNewAPI:
 		endpointTypes = []constant.EndpointType{

@@ -99,7 +99,7 @@ func volcArkTaskErrorResponse(taskErr *dto.TaskError) (int, dto.VolcArkTaskError
 	if message := strings.TrimSpace(taskErr.Message); message != "" {
 		response.Error.Message = message
 	}
-	if taskErr.Code == "ResourceNotFound" || taskErr.Code == "InvalidAction.RunningTaskDeletion" {
+	if taskErr.Code == "NotFound.TaskId" || taskErr.Code == "InvalidAction.RunningTaskDeletion" {
 		response.Error.Code = taskErr.Code
 		emptyParam := ""
 		response.Error.Param = &emptyParam
@@ -142,7 +142,7 @@ func DeleteVolcArkVideoTask(c *gin.Context) {
 		return
 	}
 	if !visible {
-		respondTaskError(c, dto.NewVolcArkTaskResourceNotFound(taskID, requestID))
+		respondTaskError(c, dto.NewVolcArkTaskNotFound(taskID))
 		return
 	}
 	arkStatus := relay.VolcArkVideoTaskStatus(task)

@@ -17,6 +17,7 @@ import (
 	byteplusdancepkg "github.com/QuantumNous/new-api/pkg/byteplusdance"
 	eclouddancepkg "github.com/QuantumNous/new-api/pkg/eclouddance"
 	hcatompkg "github.com/QuantumNous/new-api/pkg/hcatom"
+	k23seedancepkg "github.com/QuantumNous/new-api/pkg/k23seedance"
 	vvdancepkg "github.com/QuantumNous/new-api/pkg/vvdance"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/ollama"
@@ -565,6 +566,25 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 			return fmt.Errorf("HC Atom 不支持多密钥模式")
 		}
 	}
+	if channel.Type == constant.ChannelTypeK23Seedance {
+		if channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "" {
+			return fmt.Errorf("K23 Seedance 接入地址不能为空")
+		}
+		if _, err := k23seedancepkg.NormalizeHTTPSBaseURL(*channel.BaseURL); err != nil {
+			return fmt.Errorf("K23 Seedance 接入地址格式错误：%s", err.Error())
+		}
+		if _, err := k23seedancepkg.NormalizeProjectName(channel.GetSetting().AssetProjectName); err != nil {
+			return fmt.Errorf("K23 Seedance 素材 ProjectName 格式错误：%s", err.Error())
+		}
+		if isAdd || strings.TrimSpace(channel.Key) != "" {
+			if _, err := k23seedancepkg.NormalizeAPIKey(channel.Key); err != nil {
+				return fmt.Errorf("K23 Seedance 凭证格式错误：%s", err.Error())
+			}
+		}
+		if channel.ChannelInfo.IsMultiKey {
+			return fmt.Errorf("K23 Seedance 不支持多密钥模式")
+		}
+	}
 
 	if channel.Type == constant.ChannelTypeNewAPI && strings.TrimSpace(channel.GetBaseURL()) == "" {
 		return fmt.Errorf("New API channel base URL cannot be empty")
@@ -768,7 +788,8 @@ func AddChannel(c *gin.Context) {
 	if (addChannelRequest.Channel.Type == constant.ChannelTypeVVDance ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeECloudDance ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeBytePlusDance ||
-		addChannelRequest.Channel.Type == constant.ChannelTypeHCAtom) && addChannelRequest.Mode != "single" {
+		addChannelRequest.Channel.Type == constant.ChannelTypeHCAtom ||
+		addChannelRequest.Channel.Type == constant.ChannelTypeK23Seedance) && addChannelRequest.Mode != "single" {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": constant.GetChannelTypeName(addChannelRequest.Channel.Type) + " 只支持单凭证创建模式",
@@ -1148,9 +1169,21 @@ func UpdateChannel(c *gin.Context) {
 		// 继承原类型，避免把未提交的 int 零值误判为渠道类型切换。
 		channel.Type = originChannel.Type
 	}
+	if channel.Type == constant.ChannelTypeK23Seedance {
+		if _, baseURLProvided := requestData["base_url"]; baseURLProvided {
+			if channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "" {
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "K23 Seedance 接入地址不能为空"})
+				return
+			}
+			if _, err := k23seedancepkg.NormalizeHTTPSBaseURL(*channel.BaseURL); err != nil {
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "K23 Seedance 接入地址格式错误：" + err.Error()})
+				return
+			}
+		}
+	}
 	if _, settingProvided := requestData["setting"]; settingProvided &&
 		(channel.Type == constant.ChannelTypeTurboVideo || channel.Type == constant.ChannelTypeECloudDance ||
-			channel.Type == constant.ChannelTypeBytePlusDance) && !typeProvided {
+			channel.Type == constant.ChannelTypeBytePlusDance || channel.Type == constant.ChannelTypeK23Seedance) && !typeProvided {
 		// 普通管理员只提交 setting 时，首次通用校验尚未继承渠道类型，
 		// 这里按实际渠道补做素材配置校验，防止局部更新绕过地址格式和必填约束。
 		if err := channel.ValidateSettings(); err != nil {
@@ -1179,6 +1212,12 @@ func UpdateChannel(c *gin.Context) {
 				return
 			}
 		}
+		if channel.Type == constant.ChannelTypeK23Seedance {
+			if _, err := k23seedancepkg.NormalizeProjectName(channel.GetSetting().AssetProjectName); err != nil {
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "K23 Seedance 素材 ProjectName 格式错误：" + err.Error()})
+				return
+			}
+		}
 	}
 	originProxy := originChannel.GetSetting().Proxy
 	proxyChanged := false
@@ -1191,7 +1230,8 @@ func UpdateChannel(c *gin.Context) {
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
 	if (originChannel.Type == constant.ChannelTypeVVDance || originChannel.Type == constant.ChannelTypeECloudDance ||
-		originChannel.Type == constant.ChannelTypeBytePlusDance || originChannel.Type == constant.ChannelTypeHCAtom) &&
+		originChannel.Type == constant.ChannelTypeBytePlusDance || originChannel.Type == constant.ChannelTypeHCAtom ||
+		originChannel.Type == constant.ChannelTypeK23Seedance) &&
 		typeProvided &&
 		channel.Type != originChannel.Type &&
 		strings.TrimSpace(channel.Key) == "" {
@@ -1283,6 +1323,25 @@ func UpdateChannel(c *gin.Context) {
 		}
 		if _, err := hcatompkg.NormalizeAPIKey(channel.Key); err != nil {
 			c.JSON(http.StatusOK, gin.H{"success": false, "message": "HC Atom 凭证格式错误：" + err.Error()})
+			return
+		}
+	}
+	if channel.Type == constant.ChannelTypeK23Seedance {
+		hasKeyMode := channel.KeyMode != nil && strings.TrimSpace(*channel.KeyMode) != ""
+		hasMultiKeyMode := channel.MultiKeyMode != nil && strings.TrimSpace(*channel.MultiKeyMode) != "" && *channel.MultiKeyMode != "single"
+		if channel.ChannelInfo.IsMultiKey || hasKeyMode || hasMultiKeyMode {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "K23 Seedance 不支持多密钥或密钥追加模式"})
+			return
+		}
+		if strings.TrimSpace(channel.Key) == "" {
+			if originChannel.Type != constant.ChannelTypeK23Seedance {
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "切换为 K23 Seedance 渠道时必须填写新的 API Key"})
+				return
+			}
+			channel.Key = originChannel.Key
+		}
+		if _, err := k23seedancepkg.NormalizeAPIKey(channel.Key); err != nil {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "K23 Seedance 凭证格式错误：" + err.Error()})
 			return
 		}
 	}

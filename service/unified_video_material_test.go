@@ -143,6 +143,15 @@ func TestUnifiedVideoMaterialAssetPublicURLUsesRegisteredAdapterResponse(t *test
 			expected: "https://assets.example.com/hc-atom.png?signature=five",
 		},
 		{
+			name: "k23 response",
+			asset: &model.VideoAsset{
+				PublicAssetID: "asset-public-k23", Provider: model.VideoAssetProviderK23Seedance,
+				UpstreamAssetURL: "asset://upstream-k23",
+				RawResponse:      `{"ResponseMetadata":{"RequestId":"request-k23"},"Result":{"Id":"upstream-k23","URL":"https://assets.example.com/k23.png?signature=six","Status":"Active"}}`,
+			},
+			expected: "https://assets.example.com/k23.png?signature=six",
+		},
+		{
 			name: "upstream id is hidden",
 			asset: &model.VideoAsset{
 				PublicAssetID: "asset-public-fallback", Provider: model.VideoAssetProviderTurboVideo,
@@ -177,6 +186,17 @@ func newUnifiedVideoMaterialTestContext(t *testing.T, tokenID int, group string)
 	common.SetContextKey(ctx, constant.ContextKeyUserGroup, group)
 	common.SetContextKey(ctx, constant.ContextKeyUsingGroup, group)
 	return ctx
+}
+
+func TestArkUpstreamVideoMaterialPublicIDCapabilityIsK23Only(t *testing.T) {
+	ctx := newUnifiedVideoMaterialTestContext(t, 106, "default")
+	common.SetContextKey(ctx, constant.ContextKeyVolcArkVideoMaterial, true)
+
+	assert.True(t, useUpstreamVideoMaterialPublicIDsForArk(ctx, k23SeedanceVideoMaterialAdapter{}))
+	assert.False(t, useUpstreamVideoMaterialPublicIDsForArk(ctx, turboVideoMaterialAdapter{}))
+
+	bearerContext := newUnifiedVideoMaterialTestContext(t, 107, "default")
+	assert.False(t, useUpstreamVideoMaterialPublicIDsForArk(bearerContext, k23SeedanceVideoMaterialAdapter{}))
 }
 
 func TestUnifiedVideoMaterialCreateRateLimitIsSharedByUser(t *testing.T) {
@@ -254,6 +274,22 @@ func insertUnifiedTurboChannel(t *testing.T, id int, baseURL, group string, mult
 		ChannelInfo: model.ChannelInfo{
 			IsMultiKey: multiKey,
 		},
+	}).Error)
+}
+
+func insertUnifiedK23Channel(t *testing.T, id int, baseURL, group string) {
+	t.Helper()
+	setting, err := common.Marshal(relaydto.ChannelSettings{AssetProjectName: "default"})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Create(&model.Channel{
+		Id:      id,
+		Type:    constant.ChannelTypeK23Seedance,
+		Key:     "sk-k23",
+		Status:  common.ChannelStatusEnabled,
+		Name:    "k23-material",
+		BaseURL: common.GetPointer(baseURL),
+		Group:   group,
+		Setting: common.GetPointer(string(setting)),
 	}).Error)
 }
 
@@ -415,6 +451,112 @@ func TestUnifiedVideoMaterialCreateAssetIsIdempotent(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, videoMaterialIdempotencyResultConflict, conflictInfo.Result)
 	assert.Equal(t, firstRecord.Asset.PublicAssetID, conflictInfo.ExistingPublicAssetID)
+}
+
+func TestUnifiedVideoMaterialCreatesK23VideoAndAudioAssets(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var assetCreateCalls atomic.Int32
+	var createdAssetTypes []string
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-upstream"}}`)
+		case "CreateAsset":
+			var request k23CreateAssetRequest
+			require.NoError(t, common.DecodeJson(r.Body, &request))
+			createdAssetTypes = append(createdAssetTypes, request.AssetType)
+			assetID := fmt.Sprintf("asset-upstream-%d", assetCreateCalls.Add(1))
+			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"`+assetID+`"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useK23MaterialTestClient(t, server)
+	insertUnifiedK23Channel(t, 84, server.URL, "default")
+
+	group, materialErr := CreateUnifiedVideoAssetGroup(
+		newUnifiedVideoMaterialTestContext(t, 804, "default"),
+		dto.VolcArkCreateAssetGroupRequest{Name: "campaign"},
+	)
+	require.Nil(t, materialErr)
+	assert.True(t, strings.HasPrefix(group.PublicGroupID, "group-"))
+	assert.NotEqual(t, "group-upstream", group.PublicGroupID)
+	assert.Equal(t, "group-upstream", group.UpstreamGroupID)
+
+	for _, request := range []dto.VolcArkCreateAssetRequest{
+		{GroupID: group.PublicGroupID, Name: "reference-video", URL: "https://cdn.example.com/reference.mp4", AssetType: "Video"},
+		{GroupID: group.PublicGroupID, Name: "reference-audio", URL: "https://cdn.example.com/reference.mp3", AssetType: "Audio"},
+	} {
+		record, createErr := CreateUnifiedVideoAsset(newUnifiedVideoMaterialTestContext(t, 804, "default"), request)
+		require.Nil(t, createErr)
+		require.NotNil(t, record)
+		require.NotNil(t, record.Group)
+		assert.Equal(t, request.AssetType, record.Asset.AssetType)
+		assert.Equal(t, group.PublicGroupID, record.Group.PublicGroupID)
+		assert.Equal(t, model.VideoAssetProviderK23Seedance, record.Asset.Provider)
+		assert.True(t, strings.HasPrefix(record.Asset.PublicAssetID, "asset-"))
+		assert.NotEqual(t, record.Asset.UpstreamAssetID, record.Asset.PublicAssetID)
+	}
+
+	assert.Equal(t, []string{"Video", "Audio"}, createdAssetTypes)
+	assert.Equal(t, int32(2), assetCreateCalls.Load())
+	var assetCount int64
+	require.NoError(t, model.DB.Model(&model.VideoAsset{}).Count(&assetCount).Error)
+	assert.Equal(t, int64(2), assetCount)
+}
+
+func TestUnifiedVideoMaterialArkK23PersistsUpstreamPublicIDs(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-k23-upstream"}}`)
+		case "CreateAsset":
+			var request k23CreateAssetRequest
+			require.NoError(t, common.DecodeJson(r.Body, &request))
+			assert.Equal(t, "group-k23-upstream", request.GroupID)
+			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-k23-upstream"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useK23MaterialTestClient(t, server)
+	insertUnifiedK23Channel(t, 85, server.URL, "default")
+
+	ctx := newUnifiedVideoMaterialTestContext(t, 805, "default")
+	common.SetContextKey(ctx, constant.ContextKeyVolcArkVideoMaterial, true)
+	group, materialErr := CreateUnifiedVideoAssetGroup(ctx, dto.VolcArkCreateAssetGroupRequest{Name: "campaign"})
+	require.Nil(t, materialErr)
+	require.NotNil(t, group)
+	assert.Equal(t, "group-k23-upstream", group.PublicGroupID)
+	assert.Equal(t, group.PublicGroupID, group.UpstreamGroupID)
+
+	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(805, "group-k23-upstream")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, group.ID, storedGroup.ID)
+	assert.Equal(t, "group-k23-upstream", storedGroup.PublicGroupID)
+
+	assetCtx := newUnifiedVideoMaterialTestContext(t, 805, "default")
+	common.SetContextKey(assetCtx, constant.ContextKeyVolcArkVideoMaterial, true)
+	record, materialErr := CreateUnifiedVideoAsset(assetCtx, dto.VolcArkCreateAssetRequest{
+		GroupID: "group-k23-upstream",
+		Name:    "reference",
+		URL:     "https://cdn.example.com/reference.png",
+	})
+	require.Nil(t, materialErr)
+	require.NotNil(t, record)
+	assert.Equal(t, "asset-k23-upstream", record.Asset.PublicAssetID)
+	assert.Equal(t, record.Asset.PublicAssetID, record.Asset.UpstreamAssetID)
+
+	storedAsset, found, err := model.GetVideoAssetByTokenAndPublicID(805, "asset-k23-upstream")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, record.Asset.ID, storedAsset.ID)
+	assert.Equal(t, "asset-k23-upstream", storedAsset.PublicAssetID)
+	assert.Equal(t, "asset-k23-upstream", storedAsset.UpstreamAssetID)
 }
 
 func TestUnifiedVideoMaterialFailedIdempotencyReplayRecordsExistingAsset(t *testing.T) {

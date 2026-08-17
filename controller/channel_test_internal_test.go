@@ -355,6 +355,32 @@ func TestValidateHCAtomChannel(t *testing.T) {
 	require.ErrorContains(t, validateChannel(&multiKey, true), "不支持多密钥")
 }
 
+func TestValidateK23SeedanceChannel(t *testing.T) {
+	baseURL := "https://ai.k23.cn/seedance"
+	valid := &model.Channel{
+		Type: constant.ChannelTypeK23Seedance, BaseURL: &baseURL, Key: "sk-k23", Group: "default",
+	}
+	valid.SetSetting(dto.ChannelSettings{AssetProjectName: "default"})
+	require.NoError(t, validateChannel(valid, true))
+
+	insecureBaseURL := "http://ai.k23.cn/seedance"
+	invalidBaseURL := *valid
+	invalidBaseURL.BaseURL = &insecureBaseURL
+	require.ErrorContains(t, validateChannel(&invalidBaseURL, true), "接入地址格式错误")
+
+	invalidCredentials := *valid
+	invalidCredentials.Key = "key-one|key-two"
+	require.ErrorContains(t, validateChannel(&invalidCredentials, true), "凭证格式错误")
+
+	invalidProject := *valid
+	invalidProject.SetSetting(dto.ChannelSettings{AssetProjectName: "project\nother"})
+	require.ErrorContains(t, validateChannel(&invalidProject, true), "ProjectName 格式错误")
+
+	multiKey := *valid
+	multiKey.ChannelInfo.IsMultiKey = true
+	require.ErrorContains(t, validateChannel(&multiKey, true), "不支持多密钥")
+}
+
 func TestValidateBytePlusDanceChannel(t *testing.T) {
 	baseURL := "https://ark.ap-southeast.bytepluses.com/api/v3"
 	valid := &model.Channel{

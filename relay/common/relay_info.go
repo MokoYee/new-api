@@ -893,8 +893,8 @@ func (info *RelayInfo) HasSendResponse() bool {
 type TaskRelayInfo struct {
 	Action       string
 	OriginTaskID string
-	// PublicTaskID 是提交时预生成的 task_xxxx 格式公开 ID，
-	// 供 DoResponse 在返回给客户端时使用（避免暴露上游真实 ID）。
+	// PublicTaskID 默认是提交时预生成的平台公开 ID。
+	// K23 Ark 兼容入口在上游创建成功后将其替换为首次上游任务 ID，并按该值持久化。
 	PublicTaskID string
 	// PollingKey 是异步轮询实际使用的凭证。它允许适配器从组合渠道凭证中只保存必要部分。
 	PollingKey string
@@ -915,7 +915,7 @@ type TaskRelayInfo struct {
 	VideoAssetRepairRetried        bool
 
 	UpstreamRequestID string
-	// UpstreamTaskID 仅用于持久化和管理员排障，不得写入公开任务响应。
+	// UpstreamTaskID 用于轮询和管理员排障。除 K23 Ark 兼容入口外不得写入公开响应。
 	UpstreamTaskID string
 
 	ConsumeQuota bool

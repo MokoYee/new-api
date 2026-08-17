@@ -210,6 +210,23 @@ func TestBytePlusDanceMaterialSettingsKeepSensitiveFieldsProtected(t *testing.T)
 	assert.True(t, videoMaterialSettingHasSensitiveChanges(&sensitiveUpdate, origin))
 }
 
+func TestK23SeedanceProjectNameRequiresSensitivePermission(t *testing.T) {
+	origin := &model.Channel{
+		Type: constant.ChannelTypeK23Seedance,
+		Setting: common.GetPointer(
+			`{"asset_project_name":"production"}`,
+		),
+	}
+	updated := PatchChannel{Channel: model.Channel{
+		Type: constant.ChannelTypeK23Seedance,
+		Setting: common.GetPointer(
+			`{"asset_project_name":"another-project"}`,
+		),
+	}}
+
+	assert.True(t, videoMaterialSettingHasSensitiveChanges(&updated, origin))
+}
+
 func TestClearChannelReadOnlyFields(t *testing.T) {
 	channel := PatchChannel{Channel: model.Channel{
 		CreatedTime:        11,

@@ -257,6 +257,7 @@ func TestCompleteVideoAssetRepairSwitchesBindingWithCAS(t *testing.T) {
 	require.True(t, completed)
 
 	stored = getVideoAssetRepairFixture(t, asset.ID)
+	assert.Equal(t, "asset-repair-public", stored.PublicAssetID, "素材修复只能替换内部上游绑定")
 	assert.Equal(t, VideoAssetStatusCompleted, stored.Status)
 	assert.Equal(t, "record-new", stored.UpstreamRecordID)
 	assert.Equal(t, "upstream-new", stored.UpstreamAssetID)

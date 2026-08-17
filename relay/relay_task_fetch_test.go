@@ -246,7 +246,8 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 	require.NoError(t, model.MarkVolcArkTaskDeleted(arkTask.PrivateData.TokenId, arkTask.ID, now))
 	_, taskErr = videoFetchByIDRespBodyBuilder(arkContext)
 	require.NotNil(t, taskErr)
-	assert.Equal(t, "ResourceNotFound", taskErr.Code)
+	assert.Equal(t, "NotFound.TaskId", taskErr.Code)
+	assert.Equal(t, "The specified Task cgt-20260730175939-nbf6p is not found.", taskErr.Message)
 	assert.Equal(t, http.StatusNotFound, taskErr.StatusCode)
 
 	unifiedContext := newVideoTaskFetchContext(
@@ -268,7 +269,8 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 	)
 	_, taskErr = videoFetchByIDRespBodyBuilder(arkOtherTokenContext)
 	require.NotNil(t, taskErr)
-	assert.Equal(t, "ResourceNotFound", taskErr.Code)
+	assert.Equal(t, "NotFound.TaskId", taskErr.Code)
+	assert.Equal(t, "The specified Task cgt-20260730175939-nbf6p is not found.", taskErr.Message)
 
 	legacyTaskOnArkContext := newVideoTaskFetchContext(
 		"task_succeeded",
@@ -278,7 +280,8 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 	)
 	_, taskErr = videoFetchByIDRespBodyBuilder(legacyTaskOnArkContext)
 	require.NotNil(t, taskErr)
-	assert.Equal(t, "ResourceNotFound", taskErr.Code)
+	assert.Equal(t, "NotFound.TaskId", taskErr.Code)
+	assert.Equal(t, "The specified Task task_succeeded is not found.", taskErr.Message)
 }
 
 func TestOfficialVideoTaskFailureResponseRedactsProviderDetails(t *testing.T) {

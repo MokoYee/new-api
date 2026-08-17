@@ -120,6 +120,28 @@ func insertECloudDanceChannelForUpdate(t *testing.T) model.Channel {
 	return channel
 }
 
+func insertK23SeedanceChannelForUpdate(t *testing.T) model.Channel {
+	t.Helper()
+
+	baseURL := "https://ai.k23.cn/seedance"
+	setting := `{"asset_project_name":"default"}`
+	channel := model.Channel{
+		Id:            71,
+		Type:          constant.ChannelTypeK23Seedance,
+		Key:           "sk-k23",
+		Status:        common.ChannelStatusEnabled,
+		Name:          "k23-seedance",
+		BaseURL:       &baseURL,
+		Models:        "doubao-seedance-2-5-260628",
+		Group:         "default",
+		Setting:       common.GetPointer(setting),
+		OtherSettings: "{}",
+	}
+	require.NoError(t, model.DB.Create(&channel).Error)
+	require.NoError(t, channel.AddAbilities(nil))
+	return channel
+}
+
 func performChannelUpdate(t *testing.T, body string) (bool, string) {
 	t.Helper()
 
@@ -285,4 +307,17 @@ func TestUpdateChannelECloudDanceRejectsMaterialBaseURLPath(t *testing.T) {
 	success, message := performChannelUpdate(t, fmt.Sprintf(`{"id":%d,"setting":%q}`, origin.Id, setting))
 	assert.False(t, success)
 	assert.Contains(t, message, "without a path")
+}
+
+func TestUpdateChannelK23RejectsInsecurePartialBaseURL(t *testing.T) {
+	setupChannelUpdateTestDB(t)
+	origin := insertK23SeedanceChannelForUpdate(t)
+
+	success, message := performChannelUpdate(t, fmt.Sprintf(`{"id":%d,"base_url":"http://ai.k23.cn/seedance"}`, origin.Id))
+
+	assert.False(t, success)
+	assert.Contains(t, message, "HTTPS")
+	updated, err := model.GetChannelById(origin.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, "https://ai.k23.cn/seedance", updated.GetBaseURL())
 }

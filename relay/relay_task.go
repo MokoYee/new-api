@@ -418,7 +418,7 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *t
 	}
 	if !exist {
 		if relayconstant.IsVolcArkVideoTaskDetailPath(c.Request.URL.Path) {
-			taskResp = taskdto.NewVolcArkTaskResourceNotFound(taskId, c.GetString(common.RequestIdKey))
+			taskResp = taskdto.NewVolcArkTaskNotFound(taskId)
 			return
 		}
 		taskResp = service.TaskErrorWrapperLocal(errors.New("task_not_exist"), "task_not_exist", http.StatusBadRequest)

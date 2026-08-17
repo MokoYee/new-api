@@ -54,6 +54,11 @@ func TestChannelOwnerNameUsesAdaptorChannelName(t *testing.T) {
 			channelType: constant.ChannelTypeHCAtom,
 			expected:    string(constant.EndpointTypeSeedance),
 		},
+		{
+			name:        "k23 provider uses public protocol owner",
+			channelType: constant.ChannelTypeK23Seedance,
+			expected:    string(constant.EndpointTypeSeedance),
+		},
 	}
 
 	for _, tt := range tests {

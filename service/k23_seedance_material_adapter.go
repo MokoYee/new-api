@@ -1,0 +1,474 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
+	k23pkg "github.com/QuantumNous/new-api/pkg/k23seedance"
+)
+
+const k23MaterialVersion = "2024-01-01"
+
+type k23SeedanceVideoMaterialAdapter struct{}
+
+type k23MaterialResponse struct {
+	RawBody []byte
+	Result  json.RawMessage
+}
+
+type k23MaterialEnvelope struct {
+	ResponseMetadata struct {
+		RequestID string `json:"RequestId"`
+		Error     *struct {
+			Code    string `json:"Code"`
+			Message string `json:"Message"`
+		} `json:"Error,omitempty"`
+	} `json:"ResponseMetadata"`
+	Result json.RawMessage `json:"Result"`
+}
+
+type k23MaterialIDResult struct {
+	ID string `json:"Id"`
+}
+
+type k23MaterialAsset struct {
+	ID          string `json:"Id"`
+	GroupID     string `json:"GroupId"`
+	Name        string `json:"Name"`
+	URL         string `json:"URL"`
+	AssetType   string `json:"AssetType"`
+	Status      string `json:"Status"`
+	ProjectName string `json:"ProjectName"`
+	Error       struct {
+		Code    string `json:"Code"`
+		Message string `json:"Message"`
+	} `json:"Error"`
+}
+
+type k23CreateGroupRequest struct {
+	Name        string `json:"Name"`
+	Description string `json:"Description,omitempty"`
+	GroupType   string `json:"GroupType"`
+	ProjectName string `json:"ProjectName"`
+}
+
+type k23UpdateGroupRequest struct {
+	ID          string `json:"Id"`
+	Name        string `json:"Name"`
+	Description string `json:"Description,omitempty"`
+	ProjectName string `json:"ProjectName"`
+}
+
+type k23CreateAssetRequest struct {
+	GroupID     string `json:"GroupId"`
+	Name        string `json:"Name,omitempty"`
+	URL         string `json:"URL"`
+	AssetType   string `json:"AssetType"`
+	ProjectName string `json:"ProjectName"`
+}
+
+func (k23SeedanceVideoMaterialAdapter) Provider() string {
+	return model.VideoAssetProviderK23Seedance
+}
+
+func (k23SeedanceVideoMaterialAdapter) publicAssetURL(asset *model.VideoAsset) string {
+	if asset == nil || strings.TrimSpace(asset.RawResponse) == "" {
+		return ""
+	}
+	var envelope k23MaterialEnvelope
+	if common.UnmarshalJsonStr(asset.RawResponse, &envelope) != nil {
+		return ""
+	}
+	var upstreamAsset k23MaterialAsset
+	if common.Unmarshal(envelope.Result, &upstreamAsset) != nil {
+		return ""
+	}
+	return strings.TrimSpace(upstreamAsset.URL)
+}
+
+// K23 创建素材后会经历异步处理，提交任务前需刷新 pending 状态。
+func (k23SeedanceVideoMaterialAdapter) refreshPendingAssetOnTaskSubmit() {}
+
+// K23 的 Ark 兼容入口对外沿用上游素材身份；普通统一协议仍使用平台 ID。
+func (k23SeedanceVideoMaterialAdapter) useUpstreamPublicIDsForArk() {}
+
+func (k23SeedanceVideoMaterialAdapter) ValidateChannel(channel *model.Channel) error {
+	if channel == nil || channel.Type != constant.ChannelTypeK23Seedance || channel.ChannelInfo.IsMultiKey {
+		return fmt.Errorf("invalid stateful material channel")
+	}
+	if _, err := k23pkg.NormalizeAPIKey(channel.Key); err != nil {
+		return err
+	}
+	if _, err := k23pkg.NormalizeHTTPSBaseURL(channel.GetBaseURL()); err != nil {
+		return err
+	}
+	_, err := k23MaterialProjectName(channel)
+	return err
+}
+
+func (a k23SeedanceVideoMaterialAdapter) MaterialLibraryIdentity(channel *model.Channel) (string, error) {
+	if err := a.ValidateChannel(channel); err != nil {
+		return "", err
+	}
+	baseURL, err := k23pkg.NormalizeHTTPSBaseURL(channel.GetBaseURL())
+	if err != nil {
+		return "", err
+	}
+	apiKey, err := k23pkg.NormalizeAPIKey(channel.Key)
+	if err != nil {
+		return "", err
+	}
+	projectName, err := k23MaterialProjectName(channel)
+	if err != nil {
+		return "", err
+	}
+	return materialLibraryIdentity(a.Provider(), baseURL, projectName, apiKey)
+}
+
+func (a k23SeedanceVideoMaterialAdapter) CreateGroup(ctx context.Context, channel *model.Channel, input videoMaterialGroupInput) (string, *videoMaterialAdapterError) {
+	projectName, err := k23MaterialProjectName(channel)
+	if err != nil {
+		return "", &videoMaterialAdapterError{Cause: err}
+	}
+	groupType := strings.TrimSpace(input.GroupType)
+	if groupType == "" {
+		groupType = model.VideoAssetGroupTypeAIGC
+	}
+	body, err := common.Marshal(k23CreateGroupRequest{
+		Name: input.Name, Description: input.Description, GroupType: groupType, ProjectName: projectName,
+	})
+	if err != nil {
+		return "", &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "CreateAssetGroup", body)
+	if requestErr != nil {
+		return "", requestErr
+	}
+	var result k23MaterialIDResult
+	if err := common.Unmarshal(response.Result, &result); err != nil || strings.TrimSpace(result.ID) == "" {
+		if err == nil {
+			err = fmt.Errorf("upstream response is missing group id")
+		}
+		return "", &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	return strings.TrimSpace(result.ID), nil
+}
+
+func (a k23SeedanceVideoMaterialAdapter) UpdateGroup(ctx context.Context, channel *model.Channel, upstreamGroupID string, input videoMaterialGroupInput) *videoMaterialAdapterError {
+	upstreamGroupID = strings.TrimSpace(upstreamGroupID)
+	if upstreamGroupID == "" {
+		return nil
+	}
+	projectName, err := k23MaterialProjectName(channel)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	body, err := common.Marshal(k23UpdateGroupRequest{
+		ID: upstreamGroupID, Name: input.Name, Description: input.Description, ProjectName: projectName,
+	})
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	_, requestErr := a.do(ctx, channel, "UpdateAssetGroup", body)
+	return requestErr
+}
+
+func (a k23SeedanceVideoMaterialAdapter) DeleteGroup(ctx context.Context, channel *model.Channel, upstreamGroupID string) *videoMaterialAdapterError {
+	upstreamGroupID = strings.TrimSpace(upstreamGroupID)
+	if upstreamGroupID == "" {
+		return nil
+	}
+	projectName, err := k23MaterialProjectName(channel)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	body, err := k23MaterialIDBody(upstreamGroupID, projectName)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	_, requestErr := a.do(ctx, channel, "DeleteAssetGroup", body)
+	if requestErr != nil && requestErr.NotFound {
+		return nil
+	}
+	return requestErr
+}
+
+func (a k23SeedanceVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *model.Channel, input videoMaterialAssetInput) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
+	if err := a.ValidateAssetInput(input); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	assetType, err := normalizeUnifiedVideoMaterialAssetType(input.AssetType)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	projectName, err := k23MaterialProjectName(channel)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	upstreamGroupID := strings.TrimSpace(input.UpstreamGroupID)
+	fallbackGroupCreated := false
+	if upstreamGroupID == "" {
+		fallbackGroupID, groupErr := a.CreateGroup(ctx, channel, videoMaterialGroupInput{
+			Name:      "material-" + strings.ToLower(common.GetRandomString(12)),
+			GroupType: model.VideoAssetGroupTypeAIGC,
+		})
+		if groupErr != nil {
+			return nil, groupErr
+		}
+		upstreamGroupID = fallbackGroupID
+		fallbackGroupCreated = true
+	}
+	body, err := common.Marshal(k23CreateAssetRequest{
+		GroupID: upstreamGroupID, Name: input.Name, URL: input.URL, AssetType: assetType, ProjectName: projectName,
+	})
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "CreateAsset", body)
+	if requestErr != nil {
+		if fallbackGroupCreated && !requestErr.OutcomeUnknown {
+			if cleanupErr := a.DeleteGroup(ctx, channel, upstreamGroupID); cleanupErr != nil {
+				logger.LogWarn(ctx, fmt.Sprintf(
+					"failed to clean up K23 fallback material group channel_id=%d error=%q",
+					channel.Id, cleanupErr.Error(),
+				))
+			}
+		}
+		return nil, requestErr
+	}
+	var result k23MaterialIDResult
+	if err := common.Unmarshal(response.Result, &result); err != nil || strings.TrimSpace(result.ID) == "" {
+		if err == nil {
+			err = fmt.Errorf("upstream response is missing asset id")
+		}
+		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	assetID := strings.TrimSpace(result.ID)
+	binding := &videoMaterialAssetBinding{
+		UpstreamGroupID:  upstreamGroupID,
+		UpstreamAssetID:  assetID,
+		UpstreamAssetURL: model.VideoAssetURLPrefix + assetID,
+		Status:           "pending",
+		RawResponse:      string(response.RawBody),
+		NextPollAt:       common.GetTimestamp() + 5,
+	}
+	if fallbackGroupCreated {
+		binding.UpstreamRecordID = upstreamGroupID
+	}
+	return binding, nil
+}
+
+func (k23SeedanceVideoMaterialAdapter) ValidateAssetInput(input videoMaterialAssetInput) error {
+	_, err := normalizeUnifiedVideoMaterialAssetType(input.AssetType)
+	return err
+}
+
+func (a k23SeedanceVideoMaterialAdapter) RefreshAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
+	if asset == nil || strings.TrimSpace(asset.UpstreamAssetID) == "" {
+		return nil, nil
+	}
+	projectName, err := k23MaterialProjectName(channel)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	body, err := k23MaterialIDBody(asset.UpstreamAssetID, projectName)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "GetAsset", body)
+	if requestErr != nil {
+		return nil, requestErr
+	}
+	var upstreamAsset k23MaterialAsset
+	if err := common.Unmarshal(response.Result, &upstreamAsset); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	assetID := strings.TrimSpace(upstreamAsset.ID)
+	if assetID == "" {
+		assetID = strings.TrimSpace(asset.UpstreamAssetID)
+	}
+	status := normalizeK23AssetStatus(upstreamAsset.Status)
+	binding := &videoMaterialAssetBinding{
+		UpstreamRecordID: asset.UpstreamRecordID,
+		UpstreamGroupID:  strings.TrimSpace(upstreamAsset.GroupID),
+		UpstreamAssetID:  assetID,
+		UpstreamAssetURL: model.VideoAssetURLPrefix + assetID,
+		Status:           status,
+		RawResponse:      string(response.RawBody),
+		ErrorCode:        strings.TrimSpace(upstreamAsset.Error.Code),
+		Error:            strings.TrimSpace(upstreamAsset.Error.Message),
+	}
+	if status == "pending" {
+		binding.NextPollAt = common.GetTimestamp() + 5
+	}
+	if status == "failed" {
+		if binding.ErrorCode == "" {
+			binding.ErrorCode = "asset_processing_failed"
+		}
+		if binding.Error == "" {
+			binding.Error = "asset processing failed"
+		}
+	}
+	return binding, nil
+}
+
+func (a k23SeedanceVideoMaterialAdapter) UpdateAsset(ctx context.Context, channel *model.Channel, upstreamAssetID, name string) *videoMaterialAdapterError {
+	upstreamAssetID = strings.TrimSpace(upstreamAssetID)
+	if upstreamAssetID == "" {
+		return nil
+	}
+	projectName, err := k23MaterialProjectName(channel)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	body, err := common.Marshal(struct {
+		ID          string `json:"Id"`
+		Name        string `json:"Name"`
+		ProjectName string `json:"ProjectName"`
+	}{ID: upstreamAssetID, Name: name, ProjectName: projectName})
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	_, requestErr := a.do(ctx, channel, "UpdateAsset", body)
+	return requestErr
+}
+
+func (a k23SeedanceVideoMaterialAdapter) DeleteAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError {
+	if asset == nil || strings.TrimSpace(asset.UpstreamAssetID) == "" {
+		return nil
+	}
+	projectName, err := k23MaterialProjectName(channel)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	body, err := k23MaterialIDBody(asset.UpstreamAssetID, projectName)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	_, requestErr := a.do(ctx, channel, "DeleteAsset", body)
+	if requestErr != nil && !requestErr.NotFound {
+		return requestErr
+	}
+	fallbackGroupID := strings.TrimSpace(asset.UpstreamRecordID)
+	if fallbackGroupID == "" {
+		return nil
+	}
+	return a.DeleteGroup(ctx, channel, fallbackGroupID)
+}
+
+func (a k23SeedanceVideoMaterialAdapter) do(ctx context.Context, channel *model.Channel, action string, body []byte) (*k23MaterialResponse, *videoMaterialAdapterError) {
+	if err := a.ValidateChannel(channel); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	baseURL, err := k23pkg.NormalizeHTTPSBaseURL(channel.GetBaseURL())
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	apiKey, err := k23pkg.NormalizeAPIKey(channel.Key)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	target, err := url.Parse(baseURL + "/assets/?Action=" + url.QueryEscape(action) + "&Version=" + url.QueryEscape(k23MaterialVersion))
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	client, err := GetHttpClientWithProxy(strings.TrimSpace(channel.GetSetting().Proxy))
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	client = videoMaterialScopedHTTPClient(client, true)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), bytes.NewReader(body))
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Authorization", "Bearer "+apiKey)
+	req.Header.Set("Content-Type", "application/json")
+	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(ctx, channel, a.Provider(), http.MethodPost, target.String(), body)
+	response, err := executeVideoMaterialRequest(client, req)
+	if err != nil {
+		upstreamCall.finish(ctx, 0, nil, err)
+		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	upstreamCall.finish(ctx, response.StatusCode, response.Body, nil)
+
+	var envelope k23MaterialEnvelope
+	decodeErr := common.Unmarshal(response.Body, &envelope)
+	httpFailed := response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices
+	if decodeErr != nil || httpFailed || envelope.ResponseMetadata.Error != nil {
+		statusCode := response.StatusCode
+		if statusCode >= http.StatusOK && statusCode < http.StatusMultipleChoices {
+			statusCode = http.StatusBadGateway
+		}
+		code := ""
+		message := ""
+		if envelope.ResponseMetadata.Error != nil {
+			code = strings.TrimSpace(envelope.ResponseMetadata.Error.Code)
+			message = strings.TrimSpace(envelope.ResponseMetadata.Error.Message)
+		}
+		if code == "" && httpFailed {
+			code = fmt.Sprintf("HTTP_%d", response.StatusCode)
+		}
+		if message == "" {
+			message = http.StatusText(statusCode)
+		}
+		outcomeUnknown := response.StatusCode >= http.StatusInternalServerError ||
+			(response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest) ||
+			(!httpFailed && decodeErr != nil)
+		cause := fmt.Errorf("upstream material request failed: %s", firstNonEmptyString(message, code, http.StatusText(statusCode)))
+		if decodeErr != nil && !httpFailed {
+			cause = fmt.Errorf("decode upstream material response: %w", decodeErr)
+		}
+		return nil, &videoMaterialAdapterError{
+			Cause:           cause,
+			StatusCode:      statusCode,
+			ResponseBody:    append([]byte(nil), response.Body...),
+			UpstreamCode:    code,
+			UpstreamMessage: message,
+			OutcomeUnknown:  outcomeUnknown,
+			NotFound:        response.StatusCode == http.StatusNotFound,
+		}
+	}
+	return &k23MaterialResponse{RawBody: append([]byte(nil), response.Body...), Result: envelope.Result}, nil
+}
+
+func k23MaterialIDBody(id, projectName string) ([]byte, error) {
+	projectName, err := k23pkg.NormalizeProjectName(projectName)
+	if err != nil {
+		return nil, err
+	}
+	return common.Marshal(struct {
+		ID          string `json:"Id"`
+		ProjectName string `json:"ProjectName"`
+	}{ID: strings.TrimSpace(id), ProjectName: projectName})
+}
+
+func k23MaterialProjectName(channel *model.Channel) (string, error) {
+	if channel == nil {
+		return "", fmt.Errorf("material project name is required")
+	}
+	return k23pkg.NormalizeProjectName(channel.GetSetting().AssetProjectName)
+}
+
+func normalizeK23AssetStatus(status string) string {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "ACTIVE", "SUCCESS", "SUCCEEDED", "COMPLETED":
+		return model.VideoAssetStatusCompleted
+	case "FAILED", "FAILURE", "ERROR", "REJECTED":
+		return "failed"
+	default:
+		return "pending"
+	}
+}

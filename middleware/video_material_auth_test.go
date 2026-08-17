@@ -129,6 +129,7 @@ func TestVideoMaterialAuthDispatchAuthenticatesHMACAndRestoresTokenContext(t *te
 		assert.Equal(t, token.Key, c.GetString("token_key"))
 		assert.Equal(t, "default", common.GetContextKeyString(c, constant.ContextKeyUsingGroup))
 		assert.True(t, common.GetContextKeyBool(c, constant.ContextKeyUnifiedVideoMaterial))
+		assert.True(t, common.GetContextKeyBool(c, constant.ContextKeyVolcArkVideoMaterial))
 		var err error
 		bodySeenByHandler, err = io.ReadAll(c.Request.Body)
 		require.NoError(t, err)
@@ -142,6 +143,27 @@ func TestVideoMaterialAuthDispatchAuthenticatesHMACAndRestoresTokenContext(t *te
 
 	assert.Equal(t, http.StatusNoContent, recorder.Code)
 	assert.Equal(t, body, bodySeenByHandler)
+}
+
+func TestVideoMaterialAuthDispatchKeepsBearerOnPlatformPublicIDs(t *testing.T) {
+	_, token, _ := setupArkMaterialAuthTestDB(t)
+	token.Key = "bearermaterialkey"
+	require.NoError(t, model.DB.Model(&model.Token{}).Where("id = ?", token.Id).Update("key", token.Key).Error)
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.POST("/api/v3/", VideoMaterialAuthDispatch(), func(c *gin.Context) {
+		assert.True(t, common.GetContextKeyBool(c, constant.ContextKeyUnifiedVideoMaterial))
+		assert.False(t, common.GetContextKeyBool(c, constant.ContextKeyVolcArkVideoMaterial))
+		c.Status(http.StatusNoContent)
+	})
+	request := httptest.NewRequest(http.MethodPost, "/api/v3/?Action=ListAssets&Version=2024-01-01", strings.NewReader(`{}`))
+	request.Header.Set("Authorization", "Bearer sk-"+token.Key)
+	recorder := httptest.NewRecorder()
+
+	router.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusNoContent, recorder.Code)
 }
 
 func TestVideoMaterialAuthDispatchNeverFallsBackFromMalformedBearer(t *testing.T) {

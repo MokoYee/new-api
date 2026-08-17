@@ -387,6 +387,7 @@ func RebindActiveVideoAssetGroup(tokenID int, publicGroupID string, expected, re
 
 // VideoAssetGroupUpdate 通过指针区分“未更新”和“显式写入空字符串”。
 type VideoAssetGroupUpdate struct {
+	PublicGroupID   *string
 	UpstreamGroupID *string
 	Name            *string
 	Description     *string
@@ -403,7 +404,14 @@ func UpdateVideoAssetGroup(tokenID int, publicGroupID string, update VideoAssetG
 	if tokenID <= 0 || publicGroupID == "" {
 		return false, nil
 	}
-	updates := make(map[string]any, 8)
+	updates := make(map[string]any, 9)
+	if update.PublicGroupID != nil {
+		replacement := NormalizeVideoAssetGroupID(*update.PublicGroupID)
+		if replacement == "" {
+			return false, gorm.ErrInvalidData
+		}
+		updates["public_group_id"] = replacement
+	}
 	if update.UpstreamGroupID != nil {
 		updates["upstream_group_id"] = *update.UpstreamGroupID
 	}

@@ -411,6 +411,18 @@ func GetByTaskId(userId int, taskId string) (*Task, bool, error) {
 	return task, exist, err
 }
 
+// GetByTaskIdCandidates 返回同一用户下匹配公开任务 ID 的全部候选。
+// K23 Ark 任务使用上游 ID，查询方需要继续按 Token 和协议上下文收紧可见性。
+func GetByTaskIdCandidates(userID int, taskID string) ([]*Task, error) {
+	taskID = strings.TrimSpace(taskID)
+	if userID <= 0 || taskID == "" {
+		return nil, nil
+	}
+	var tasks []*Task
+	err := DB.Where("user_id = ? and task_id = ?", userID, taskID).Order("id desc").Find(&tasks).Error
+	return tasks, err
+}
+
 func GetByTaskIds(userId int, taskIds []any) ([]*Task, error) {
 	if len(taskIds) == 0 {
 		return nil, nil

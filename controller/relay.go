@@ -1156,8 +1156,8 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 	return true, nil
 }
 
-// officialVideoTaskCreatedResponse 保留 TurboVideo 已发布的任务创建响应契约。
-// id 与 task_id 均使用平台公开任务 ID，不得回传上游任务标识。
+// officialVideoTaskCreatedResponse 返回已经持久化的公开任务 ID。
+// 默认使用平台 ID；K23 Ark 兼容入口的 TaskID 是首次创建得到的上游任务 ID。
 func officialVideoTaskCreatedResponse(task *model.Task) *dto.OpenAIVideo {
 	response := dto.NewOpenAIVideo()
 	if task == nil {
