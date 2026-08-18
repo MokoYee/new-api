@@ -224,8 +224,7 @@ func validateK23ModelRequest(request *submitRequest, model string) error {
 	}
 	model = strings.ToLower(strings.TrimSpace(model))
 	isSeedance20 := strings.Contains(model, "seedance-2-0")
-	isLimitedResolutionModel := strings.Contains(model, "seedance-2-5") ||
-		strings.Contains(model, "seedance-2-0-mini") ||
+	isLimitedResolutionModel := strings.Contains(model, "seedance-2-0-mini") ||
 		strings.Contains(model, "seedance-2-0-fast")
 
 	maxDuration := min(maxSeedance25DurationSeconds, relaycommon.MaxTaskDurationSeconds)
