@@ -53,11 +53,12 @@ for (const key of domGlobals) {
   })
 }
 
-const { act } = await import('react')
+const { act, createRef } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { ModelPricingCopyDialog } = await import('../model-pricing-copy-dialog')
+const { ModelPricingEditorPanel } = await import('../model-pricing-sheet')
 
 const i18n = createInstance()
 await i18n.use(initReactI18next).init({
@@ -94,6 +95,36 @@ async function renderDialog(
       </I18nextProvider>
     )
   })
+}
+
+async function renderCopiedPricingEditor(allowNameEdit: boolean) {
+  const editorRef = createRef<{
+    commitDraft: () => Promise<{
+      name: string
+    } | null>
+  }>()
+  renderedHost = document.createElement('div')
+  document.body.append(renderedHost)
+  renderedRoot = createRoot(renderedHost)
+
+  await act(async () => {
+    renderedRoot?.render(
+      <I18nextProvider i18n={i18n}>
+        <ModelPricingEditorPanel
+          ref={editorRef}
+          editData={{
+            name: 'source-model-copy',
+            ratio: '1',
+            billingMode: 'per-token',
+          }}
+          allowNameEdit={allowNameEdit}
+          existingModelNames={['source-model', 'source-model-copy']}
+        />
+      </I18nextProvider>
+    )
+  })
+
+  return editorRef
 }
 
 function getInput(): HTMLInputElement {
@@ -173,12 +204,67 @@ describe('model pricing copy', () => {
     await renderDialog((name) => {
       copiedName = name
     })
+    await changeInput('')
 
     await submitCopy()
 
     assert.equal(copiedName, '')
     assert.equal(
       document.body.textContent?.includes('Model name is required'),
+      true
+    )
+  })
+
+  test('suggests an editable copied model name', async () => {
+    const copiedNames: string[] = []
+    await renderDialog((name) => copiedNames.push(name))
+
+    const input = getInput()
+    assert.equal(input.value, 'source-model-copy')
+    assert.equal(input.disabled, false)
+    assert.equal(input.readOnly, false)
+
+    await changeInput('source-model-custom')
+    await submitCopy()
+
+    assert.deepEqual(copiedNames, ['source-model-custom'])
+  })
+
+  test('allows a copied model name to be revised before saving', async () => {
+    const editorRef = await renderCopiedPricingEditor(true)
+    const input = getInput()
+    assert.equal(input.value, 'source-model-copy')
+    assert.equal(input.disabled, false)
+
+    await changeInput('source-model-custom')
+    const committed: Array<{ name: string } | null> = []
+    await act(async () => {
+      committed.push((await editorRef.current?.commitDraft()) ?? null)
+    })
+
+    assert.equal(committed[0]?.name, 'source-model-custom')
+  })
+
+  test('keeps ordinary existing model names locked', async () => {
+    await renderCopiedPricingEditor(false)
+
+    assert.equal(getInput().disabled, true)
+  })
+
+  test('rejects an existing model name during copied draft revision', async () => {
+    const editorRef = await renderCopiedPricingEditor(true)
+    await changeInput('source-model')
+
+    const committed: Array<{ name: string } | null> = []
+    await act(async () => {
+      committed.push((await editorRef.current?.commitDraft()) ?? null)
+    })
+
+    assert.equal(committed[0], null)
+    assert.equal(
+      document.body.textContent?.includes(
+        'A model with this name already exists.'
+      ),
       true
     )
   })

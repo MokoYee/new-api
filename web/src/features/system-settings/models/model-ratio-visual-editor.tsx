@@ -169,6 +169,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
   const [editData, setEditData] = useState<ModelRatioData | null>(null)
   const [copySource, setCopySource] = useState<ModelRatioData | null>(null)
   const [copyDialogOpen, setCopyDialogOpen] = useState(false)
+  const [editableCopyName, setEditableCopyName] = useState<string | null>(null)
   const [sorting, setSorting] = useState<SortingState>([])
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [globalFilter, setGlobalFilter] = useState('')
@@ -320,6 +321,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
 
   const handleEdit = useCallback(
     (model: ModelRow) => {
+      setEditableCopyName(null)
       setEditData(getEditablePricingData(model))
       setEditorOpen(true)
       if (isMobile) setSheetOpen(true)
@@ -328,6 +330,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
   )
 
   const handleAdd = useCallback(() => {
+    setEditableCopyName(null)
     setEditData(null)
     setEditorOpen(true)
     if (isMobile) setSheetOpen(true)
@@ -343,6 +346,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       setGlobalFilter((previous) => {
         const next = typeof updater === 'function' ? updater(previous) : updater
         if (next !== previous) {
+          setEditableCopyName(null)
           setEditData(null)
           setEditorOpen(false)
           setSheetOpen(false)
@@ -428,6 +432,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       )
 
       if (editData?.name === name) {
+        setEditableCopyName(null)
         setEditData(null)
         setEditorOpen(false)
         setSheetOpen(false)
@@ -513,7 +518,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
   }, [models, pagination.pageSize, table])
 
   const persistPricingData = useCallback(
-    (data: ModelRatioData, targetNames: string[] = [data.name]) => {
+    (
+      data: ModelRatioData,
+      targetNames: string[] = [data.name],
+      removedNames: string[] = []
+    ) => {
       const priceMap = safeJsonParse<Record<string, number>>(modelPrice, {
         fallback: {},
         silent: true,
@@ -564,6 +573,19 @@ const ModelRatioVisualEditorComponent = forwardRef<
         const parsed = Number.parseFloat(value)
         if (Number.isFinite(parsed)) target[name] = parsed
       }
+
+      removedNames.forEach((name) => {
+        delete priceMap[name]
+        delete ratioMap[name]
+        delete cacheMap[name]
+        delete createCacheMap[name]
+        delete completionMap[name]
+        delete imageMap[name]
+        delete audioMap[name]
+        delete audioCompletionMap[name]
+        delete billingModeMap[name]
+        delete billingExprMap[name]
+      })
 
       targetNames.forEach((name) => {
         delete priceMap[name]
@@ -653,6 +675,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       const copiedData = copyModelPricingData(copySource, name)
       pendingFocusNameRef.current = copiedData.name
       persistPricingData(copiedData)
+      setEditableCopyName(copiedData.name)
       setEditData(copiedData)
       setEditorOpen(true)
       if (isMobile) setSheetOpen(true)
@@ -685,9 +708,14 @@ const ModelRatioVisualEditorComponent = forwardRef<
 
     // Persist to the source model too, so targets never carry pricing the
     // source itself would lose if the editor draft were abandoned.
-    persistPricingData(sourceData, [
-      ...new Set([sourceData.name, ...targetNames]),
-    ])
+    const targetNameSet = new Set([sourceData.name, ...targetNames])
+    const removedNames: string[] = []
+    if (editableCopyName && editableCopyName !== sourceData.name) {
+      targetNameSet.delete(editableCopyName)
+      removedNames.push(editableCopyName)
+    }
+    persistPricingData(sourceData, [...targetNameSet], removedNames)
+    setEditableCopyName(null)
     table.resetRowSelection()
     toast.success(
       t('Applied {{name}} pricing to {{count}} models', {
@@ -695,7 +723,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
         count: targetNames.length,
       })
     )
-  }, [editData, editorOpen, persistPricingData, t, table])
+  }, [editData, editableCopyName, editorOpen, persistPricingData, t, table])
 
   useImperativeHandle(
     ref,
@@ -704,12 +732,18 @@ const ModelRatioVisualEditorComponent = forwardRef<
         if (!editorOpen || !editorPanelRef.current) return true
         const data = await editorPanelRef.current.commitDraft()
         if (!data) return false
-        persistPricingData(data)
+        const removedNames =
+          editableCopyName && editableCopyName !== data.name
+            ? [editableCopyName]
+            : []
+        if (editableCopyName) pendingFocusNameRef.current = data.name
+        persistPricingData(data, [data.name], removedNames)
+        setEditableCopyName(null)
         setEditData(data)
         return true
       },
     }),
-    [editorOpen, persistPricingData]
+    [editableCopyName, editorOpen, persistPricingData]
   )
 
   const hasRows = table.getRowModel().rows.length > 0
@@ -837,6 +871,8 @@ const ModelRatioVisualEditorComponent = forwardRef<
             <ModelPricingEditorPanel
               ref={editorPanelRef}
               editData={editData}
+              allowNameEdit={editableCopyName !== null}
+              existingModelNames={existingModelNames}
               onSave={onSave}
               isSaving={isSaving}
               className='h-full min-h-0'
@@ -877,6 +913,8 @@ const ModelRatioVisualEditorComponent = forwardRef<
           open={sheetOpen}
           onOpenChange={setSheetOpen}
           editData={editData}
+          allowNameEdit={editableCopyName !== null}
+          existingModelNames={existingModelNames}
           onSave={onSave}
           isSaving={isSaving}
         />

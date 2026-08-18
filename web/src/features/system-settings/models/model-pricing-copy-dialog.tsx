@@ -65,11 +65,11 @@ export function ModelPricingCopyDialog(props: ModelPricingCopyDialogProps) {
   )
   const form = useForm<z.infer<typeof schema>>({
     resolver: zodResolver(schema),
-    defaultValues: { name: '' },
+    defaultValues: { name: `${props.sourceName}-copy` },
   })
 
   useEffect(() => {
-    if (props.open) form.reset({ name: '' })
+    if (props.open) form.reset({ name: `${props.sourceName}-copy` })
   }, [form, props.open, props.sourceName])
 
   const handleSubmit = (values: z.infer<typeof schema>) => {

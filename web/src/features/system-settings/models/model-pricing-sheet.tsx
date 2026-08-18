@@ -89,6 +89,8 @@ type ModelPricingSheetProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   editData?: ModelRatioData | null
+  allowNameEdit?: boolean
+  existingModelNames?: readonly string[]
   onSave?: () => void | Promise<void>
   isSaving?: boolean
 }
@@ -108,7 +110,15 @@ export const ModelPricingSheet = forwardRef<
   ModelPricingEditorPanelHandle,
   ModelPricingSheetProps
 >(function ModelPricingSheet(
-  { open, onOpenChange, editData, onSave, isSaving },
+  {
+    open,
+    onOpenChange,
+    editData,
+    allowNameEdit,
+    existingModelNames,
+    onSave,
+    isSaving,
+  },
   ref
 ) {
   const { t } = useTranslation()
@@ -128,6 +138,8 @@ export const ModelPricingSheet = forwardRef<
         <ModelPricingEditorPanel
           ref={ref}
           editData={editData}
+          allowNameEdit={allowNameEdit}
+          existingModelNames={existingModelNames}
           onSave={onSave}
           isSaving={isSaving}
           className='h-full rounded-none border-0'
@@ -141,7 +153,14 @@ export const ModelPricingEditorPanel = forwardRef<
   ModelPricingEditorPanelHandle,
   ModelPricingEditorPanelProps
 >(function ModelPricingEditorPanel(
-  { editData, className, onSave, isSaving },
+  {
+    editData,
+    allowNameEdit = false,
+    existingModelNames = [],
+    className,
+    onSave,
+    isSaving,
+  },
   ref
 ) {
   const { t } = useTranslation()
@@ -438,6 +457,23 @@ export const ModelPricingEditorPanel = forwardRef<
     return true
   }, [form, laneEnabled, lanePrices, pricingMode, promptPrice, t])
 
+  const validateModelName = useCallback(() => {
+    const name = form.getValues('name').trim()
+    const canChangeName = !editData || allowNameEdit
+    if (
+      !canChangeName ||
+      name === editData?.name ||
+      !existingModelNames.includes(name)
+    ) {
+      return true
+    }
+
+    form.setError('name', {
+      message: t('A model with this name already exists.'),
+    })
+    return false
+  }, [allowNameEdit, editData, existingModelNames, form, t])
+
   const buildSubmitData = useCallback(
     (values: ModelPricingFormValues) => {
       const data: ModelRatioData = {
@@ -468,11 +504,13 @@ export const ModelPricingEditorPanel = forwardRef<
     () => ({
       commitDraft: async () => {
         const isValid = await form.trigger()
-        if (!isValid || !validatePricingValues()) return null
+        if (!isValid || !validateModelName() || !validatePricingValues()) {
+          return null
+        }
         return buildSubmitData(form.getValues())
       },
     }),
-    [form, validatePricingValues, buildSubmitData]
+    [form, validateModelName, validatePricingValues, buildSubmitData]
   )
 
   const showActions = Boolean(onSave)
@@ -526,7 +564,7 @@ export const ModelPricingEditorPanel = forwardRef<
                         <Input
                           placeholder={t('gpt-4')}
                           {...field}
-                          disabled={isEditMode}
+                          disabled={isEditMode && !allowNameEdit}
                         />
                       </FormControl>
                       <FormDescription>
