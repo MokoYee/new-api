@@ -36,6 +36,8 @@ import {
   type AudioClip,
 } from '../dialogs/audio-preview-dialog'
 import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
+import { ModelBadge } from '../model-badge'
+import { TaskCostDisplay } from '../task-cost-display'
 import { useUsageLogsContext } from '../usage-logs-provider'
 import {
   createDurationColumn,
@@ -181,6 +183,17 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
 
   columns.push(
     {
+      accessorKey: 'model',
+      header: t('Model'),
+      cell: ({ row }) => {
+        const modelName = row.getValue('model') as string
+        if (!modelName) {
+          return <span className='text-muted-foreground/60 text-xs'>-</span>
+        }
+        return <ModelBadge modelName={modelName} />
+      },
+    },
+    {
       accessorKey: 'request_id',
       header: t('Request ID'),
       cell: ({ row }) => {
@@ -268,6 +281,16 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
       resolveThresholds: (log) => getVideoTaskDurationThresholds(log.duration),
       colorTone: 'subtle',
     }),
+    {
+      accessorKey: 'quota',
+      header: t('Cost'),
+      cell: ({ row }) => (
+        <TaskCostDisplay
+          quota={row.getValue('quota') as number}
+          status={row.original.status}
+        />
+      ),
+    },
     {
       accessorKey: 'status',
       header: t('Status'),

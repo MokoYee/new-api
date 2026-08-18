@@ -318,11 +318,13 @@ export interface TaskLog {
   user_id: number
   username?: string
   platform: string // Public task platform such as seedance, suno, or kling.
+  model?: string // 客户端请求的模型，不公开映射后的上游模型。
   task_id: string
   request_id?: string
   upstream_task_id?: string
   action: string // MUSIC, LYRICS, GENERATE, TEXT_GENERATE, etc.
   channel_id: number
+  quota: number // 当前任务净费用；终态结算前表示预扣费。
   submit_time: number // seconds
   finish_time?: number // seconds
   duration?: number // Requested output duration in seconds; -1 means automatic.

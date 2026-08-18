@@ -39,6 +39,7 @@ type TaskDto struct {
 	// UpstreamTaskID 仅由管理员任务日志接口填充，不得进入普通用户响应。
 	UpstreamTaskID string          `json:"upstream_task_id,omitempty"`
 	Platform       string          `json:"platform"`
+	Model          string          `json:"model,omitempty"`
 	UserId         int             `json:"user_id"`
 	Group          string          `json:"group"`
 	ChannelId      int             `json:"channel_id"`

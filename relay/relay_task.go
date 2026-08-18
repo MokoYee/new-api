@@ -623,12 +623,17 @@ func TaskModel2Dto(task *model.Task) *taskdto.TaskDto {
 	} else if task.PrivateData.VolcArkContext != nil {
 		duration = task.PrivateData.VolcArkContext.Duration
 	}
+	modelName := strings.TrimSpace(task.Properties.OriginModelName)
+	if modelName == "" && task.PrivateData.BillingContext != nil {
+		modelName = strings.TrimSpace(task.PrivateData.BillingContext.OriginModelName)
+	}
 	return &taskdto.TaskDto{
 		ID:         task.ID,
 		CreatedAt:  task.CreatedAt,
 		UpdatedAt:  task.UpdatedAt,
 		TaskID:     task.TaskID,
 		Platform:   string(task.Platform),
+		Model:      modelName,
 		UserId:     task.UserId,
 		Group:      task.Group,
 		ChannelId:  task.ChannelId,

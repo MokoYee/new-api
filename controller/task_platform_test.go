@@ -56,6 +56,11 @@ func TestTaskLogDTOOnlyExposesUpstreamTaskIDToAdmin(t *testing.T) {
 		TaskID:    "task-public",
 		RequestId: "req-submit",
 		UserId:    987654,
+		Quota:     123456,
+		Properties: model.Properties{
+			OriginModelName:   "dreamina-seedance-2-0",
+			UpstreamModelName: "provider-internal-model",
+		},
 		PrivateData: model.TaskPrivateData{
 			UpstreamTaskID: "cms-upstream",
 		},
@@ -64,6 +69,8 @@ func TestTaskLogDTOOnlyExposesUpstreamTaskIDToAdmin(t *testing.T) {
 	userItems := tasksToDto([]*model.Task{task}, false)
 	require.Len(t, userItems, 1)
 	assert.Equal(t, "req-submit", userItems[0].RequestID)
+	assert.Equal(t, "dreamina-seedance-2-0", userItems[0].Model)
+	assert.Equal(t, 123456, userItems[0].Quota)
 	assert.Empty(t, userItems[0].UpstreamTaskID)
 
 	originalDB := model.DB
@@ -76,5 +83,7 @@ func TestTaskLogDTOOnlyExposesUpstreamTaskIDToAdmin(t *testing.T) {
 	adminItems := tasksToDto([]*model.Task{task}, true)
 	require.Len(t, adminItems, 1)
 	assert.Equal(t, "req-submit", adminItems[0].RequestID)
+	assert.Equal(t, "dreamina-seedance-2-0", adminItems[0].Model)
+	assert.Equal(t, 123456, adminItems[0].Quota)
 	assert.Equal(t, "cms-upstream", adminItems[0].UpstreamTaskID)
 }

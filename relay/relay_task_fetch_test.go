@@ -330,6 +330,53 @@ func TestTaskModel2DtoReturnsRequestedVideoDuration(t *testing.T) {
 	assert.Zero(t, TaskModel2Dto(task).Duration)
 }
 
+func TestTaskModel2DtoReturnsPublicModelAndNetQuota(t *testing.T) {
+	tests := []struct {
+		name      string
+		task      *model.Task
+		wantModel string
+	}{
+		{
+			name: "prefer requested model snapshot",
+			task: &model.Task{
+				Properties: model.Properties{
+					OriginModelName:   "dreamina-seedance-2-0",
+					UpstreamModelName: "provider-internal-model",
+				},
+				PrivateData: model.TaskPrivateData{
+					BillingContext: &model.TaskBillingContext{OriginModelName: "legacy-model"},
+				},
+			},
+			wantModel: "dreamina-seedance-2-0",
+		},
+		{
+			name: "fall back to billing snapshot for historical task",
+			task: &model.Task{
+				PrivateData: model.TaskPrivateData{
+					BillingContext: &model.TaskBillingContext{OriginModelName: "doubao-seedance-2-0"},
+				},
+			},
+			wantModel: "doubao-seedance-2-0",
+		},
+		{
+			name: "do not expose upstream model as requested model",
+			task: &model.Task{
+				Properties: model.Properties{UpstreamModelName: "provider-internal-model"},
+			},
+		},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			testCase.task.Quota = 123456
+			response := TaskModel2Dto(testCase.task)
+
+			assert.Equal(t, testCase.wantModel, response.Model)
+			assert.Equal(t, 123456, response.Quota)
+		})
+	}
+}
+
 func TestOfficialVideoTaskFailureResponseFallsBackWithoutReason(t *testing.T) {
 	response := TaskModel2VideoGenerationTask(&model.Task{
 		TaskID: "task_public",

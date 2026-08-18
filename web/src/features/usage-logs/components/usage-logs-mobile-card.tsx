@@ -388,6 +388,8 @@ function TaskLogsCard<TData>({
       </div>
 
       <div className='grid grid-cols-2 gap-1.5'>
+        <SummaryField label={t('Model')} cell={cells.get('model')} />
+        <SummaryField label={t('Cost')} cell={cells.get('quota')} />
         <SummaryField label={t('Submit Time')} cell={submitTimeCell} />
         <SummaryField label={t('User')} cell={cells.get('user')} primaryOnly />
         <SummaryField
