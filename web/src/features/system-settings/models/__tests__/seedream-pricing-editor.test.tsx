@@ -118,6 +118,26 @@ function WanHarness() {
   )
 }
 
+function TimeTierHarness() {
+  const [billingExpr, setBillingExpr] = useState(
+    '((hour("Asia/Shanghai") >= 9 && hour("Asia/Shanghai") < 12) || (hour("Asia/Shanghai") >= 14 && hour("Asia/Shanghai") < 18)) ? tier("peak", p * 0.441176470588 + cr * 0.014705882353 + c * 1.323529411765) : tier("off_peak", p * 0.220588235294 + cr * 0.007352941176 + c * 0.661764705882)'
+  )
+  const [requestRuleExpr, setRequestRuleExpr] = useState('')
+
+  return (
+    <I18nextProvider i18n={i18n}>
+      <TieredPricingEditor
+        modelName='DeepSeek-V4-Flash'
+        billingExpr={billingExpr}
+        requestRuleExpr={requestRuleExpr}
+        onBillingExprChange={setBillingExpr}
+        onRequestRuleExprChange={setRequestRuleExpr}
+      />
+      <output data-testid='billing-expression'>{billingExpr}</output>
+    </I18nextProvider>
+  )
+}
+
 function changeInputValue(input: HTMLInputElement, value: string) {
   const valueSetter = Object.getOwnPropertyDescriptor(
     domWindow.HTMLInputElement.prototype,
@@ -223,6 +243,29 @@ describe('Seedream pricing editor mode switching', () => {
     await selectEditorMode(container, 'Visual editor')
     assert.equal(container.textContent?.includes('Video pricing matrix'), true)
     assert.equal(expressionOutput.textContent?.includes('* 0.65'), true)
+
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  test('keeps time-based expressions when visual mode cannot represent them', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+
+    await act(async () => root.render(<TimeTierHarness />))
+    const expressionOutput = container.querySelector<HTMLOutputElement>(
+      '[data-testid="billing-expression"]'
+    )
+    assert.ok(expressionOutput)
+    const originalExpression = expressionOutput.textContent
+
+    await selectEditorMode(container, 'Visual editor')
+
+    const rawEditor = container.querySelector<HTMLTextAreaElement>('textarea')
+    assert.ok(rawEditor)
+    assert.equal(rawEditor.value, originalExpression)
+    assert.equal(expressionOutput.textContent, originalExpression)
 
     await act(async () => root.unmount())
     container.remove()

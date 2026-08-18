@@ -188,15 +188,28 @@ func newUnifiedVideoMaterialTestContext(t *testing.T, tokenID int, group string)
 	return ctx
 }
 
-func TestArkUpstreamVideoMaterialPublicIDCapabilityIsK23Only(t *testing.T) {
-	ctx := newUnifiedVideoMaterialTestContext(t, 106, "default")
-	common.SetContextKey(ctx, constant.ContextKeyVolcArkVideoMaterial, true)
+func TestArkUpstreamVideoMaterialPublicIDCapabilitySupportsBothAuthModesForK23Only(t *testing.T) {
+	for _, testCase := range []struct {
+		name string
+		hmac bool
+	}{
+		{name: "bearer api key"},
+		{name: "ark ak sk", hmac: true},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := newUnifiedVideoMaterialTestContext(t, 106, "default")
+			common.SetContextKey(ctx, constant.ContextKeyUnifiedVideoMaterial, true)
+			if testCase.hmac {
+				common.SetContextKey(ctx, constant.ContextKeyVolcArkVideoMaterial, true)
+			}
 
-	assert.True(t, useUpstreamVideoMaterialPublicIDsForArk(ctx, k23SeedanceVideoMaterialAdapter{}))
-	assert.False(t, useUpstreamVideoMaterialPublicIDsForArk(ctx, turboVideoMaterialAdapter{}))
+			assert.True(t, useUpstreamVideoMaterialPublicIDsForArk(ctx, k23SeedanceVideoMaterialAdapter{}))
+			assert.False(t, useUpstreamVideoMaterialPublicIDsForArk(ctx, turboVideoMaterialAdapter{}))
+		})
+	}
 
-	bearerContext := newUnifiedVideoMaterialTestContext(t, 107, "default")
-	assert.False(t, useUpstreamVideoMaterialPublicIDsForArk(bearerContext, k23SeedanceVideoMaterialAdapter{}))
+	nonArkContext := newUnifiedVideoMaterialTestContext(t, 107, "default")
+	assert.False(t, useUpstreamVideoMaterialPublicIDsForArk(nonArkContext, k23SeedanceVideoMaterialAdapter{}))
 }
 
 func TestUnifiedVideoMaterialCreateRateLimitIsSharedByUser(t *testing.T) {
@@ -506,7 +519,7 @@ func TestUnifiedVideoMaterialCreatesK23VideoAndAudioAssets(t *testing.T) {
 	assert.Equal(t, int64(2), assetCount)
 }
 
-func TestUnifiedVideoMaterialArkK23PersistsUpstreamPublicIDs(t *testing.T) {
+func TestUnifiedVideoMaterialArkK23BearerPersistsUpstreamPublicIDs(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("Action") {
@@ -526,7 +539,7 @@ func TestUnifiedVideoMaterialArkK23PersistsUpstreamPublicIDs(t *testing.T) {
 	insertUnifiedK23Channel(t, 85, server.URL, "default")
 
 	ctx := newUnifiedVideoMaterialTestContext(t, 805, "default")
-	common.SetContextKey(ctx, constant.ContextKeyVolcArkVideoMaterial, true)
+	common.SetContextKey(ctx, constant.ContextKeyUnifiedVideoMaterial, true)
 	group, materialErr := CreateUnifiedVideoAssetGroup(ctx, dto.VolcArkCreateAssetGroupRequest{Name: "campaign"})
 	require.Nil(t, materialErr)
 	require.NotNil(t, group)
@@ -540,7 +553,7 @@ func TestUnifiedVideoMaterialArkK23PersistsUpstreamPublicIDs(t *testing.T) {
 	assert.Equal(t, "group-k23-upstream", storedGroup.PublicGroupID)
 
 	assetCtx := newUnifiedVideoMaterialTestContext(t, 805, "default")
-	common.SetContextKey(assetCtx, constant.ContextKeyVolcArkVideoMaterial, true)
+	common.SetContextKey(assetCtx, constant.ContextKeyUnifiedVideoMaterial, true)
 	record, materialErr := CreateUnifiedVideoAsset(assetCtx, dto.VolcArkCreateAssetRequest{
 		GroupID: "group-k23-upstream",
 		Name:    "reference",

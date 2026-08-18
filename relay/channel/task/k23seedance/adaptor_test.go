@@ -1,6 +1,7 @@
 package k23seedance
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -69,8 +70,8 @@ func TestK23TaskValidationRejectsBillingAndLifecycleBoundaryViolations(t *testin
 		{name: "duration below minimum", body: `{"model":"doubao-seedance-2-5","content":[{"type":"text","text":"x"}],"duration":3}`},
 		{name: "duration above maximum", body: `{"model":"doubao-seedance-2-5","content":[{"type":"text","text":"x"}],"duration":31}`},
 		{name: "seedance 2.0 duration above maximum", body: `{"model":"doubao-seedance-2-0-260128","content":[{"type":"text","text":"x"}],"duration":16}`},
-		{name: "seedance 2.5 unsupported resolution", body: `{"model":"doubao-seedance-2-5-260628","content":[{"type":"text","text":"x"}],"resolution":"1080p"}`},
 		{name: "seedance 2.0 mini unsupported resolution", body: `{"model":"doubao-seedance-2-0-mini-260615","content":[{"type":"text","text":"x"}],"resolution":"4k"}`},
+		{name: "seedance 2.0 fast unsupported resolution", body: `{"model":"doubao-seedance-2-0-fast-260128","content":[{"type":"text","text":"x"}],"resolution":"1080p"}`},
 		{name: "seedance 2.0 output format", body: `{"model":"doubao-seedance-2-0-260128","content":[{"type":"text","text":"x"}],"output_format":"mp4"}`},
 		{name: "seedance 2.0 omni reference type", body: `{"model":"doubao-seedance-2-0-260128","content":[{"type":"text","text":"x"}],"omni_reference_task_type":"reference"}`},
 		{name: "priority above maximum", body: `{"model":"doubao-seedance-2-5","content":[{"type":"text","text":"x"}],"priority":10}`},
@@ -85,6 +86,19 @@ func TestK23TaskValidationRejectsBillingAndLifecycleBoundaryViolations(t *testin
 			taskErr := newK23TaskAdaptor().ValidateRequestAndSetAction(newK23TaskContext(test.body), &relaycommon.RelayInfo{})
 			require.NotNil(t, taskErr)
 			assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+		})
+	}
+}
+
+func TestK23TaskValidationAllowsSeedance25EvolvingResolutions(t *testing.T) {
+	for _, resolution := range []string{"1080p", "4k"} {
+		t.Run(resolution, func(t *testing.T) {
+			body := fmt.Sprintf(
+				`{"model":"doubao-seedance-2-5-260628","content":[{"type":"text","text":"x"}],"resolution":%q}`,
+				resolution,
+			)
+			taskErr := newK23TaskAdaptor().ValidateRequestAndSetAction(newK23TaskContext(body), &relaycommon.RelayInfo{})
+			require.Nil(t, taskErr)
 		})
 	}
 }

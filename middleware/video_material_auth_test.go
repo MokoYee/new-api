@@ -145,7 +145,7 @@ func TestVideoMaterialAuthDispatchAuthenticatesHMACAndRestoresTokenContext(t *te
 	assert.Equal(t, body, bodySeenByHandler)
 }
 
-func TestVideoMaterialAuthDispatchKeepsBearerOnPlatformPublicIDs(t *testing.T) {
+func TestVideoMaterialAuthDispatchMarksBearerAsUnifiedMaterialRequest(t *testing.T) {
 	_, token, _ := setupArkMaterialAuthTestDB(t)
 	token.Key = "bearermaterialkey"
 	require.NoError(t, model.DB.Model(&model.Token{}).Where("id = ?", token.Id).Update("key", token.Key).Error)
