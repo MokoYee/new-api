@@ -95,7 +95,6 @@ import {
   type VideoPricingRow,
   type VisualConfig,
   type VisualTier,
-  createDefaultVisualConfig,
   evalExprLocally,
   exprUsesExtraVars,
   generateExprFromPerSecondVideoPricingConfig,
@@ -2294,10 +2293,14 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
           setVideoPricingConfig(null)
           setSeedreamPricingConfig(null)
         } else {
-          setVisualConfig(createDefaultVisualConfig())
-          setPerSecondVideoPricingConfig(null)
-          setVideoPricingConfig(null)
-          setSeedreamPricingConfig(null)
+          // 不可视化表达式不能静默替换成零价默认档位，否则用户切回表达式
+          // 或点击保存时会丢失原始计费规则。保持 Raw 模式让用户继续编辑。
+          toast.error(
+            t(
+              'This expression is too complex for the visual editor. Please switch to expression mode to edit.'
+            )
+          )
+          return
         }
         const parsedGroups = tryParseRequestRuleExpr(ruleStr)
         setRequestRuleGroups(parsedGroups || [])
@@ -2326,6 +2329,7 @@ export const TieredPricingEditor = memo(function TieredPricingEditor({
       visualConfig,
       requestRuleGroups,
       onRequestRuleExprChange,
+      t,
     ]
   )
 

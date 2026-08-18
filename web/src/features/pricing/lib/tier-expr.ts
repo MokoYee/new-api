@@ -620,6 +620,58 @@ export type EvalResult = {
   error: string | null
 }
 
+type TimePart = 'hour' | 'minute' | 'month' | 'day' | 'weekday'
+
+const WEEKDAY_INDEX: Record<string, number> = {
+  Sun: 0,
+  Mon: 1,
+  Tue: 2,
+  Wed: 3,
+  Thu: 4,
+  Fri: 5,
+  Sat: 6,
+}
+
+function normalizeEstimatorTimeZone(timeZone: unknown): string {
+  if (typeof timeZone !== 'string') return 'UTC'
+  const normalized = timeZone.trim()
+  if (!normalized) return 'UTC'
+  try {
+    // 与后端 time.LoadLocation 的失败回退保持一致，避免预览器因时区配置中断。
+    new Intl.DateTimeFormat('en-US', { timeZone: normalized }).format()
+    return normalized
+  } catch {
+    return 'UTC'
+  }
+}
+
+function getEstimatorTimePart(timeZone: unknown, part: TimePart): number {
+  const resolvedTimeZone = normalizeEstimatorTimeZone(timeZone)
+  const date = new Date()
+  const options: Intl.DateTimeFormatOptions = {
+    timeZone: resolvedTimeZone,
+  }
+
+  if (part === 'hour') {
+    options.hour = 'numeric'
+    options.hourCycle = 'h23'
+  } else if (part === 'minute') {
+    options.minute = 'numeric'
+  } else if (part === 'month') {
+    options.month = 'numeric'
+  } else if (part === 'day') {
+    options.day = 'numeric'
+  } else {
+    options.weekday = 'short'
+  }
+
+  const value = new Intl.DateTimeFormat('en-US', options)
+    .formatToParts(date)
+    .find((item) => item.type === part)?.value
+  if (part === 'weekday') return WEEKDAY_INDEX[value ?? ''] ?? 0
+  return Number(value) || 0
+}
+
 export function evalExprLocally(
   exprStr: string,
   promptTokens: number,
@@ -671,6 +723,11 @@ export function evalExprLocally(
       abs: Math.abs,
       ceil: Math.ceil,
       floor: Math.floor,
+      hour: (timeZone: unknown) => getEstimatorTimePart(timeZone, 'hour'),
+      minute: (timeZone: unknown) => getEstimatorTimePart(timeZone, 'minute'),
+      weekday: (timeZone: unknown) => getEstimatorTimePart(timeZone, 'weekday'),
+      month: (timeZone: unknown) => getEstimatorTimePart(timeZone, 'month'),
+      day: (timeZone: unknown) => getEstimatorTimePart(timeZone, 'day'),
       in_img: imageCountValues.inputImages,
       out_img: imageCountValues.outputImages,
       out_img_large: imageCountValues.largeOutputImages,
