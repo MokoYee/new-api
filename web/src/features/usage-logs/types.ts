@@ -261,6 +261,8 @@ export interface LogOtherData {
   is_task?: boolean
   task_id?: string
   reason?: string
+  pre_consumed_quota?: number
+  actual_quota?: number
   // Subscription billing fields
   subscription_plan_id?: string
   subscription_plan_title?: string
@@ -324,6 +326,7 @@ export interface TaskLog {
   upstream_task_id?: string
   action: string // MUSIC, LYRICS, GENERATE, TEXT_GENERATE, etc.
   channel_id: number
+  channel_name?: string
   quota: number // 当前任务净费用；终态结算前表示预扣费。
   submit_time: number // seconds
   finish_time?: number // seconds

@@ -66,17 +66,27 @@ func GetUserTask(c *gin.Context) {
 
 func tasksToDto(tasks []*model.Task, fillUser bool) []*dto.TaskDto {
 	var userIdMap map[int]*model.UserBase
+	var channelNameByID map[int]string
 	if fillUser {
 		userIdMap = make(map[int]*model.UserBase)
 		userIds := types.NewSet[int]()
+		channelIDs := types.NewSet[int]()
 		for _, task := range tasks {
 			userIds.Add(task.UserId)
+			if task.ChannelId > 0 {
+				channelIDs.Add(task.ChannelId)
+			}
 		}
 		for _, userId := range userIds.Items() {
 			cacheUser, err := model.GetUserCache(userId)
 			if err == nil {
 				userIdMap[userId] = cacheUser
 			}
+		}
+		var err error
+		channelNameByID, err = model.GetChannelNamesByIds(channelIDs.Items())
+		if err != nil {
+			common.SysError("failed to load task channel names: " + err.Error())
 		}
 	}
 	result := make([]*dto.TaskDto, len(tasks))
@@ -90,6 +100,7 @@ func tasksToDto(tasks []*model.Task, fillUser bool) []*dto.TaskDto {
 		item.RequestID = task.GetRequestID()
 		if fillUser {
 			item.UpstreamTaskID = task.PrivateData.UpstreamTaskID
+			item.ChannelName = channelNameByID[task.ChannelId]
 		}
 		modelName := task.Properties.OriginModelName
 		if modelName == "" {

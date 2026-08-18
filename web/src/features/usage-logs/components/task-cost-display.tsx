@@ -16,7 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { HourglassIcon } from '@hugeicons/core-free-icons'
+import { HugeiconsIcon } from '@hugeicons/react'
 import { useTranslation } from 'react-i18next'
+
+import { Badge } from '@/components/ui/badge'
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from '@/components/ui/tooltip'
 
 import { TASK_STATUS } from '../constants'
 import { LogCostDisplay } from './log-cost-display'
@@ -33,15 +43,37 @@ function isTaskCostPreConsumed(status: string): boolean {
 export function TaskCostDisplay(props: TaskCostDisplayProps) {
   const { t } = useTranslation()
   const preConsumed = isTaskCostPreConsumed(props.status)
+  const preConsumedLabel = t('Pre-consumed')
+
+  if (!preConsumed) {
+    return <LogCostDisplay quota={props.quota} other={null} />
+  }
 
   return (
-    <div className='flex w-fit flex-col gap-0.5'>
-      <LogCostDisplay quota={props.quota} other={null} />
-      {preConsumed ? (
-        <span className='text-muted-foreground text-[11px] leading-none'>
-          {t('Pre-consumed')}
-        </span>
-      ) : null}
-    </div>
+    <TooltipProvider>
+      <div className='inline-flex w-fit items-center gap-1'>
+        <LogCostDisplay quota={props.quota} other={null} />
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Badge
+                variant='warning'
+                className='h-6 min-w-6 cursor-help rounded-full px-1.5'
+                role='img'
+                aria-label={preConsumedLabel}
+                tabIndex={0}
+              />
+            }
+          >
+            <HugeiconsIcon
+              icon={HourglassIcon}
+              strokeWidth={2}
+              aria-hidden='true'
+            />
+          </TooltipTrigger>
+          <TooltipContent>{preConsumedLabel}</TooltipContent>
+        </Tooltip>
+      </div>
+    </TooltipProvider>
   )
 }

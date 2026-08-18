@@ -44,6 +44,7 @@ import { LOG_TYPE_ALL_VALUE } from '../../constants'
 import type { UsageLog } from '../../data/schema'
 import {
   formatModelName,
+  getTaskSettlementSummary,
   getTieredBillingSummary,
   hasAnyCacheTokens,
   parseLogOther,
@@ -123,8 +124,29 @@ function buildTypeDetailSegments(
     return text ? [{ text }] : []
   }
 
+  const settlement = getTaskSettlementSummary(log, other)
+  const settlementSegments: DetailSegment[] = []
+  if (settlement) {
+    settlementSegments.push({
+      text: `${t('Pre-consumed')} ${formatLogQuota(settlement.preConsumedQuota)} → ${t('Actual cost')} ${formatLogQuota(settlement.actualQuota)}`,
+    })
+
+    let adjustmentLabel = t('Post Delta')
+    if (settlement.deltaQuota > 0) {
+      adjustmentLabel = t('Additional charge')
+    } else if (settlement.deltaQuota < 0) {
+      adjustmentLabel = t('Refund')
+    }
+    settlementSegments.push({
+      text: `${adjustmentLabel} ${formatLogQuota(Math.abs(settlement.deltaQuota))}`,
+      muted: true,
+    })
+  }
+
   if (log.type === 6) {
-    return [{ text: t('Async task refund') }]
+    return settlementSegments.length > 0
+      ? settlementSegments
+      : [{ text: t('Async task refund') }]
   }
 
   if (log.type !== 2) return []
@@ -148,7 +170,7 @@ function buildTypeDetailSegments(
 
   if (!other) return []
 
-  const segments: DetailSegment[] = []
+  const segments: DetailSegment[] = settlementSegments
 
   const priceOpts = { digitsLarge: 4, digitsSmall: 6, abbreviate: false }
   const formatPrice = (price: number) =>

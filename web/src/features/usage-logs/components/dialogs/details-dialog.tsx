@@ -52,6 +52,7 @@ import {
   parseAuditLine,
   decodeBillingExprB64,
   getTieredBillingSummary,
+  getTaskSettlementSummary,
   hasAnyCacheTokens,
   isViolationFeeLog,
   getFirstResponseTimeColor,
@@ -491,6 +492,16 @@ export function DetailsDialog(props: DetailsDialogProps) {
   const isTopup = props.log.type === 1
   const isManage = props.log.type === 3
   const isSubscription = other?.billing_source === 'subscription'
+  const taskSettlement = getTaskSettlementSummary(props.log, other)
+  let taskSettlementAdjustmentLabel = t('Post Delta')
+  if (taskSettlement?.deltaQuota != null && taskSettlement.deltaQuota > 0) {
+    taskSettlementAdjustmentLabel = t('Additional charge')
+  } else if (
+    taskSettlement?.deltaQuota != null &&
+    taskSettlement.deltaQuota < 0
+  ) {
+    taskSettlementAdjustmentLabel = t('Refund')
+  }
   const isTieredBilling =
     isConsume &&
     !isViolation &&
@@ -867,6 +878,26 @@ export function DetailsDialog(props: DetailsDialogProps) {
         {isRefund && other?.reason && (
           <DetailSection label={t('Refund Details')}>
             <DetailRow label={t('Reason')} value={other.reason} />
+          </DetailSection>
+        )}
+
+        {taskSettlement && (
+          <DetailSection label={t('Task settlement')}>
+            <DetailRow
+              label={t('Pre-consumed')}
+              value={formatLogQuota(taskSettlement.preConsumedQuota)}
+              mono
+            />
+            <DetailRow
+              label={t('Actual cost')}
+              value={formatLogQuota(taskSettlement.actualQuota)}
+              mono
+            />
+            <DetailRow
+              label={taskSettlementAdjustmentLabel}
+              value={formatLogQuota(Math.abs(taskSettlement.deltaQuota))}
+              mono
+            />
           </DetailSection>
         )}
 

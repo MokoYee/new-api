@@ -43,6 +43,7 @@ type TaskDto struct {
 	UserId         int             `json:"user_id"`
 	Group          string          `json:"group"`
 	ChannelId      int             `json:"channel_id"`
+	ChannelName    string          `json:"channel_name,omitempty"` // 仅由管理员任务日志接口填充，不得进入普通用户响应。
 	Quota          int             `json:"quota"`
 	Action         string          `json:"action"`
 	Status         string          `json:"status"`

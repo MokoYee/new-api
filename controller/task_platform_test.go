@@ -47,7 +47,7 @@ func TestPublicTaskPlatformNamesAliVideoTasksAsWan(t *testing.T) {
 	assert.Equal(t, "ali", publicTaskPlatform(platform, "happyhorse-1.1-t2v"))
 }
 
-func TestTaskLogDTOOnlyExposesUpstreamTaskIDToAdmin(t *testing.T) {
+func TestTaskLogDTOOnlyExposesAdminFieldsToAdmin(t *testing.T) {
 	originalRedisEnabled := common.RedisEnabled
 	common.RedisEnabled = false
 	t.Cleanup(func() { common.RedisEnabled = originalRedisEnabled })
@@ -56,6 +56,7 @@ func TestTaskLogDTOOnlyExposesUpstreamTaskIDToAdmin(t *testing.T) {
 		TaskID:    "task-public",
 		RequestId: "req-submit",
 		UserId:    987654,
+		ChannelId: 321,
 		Quota:     123456,
 		Properties: model.Properties{
 			OriginModelName:   "dreamina-seedance-2-0",
@@ -72,13 +73,15 @@ func TestTaskLogDTOOnlyExposesUpstreamTaskIDToAdmin(t *testing.T) {
 	assert.Equal(t, "dreamina-seedance-2-0", userItems[0].Model)
 	assert.Equal(t, 123456, userItems[0].Quota)
 	assert.Empty(t, userItems[0].UpstreamTaskID)
+	assert.Empty(t, userItems[0].ChannelName)
 
 	originalDB := model.DB
 	db, err := gorm.Open(sqlite.Open("file:task-admin-dto?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Channel{}))
 	model.DB = db
 	t.Cleanup(func() { model.DB = originalDB })
+	require.NoError(t, db.Create(&model.Channel{Id: 321, Name: "video-primary", Key: "test-key"}).Error)
 
 	adminItems := tasksToDto([]*model.Task{task}, true)
 	require.Len(t, adminItems, 1)
@@ -86,4 +89,5 @@ func TestTaskLogDTOOnlyExposesUpstreamTaskIDToAdmin(t *testing.T) {
 	assert.Equal(t, "dreamina-seedance-2-0", adminItems[0].Model)
 	assert.Equal(t, 123456, adminItems[0].Quota)
 	assert.Equal(t, "cms-upstream", adminItems[0].UpstreamTaskID)
+	assert.Equal(t, "video-primary", adminItems[0].ChannelName)
 }

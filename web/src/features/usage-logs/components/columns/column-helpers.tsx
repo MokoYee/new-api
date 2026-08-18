@@ -81,7 +81,7 @@ export function CacheTooltip({
       <Tooltip>
         <TooltipTrigger
           render={<Zap className={`size-3 flex-shrink-0 ${color}`} />}
-        ></TooltipTrigger>
+        />
         <TooltipContent side='top'>
           <p className='text-xs'>
             {label}: {formatTokens(tokens)}
@@ -236,15 +236,28 @@ export function createChannelColumn<T>(config: {
       if (!channelId) {
         return <span className='text-muted-foreground/60 text-xs'>-</span>
       }
+      const channelName = String(
+        (row.original as Record<string, unknown>).channel_name ?? ''
+      ).trim()
       return (
-        <StatusBadge
-          label={`#${channelId}`}
-          autoColor={String(channelId)}
-          copyText={String(channelId)}
-          size='sm'
-          showDot={false}
-          className='font-mono'
-        />
+        <div className='flex max-w-[180px] flex-col gap-0.5'>
+          <StatusBadge
+            label={`#${channelId}`}
+            autoColor={String(channelId)}
+            copyText={String(channelId)}
+            size='sm'
+            showDot={false}
+            className='font-mono'
+          />
+          {channelName ? (
+            <span
+              className='text-muted-foreground/70 truncate text-xs'
+              title={channelName}
+            >
+              {channelName}
+            </span>
+          ) : null}
+        </div>
       )
     },
     meta: { label: headerLabel },

@@ -1128,6 +1128,30 @@ func GetChannelsByIds(ids []int) ([]*Channel, error) {
 	return channels, err
 }
 
+// GetChannelNamesByIds 批量读取渠道名称，供只需要展示标识的场景使用。
+func GetChannelNamesByIds(ids []int) (map[int]string, error) {
+	channelNameByID := make(map[int]string, len(ids))
+	if len(ids) == 0 {
+		return channelNameByID, nil
+	}
+
+	var channels []struct {
+		ID   int    `gorm:"column:id"`
+		Name string `gorm:"column:name"`
+	}
+	err := DB.Model(&Channel{}).
+		Select("id", "name").
+		Where("id IN ?", ids).
+		Find(&channels).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, channel := range channels {
+		channelNameByID[channel.ID] = channel.Name
+	}
+	return channelNameByID, nil
+}
+
 func BatchSetChannelTag(ids []int, tag *string) error {
 	// 开启事务
 	tx := DB.Begin()

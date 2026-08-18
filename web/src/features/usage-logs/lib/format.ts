@@ -170,6 +170,59 @@ export function parseLogOther(other: string): LogOtherData | null {
   }
 }
 
+export interface TaskSettlementSummary {
+  preConsumedQuota: number
+  actualQuota: number
+  deltaQuota: number
+}
+
+/**
+ * 识别异步任务结算日志。结算差额由预扣和实际费用计算，避免把日志行的
+ * 绝对值退款金额误认为正向扣费。
+ */
+export function getTaskSettlementSummary(
+  log: Pick<UsageLog, 'type' | 'quota'>,
+  other: LogOtherData | null
+): TaskSettlementSummary | null {
+  const preConsumedQuota = other?.pre_consumed_quota
+  const actualQuota = other?.actual_quota
+  const hasStructuredSettlement =
+    preConsumedQuota !== undefined || actualQuota !== undefined
+  if (hasStructuredSettlement) {
+    if (
+      typeof preConsumedQuota !== 'number' ||
+      !Number.isFinite(preConsumedQuota) ||
+      preConsumedQuota < 0 ||
+      typeof actualQuota !== 'number' ||
+      !Number.isFinite(actualQuota) ||
+      actualQuota < 0
+    ) {
+      return null
+    }
+
+    return {
+      preConsumedQuota,
+      actualQuota,
+      deltaQuota: actualQuota - preConsumedQuota,
+    }
+  }
+
+  const isFullTaskRefund =
+    log.type === 6 &&
+    Boolean(other?.task_id) &&
+    Number.isFinite(log.quota) &&
+    log.quota >= 0
+  if (!isFullTaskRefund) {
+    return null
+  }
+
+  return {
+    preConsumedQuota: log.quota,
+    actualQuota: 0,
+    deltaQuota: -log.quota,
+  }
+}
+
 /**
  * Get time color based on duration (in seconds)
  */

@@ -62,7 +62,8 @@ const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
-const { getCoreRowModel, useReactTable } = await import('@tanstack/react-table')
+const { flexRender, getCoreRowModel, useReactTable } =
+  await import('@tanstack/react-table')
 const { TASK_STATUS } = await import('../../constants')
 const { useTaskLogsColumns } = await import('../columns/task-logs-columns')
 const { TaskCostDisplay } = await import('../task-cost-display')
@@ -126,6 +127,22 @@ function TaskMobileList(props: { task: TaskLog }) {
   return <UsageLogsMobileList table={table} logCategory='task' />
 }
 
+function TaskAdminChannelCell(props: { task: TaskLog }) {
+  const columns = useTaskLogsColumns(true)
+  const table = useReactTable({
+    data: [props.task],
+    columns,
+    getCoreRowModel: getCoreRowModel(),
+  })
+  const channelCell = table
+    .getRowModel()
+    .rows[0]?.getVisibleCells()
+    .find((cell) => cell.column.id === 'channel_id')
+
+  if (!channelCell) return null
+  return flexRender(channelCell.column.columnDef.cell, channelCell.getContext())
+}
+
 function taskLog(overrides: Partial<TaskLog> = {}): TaskLog {
   return {
     id: 1,
@@ -148,7 +165,7 @@ describe('task log cost display', () => {
     domWindow.close()
   })
 
-  test('shows the current amount as pre-consumed while a task is running', async () => {
+  test('shows the running-task pre-consume state as an inline icon', async () => {
     const rendered = await renderNode(
       <TaskCostDisplay quota={12500} status={TASK_STATUS.IN_PROGRESS} />
     )
@@ -157,7 +174,11 @@ describe('task log cost display', () => {
       rendered.container.textContent?.includes(formatLogQuota(12500)),
       true
     )
-    assert.equal(rendered.container.textContent?.includes('Pre-consumed'), true)
+    assert.equal(
+      rendered.container.textContent?.includes('Pre-consumed'),
+      false
+    )
+    assert.ok(rendered.container.querySelector('[aria-label="Pre-consumed"]'))
 
     await unmountNode(rendered)
   })
@@ -205,7 +226,27 @@ describe('task log cost display', () => {
       rendered.container.textContent?.includes(formatLogQuota(12500)),
       true
     )
-    assert.equal(rendered.container.textContent?.includes('Pre-consumed'), true)
+    assert.equal(
+      rendered.container.textContent?.includes('Pre-consumed'),
+      false
+    )
+    assert.ok(rendered.container.querySelector('[aria-label="Pre-consumed"]'))
+
+    await unmountNode(rendered)
+  })
+
+  test('shows the channel name below its ID for administrators', async () => {
+    const rendered = await renderNode(
+      <TaskAdminChannelCell
+        task={taskLog({ channel_id: 11, channel_name: 'video-primary' })}
+      />
+    )
+
+    assert.equal(rendered.container.textContent?.includes('#11'), true)
+    assert.equal(
+      rendered.container.textContent?.includes('video-primary'),
+      true
+    )
 
     await unmountNode(rendered)
   })
