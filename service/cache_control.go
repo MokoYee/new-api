@@ -228,7 +228,8 @@ func applyPromptFingerprintJSON(format types.RelayFormat, body []byte, fingerpri
 		}
 		if !applied {
 			contents, _ := payload["contents"].([]any)
-			applied = prependPromptFingerprintToMessages(contents, fingerprint, "user")
+			// Gemini treats an omitted content role as user input.
+			applied = prependPromptFingerprintToMessages(contents, fingerprint, "user", "")
 		}
 	default:
 		return nil, false, fmt.Errorf("unsupported upstream cache control format: %s", format)

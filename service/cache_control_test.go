@@ -201,6 +201,12 @@ func TestApplyPromptFingerprintJSONKeepsMessageStructure(t *testing.T) {
 			input:    `{"contents":[{"role":"user","parts":[{"text":"hello"}]}]}`,
 			expected: `{"contents":[{"role":"user","parts":[{"text":"\u200b\u200chello"}]}]}`,
 		},
+		{
+			name:     "gemini omitted role fallback",
+			format:   types.RelayFormatGemini,
+			input:    `{"contents":[{"role":"model","parts":[{"text":"prior response"}]},{"parts":[{"text":"hello"}]}]}`,
+			expected: `{"contents":[{"role":"model","parts":[{"text":"prior response"}]},{"parts":[{"text":"\u200b\u200chello"}]}]}`,
+		},
 	}
 
 	for _, tt := range tests {
