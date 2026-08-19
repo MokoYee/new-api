@@ -8,6 +8,13 @@ import (
 )
 
 func SetVideoRouter(router *gin.Engine) {
+	videoTaskCallbackRouter := router.Group("/ark/api/v3")
+	videoTaskCallbackRouter.Use(middleware.RouteTag("relay"))
+	videoTaskCallbackRouter.Use(middleware.AnonymousRequestBodyLimit())
+	{
+		videoTaskCallbackRouter.POST("/contents/generations/tasks/callback", controller.VideoTaskCallback)
+	}
+
 	// Video proxy: accepts either session auth (dashboard) or token auth (API clients)
 	videoProxyRouter := router.Group("/v1")
 	videoProxyRouter.Use(middleware.RouteTag("relay"))

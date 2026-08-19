@@ -62,23 +62,14 @@ func TestK23TaskValidationAcceptsDocumentedRequest(t *testing.T) {
 	assert.Equal(t, "sk-k23", info.TaskRelayInfo.PollingKey)
 }
 
-func TestK23TaskValidationRejectsBillingAndLifecycleBoundaryViolations(t *testing.T) {
+func TestK23TaskValidationRejectsOnlyRequiredAndBillingSafetyViolations(t *testing.T) {
 	tests := []struct {
 		name string
 		body string
 	}{
-		{name: "duration below minimum", body: `{"model":"doubao-seedance-2-5","content":[{"type":"text","text":"x"}],"duration":3}`},
-		{name: "duration above maximum", body: `{"model":"doubao-seedance-2-5","content":[{"type":"text","text":"x"}],"duration":31}`},
-		{name: "seedance 2.0 duration above maximum", body: `{"model":"doubao-seedance-2-0-260128","content":[{"type":"text","text":"x"}],"duration":16}`},
-		{name: "seedance 2.0 mini unsupported resolution", body: `{"model":"doubao-seedance-2-0-mini-260615","content":[{"type":"text","text":"x"}],"resolution":"4k"}`},
-		{name: "seedance 2.0 fast unsupported resolution", body: `{"model":"doubao-seedance-2-0-fast-260128","content":[{"type":"text","text":"x"}],"resolution":"1080p"}`},
-		{name: "seedance 2.0 output format", body: `{"model":"doubao-seedance-2-0-260128","content":[{"type":"text","text":"x"}],"output_format":"mp4"}`},
-		{name: "seedance 2.0 omni reference type", body: `{"model":"doubao-seedance-2-0-260128","content":[{"type":"text","text":"x"}],"omni_reference_task_type":"reference"}`},
-		{name: "priority above maximum", body: `{"model":"doubao-seedance-2-5","content":[{"type":"text","text":"x"}],"priority":10}`},
-		{name: "execution expiry below minimum", body: `{"model":"doubao-seedance-2-5","content":[{"type":"text","text":"x"}],"execution_expires_after":3599}`},
-		{name: "callback exposure", body: `{"model":"doubao-seedance-2-5","content":[{"type":"text","text":"x"}],"callback_url":"https://client.example.com/callback"}`},
+		{name: "duration below billing minimum", body: `{"model":"doubao-seedance-2-5","content":[{"type":"text","text":"x"}],"duration":0}`},
+		{name: "duration above billing maximum", body: `{"model":"doubao-seedance-2-5","content":[{"type":"text","text":"x"}],"duration":31}`},
 		{name: "missing media URL", body: `{"model":"doubao-seedance-2-5","content":[{"type":"image_url","image_url":{}}]}`},
-		{name: "unsupported tool", body: `{"model":"doubao-seedance-2-5","content":[{"type":"text","text":"x"}],"tools":[{"type":"computer"}]}`},
 	}
 
 	for _, test := range tests {
@@ -90,56 +81,45 @@ func TestK23TaskValidationRejectsBillingAndLifecycleBoundaryViolations(t *testin
 	}
 }
 
-func TestK23TaskValidationAllowsSeedance25EvolvingResolutions(t *testing.T) {
-	for _, resolution := range []string{"1080p", "4k"} {
-		t.Run(resolution, func(t *testing.T) {
-			body := fmt.Sprintf(
-				`{"model":"doubao-seedance-2-5-260628","content":[{"type":"text","text":"x"}],"resolution":%q}`,
-				resolution,
-			)
-			taskErr := newK23TaskAdaptor().ValidateRequestAndSetAction(newK23TaskContext(body), &relaycommon.RelayInfo{})
-			require.Nil(t, taskErr)
-		})
-	}
-}
-
-func TestK23TaskValidationEnforcesSeedance25EditContract(t *testing.T) {
-	valid := `{
+func TestK23TaskValidationPassesProviderFieldsToUpstream(t *testing.T) {
+	body := `{
 		"model":"doubao-seedance-2-5-260628",
-		"content":[
-			{"type":"text","text":"编辑参考视频"},
-			{"type":"video_url","video_url":{"url":"https://video.example.com/input.mp4"},"role":"reference_video"}
-		],
-		"omni_reference_task_type":"edit",
-		"ratio":"adaptive",
-		"duration":-1
+		"content":[{"type":"text","text":"x"}],
+		"callback_url":"https://client.example.com/callback",
+		"safety_identifier":"a value the provider may interpret",
+		"duration":1,
+		"resolution":"future-resolution",
+		"ratio":"future-ratio",
+		"output_format":"future-format",
+		"bitrate_mode":"future-bitrate-mode",
+		"omni_reference_task_type":"future-task-type",
+		"execution_expires_after":1,
+		"priority":99,
+		"seed":-999,
+		"tools":[{"type":"future-tool"}]
 	}`
-	require.Nil(t, newK23TaskAdaptor().ValidateRequestAndSetAction(newK23TaskContext(valid), &relaycommon.RelayInfo{}))
-
-	invalidRequests := []string{
-		`{"model":"doubao-seedance-2-5-260628","content":[{"type":"text","text":"x"}],"omni_reference_task_type":"edit","ratio":"adaptive","duration":-1}`,
-		`{"model":"doubao-seedance-2-5-260628","content":[{"type":"video_url","video_url":{"url":"https://video.example.com/input.mp4"},"role":"reference_video"}],"omni_reference_task_type":"edit","ratio":"16:9","duration":-1}`,
-		`{"model":"doubao-seedance-2-5-260628","content":[{"type":"video_url","video_url":{"url":"https://video.example.com/input.mp4"},"role":"reference_video"}],"omni_reference_task_type":"edit","ratio":"adaptive","duration":10}`,
-	}
-	for _, body := range invalidRequests {
-		taskErr := newK23TaskAdaptor().ValidateRequestAndSetAction(newK23TaskContext(body), &relaycommon.RelayInfo{})
-		require.NotNil(t, taskErr)
-		assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
-	}
+	require.Nil(t, newK23TaskAdaptor().ValidateRequestAndSetAction(newK23TaskContext(body), &relaycommon.RelayInfo{}))
 }
 
-func TestK23PrepareBillingRequestValidatesMappedUpstreamModel(t *testing.T) {
+func TestK23PrepareBillingRequestKeepsK23DurationSafetyBound(t *testing.T) {
 	ctx := newK23TaskContext(`{
 		"model":"public-seedance-model",
 		"content":[{"type":"text","text":"x"}],
-		"duration":30
+		"duration":1
 	}`)
 	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
 		UpstreamModelName: "doubao-seedance-2-0-260128",
 	}}
 
 	require.Nil(t, newK23TaskAdaptor().ValidateRequestAndSetAction(ctx, info))
-	assert.ErrorContains(t, newK23TaskAdaptor().PrepareBillingRequest(ctx, info), "between 4 and 15")
+	require.NoError(t, newK23TaskAdaptor().PrepareBillingRequest(ctx, info))
+
+	tooLong := newK23TaskContext(fmt.Sprintf(`{
+		"model":"public-seedance-model",
+		"content":[{"type":"text","text":"x"}],
+		"duration":%d
+	}`, maxDurationSeconds+1))
+	assert.ErrorContains(t, newK23TaskAdaptor().PrepareBillingRequest(tooLong, info), "between 1 and")
 }
 
 func TestK23BuildRequestBodyMapsModelAndPreservesExplicitFalse(t *testing.T) {
@@ -149,7 +129,10 @@ func TestK23BuildRequestBodyMapsModelAndPreservesExplicitFalse(t *testing.T) {
 		"generate_audio":false,
 		"watermark":false,
 		"priority":0,
-		"callback_url":""
+		"callback_url":"https://client.example.com/callback",
+		"safety_identifier":"client-safety-id",
+		"resolution":"future-resolution",
+		"tools":[{"type":"future-tool"}]
 	}`)
 	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
 		IsModelMapped: true, UpstreamModelName: "doubao-seedance-2-5-260628",
@@ -164,7 +147,11 @@ func TestK23BuildRequestBodyMapsModelAndPreservesExplicitFalse(t *testing.T) {
 		"content":[{"type":"text","text":"x"}],
 		"generate_audio":false,
 		"watermark":false,
-		"priority":0
+		"priority":0,
+		"callback_url":"https://client.example.com/callback",
+		"safety_identifier":"client-safety-id",
+		"resolution":"future-resolution",
+		"tools":[{"type":"future-tool"}]
 	}`, string(body))
 }
 
