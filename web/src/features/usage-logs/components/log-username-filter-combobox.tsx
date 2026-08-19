@@ -38,11 +38,12 @@ import {
 import { useDebounce } from '@/hooks/use-debounce'
 import { cn } from '@/lib/utils'
 
-import { searchUsers } from '../../users/api'
+import { getAgentManagedUsers, searchUsers } from '../../users/api'
 
 type LogUsernameFilterComboboxProps = {
   value?: string
   onValueChange: (value: string | undefined) => void
+  dataScope?: 'all' | 'managed'
 }
 
 const usernameSearchDebounceMs = 400
@@ -79,15 +80,15 @@ export function LogUsernameFilterCombobox(
     pendingSearchValue,
     usernameSearchDebounceMs
   ).trim()
+  const dataScope = props.dataScope ?? 'all'
   const { data } = useQuery({
-    queryKey: ['log-username-options', keyword],
+    queryKey: ['log-username-options', dataScope, keyword],
     queryFn: async () => {
       if (!keyword) return []
-      const result = await searchUsers({
-        keyword,
-        p: 1,
-        page_size: 20,
-      })
+      const result =
+        dataScope === 'managed'
+          ? await getAgentManagedUsers({ keyword, p: 1, page_size: 20 })
+          : await searchUsers({ keyword, p: 1, page_size: 20 })
       if (!result?.success) return []
       return result.data?.items || []
     },

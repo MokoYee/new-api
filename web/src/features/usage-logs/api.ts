@@ -35,20 +35,22 @@ import type {
   UsageSummaryStatsRow,
   UsageUserStatsRow,
   UserInfo,
+  LogsDataScope,
 } from './types'
 
 // ============================================================================
 // Generic API Helpers
 // ============================================================================
 
-function buildApiPath(endpoint: string, isAdmin: boolean): string {
-  return isAdmin ? endpoint : `${endpoint}/self`
+function buildApiPath(endpoint: string, dataScope: LogsDataScope): string {
+  if (dataScope === 'all') return endpoint
+  return `${endpoint}/${dataScope}`
 }
 
 async function fetchLogs<T>(
   endpoint: string,
   params: T,
-  isAdmin: boolean
+  dataScope: LogsDataScope
 ): Promise<GetLogsResponse> {
   const paramRecord = params as unknown as Record<string, unknown>
   const queryParams = buildQueryParams({
@@ -56,7 +58,7 @@ async function fetchLogs<T>(
     page_size: paramRecord.page_size || 20,
     ...params,
   })
-  const path = buildApiPath(endpoint, isAdmin)
+  const path = buildApiPath(endpoint, dataScope)
   const res = await api.get(`${path}?${queryParams}`)
   return res.data
 }
@@ -64,12 +66,12 @@ async function fetchLogs<T>(
 async function fetchLogStats<T>(
   endpoint: string,
   params: T,
-  isAdmin: boolean
+  dataScope: LogsDataScope
 ): Promise<GetLogStatsResponse> {
   const queryParams = buildQueryParams(
     params as unknown as Record<string, unknown>
   )
-  const path = buildApiPath(endpoint, isAdmin)
+  const path = buildApiPath(endpoint, dataScope)
   const res = await api.get(`${path}/stat?${queryParams}`)
   return res.data
 }
@@ -79,18 +81,24 @@ async function fetchLogStats<T>(
 // ============================================================================
 
 export const getAllLogs = (params: GetLogsParams = {}) =>
-  fetchLogs('/api/log', params, true)
+  fetchLogs('/api/log', params, 'all')
+
+export const getManagedLogs = (params: GetLogsParams = {}) =>
+  fetchLogs('/api/log', params, 'managed')
 
 export const getUserLogs = (
   params: Omit<GetLogsParams, 'username' | 'channel'> = {}
-) => fetchLogs('/api/log', params, false)
+) => fetchLogs('/api/log', params, 'self')
 
 export const getLogStats = (params: GetLogStatsParams = {}) =>
-  fetchLogStats('/api/log', params, true)
+  fetchLogStats('/api/log', params, 'all')
+
+export const getManagedLogStats = (params: GetLogStatsParams = {}) =>
+  fetchLogStats('/api/log', params, 'managed')
 
 export const getUserLogStats = (
   params: Omit<GetLogStatsParams, 'username' | 'channel'> = {}
-) => fetchLogStats('/api/log', params, false)
+) => fetchLogStats('/api/log', params, 'self')
 
 export async function getLogModelOptions(): Promise<{
   success: boolean
@@ -116,27 +124,33 @@ export async function getUserInfo(
 // ============================================================================
 
 export const getAllMidjourneyLogs = (params: GetMidjourneyLogsParams) =>
-  fetchLogs('/api/mj', params, true)
+  fetchLogs('/api/mj', params, 'all')
+
+export const getManagedMidjourneyLogs = (params: GetMidjourneyLogsParams) =>
+  fetchLogs('/api/mj', params, 'managed')
 
 export const getUserMidjourneyLogs = (params: GetMidjourneyLogsParams) =>
-  fetchLogs('/api/mj', params, false)
+  fetchLogs('/api/mj', params, 'self')
 
 // ============================================================================
 // Task Logs API
 // ============================================================================
 
 export const getAllTaskLogs = (params: GetTaskLogsParams) =>
-  fetchLogs('/api/task', params, true)
+  fetchLogs('/api/task', params, 'all')
+
+export const getManagedTaskLogs = (params: GetTaskLogsParams) =>
+  fetchLogs('/api/task', params, 'managed')
 
 export const getUserTaskLogs = (params: GetTaskLogsParams) =>
-  fetchLogs('/api/task', params, false)
+  fetchLogs('/api/task', params, 'self')
 
 // ============================================================================
 // Material Library Logs API (admin only)
 // ============================================================================
 
 export const getMaterialLogs = (params: GetMaterialLogsParams) =>
-  fetchLogs('/api/video-material-log/', params, true)
+  fetchLogs('/api/video-material-log/', params, 'all')
 
 export async function getMaterialLogDetail(
   requestId: string

@@ -521,11 +521,15 @@ export function formatDuration(
  */
 const AUDIT_TEMPLATES: Record<string, string> = {
   login: 'Logged in successfully via {{method}}',
+  'agent.user_create':
+    'Created managed user {{username}} (ID: {{target_user_id}})',
   // User management
   'user.create': 'Created user {{username}} (role {{role}})',
   'user.update': 'Updated user {{username}} (ID: {{id}})',
   'user.delete': 'Deleted user {{username}} (ID: {{id}})',
   'user.manage': 'Performed {{action}} on user {{username}} (ID: {{id}})',
+  'user.agent_assign':
+    'Changed agent assignment for user ID {{target_user_id}} to agent ID {{agent_id}}',
   'user.quota_add': 'Administrator increased quota by {{quota}}',
   'user.quota_subtract': 'Administrator decreased quota by {{quota}}',
   'user.quota_override': 'Administrator changed quota from {{from}} to {{to}}',

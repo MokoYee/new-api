@@ -24,7 +24,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { formatLogQuota } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { getLogStats, getUserLogStats } from '../api'
+import { getLogStats, getManagedLogStats, getUserLogStats } from '../api'
 import { DEFAULT_LOG_STATS } from '../constants'
 import { buildApiParams, buildLogStatsQueryKey } from '../lib/utils'
 import { useLogsViewScope, useUsageLogsContext } from './usage-logs-provider'
@@ -49,25 +49,30 @@ function StatBadge(props: {
 
 export function CommonLogsStats() {
   const { t } = useTranslation()
-  const { isAdminView: isAdmin } = useLogsViewScope()
+  const { dataScope } = useLogsViewScope()
   const searchParams = route.useSearch()
   const { sensitiveVisible } = useUsageLogsContext()
   const statsQueryKey = buildLogStatsQueryKey(searchParams)
 
   const { data: stats, isLoading } = useQuery({
-    queryKey: ['usage-logs-stats', isAdmin, statsQueryKey],
+    queryKey: ['usage-logs-stats', dataScope, statsQueryKey],
     queryFn: async () => {
       const params = buildApiParams({
         page: 1,
         pageSize: 1,
         searchParams,
         columnFilters: [],
-        isAdmin,
+        dataScope,
       })
 
-      const result = isAdmin
-        ? await getLogStats(params)
-        : await getUserLogStats(params)
+      let result
+      if (dataScope === 'all') {
+        result = await getLogStats(params)
+      } else if (dataScope === 'managed') {
+        result = await getManagedLogStats(params)
+      } else {
+        result = await getUserLogStats(params)
+      }
 
       return result.success
         ? result.data || DEFAULT_LOG_STATS

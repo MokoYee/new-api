@@ -41,6 +41,7 @@ import type {
   TaskLogStatusFilter,
 } from '../types'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
+import { LogUsernameFilterCombobox } from './log-username-filter-combobox'
 import {
   LogsFilterField,
   LogsFilterInput,
@@ -85,7 +86,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
-  const { isAdminView: isAdmin } = useLogsViewScope()
+  const { dataScope, showUserFields, showAdminFields } = useLogsViewScope()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
 
   const [filters, setFilters] = useState<TaskLogsFilters>(() => {
@@ -100,7 +101,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
         ? new Date(searchParams.startTime)
         : start,
       endTime: searchParams.endTime ? new Date(searchParams.endTime) : end,
-      ...(searchParams.channel
+      ...(showAdminFields && searchParams.channel
         ? { channel: String(searchParams.channel) }
         : {}),
     }
@@ -116,10 +117,10 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
             ...(searchParams.requestId
               ? { requestId: searchParams.requestId }
               : {}),
-            ...(isAdmin && searchParams.username
+            ...(showUserFields && searchParams.username
               ? { username: searchParams.username }
               : {}),
-            ...(isAdmin && searchParams.status
+            ...(showUserFields && searchParams.status
               ? { status: searchParams.status }
               : {}),
           }
@@ -134,7 +135,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     searchParams.requestId,
     searchParams.username,
     searchParams.status,
-    isAdmin,
+    showAdminFields,
+    showUserFields,
   ])
 
   const handleChange = useCallback(
@@ -145,7 +147,23 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   )
 
   const handleApply = useCallback(() => {
-    const filterParams = buildSearchParams(filters, props.logCategory)
+    const filterParams = buildSearchParams(
+      {
+        ...filters,
+        channel: showAdminFields ? filters.channel : undefined,
+        ...(props.logCategory === 'task'
+          ? {
+              username: showUserFields
+                ? (filters as TaskLogFilters).username
+                : undefined,
+              status: showUserFields
+                ? (filters as TaskLogFilters).status
+                : undefined,
+            }
+          : {}),
+      },
+      props.logCategory
+    )
     navigate({
       to: '/usage-logs/$section',
       params: { section: props.logCategory },
@@ -155,7 +173,14 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       },
     })
     queryClient.invalidateQueries({ queryKey: ['logs'] })
-  }, [filters, navigate, props.logCategory, queryClient])
+  }, [
+    filters,
+    navigate,
+    props.logCategory,
+    queryClient,
+    showAdminFields,
+    showUserFields,
+  ])
 
   const handleReset = useCallback(() => {
     const { start, end } = getDefaultTimeRange()
@@ -197,7 +222,10 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   const username = (filters as TaskLogFilters).username || ''
   const status = (filters as TaskLogFilters).status
   const hasAdditionalFilters =
-    !!filterValue || !!requestId || !!username || !!filters.channel || !!status
+    !!filterValue ||
+    !!requestId ||
+    (showUserFields && (!!username || !!status)) ||
+    (showAdminFields && !!filters.channel)
   const statusItems = useMemo(
     () => [
       { value: ALL_STATUS_VALUE, label: t('All Status') },
@@ -248,20 +276,18 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       />
     </LogsFilterField>
   )
-  const usernameFilter = props.logCategory === 'task' && isAdmin && (
+  const usernameFilter = props.logCategory === 'task' && showUserFields && (
     <LogsFilterField>
-      <LogsFilterInput
-        aria-label={t('Username')}
-        placeholder={t('Filter by username')}
+      <LogUsernameFilterCombobox
+        dataScope={dataScope === 'managed' ? 'managed' : 'all'}
         value={username}
-        onChange={(e) =>
-          setFilters((prev) => ({ ...prev, username: e.target.value }))
+        onValueChange={(value) =>
+          setFilters((prev) => ({ ...prev, username: value }))
         }
-        onKeyDown={handleKeyDown}
       />
     </LogsFilterField>
   )
-  const channelFilter = isAdmin ? (
+  const channelFilter = showAdminFields ? (
     <LogsFilterField>
       <LogsFilterInput
         placeholder={t('Channel ID')}
@@ -271,7 +297,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       />
     </LogsFilterField>
   ) : null
-  const statusFilter = props.logCategory === 'task' && isAdmin && (
+  const statusFilter = props.logCategory === 'task' && showUserFields && (
     <LogsFilterField>
       <Select
         items={statusItems}
@@ -324,9 +350,13 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
         </>
       }
       mobileFilterCount={
-        [filterValue, requestId, username, filters.channel, status].filter(
-          Boolean
-        ).length
+        [
+          filterValue,
+          requestId,
+          showUserFields ? username : undefined,
+          showAdminFields ? filters.channel : undefined,
+          showUserFields ? status : undefined,
+        ].filter(Boolean).length
       }
       hasActiveFilters={hasAdditionalFilters}
       onSearch={handleApply}

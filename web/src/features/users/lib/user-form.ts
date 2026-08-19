@@ -58,7 +58,16 @@ export const userFormSchema = z.object({
     .optional(),
 })
 
+export const agentManagedUserFormSchema = z.object({
+  username: z.string().trim().min(1, 'Username is required').max(20),
+  display_name: z.string().trim().max(20).optional(),
+  password: z.string().min(8).max(20),
+})
+
 export type UserFormValues = z.infer<typeof userFormSchema>
+export type AgentManagedUserFormValues = z.infer<
+  typeof agentManagedUserFormSchema
+>
 
 // ============================================================================
 // Form Defaults
@@ -78,6 +87,13 @@ export const USER_FORM_DEFAULT_VALUES: UserFormValues = {
   // Filled against the backend catalog at render time; see UsersMutateDrawer.
   admin_permissions: {},
 }
+
+export const AGENT_MANAGED_USER_FORM_DEFAULT_VALUES: AgentManagedUserFormValues =
+  {
+    username: '',
+    display_name: '',
+    password: '',
+  }
 
 // ============================================================================
 // Form Data Transformation

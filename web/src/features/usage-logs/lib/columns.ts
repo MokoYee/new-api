@@ -33,12 +33,13 @@ import type { LogCategory } from '../types'
  */
 export function useColumnsByCategory(
   logCategory: LogCategory,
-  isAdmin: boolean
+  showAdminFields: boolean,
+  showUserFields: boolean = showAdminFields
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): ColumnDef<any>[] {
-  const commonColumns = useCommonLogsColumns(isAdmin)
-  const drawingColumns = useDrawingLogsColumns(isAdmin)
-  const taskColumns = useTaskLogsColumns(isAdmin)
+  const commonColumns = useCommonLogsColumns(showAdminFields, showUserFields)
+  const drawingColumns = useDrawingLogsColumns(showAdminFields, showUserFields)
+  const taskColumns = useTaskLogsColumns(showAdminFields, showUserFields)
   const materialColumns = useMaterialLogsColumns()
 
   switch (logCategory) {

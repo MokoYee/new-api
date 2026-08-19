@@ -60,9 +60,15 @@ const defaultColumnVisibility: VisibilityState = {}
 
 function getColumnVisibilityStorageKey(
   logCategory: LogCategory,
-  isAdmin: boolean
+  dataScope: string
 ): string {
-  return `usage-logs:${logCategory}:${isAdmin ? 'admin' : 'user'}:column-visibility`
+  let storageScope = 'managed'
+  if (dataScope === 'all') {
+    storageScope = 'admin'
+  } else if (dataScope === 'self') {
+    storageScope = 'user'
+  }
+  return `usage-logs:${logCategory}:${storageScope}:column-visibility`
 }
 
 function deserializeLogTypeFilter(value: unknown): unknown[] {
@@ -81,8 +87,10 @@ interface UsageLogsTableProps {
 
 export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const { t } = useTranslation()
-  const { isAdminView } = useLogsViewScope()
-  const isAdmin = logCategory === 'material' || isAdminView
+  const scope = useLogsViewScope()
+  const dataScope = logCategory === 'material' ? 'all' : scope.dataScope
+  const showAdminFields = logCategory === 'material' || scope.showAdminFields
+  const showUserFields = logCategory === 'material' || scope.showUserFields
   const isMobile = useMediaQuery('(max-width: 640px)')
   const searchParams = route.useSearch()
 
@@ -107,13 +115,17 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       { columnId: 'model_name', searchKey: 'model', type: 'string' as const },
       { columnId: 'token_name', searchKey: 'token', type: 'string' as const },
       { columnId: 'group', searchKey: 'group', type: 'string' as const },
-      ...(isAdmin
+      ...(showAdminFields
         ? [
             {
               columnId: 'channel',
               searchKey: 'channel',
               type: 'string' as const,
             },
+          ]
+        : []),
+      ...(showUserFields
+        ? [
             {
               columnId: 'username',
               searchKey: 'username',
@@ -128,7 +140,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     queryKey: [
       'logs',
       logCategory,
-      isAdmin,
+      dataScope,
       pagination.pageIndex + 1,
       pagination.pageSize,
       columnFilters,
@@ -138,7 +150,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     queryFn: async () => {
       const result = await fetchLogsByCategory({
         logCategory,
-        isAdmin,
+        dataScope,
         page: pagination.pageIndex + 1,
         pageSize: pagination.pageSize,
         searchParams,
@@ -161,7 +173,11 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   })
 
   const logs = data?.items || []
-  const columns = useColumnsByCategory(logCategory, isAdmin)
+  const columns = useColumnsByCategory(
+    logCategory,
+    showAdminFields,
+    showUserFields
+  )
   const isLoadingData = isLoading || (isFetching && !data)
 
   const { table } = useDataTable({
@@ -171,7 +187,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     initialColumnVisibility: defaultColumnVisibility,
     columnVisibilityStorageKey: getColumnVisibilityStorageKey(
       logCategory,
-      isAdmin
+      dataScope
     ),
     pagination,
     enableRowSelection: false,
@@ -228,7 +244,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
         ) {
           tintClass = logTypeRowTint[LOG_TYPE_ENUM.ERROR]
         }
-        if (isCommon && isAdmin) {
+        if (isCommon && showAdminFields) {
           const other = parseLogOther(
             ((row.original as Record<string, unknown>).other as string) ?? ''
           )

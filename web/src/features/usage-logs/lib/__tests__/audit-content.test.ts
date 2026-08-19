@@ -28,6 +28,35 @@ const translate = ((key: string, options?: Record<string, unknown>) =>
     String(options?.[name] ?? '')
   )) as TFunction
 
+describe('agent audit content', () => {
+  test('renders managed-user creation and assignment from structured parameters', () => {
+    const createContent = renderAuditContent(
+      {
+        op: {
+          action: 'agent.user_create',
+          params: { username: 'customer-a', target_user_id: 42 },
+        },
+      },
+      translate
+    )
+    const assignContent = renderAuditContent(
+      {
+        op: {
+          action: 'user.agent_assign',
+          params: { target_user_id: 42, agent_id: 7 },
+        },
+      },
+      translate
+    )
+
+    assert.equal(createContent, 'Created managed user customer-a (ID: 42)')
+    assert.equal(
+      assignContent,
+      'Changed agent assignment for user ID 42 to agent ID 7'
+    )
+  })
+})
+
 describe('quota adjustment audit content', () => {
   test('keeps the user-visible note out of the operation text', () => {
     const content = renderAuditContent(

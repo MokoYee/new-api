@@ -54,12 +54,16 @@ export function useSidebarView(): ResolvedSidebarView {
   const rootNavGroups = useMemo<NavGroup[]>(() => {
     const role = userRole ?? ROLE.GUEST
     const isAdmin = role >= ROLE.ADMIN
+    const isAgent = role === ROLE.AGENT
     return configFilteredRoot
-      .filter((group) => (group.id === 'admin' ? isAdmin : true))
+      .filter((group) => (group.id === 'admin' ? isAdmin || isAgent : true))
       .map((group) => {
-        const items = group.items.filter(
+        let items = group.items.filter(
           (item) => item.requiredRole === undefined || role >= item.requiredRole
         )
+        if (isAgent && group.id === 'admin') {
+          items = items.filter((item) => 'url' in item && item.url === '/users')
+        }
         return items.length === group.items.length ? group : { ...group, items }
       })
   }, [configFilteredRoot, userRole])
