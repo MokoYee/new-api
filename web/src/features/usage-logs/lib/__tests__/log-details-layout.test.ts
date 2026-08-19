@@ -55,4 +55,14 @@ describe('log details dialog width', () => {
       'sm:max-w-4xl lg:max-w-5xl'
     )
   })
+
+  test('keeps an output-only video tier table at a medium width', () => {
+    assert.equal(
+      getLogDetailsWidthClass(
+        true,
+        'param("resolution") == "4k" ? tier("4k_video", c * 2.353) : param("resolution") == "1080p" ? tier("1080p", c * 7.5) : tier("480p_720p", c * 6.765)'
+      ),
+      'sm:max-w-2xl'
+    )
+  })
 })

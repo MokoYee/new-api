@@ -201,13 +201,13 @@ describe('task log cost display', () => {
     await unmountNode(rendered)
   })
 
-  test('places model before request ID and cost after duration in both views', async () => {
+  test('places model before request ID and cost before duration in both views', async () => {
     for (const isAdmin of [false, true]) {
       const rendered = await renderNode(<TaskColumnIds isAdmin={isAdmin} />)
       const columnIds = rendered.container.textContent?.split(',') ?? []
 
       assert.ok(columnIds.indexOf('model') < columnIds.indexOf('request_id'))
-      assert.ok(columnIds.indexOf('duration') < columnIds.indexOf('quota'))
+      assert.ok(columnIds.indexOf('quota') < columnIds.indexOf('duration'))
       assert.ok(columnIds.indexOf('quota') < columnIds.indexOf('status'))
 
       await unmountNode(rendered)

@@ -142,4 +142,28 @@ describe('Seedream pricing display', () => {
     await act(async () => root.unmount())
     container.remove()
   })
+
+  test('uses compact row height for tier tables embedded in log details', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <DynamicPricingBreakdown
+            compact
+            billingExpr='tier("480p_720p", c * 6.765)'
+          />
+        </I18nextProvider>
+      )
+    })
+
+    const table = container.querySelector('table')
+    assert.ok(table)
+    assert.equal(table.classList.contains('[&_tbody>tr]:h-10'), true)
+
+    await act(async () => root.unmount())
+    container.remove()
+  })
 })

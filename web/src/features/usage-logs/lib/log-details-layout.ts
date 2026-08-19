@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
+  BILLING_PRICING_VARS,
   parseTiersFromExpr,
   splitBillingExprAndRequestRules,
 } from '@/features/pricing/lib/billing-expr'
@@ -39,7 +40,17 @@ export function getLogDetailsWidthClass(
   }
 
   const { billingExpr: tierExpr } = splitBillingExprAndRequestRules(billingExpr)
-  if (parseTiersFromExpr(tierExpr).length > 0) {
+  const tiers = parseTiersFromExpr(tierExpr)
+  if (tiers.length > 0) {
+    const visiblePriceFieldCount = BILLING_PRICING_VARS.filter((priceVar) => {
+      if (!priceVar.field) return false
+      return tiers.some(
+        (tier) => Number(tier[priceVar.field as keyof typeof tier] || 0) > 0
+      )
+    }).length
+    if (visiblePriceFieldCount <= 1) {
+      return 'sm:max-w-2xl'
+    }
     return 'sm:max-w-4xl lg:max-w-5xl'
   }
 
