@@ -266,3 +266,29 @@ describe('token tier pricing expressions', () => {
     assert.equal(generateExprFromVisualConfig(config), expression)
   })
 })
+
+describe('time-aware pricing expressions', () => {
+  test('evaluates backend-compatible time functions in the local preview', () => {
+    const expression =
+      'hour("Asia/Shanghai") >= 0 && minute("Asia/Shanghai") >= 0 && weekday("Asia/Shanghai") >= 0 && month("Asia/Shanghai") >= 1 && day("Asia/Shanghai") >= 1 ? tier("time_aware", p * 2) : tier("unreachable", c * 3)'
+
+    const result = evalExprLocally(expression, 10, 20, emptyExtraTokens)
+
+    assert.equal(result.error, null)
+    assert.equal(result.matchedTier, 'time_aware')
+    assert.equal(result.cost, 20)
+  })
+
+  test('falls back to UTC for an invalid time zone', () => {
+    const result = evalExprLocally(
+      'hour("Invalid/Zone") >= 0 ? tier("fallback", p) : tier("unreachable", c)',
+      10,
+      20,
+      emptyExtraTokens
+    )
+
+    assert.equal(result.error, null)
+    assert.equal(result.matchedTier, 'fallback')
+    assert.equal(result.cost, 10)
+  })
+})

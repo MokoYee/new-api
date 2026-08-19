@@ -2,6 +2,8 @@ package router
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -22,6 +24,24 @@ func TestOfficialVideoTaskFetchRouteIsRegistered(t *testing.T) {
 		}
 	}
 	t.Fatal("official video task fetch route is not registered")
+}
+
+func TestVideoTaskCallbackRouteAcceptsAnonymousProviderCallback(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	SetVideoRouter(engine)
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/ark/api/v3/contents/generations/tasks/callback",
+		strings.NewReader(`{"id":"cgt-callback-route","status":"running"}`),
+	)
+	request.Header.Set("Content-Type", "application/json")
+	engine.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Empty(t, recorder.Body.String())
 }
 
 func TestVolcArkVideoTaskRoutesAreRegistered(t *testing.T) {

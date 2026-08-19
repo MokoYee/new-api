@@ -271,16 +271,6 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
   }
 
   columns.push(
-    createDurationColumn<TaskLog>({
-      submitTimeKey: 'submit_time',
-      finishTimeKey: 'finish_time',
-      unit: 'seconds',
-      headerLabel: t('Duration'),
-      warningThresholdSec: 300,
-      dangerThresholdSec: 900,
-      resolveThresholds: (log) => getVideoTaskDurationThresholds(log.duration),
-      colorTone: 'subtle',
-    }),
     {
       accessorKey: 'quota',
       header: t('Cost'),
@@ -291,6 +281,16 @@ export function useTaskLogsColumns(isAdmin: boolean): ColumnDef<TaskLog>[] {
         />
       ),
     },
+    createDurationColumn<TaskLog>({
+      submitTimeKey: 'submit_time',
+      finishTimeKey: 'finish_time',
+      unit: 'seconds',
+      headerLabel: t('Duration'),
+      warningThresholdSec: 300,
+      dangerThresholdSec: 900,
+      resolveThresholds: (log) => getVideoTaskDurationThresholds(log.duration),
+      colorTone: 'subtle',
+    }),
     {
       accessorKey: 'status',
       header: t('Status'),

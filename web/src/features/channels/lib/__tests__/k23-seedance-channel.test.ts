@@ -55,8 +55,18 @@ describe('K23 Seedance channel', () => {
       getDefaultBaseUrl(K23_CHANNEL_TYPE),
       'https://ai.k23.cn/seedance'
     )
-    assert.equal(getChannelTypeIcon(K23_CHANNEL_TYPE), 'OpenAI')
+    assert.equal(getChannelTypeIcon(K23_CHANNEL_TYPE), 'Doubao')
     assert.equal(getKeyPromptForType(K23_CHANNEL_TYPE), 'Enter the K23 API key')
+  })
+
+  test('uses the default material ProjectName when the hidden field is empty', () => {
+    const form = { ...k23Form(), asset_project_name: '' }
+
+    assert.equal(channelFormSchema.safeParse(form).success, true)
+    assert.equal(
+      JSON.parse(buildSettingJSON(form)).asset_project_name,
+      'default'
+    )
   })
 
   test('persists the normalized material ProjectName', () => {
@@ -91,7 +101,6 @@ describe('K23 Seedance channel', () => {
       { ...k23Form(), multi_key_mode: 'batch' as const },
       { ...k23Form(), key: 'sk-one|sk-two' },
       { ...k23Form(), base_url: 'http://ai.k23.cn/seedance' },
-      { ...k23Form(), asset_project_name: '' },
       { ...k23Form(), asset_project_name: 'project\nother' },
     ]
 

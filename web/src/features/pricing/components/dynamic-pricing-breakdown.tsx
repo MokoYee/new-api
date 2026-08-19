@@ -386,7 +386,7 @@ export function DynamicPricingBreakdown({
             className='hidden rounded-none border-0 sm:block'
             tableClassName={
               compact
-                ? '[&_td]:text-xs [&_td_*]:text-xs [&_th]:text-xs [&_th_*]:text-xs'
+                ? '[&_tbody>tr]:h-10 [&_td]:text-xs [&_td_*]:text-xs [&_th]:text-xs [&_th_*]:text-xs'
                 : 'text-sm'
             }
             headerRowClassName='hover:bg-transparent'

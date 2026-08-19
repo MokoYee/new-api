@@ -10,10 +10,8 @@ var ModelList = []string{
 }
 
 const (
-	submitPath                   = "/api/v3/contents/generations/tasks"
-	fetchPath                    = "/api/v3/contents/generations/tasks/%s"
-	maxTaskResponseSize          = 8 << 20
-	minDurationSeconds           = 4
-	maxSeedance20DurationSeconds = 15
-	maxSeedance25DurationSeconds = 30
+	submitPath          = "/api/v3/contents/generations/tasks"
+	fetchPath           = "/api/v3/contents/generations/tasks/%s"
+	maxTaskResponseSize = 8 << 20
+	maxDurationSeconds  = 30
 )

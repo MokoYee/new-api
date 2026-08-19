@@ -10,7 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -106,18 +105,14 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	return nil
 }
 
-// PrepareBillingRequest 在模型映射完成后按上游真实模型再次校验产品边界，
-// 防止公开模型别名绕过 2.0/2.5 的时长和分辨率限制。
+// PrepareBillingRequest 在模型映射完成后校验计费所需的时长边界。
+// K23 的模型能力、枚举值和生命周期参数由上游校验，适配器不再维护版本白名单。
 func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.RelayInfo) error {
 	var request submitRequest
 	if err := common.UnmarshalBodyReusable(c, &request); err != nil {
 		return err
 	}
-	modelName := request.Model
-	if info != nil && strings.TrimSpace(info.UpstreamModelName) != "" {
-		modelName = info.UpstreamModelName
-	}
-	return validateK23ModelRequest(&request, modelName)
+	return validateDurationForBilling(request.Duration)
 }
 
 func validateSubmitRequest(request *submitRequest) error {
@@ -152,115 +147,20 @@ func validateSubmitRequest(request *submitRequest) error {
 			return fmt.Errorf("content[%d].type is invalid", index)
 		}
 	}
-	if request.CallbackURL != nil && strings.TrimSpace(*request.CallbackURL) != "" {
-		// 平台没有代理回调，直传客户地址会绕过平台任务鉴权与生命周期管理。
-		return fmt.Errorf("callback_url is not supported for this channel")
-	}
-	if request.ExecutionExpiresAfter != nil &&
-		(*request.ExecutionExpiresAfter < 3600 || *request.ExecutionExpiresAfter > 259200) {
-		return fmt.Errorf("execution_expires_after must be between 3600 and 259200")
-	}
-	if request.Priority != nil && (*request.Priority < 0 || *request.Priority > 9) {
-		return fmt.Errorf("priority must be between 0 and 9")
-	}
-	if request.Seed != nil && (*request.Seed < -1 || *request.Seed > 2147483647) {
-		return fmt.Errorf("seed must be between -1 and 2147483647")
-	}
-	if request.SafetyIdentifier != nil &&
-		(utf8.RuneCountInString(*request.SafetyIdentifier) > 64 || strings.ContainsAny(*request.SafetyIdentifier, "\r\n")) {
-		return fmt.Errorf("safety_identifier must contain at most 64 characters without line breaks")
-	}
-	if err := validateOptionalValue(request.Resolution, "resolution", "480p", "720p", "1080p", "4k"); err != nil {
+	if err := validateDurationForBilling(request.Duration); err != nil {
 		return err
-	}
-	if err := validateOptionalValue(request.Ratio, "ratio", "16:9", "4:3", "1:1", "3:4", "9:16", "21:9", "adaptive"); err != nil {
-		return err
-	}
-	if err := validateOptionalValue(request.OutputFormat, "output_format", "mp4", "mov"); err != nil {
-		return err
-	}
-	if err := validateOptionalValue(request.BitrateMode, "bitrate_mode", "standard", "high"); err != nil {
-		return err
-	}
-	if err := taskcommon.ValidateOmniReferenceTaskType(request.OmniReferenceTaskType); err != nil {
-		return err
-	}
-	if request.OmniReferenceTaskType != nil {
-		taskType := strings.ToLower(strings.TrimSpace(*request.OmniReferenceTaskType))
-		if taskType == "edit" || taskType == "extend" {
-			hasReferenceVideo := false
-			for _, item := range request.Content {
-				if strings.EqualFold(strings.TrimSpace(item.Type), "video_url") &&
-					strings.EqualFold(strings.TrimSpace(item.Role), "reference_video") {
-					hasReferenceVideo = true
-					break
-				}
-			}
-			if !hasReferenceVideo {
-				return fmt.Errorf("omni_reference_task_type %s requires a reference_video", taskType)
-			}
-			if request.Ratio == nil || !strings.EqualFold(strings.TrimSpace(*request.Ratio), "adaptive") {
-				return fmt.Errorf("ratio must be adaptive for omni_reference_task_type %s", taskType)
-			}
-			if taskType == "edit" && (request.Duration == nil || *request.Duration != -1) {
-				return fmt.Errorf("duration must be -1 for omni_reference_task_type edit")
-			}
-		}
-	}
-	if err := validateK23ModelRequest(request, request.Model); err != nil {
-		return err
-	}
-	for index, tool := range request.Tools {
-		if strings.TrimSpace(tool.Type) != "web_search" {
-			return fmt.Errorf("tools[%d].type must be web_search", index)
-		}
 	}
 	return nil
 }
 
-func validateK23ModelRequest(request *submitRequest, model string) error {
-	if request == nil {
-		return fmt.Errorf("request is required")
-	}
-	model = strings.ToLower(strings.TrimSpace(model))
-	isSeedance20 := strings.Contains(model, "seedance-2-0")
-	isLimitedResolutionModel := strings.Contains(model, "seedance-2-0-mini") ||
-		strings.Contains(model, "seedance-2-0-fast")
-
-	maxDuration := min(maxSeedance25DurationSeconds, relaycommon.MaxTaskDurationSeconds)
-	if isSeedance20 {
-		maxDuration = min(maxSeedance20DurationSeconds, relaycommon.MaxTaskDurationSeconds)
-	}
-	if request.Duration != nil && *request.Duration != -1 &&
-		(*request.Duration < minDurationSeconds || *request.Duration > maxDuration) {
-		return fmt.Errorf("duration must be -1 or between %d and %d for this model", minDurationSeconds, maxDuration)
-	}
-	if request.Resolution != nil {
-		resolution := strings.ToLower(strings.TrimSpace(*request.Resolution))
-		if isLimitedResolutionModel && resolution != "480p" && resolution != "720p" {
-			return fmt.Errorf("resolution must be 480p or 720p for this model")
-		}
-	}
-	if request.OutputFormat != nil && isSeedance20 {
-		return fmt.Errorf("output_format is only supported by Seedance 2.5")
-	}
-	if request.OmniReferenceTaskType != nil && isSeedance20 {
-		return fmt.Errorf("omni_reference_task_type is only supported by Seedance 2.5")
-	}
-	return nil
-}
-
-func validateOptionalValue(value *string, field string, allowed ...string) error {
-	if value == nil {
+func validateDurationForBilling(duration *int) error {
+	if duration == nil || *duration == -1 {
 		return nil
 	}
-	normalized := strings.ToLower(strings.TrimSpace(*value))
-	for _, candidate := range allowed {
-		if normalized == candidate {
-			return nil
-		}
+	if *duration < 1 || *duration > maxDurationSeconds {
+		return fmt.Errorf("duration must be -1 or between 1 and %d", maxDurationSeconds)
 	}
-	return fmt.Errorf("%s is invalid", field)
+	return nil
 }
 
 func (a *TaskAdaptor) BuildRequestURL(*relaycommon.RelayInfo) (string, error) {
@@ -285,10 +185,6 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	body, err := storage.Bytes()
 	if err != nil {
 		return nil, errors.Wrap(err, "read_request_body_failed")
-	}
-	body, err = sjson.DeleteBytes(body, "callback_url")
-	if err != nil {
-		return nil, errors.Wrap(err, "remove_callback_url_failed")
 	}
 	if info.IsModelMapped && strings.TrimSpace(info.UpstreamModelName) != "" {
 		body, err = sjson.SetBytes(body, "model", strings.TrimSpace(info.UpstreamModelName))
