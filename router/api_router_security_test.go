@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -12,15 +13,94 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+type agentRouteSecurityFixture struct {
+	engine     *gin.Engine
+	tokens     map[int]string
+	roleTokens map[int]string
+	agentA     model.User
+	agentB     model.User
+	managedA   model.User
+	managedB   model.User
+}
 
 func newSecurityTestAPIRouter() *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()
 	SetApiRouter(engine)
 	return engine
+}
+
+func setupAgentRouteSecurityFixture(t *testing.T) agentRouteSecurityFixture {
+	t.Helper()
+	originalDB := model.DB
+	originalLogDB := model.LOG_DB
+	originalMainType := common.MainDatabaseType()
+	originalLogType := common.LogDatabaseType()
+	originalRedisEnabled := common.RedisEnabled
+	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Log{}))
+	model.DB = db
+	model.LOG_DB = db
+	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	common.RedisEnabled = false
+
+	tokens := make(map[int]string)
+	createUser := func(username string, role int, agentID int) model.User {
+		t.Helper()
+		token := "agent-route-token-" + username
+		user := model.User{
+			Username: username, Password: "password-placeholder", Role: role,
+			Status: common.UserStatusEnabled, Group: "default", AgentId: agentID,
+			AccessToken: &token, AuthVersion: 1, AffCode: "agent-route-aff-" + username,
+		}
+		require.NoError(t, db.Create(&user).Error)
+		tokens[user.Id] = token
+		return user
+	}
+
+	commonUser := createUser("common-user", common.RoleCommonUser, 0)
+	agentA := createUser("agent-a", common.RoleAgentUser, 0)
+	agentB := createUser("agent-b", common.RoleAgentUser, 0)
+	admin := createUser("administrator", common.RoleAdminUser, 0)
+	root := createUser("root-user", common.RoleRootUser, 0)
+	managedA := createUser("managed-a", common.RoleCommonUser, agentA.Id)
+	managedB := createUser("managed-b", common.RoleCommonUser, agentB.Id)
+
+	t.Cleanup(func() {
+		model.DB = originalDB
+		model.LOG_DB = originalLogDB
+		common.SetDatabaseTypes(originalMainType, originalLogType)
+		common.RedisEnabled = originalRedisEnabled
+		sqlDB, dbErr := db.DB()
+		if dbErr == nil {
+			_ = sqlDB.Close()
+		}
+	})
+
+	return agentRouteSecurityFixture{
+		engine: newSecurityTestAPIRouter(), tokens: tokens,
+		roleTokens: map[int]string{
+			common.RoleCommonUser: tokens[commonUser.Id],
+			common.RoleAdminUser:  tokens[admin.Id],
+			common.RoleRootUser:   tokens[root.Id],
+		},
+		agentA: agentA, agentB: agentB, managedA: managedA, managedB: managedB,
+	}
+}
+
+func performSecurityRequest(engine *gin.Engine, token string, target string) *httptest.ResponseRecorder {
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, target, nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	engine.ServeHTTP(response, request)
+	return response
 }
 
 func TestLegacyUserGroupsRouteRejectsAnonymousRequests(t *testing.T) {
@@ -118,4 +198,134 @@ func TestIntradayUsageRouteMatchesAnalyticsScopePermission(t *testing.T) {
 	globalRecorder = perform("/api/usage-stats/intraday/user")
 	require.Equal(t, http.StatusOK, globalRecorder.Code)
 	require.Contains(t, globalRecorder.Body.String(), `"success":true`)
+
+	agentToken := "intraday-route-agent-token"
+	agent := model.User{
+		Id: 902, Username: "intraday-agent", Role: common.RoleAgentUser,
+		Status: common.UserStatusEnabled, Group: "default", AccessToken: &agentToken, AuthVersion: 1,
+		AffCode: "intraday-agent-aff",
+	}
+	agent.SetSetting(dto.UserSetting{AnalyticsScope: "all"})
+	require.NoError(t, db.Create(&agent).Error)
+	agentRecorder := httptest.NewRecorder()
+	agentRequest := httptest.NewRequest(http.MethodGet, "/api/usage-stats/intraday/user", nil)
+	agentRequest.Header.Set("Authorization", "Bearer "+agentToken)
+	engine.ServeHTTP(agentRecorder, agentRequest)
+	require.Equal(t, http.StatusOK, agentRecorder.Code)
+	require.Contains(t, agentRecorder.Body.String(), `"success":false`)
+}
+
+func TestAgentRoutesRequireExactAgentRole(t *testing.T) {
+	fixture := setupAgentRouteSecurityFixture(t)
+
+	for _, testCase := range []struct {
+		name string
+		role int
+	}{
+		{name: "common user", role: common.RoleCommonUser},
+		{name: "administrator", role: common.RoleAdminUser},
+		{name: "root", role: common.RoleRootUser},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			response := performSecurityRequest(fixture.engine, fixture.roleTokens[testCase.role], "/api/agent/users")
+			require.Equal(t, http.StatusForbidden, response.Code)
+			require.Contains(t, response.Body.String(), "AUTH_INSUFFICIENT_PRIVILEGE")
+		})
+	}
+
+	agentResponse := performSecurityRequest(fixture.engine, fixture.tokens[fixture.agentA.Id], "/api/agent/users")
+	require.Equal(t, http.StatusOK, agentResponse.Code)
+	require.Contains(t, agentResponse.Body.String(), `"success":true`)
+}
+
+func TestAgentCannotReadAnotherAgentsUser(t *testing.T) {
+	fixture := setupAgentRouteSecurityFixture(t)
+	target := fmt.Sprintf("/api/agent/users/%d", fixture.managedB.Id)
+
+	response := performSecurityRequest(fixture.engine, fixture.tokens[fixture.agentA.Id], target)
+
+	require.Equal(t, http.StatusOK, response.Code)
+	var payload struct {
+		Success bool                    `json:"success"`
+		Data    *model.AgentManagedUser `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
+	assert.False(t, payload.Success)
+	assert.Nil(t, payload.Data)
+	assert.NotContains(t, response.Body.String(), fixture.managedB.Username)
+}
+
+func TestAgentCannotAccessAdministratorRoutes(t *testing.T) {
+	fixture := setupAgentRouteSecurityFixture(t)
+	token := fixture.tokens[fixture.agentA.Id]
+
+	for _, target := range []string{
+		"/api/user/",
+		"/api/log/",
+		"/api/video-material-log/",
+	} {
+		response := performSecurityRequest(fixture.engine, token, target)
+		assert.Equal(t, http.StatusForbidden, response.Code, target)
+		assert.Contains(t, response.Body.String(), "AUTH_INSUFFICIENT_PRIVILEGE", target)
+	}
+}
+
+func TestManagedLogRouteEnforcesOwnershipFiltersAndRedaction(t *testing.T) {
+	fixture := setupAgentRouteSecurityFixture(t)
+	sharedRequestID := "shared-agent-request"
+	require.NoError(t, model.LOG_DB.Create(&model.Log{
+		UserId: fixture.managedA.Id, Username: fixture.managedA.Username,
+		CreatedAt: 100, Type: model.LogTypeConsume, ModelName: "managed-model",
+		ChannelId: 88, RequestId: sharedRequestID, UpstreamRequestId: "upstream-managed-a",
+		Other: common.MapToJsonStr(map[string]interface{}{
+			"channel_id": 88, "channel_name": "private-channel", "channel_type": 10020,
+			"upstream_model_name": "provider-model", "is_model_mapped": true,
+			"admin_info": map[string]interface{}{"use_channel": []int{88}},
+		}),
+	}).Error)
+	require.NoError(t, model.LOG_DB.Create(&model.Log{
+		UserId: fixture.managedB.Id, Username: fixture.managedB.Username,
+		CreatedAt: 101, Type: model.LogTypeConsume, ModelName: "foreign-model",
+		ChannelId: 99, RequestId: sharedRequestID, UpstreamRequestId: "upstream-managed-b",
+	}).Error)
+
+	query := url.Values{"request_id": {sharedRequestID}}
+	response := performSecurityRequest(
+		fixture.engine,
+		fixture.tokens[fixture.agentA.Id],
+		"/api/log/managed?"+query.Encode(),
+	)
+	require.Equal(t, http.StatusOK, response.Code)
+	var payload struct {
+		Success bool `json:"success"`
+		Data    struct {
+			Total int         `json:"total"`
+			Items []model.Log `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
+	require.True(t, payload.Success)
+	require.Equal(t, 1, payload.Data.Total)
+	require.Len(t, payload.Data.Items, 1)
+	item := payload.Data.Items[0]
+	assert.Equal(t, fixture.managedA.Id, item.UserId)
+	assert.Equal(t, sharedRequestID, item.RequestId)
+	assert.Zero(t, item.ChannelId)
+	assert.Empty(t, item.ChannelName)
+	assert.Empty(t, item.UpstreamRequestId)
+	assert.NotContains(t, item.Other, "private-channel")
+	assert.NotContains(t, item.Other, "provider-model")
+	assert.NotContains(t, item.Other, "admin_info")
+
+	foreignUsernameQuery := url.Values{"username": {fixture.managedB.Username}}
+	foreignResponse := performSecurityRequest(
+		fixture.engine,
+		fixture.tokens[fixture.agentA.Id],
+		"/api/log/managed?"+foreignUsernameQuery.Encode(),
+	)
+	require.Equal(t, http.StatusOK, foreignResponse.Code)
+	require.NoError(t, common.Unmarshal(foreignResponse.Body.Bytes(), &payload))
+	assert.True(t, payload.Success)
+	assert.Zero(t, payload.Data.Total)
+	assert.Empty(t, payload.Data.Items)
 }

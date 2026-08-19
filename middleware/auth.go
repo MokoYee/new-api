@@ -43,6 +43,10 @@ func validUserInfo(username string, role int) bool {
 }
 
 func authHelper(c *gin.Context, minRole int) {
+	authRoleHelper(c, minRole, 0)
+}
+
+func authRoleHelper(c *gin.Context, minRole int, exactRole int) {
 	user, identity, useAccessToken, err := authenticateDashboardRequest(c)
 	if err != nil {
 		writeDashboardAuthError(c, err)
@@ -52,7 +56,7 @@ func authHelper(c *gin.Context, minRole int) {
 		c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"success": false, "code": "AUTH_USER_DISABLED", "message": common.TranslateMessage(c, i18n.MsgAuthUserBanned)})
 		return
 	}
-	if user.Role < minRole {
+	if user.Role < minRole || (exactRole != 0 && user.Role != exactRole) {
 		c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"success": false, "code": "AUTH_INSUFFICIENT_PRIVILEGE", "message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege)})
 		return
 	}
@@ -101,6 +105,12 @@ func AdminAuth() func(c *gin.Context) {
 	}
 }
 
+func AgentAuth() func(c *gin.Context) {
+	return func(c *gin.Context) {
+		authRoleHelper(c, common.RoleAgentUser, common.RoleAgentUser)
+	}
+}
+
 func AnalyticsScopeAuth() func(c *gin.Context) {
 	return func(c *gin.Context) {
 		if c.GetInt("role") >= common.RoleAdminUser {
@@ -108,7 +118,7 @@ func AnalyticsScopeAuth() func(c *gin.Context) {
 			return
 		}
 		userSetting, err := model.GetUserSetting(c.GetInt("id"), false)
-		if err != nil || userSetting.AnalyticsScope != "all" {
+		if c.GetInt("role") != common.RoleCommonUser || err != nil || userSetting.AnalyticsScope != "all" {
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
 				"message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege),

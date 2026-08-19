@@ -261,6 +261,12 @@ user.create_default_token_error: "建立預設令牌失敗"
 common.uuid_duplicate: "請重試，系統生成的 UUID 竟然重複了！"
 common.invalid_input: "輸入不合法"
 
+# 代理商訊息
+agent.invalid_assignment: "使用者或代理商歸屬關係無效"
+agent.has_managed_users: "請先轉移或解除全部名下使用者，再刪除該代理商"
+agent.user_not_managed: "該使用者不屬於目前代理商"
+agent.cannot_delete_self: "代理商帳號不能自行刪除"
+
 # Distributor messages
 distributor.invalid_request: "無效的請求，{{.Error}}"
 distributor.invalid_channel_id: "無效的管道 Id"

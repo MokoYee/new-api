@@ -51,6 +51,7 @@ func TestInitSeedsBuiltInRolesAndPoliciesOnce(t *testing.T) {
 	assert.True(t, Can(2, common.RoleAdminUser, ChannelWrite))
 	assert.False(t, Can(2, common.RoleAdminUser, ChannelSensitiveWrite))
 	assert.False(t, Can(3, common.RoleCommonUser, ChannelRead))
+	assert.False(t, Can(4, common.RoleAgentUser, ChannelRead))
 }
 
 func TestInitOnSlaveOnlyLoadsPolicies(t *testing.T) {

@@ -105,6 +105,7 @@ type User struct {
 	AffQuota              int                        `json:"aff_quota" gorm:"type:int;default:0;column:aff_quota"`           // 邀请剩余额度
 	AffHistoryQuota       int                        `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
 	InviterId             int                        `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
+	AgentId               int                        `json:"agent_id" gorm:"type:int;column:agent_id;index"`
 	DeletedAt             gorm.DeletedAt             `gorm:"index"`
 	LinuxDOId             string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
 	Setting               string                     `json:"setting" gorm:"type:text;column:setting"`
@@ -209,8 +210,18 @@ func generateDefaultSidebarConfigForRole(userRole int) string {
 		"personal": true,
 	}
 
-	// 管理员区域 - 根据角色决定
-	if userRole == common.RoleAdminUser {
+	// 管理区域 - 根据角色决定
+	if userRole == common.RoleAgentUser {
+		defaultConfig["admin"] = map[string]interface{}{
+			"enabled":      true,
+			"channel":      false,
+			"models":       false,
+			"redemption":   false,
+			"user":         true,
+			"subscription": false,
+			"setting":      false,
+		}
+	} else if userRole == common.RoleAdminUser {
 		// 管理员可以访问管理员区域，但不能访问系统设置
 		defaultConfig["admin"] = map[string]interface{}{
 			"enabled":    true,
@@ -386,6 +397,50 @@ func GetAllUsers(pageInfo *common.PageInfo, sortOptions ...UserSortOptions) (use
 	}
 
 	return users, total, nil
+}
+
+// GetUsernamesByIds 批量读取用户名，供跨用户日志投影使用，避免逐条访问缓存或数据库。
+func GetUsernamesByIds(userIds []int) (map[int]string, error) {
+	usernames := make(map[int]string, len(userIds))
+	if len(userIds) == 0 {
+		return usernames, nil
+	}
+	var users []struct {
+		Id       int
+		Username string
+	}
+	if err := DB.Unscoped().Model(&User{}).
+		Select("id", "username").
+		Where("id IN ?", userIds).
+		Find(&users).Error; err != nil {
+		return nil, err
+	}
+	for _, user := range users {
+		usernames[user.Id] = user.Username
+	}
+	return usernames, nil
+}
+
+// GetUserGroupsByIds 批量读取用户分组，供代理商筛选名下日志模型时计算可见模型集合。
+func GetUserGroupsByIds(userIds []int) (map[int]string, error) {
+	groups := make(map[int]string, len(userIds))
+	if len(userIds) == 0 {
+		return groups, nil
+	}
+	var users []struct {
+		Id    int
+		Group string
+	}
+	if err := DB.Unscoped().Model(&User{}).
+		Select("id", "group").
+		Where("id IN ?", userIds).
+		Find(&users).Error; err != nil {
+		return nil, err
+	}
+	for _, user := range users {
+		groups[user.Id] = user.Group
+	}
+	return groups, nil
 }
 
 func SearchUsers(keyword string, groups []string, role *int, status *int, startIdx int, num int, sortOptions ...UserSortOptions) ([]*User, int64, error) {
@@ -748,14 +803,24 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	}
 	newUser := *user
 	current := User{}
-	if err = tx.First(&current, user.Id).Error; err != nil {
+	if err = lockForUpdate(tx).First(&current, user.Id).Error; err != nil {
 		return err
+	}
+	roleChanged := newUser.Role != 0 && current.Role != newUser.Role
+	if current.Role == common.RoleAgentUser && roleChanged {
+		var managedCount int64
+		if err = tx.Unscoped().Model(&User{}).Where("agent_id = ?", current.Id).Count(&managedCount).Error; err != nil {
+			return err
+		}
+		if managedCount > 0 {
+			return ErrAgentHasManagedUsers
+		}
 	}
 	// Updates(struct) ignores zero values. Match that behavior when deciding
 	// whether this request actually changes authentication-sensitive state;
 	// partial self-profile updates intentionally leave role/status/group empty.
 	authChanged := (updatePassword && current.Password != newUser.Password) ||
-		(newUser.Role != 0 && current.Role != newUser.Role) ||
+		roleChanged ||
 		(newUser.Status != 0 && current.Status != newUser.Status) ||
 		(newUser.Group != "" && current.Group != newUser.Group)
 	if authChanged {
@@ -766,6 +831,11 @@ func (user *User) UpdateWithTx(tx *gorm.DB, updatePassword bool) error {
 	}
 	if err = tx.Model(&current).Omit("quota", "used_quota", "request_count", "auth_version").Updates(newUser).Error; err != nil {
 		return err
+	}
+	if roleChanged {
+		if err = tx.Model(&User{}).Where("id = ?", user.Id).Update("agent_id", 0).Error; err != nil {
+			return err
+		}
 	}
 	return tx.First(user, user.Id).Error
 }
@@ -883,6 +953,9 @@ func (user *User) Delete() error {
 	}
 	var nextAuthVersion int64
 	if err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := ensureAgentCanBeRemovedWithTx(tx, user.Id); err != nil {
+			return err
+		}
 		var err error
 		nextAuthVersion, err = IncrementUserAuthVersionWithTx(tx, user.Id)
 		if err != nil {
@@ -908,6 +981,9 @@ func (user *User) HardDelete() error {
 	var tokens []Token
 	var deletedAuthVersion int64
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		if err := ensureAgentCanBeRemovedWithTx(tx, user.Id); err != nil {
+			return err
+		}
 		var err error
 		deletedAuthVersion, err = IncrementUserAuthVersionWithTx(tx, user.Id)
 		if err != nil {

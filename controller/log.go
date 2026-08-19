@@ -59,9 +59,63 @@ func GetUserLogs(c *gin.Context) {
 	return
 }
 
+func GetManagedLogs(c *gin.Context) {
+	pageInfo := common.GetPageQuery(c)
+	userIds, err := model.GetAgentManagedUserIds(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	logType, _ := strconv.Atoi(c.Query("type"))
+	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	logs, total, err := model.GetManagedLogs(
+		userIds,
+		logType,
+		startTimestamp,
+		endTimestamp,
+		c.Query("model_name"),
+		c.Query("username"),
+		c.Query("token_name"),
+		pageInfo.GetStartIdx(),
+		pageInfo.GetPageSize(),
+		c.Query("group"),
+		c.Query("request_id"),
+	)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	pageInfo.SetTotal(int(total))
+	pageInfo.SetItems(logs)
+	common.ApiSuccess(c, pageInfo)
+}
+
 func GetLogModelOptions(c *gin.Context) {
 	if c.GetInt("role") >= common.RoleAdminUser {
 		common.ApiSuccess(c, buildLogModelOptions(nil))
+		return
+	}
+	if c.GetInt("role") == common.RoleAgentUser {
+		userIds, err := model.GetAgentManagedUserIds(c.GetInt("id"))
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		groupsByUserID, err := model.GetUserGroupsByIds(userIds)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		allowedModels := make(map[string]struct{})
+		for _, userGroup := range groupsByUserID {
+			for group := range service.GetUserUsableGroups(userGroup) {
+				for _, modelName := range model.GetGroupEnabledModels(group) {
+					allowedModels[modelName] = struct{}{}
+				}
+			}
+		}
+		common.ApiSuccess(c, buildLogModelOptions(allowedModels))
 		return
 	}
 
@@ -229,4 +283,29 @@ func GetLogsSelfStat(c *gin.Context) {
 		},
 	})
 	return
+}
+
+func GetLogsManagedStat(c *gin.Context) {
+	userIds, err := model.GetAgentManagedUserIds(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	stat, err := model.SumManagedUsedQuota(
+		c.Request.Context(),
+		userIds,
+		startTimestamp,
+		endTimestamp,
+		c.Query("model_name"),
+		c.Query("username"),
+		c.Query("token_name"),
+		c.Query("group"),
+	)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, stat)
 }

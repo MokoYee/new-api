@@ -143,7 +143,8 @@ func Login(c *gin.Context) {
 }
 
 func hasAnalyticsAllScope(userRole int, userSetting dto.UserSetting) bool {
-	return userRole >= common.RoleAdminUser || userSetting.AnalyticsScope == analyticsScopeAll
+	return userRole >= common.RoleAdminUser ||
+		(userRole == common.RoleCommonUser && userSetting.AnalyticsScope == analyticsScopeAll)
 }
 
 func sanitizeUserSettingForSelf(setting string) string {
@@ -177,6 +178,19 @@ func calculateUserPermissions(userRole int, userSetting dto.UserSetting) map[str
 		// 超级管理员不需要边栏设置功能
 		permissions["sidebar_settings"] = false
 		permissions["sidebar_modules"] = map[string]interface{}{}
+	} else if userRole == common.RoleAgentUser {
+		permissions["sidebar_settings"] = false
+		permissions["sidebar_modules"] = map[string]interface{}{
+			"admin": map[string]interface{}{
+				"enabled":      true,
+				"channel":      false,
+				"models":       false,
+				"redemption":   false,
+				"user":         true,
+				"subscription": false,
+				"setting":      false,
+			},
+		}
 	} else if userRole == common.RoleAdminUser {
 		// 管理员可以设置边栏，但不包含系统设置功能
 		permissions["sidebar_settings"] = true
@@ -473,6 +487,9 @@ func SearchUsers(c *gin.Context) {
 }
 
 func canManageTargetRole(myRole int, targetRole int) bool {
+	if targetRole == common.RoleAgentUser {
+		return myRole == common.RoleRootUser
+	}
 	return myRole == common.RoleRootUser || myRole > targetRole
 }
 
@@ -682,7 +699,17 @@ func generateDefaultSidebarConfig(userRole int) string {
 	}
 
 	// 管理员区域 - 根据角色决定
-	if userRole == common.RoleAdminUser {
+	if userRole == common.RoleAgentUser {
+		defaultConfig["admin"] = map[string]interface{}{
+			"enabled":      true,
+			"channel":      false,
+			"models":       false,
+			"redemption":   false,
+			"user":         true,
+			"subscription": false,
+			"setting":      false,
+		}
+	} else if userRole == common.RoleAdminUser {
 		// 管理员可以访问管理员区域，但不能访问系统设置
 		defaultConfig["admin"] = map[string]interface{}{
 			"enabled":    true,
@@ -1100,8 +1127,16 @@ func DeleteUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
 		return
 	}
+	if originUser.Role == common.RoleAgentUser && myRole != common.RoleRootUser {
+		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionHigherLevel)
+		return
+	}
 	err = model.HardDeleteUserById(id)
 	if err != nil {
+		if errors.Is(err, model.ErrAgentHasManagedUsers) {
+			common.ApiErrorI18n(c, i18n.MsgAgentHasManagedUsers)
+			return
+		}
 		common.ApiError(c, err)
 		return
 	}
@@ -1120,6 +1155,10 @@ func DeleteSelf(c *gin.Context) {
 	id := c.GetInt("id")
 	user, _ := model.GetUserById(id, false)
 
+	if user.Role == common.RoleAgentUser {
+		common.ApiErrorI18n(c, i18n.MsgAgentCannotDeleteSelf)
+		return
+	}
 	if user.Role == common.RoleRootUser {
 		common.ApiErrorI18n(c, i18n.MsgUserCannotDeleteRootUser)
 		return
@@ -1164,6 +1203,10 @@ func CreateUser(c *gin.Context) {
 		passwordResetRequired = *req.PasswordResetRequired
 	}
 	myRole := c.GetInt("role")
+	if user.Role == common.RoleAgentUser && myRole != common.RoleRootUser {
+		common.ApiErrorI18n(c, i18n.MsgUserCannotCreateHigherLevel)
+		return
+	}
 	if user.Role >= myRole {
 		common.ApiErrorI18n(c, i18n.MsgUserCannotCreateHigherLevel)
 		return
@@ -1268,6 +1311,10 @@ func ManageUser(c *gin.Context) {
 			return
 		}
 		if err := user.Delete(); err != nil {
+			if errors.Is(err, model.ErrAgentHasManagedUsers) {
+				common.ApiErrorI18n(c, i18n.MsgAgentHasManagedUsers)
+				return
+			}
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
 				"message": err.Error(),
@@ -1297,6 +1344,16 @@ func ManageUser(c *gin.Context) {
 		if user.Role >= common.RoleAdminUser {
 			common.ApiErrorI18n(c, i18n.MsgUserAlreadyAdmin)
 			return
+		}
+		if user.Role == common.RoleAgentUser {
+			if err := model.EnsureAgentCanBeRemoved(user.Id); err != nil {
+				if errors.Is(err, model.ErrAgentHasManagedUsers) {
+					common.ApiErrorI18n(c, i18n.MsgAgentHasManagedUsers)
+					return
+				}
+				common.ApiError(c, err)
+				return
+			}
 		}
 		user.Role = common.RoleAdminUser
 	case "demote":
@@ -1383,6 +1440,10 @@ func ManageUser(c *gin.Context) {
 			}
 			return authz.ClearUserAuthorizationInTx(tx, user.Id)
 		}); err != nil {
+			if errors.Is(err, model.ErrAgentHasManagedUsers) {
+				common.ApiErrorI18n(c, i18n.MsgAgentHasManagedUsers)
+				return
+			}
 			common.ApiError(c, err)
 			return
 		}
@@ -1400,6 +1461,10 @@ func ManageUser(c *gin.Context) {
 		}
 	} else {
 		if err := user.Update(false); err != nil {
+			if errors.Is(err, model.ErrAgentHasManagedUsers) {
+				common.ApiErrorI18n(c, i18n.MsgAgentHasManagedUsers)
+				return
+			}
 			common.ApiError(c, err)
 			return
 		}
