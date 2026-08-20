@@ -5648,6 +5648,7 @@
     "Zero retention": "零數據保留",
     "Zhipu": "智譜",
     "Zhipu V4": "智譜 V4",
-    "Zoom": "縮放"
+    "Zoom": "縮放",
+    "Changed user role from {{previous_role}} to {{role}}": "將使用者角色從 {{previous_role}} 變更為 {{role}}"
   }
 }

@@ -99,6 +99,7 @@ type UsageStatsQuery struct {
 	EndDate         string
 	ChannelId       int
 	UserId          int
+	AgentId         int
 	Username        string
 	UserRemark      string
 	TokenName       string
@@ -285,6 +286,13 @@ func ApplyUsageStatsQuery(tx *gorm.DB, query UsageStatsQuery) (*gorm.DB, error) 
 	}
 	if query.ChannelId > 0 {
 		tx = tx.Where("channel_id = ?", query.ChannelId)
+	}
+	if query.AgentId > 0 {
+		// 使用主库子查询按归属过滤，避免将直属用户 ID 全量加载到应用内存。
+		managedUserIds := DB.Unscoped().Model(&User{}).
+			Select("id").
+			Where("agent_id = ? AND role = ?", query.AgentId, common.RoleCommonUser)
+		tx = tx.Where("(user_id = ? OR user_id IN (?))", query.AgentId, managedUserIds)
 	}
 	if query.UserId > 0 {
 		tx = tx.Where("user_id = ?", query.UserId)

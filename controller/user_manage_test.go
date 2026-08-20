@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -79,6 +80,21 @@ func performCreateUserRequestAsRole(t *testing.T, role int, body string) *httpte
 	return recorder
 }
 
+func performUpdateUserRoleRequest(t *testing.T, operatorRole int, userId int, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/user/%d/role", userId), strings.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Params = gin.Params{{Key: "id", Value: strconv.Itoa(userId)}}
+	c.Set("id", 9999)
+	c.Set("role", operatorRole)
+	c.Set("username", "root-operator")
+	UpdateUserRole(c)
+	return recorder
+}
+
 func TestOnlyRootCanCreateOrDisableAgent(t *testing.T) {
 	db := setupManageUserTestDB(t)
 
@@ -108,6 +124,52 @@ func TestOnlyRootCanCreateOrDisableAgent(t *testing.T) {
 	assert.Contains(t, rootDisable.Body.String(), `"success":true`)
 	require.NoError(t, db.First(&agent, agent.Id).Error)
 	assert.Equal(t, common.UserStatusDisabled, agent.Status)
+}
+
+func TestUpdateUserRoleSupportsStoredAgentPromotionAndGuardsOwnership(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	commonUser := model.User{
+		Username: "stored-common-user", Password: "password", Role: common.RoleCommonUser,
+		Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "stored-common-code",
+	}
+	agent := model.User{
+		Username: "stored-agent", Password: "password", Role: common.RoleAgentUser,
+		Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1, AffCode: "stored-agent-code",
+	}
+	require.NoError(t, db.Create(&commonUser).Error)
+	require.NoError(t, db.Create(&agent).Error)
+
+	recorder := performUpdateUserRoleRequest(t, common.RoleRootUser, commonUser.Id,
+		fmt.Sprintf(`{"role":%d}`, common.RoleAgentUser))
+	assert.Contains(t, recorder.Body.String(), `"success":true`)
+	var stored model.User
+	require.NoError(t, db.First(&stored, commonUser.Id).Error)
+	assert.Equal(t, common.RoleAgentUser, stored.Role)
+	assert.Zero(t, stored.AgentId)
+
+	managed := model.User{
+		Username: "stored-managed-user", Password: "password", Role: common.RoleCommonUser,
+		Status: common.UserStatusEnabled, Group: "default", AgentId: agent.Id, AffCode: "stored-managed-code",
+	}
+	require.NoError(t, db.Create(&managed).Error)
+	recorder = performUpdateUserRoleRequest(t, common.RoleRootUser, agent.Id,
+		fmt.Sprintf(`{"role":%d}`, common.RoleAdminUser))
+	assert.Contains(t, recorder.Body.String(), `"success":false`)
+	stored = model.User{}
+	require.NoError(t, db.First(&stored, agent.Id).Error)
+	assert.Equal(t, common.RoleAgentUser, stored.Role)
+
+	assignedCommon := model.User{
+		Username: "assigned-common-user", Password: "password", Role: common.RoleCommonUser,
+		Status: common.UserStatusEnabled, Group: "default", AgentId: agent.Id, AffCode: "stored-assigned-code",
+	}
+	require.NoError(t, db.Create(&assignedCommon).Error)
+	recorder = performUpdateUserRoleRequest(t, common.RoleRootUser, assignedCommon.Id,
+		fmt.Sprintf(`{"role":%d}`, common.RoleAgentUser))
+	assert.Contains(t, recorder.Body.String(), `"success":false`)
+	recorder = performUpdateUserRoleRequest(t, common.RoleRootUser, assignedCommon.Id,
+		fmt.Sprintf(`{"role":%d}`, common.RoleAdminUser))
+	assert.Contains(t, recorder.Body.String(), `"success":false`)
 }
 
 func TestManageUserDisableAdvancesAuthVersionOnceAndRevokesSession(t *testing.T) {
@@ -171,14 +233,14 @@ func TestManageUserDemoteAdvancesAuthVersionAndRevokesSessionsOnce(t *testing.T)
 
 	var updated model.User
 	require.NoError(t, db.First(&updated, user.Id).Error)
-	assert.Equal(t, common.RoleCommonUser, updated.Role)
+	assert.Equal(t, common.RoleAgentUser, updated.Role)
 	assert.EqualValues(t, 2, updated.AuthVersion)
 	var sessions []model.UserSession
 	require.NoError(t, db.Where("user_id = ?", user.Id).Order("sid asc").Find(&sessions).Error)
 	require.Len(t, sessions, 2)
 	for _, session := range sessions {
 		assert.Equal(t, model.UserSessionStatusRevoked, session.Status)
-		assert.Equal(t, "admin_demote", session.RevokedReason)
+		assert.Equal(t, "role_changed", session.RevokedReason)
 	}
 	assert.Equal(t, 1, sessionUpdateCount)
 }

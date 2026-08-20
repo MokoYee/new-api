@@ -66,7 +66,7 @@ func GetUserTask(c *gin.Context) {
 
 func GetManagedTask(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
-	userIds, err := model.GetAgentManagedUserIds(c.GetInt("id"))
+	userIds, err := model.GetAgentVisibleUserIds(c.GetInt("id"))
 	if err != nil {
 		common.ApiError(c, err)
 		return

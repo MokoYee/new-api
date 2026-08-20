@@ -45,4 +45,14 @@ describe('usage statistics report filters', () => {
     assert.equal(config.showAdvancedChannelFilter, true)
     assert.equal(config.includeChannelParam, true)
   })
+
+  test('exposes only username filtering for managed user reports', () => {
+    const config = getUsageStatsReportConfig('user', false, 'detail', true)
+
+    assert.equal(config.showUsernameFilter, true)
+    assert.equal(config.includeUsernameParam, true)
+    assert.equal(config.showPrimaryChannelFilter, false)
+    assert.equal(config.includeChannelParam, false)
+    assert.equal(config.showUserRemarkFilter, false)
+  })
 })

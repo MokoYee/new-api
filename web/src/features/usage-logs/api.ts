@@ -32,6 +32,7 @@ import type {
   UsageChannelStatsRow,
   UsageStatsParams,
   UsageStatsReportType,
+  UsageStatsDataScope,
   UsageSummaryStatsRow,
   UsageUserStatsRow,
   UserInfo,
@@ -168,20 +169,20 @@ export async function getMaterialLogDetail(
 
 function usageStatsEndpoint(
   reportType: UsageStatsReportType,
-  canViewAll: boolean
+  dataScope: UsageStatsDataScope
 ) {
-  if (canViewAll) return `/api/usage-stats/${reportType}`
-  return `/api/usage-stats/self/${reportType}`
+  if (dataScope === 'all') return `/api/usage-stats/${reportType}`
+  return `/api/usage-stats/${dataScope}/${reportType}`
 }
 
 export async function getUsageStats(
   reportType: UsageStatsReportType,
   params: UsageStatsParams,
-  canViewAll: boolean
+  dataScope: UsageStatsDataScope
 ): Promise<GetUsageStatsResponse> {
   const queryParams = buildQueryParams(params as Record<string, unknown>)
   const res = await api.get(
-    `${usageStatsEndpoint(reportType, canViewAll)}?${queryParams}`,
+    `${usageStatsEndpoint(reportType, dataScope)}?${queryParams}`,
     { skipBusinessError: true, skipErrorHandler: true }
   )
   return res.data
@@ -230,19 +231,19 @@ export async function repriceUsageStats(params: {
 export function getUsageStatsExportUrl(
   reportType: UsageStatsReportType,
   params: UsageStatsParams,
-  canViewAll: boolean
+  dataScope: UsageStatsDataScope
 ) {
   const queryParams = buildQueryParams(params as Record<string, unknown>)
-  return `${usageStatsEndpoint(reportType, canViewAll)}/export?${queryParams}`
+  return `${usageStatsEndpoint(reportType, dataScope)}/export?${queryParams}`
 }
 
 export async function downloadUsageStatsCsv(
   reportType: UsageStatsReportType,
   params: UsageStatsParams,
-  canViewAll: boolean
+  dataScope: UsageStatsDataScope
 ): Promise<void> {
   const res = await api.get(
-    getUsageStatsExportUrl(reportType, params, canViewAll),
+    getUsageStatsExportUrl(reportType, params, dataScope),
     {
       responseType: 'blob',
       skipBusinessError: true,

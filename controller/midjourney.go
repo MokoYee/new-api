@@ -345,7 +345,7 @@ func GetUserMidjourney(c *gin.Context) {
 
 func GetManagedMidjourney(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
-	userIds, err := model.GetAgentManagedUserIds(c.GetInt("id"))
+	userIds, err := model.GetAgentVisibleUserIds(c.GetInt("id"))
 	if err != nil {
 		common.ApiError(c, err)
 		return

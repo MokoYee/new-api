@@ -530,6 +530,7 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'user.manage': 'Performed {{action}} on user {{username}} (ID: {{id}})',
   'user.agent_assign':
     'Changed agent assignment for user ID {{target_user_id}} to agent ID {{agent_id}}',
+  'user.role_change': 'Changed user role from {{previous_role}} to {{role}}',
   'user.quota_add': 'Administrator increased quota by {{quota}}',
   'user.quota_subtract': 'Administrator decreased quota by {{quota}}',
   'user.quota_override': 'Administrator changed quota from {{from}} to {{to}}',

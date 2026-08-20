@@ -58,6 +58,10 @@ type updateUserRequest struct {
 	AdminPermissions      map[string]map[string]bool `json:"admin_permissions"`
 }
 
+type updateUserRoleRequest struct {
+	Role int `json:"role"`
+}
+
 type createUserRequest struct {
 	Username              string                     `json:"username"`
 	Password              string                     `json:"password"`
@@ -491,6 +495,99 @@ func canManageTargetRole(myRole int, targetRole int) bool {
 		return myRole == common.RoleRootUser
 	}
 	return myRole == common.RoleRootUser || myRole > targetRole
+}
+
+func handleUserRoleChangeError(c *gin.Context, err error) bool {
+	switch {
+	case errors.Is(err, model.ErrAgentHasManagedUsers):
+		common.ApiErrorI18n(c, i18n.MsgAgentHasManagedUsers)
+	case errors.Is(err, model.ErrUserAssignedToAgent):
+		common.ApiErrorI18n(c, i18n.MsgAgentInvalidAssignment)
+	case errors.Is(err, model.ErrInvalidRoleChange):
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		common.ApiErrorI18n(c, i18n.MsgUserNotExists)
+	default:
+		common.ApiError(c, err)
+	}
+	return true
+}
+
+// changeUserRole performs the database mutation first, then refreshes all
+// authorization state that cannot safely be changed inside the SQL transaction.
+func changeUserRole(userId int, targetRole int) (model.RoleChangeResult, error) {
+	var result model.RoleChangeResult
+	err := model.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		result, err = model.ChangeUserRoleWithTx(tx, userId, targetRole)
+		if err != nil {
+			return err
+		}
+		if result.Changed {
+			return authz.ClearUserAuthorizationInTx(tx, userId)
+		}
+		return nil
+	})
+	if err != nil {
+		return model.RoleChangeResult{}, err
+	}
+	if result.Changed {
+		if err := authz.ReloadPolicy(); err != nil {
+			// Policy is durable in the database; the periodic policy sync repairs
+			// a node-local reload failure without reporting a false rollback.
+			common.SysError(fmt.Sprintf("failed to reload authz policy after role change for user %d: %s", userId, err.Error()))
+		}
+	}
+	if !result.Changed {
+		return result, nil
+	}
+	if err := model.PublishUserAuthCache(userId); err != nil {
+		common.SysError(fmt.Sprintf("failed to publish user auth cache after role change for user %d: %s", userId, err.Error()))
+	}
+	if _, err := model.RevokeAllUserSessions(userId, "role_changed"); err != nil {
+		common.SysError(fmt.Sprintf("failed to revoke sessions after role change for user %d: %s", userId, err.Error()))
+	}
+	if err := model.InvalidateUserTokensCache(userId); err != nil {
+		common.SysLog(fmt.Sprintf("failed to invalidate tokens cache after role change for user %d: %s", userId, err.Error()))
+	}
+	return result, nil
+}
+
+// UpdateUserRole is the explicit super-admin role mutation endpoint. It is
+// intentionally separate from profile updates so role changes cannot be
+// smuggled through a general user edit request.
+func UpdateUserRole(c *gin.Context) {
+	if c.GetInt("role") != common.RoleRootUser {
+		common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
+		return
+	}
+	userId, err := strconv.Atoi(c.Param("id"))
+	if err != nil || userId <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	var req updateUserRoleRequest
+	if err := common.DecodeJson(c.Request.Body, &req); err != nil {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	if req.Role != common.RoleCommonUser && req.Role != common.RoleAgentUser && req.Role != common.RoleAdminUser {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return
+	}
+	result, err := changeUserRole(userId, req.Role)
+	if err != nil {
+		handleUserRoleChangeError(c, err)
+		return
+	}
+	recordManageAuditFor(c, userId, "user.role_change", map[string]interface{}{
+		"previous_role": result.PreviousRole,
+		"role":          result.Role,
+	})
+	common.ApiSuccess(c, gin.H{
+		"role":     result.Role,
+		"agent_id": result.AgentId,
+	})
 }
 
 func GetUser(c *gin.Context) {
@@ -1345,18 +1442,28 @@ func ManageUser(c *gin.Context) {
 			common.ApiErrorI18n(c, i18n.MsgUserAlreadyAdmin)
 			return
 		}
+		targetRole := common.RoleAgentUser
 		if user.Role == common.RoleAgentUser {
-			if err := model.EnsureAgentCanBeRemoved(user.Id); err != nil {
-				if errors.Is(err, model.ErrAgentHasManagedUsers) {
-					common.ApiErrorI18n(c, i18n.MsgAgentHasManagedUsers)
-					return
-				}
-				common.ApiError(c, err)
-				return
-			}
+			targetRole = common.RoleAdminUser
 		}
-		user.Role = common.RoleAdminUser
+		result, err := changeUserRole(user.Id, targetRole)
+		if err != nil {
+			handleUserRoleChangeError(c, err)
+			return
+		}
+		recordManageAuditFor(c, user.Id, "user.manage", map[string]interface{}{
+			"action":   req.Action,
+			"username": user.Username,
+			"id":       user.Id,
+			"role":     result.Role,
+		})
+		common.ApiSuccess(c, model.User{Role: result.Role, Status: user.Status})
+		return
 	case "demote":
+		if myRole != common.RoleRootUser {
+			common.ApiErrorI18n(c, i18n.MsgAuthInsufficientPrivilege)
+			return
+		}
 		if user.Role == common.RoleRootUser {
 			common.ApiErrorI18n(c, i18n.MsgUserCannotDemoteRootUser)
 			return
@@ -1365,7 +1472,23 @@ func ManageUser(c *gin.Context) {
 			common.ApiErrorI18n(c, i18n.MsgUserAlreadyCommon)
 			return
 		}
-		user.Role = common.RoleCommonUser
+		targetRole := common.RoleCommonUser
+		if user.Role == common.RoleAdminUser {
+			targetRole = common.RoleAgentUser
+		}
+		result, err := changeUserRole(user.Id, targetRole)
+		if err != nil {
+			handleUserRoleChangeError(c, err)
+			return
+		}
+		recordManageAuditFor(c, user.Id, "user.manage", map[string]interface{}{
+			"action":   req.Action,
+			"username": user.Username,
+			"id":       user.Id,
+			"role":     result.Role,
+		})
+		common.ApiSuccess(c, model.User{Role: result.Role, Status: user.Status})
+		return
 	case "add_quota":
 		note := strings.TrimSpace(req.Note)
 		if utf8.RuneCountInString(note) > manageUserQuotaNoteMaxRunes || strings.IndexFunc(note, unicode.IsControl) >= 0 {
@@ -1433,41 +1556,13 @@ func ManageUser(c *gin.Context) {
 		return
 	}
 
-	if req.Action == "demote" {
-		if err := model.DB.Transaction(func(tx *gorm.DB) error {
-			if err := user.UpdateWithTx(tx, false); err != nil {
-				return err
-			}
-			return authz.ClearUserAuthorizationInTx(tx, user.Id)
-		}); err != nil {
-			if errors.Is(err, model.ErrAgentHasManagedUsers) {
-				common.ApiErrorI18n(c, i18n.MsgAgentHasManagedUsers)
-				return
-			}
-			common.ApiError(c, err)
+	if err := user.Update(false); err != nil {
+		if errors.Is(err, model.ErrAgentHasManagedUsers) {
+			common.ApiErrorI18n(c, i18n.MsgAgentHasManagedUsers)
 			return
 		}
-		if err := authz.ReloadPolicy(); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if err := model.PublishUserAuthCache(user.Id); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		if _, err := model.RevokeAllUserSessions(user.Id, "admin_demote"); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-	} else {
-		if err := user.Update(false); err != nil {
-			if errors.Is(err, model.ErrAgentHasManagedUsers) {
-				common.ApiErrorI18n(c, i18n.MsgAgentHasManagedUsers)
-				return
-			}
-			common.ApiError(c, err)
-			return
-		}
+		common.ApiError(c, err)
+		return
 	}
 	// Update/UpdateWithTx has already published the new user hash and revoked
 	// browser sessions exactly once. Only PAT/relay token caches still need an

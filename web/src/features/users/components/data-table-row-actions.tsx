@@ -22,13 +22,12 @@ import {
   Trash2,
   Power,
   PowerOff,
-  ArrowUp,
-  ArrowDown,
   KeyRound,
   ShieldAlert,
   Link2,
   CreditCard,
   UserRoundCog,
+  UserCog,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -57,6 +56,7 @@ import { resolveUserRowActionMode } from '../lib/user-row-action-access'
 import type { User, ManageUserAction } from '../types'
 import { UserAgentDialog } from './dialogs/user-agent-dialog'
 import { UserBindingDialog } from './dialogs/user-binding-dialog'
+import { UserRoleDialog } from './dialogs/user-role-dialog'
 import { useUsers } from './users-provider'
 
 interface DataTableRowActionsProps {
@@ -72,6 +72,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
   const [subscriptionsDialogOpen, setSubscriptionsDialogOpen] = useState(false)
   const [agentDialogOpen, setAgentDialogOpen] = useState(false)
+  const [roleDialogOpen, setRoleDialogOpen] = useState(false)
   const viewerRole = useAuthStore((state) => state.auth.user?.role)
 
   const handleEdit = () => {
@@ -133,9 +134,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   }
 
   const isDisabled = user.status === USER_STATUS.DISABLED
-  const isAdmin = user.role >= USER_ROLE.ADMIN
   const isRoot = user.role === USER_ROLE.ROOT
-  const isAgent = user.role === USER_ROLE.AGENT
   const canChangeRole = viewerRole === USER_ROLE.ROOT
   const actionMode = resolveUserRowActionMode(user, viewerRole)
   const isDeleted = actionMode === 'unassign-only'
@@ -204,20 +203,16 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
       >
         {statusAction}
 
-        {!isDeleted && canChangeRole && (isAdmin || isAgent) && !isRoot && (
-          <DropdownMenuItem onClick={() => handleManage('demote')}>
-            {t('Demote')}
+        {!isDeleted && canChangeRole && !isRoot && (
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault()
+              setRoleDialogOpen(true)
+            }}
+          >
+            {t('Role')}
             <DropdownMenuShortcut>
-              <ArrowDown size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        )}
-
-        {!isDeleted && canChangeRole && !isAdmin && (
-          <DropdownMenuItem onClick={() => handleManage('promote')}>
-            {t('Promote')}
-            <DropdownMenuShortcut>
-              <ArrowUp size={16} />
+              <UserCog size={16} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
         )}
@@ -347,6 +342,13 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         user={user}
         open={agentDialogOpen}
         onOpenChange={setAgentDialogOpen}
+        onSuccess={triggerRefresh}
+      />
+
+      <UserRoleDialog
+        user={user}
+        open={roleDialogOpen}
+        onOpenChange={setRoleDialogOpen}
         onSuccess={triggerRefresh}
       />
 

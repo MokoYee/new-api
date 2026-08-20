@@ -61,7 +61,7 @@ func GetUserLogs(c *gin.Context) {
 
 func GetManagedLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
-	userIds, err := model.GetAgentManagedUserIds(c.GetInt("id"))
+	userIds, err := model.GetAgentVisibleUserIds(c.GetInt("id"))
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -97,7 +97,7 @@ func GetLogModelOptions(c *gin.Context) {
 		return
 	}
 	if c.GetInt("role") == common.RoleAgentUser {
-		userIds, err := model.GetAgentManagedUserIds(c.GetInt("id"))
+		userIds, err := model.GetAgentVisibleUserIds(c.GetInt("id"))
 		if err != nil {
 			common.ApiError(c, err)
 			return
@@ -286,7 +286,7 @@ func GetLogsSelfStat(c *gin.Context) {
 }
 
 func GetLogsManagedStat(c *gin.Context) {
-	userIds, err := model.GetAgentManagedUserIds(c.GetInt("id"))
+	userIds, err := model.GetAgentVisibleUserIds(c.GetInt("id"))
 	if err != nil {
 		common.ApiError(c, err)
 		return

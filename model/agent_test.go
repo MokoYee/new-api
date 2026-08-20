@@ -121,6 +121,10 @@ func TestManagedLogQueryEnforcesOwnershipAndRedactsUpstreamFields(t *testing.T) 
 	require.NoError(t, db.Create(&managedA).Error)
 	require.NoError(t, db.Create(&managedB).Error)
 	require.NoError(t, db.Create(&Log{
+		UserId: agentA.Id, Username: agentA.Username, Type: LogTypeConsume,
+		CreatedAt: 99, ChannelId: 77, ChannelName: "agent-private-channel",
+	}).Error)
+	require.NoError(t, db.Create(&Log{
 		UserId: managedA.Id, Username: managedA.Username, Type: LogTypeConsume,
 		CreatedAt: 100, ChannelId: 88, ChannelName: "private-channel", UpstreamRequestId: "upstream-a",
 		Other: common.MapToJsonStr(map[string]interface{}{
@@ -150,6 +154,17 @@ func TestManagedLogQueryEnforcesOwnershipAndRedactsUpstreamFields(t *testing.T) 
 	require.NoError(t, err)
 	assert.Empty(t, logs)
 	assert.Zero(t, total)
+
+	visibleUserIDs, err := GetAgentVisibleUserIds(agentA.Id)
+	require.NoError(t, err)
+	logs, total, err = GetManagedLogs(visibleUserIDs, LogTypeUnknown, 0, 0, "", "", "", 0, 20, "", "")
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, total)
+	assert.Len(t, logs, 2)
+	for _, log := range logs {
+		assert.Zero(t, log.ChannelId)
+		assert.Empty(t, log.ChannelName)
+	}
 }
 
 func TestAssignAndRemoveAgentPreservesOwnershipInvariant(t *testing.T) {

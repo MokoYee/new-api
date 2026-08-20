@@ -30,6 +30,7 @@ import type {
   ApiResponse,
   AgentManagedUserFormData,
   AssignUserAgentPayload,
+  UpdateUserRolePayload,
 } from './types'
 
 // ============================================================================
@@ -195,6 +196,15 @@ export async function assignUserAgent(
 ): Promise<ApiResponse<{ agent_id: number }>> {
   const res = await api.put(`/api/user/${payload.userId}/agent`, {
     agent_id: payload.agentId,
+  })
+  return res.data
+}
+
+export async function updateUserRole(
+  payload: UpdateUserRolePayload
+): Promise<ApiResponse<{ role: number; agent_id: number }>> {
+  const res = await api.put(`/api/user/${payload.userId}/role`, {
+    role: payload.role,
   })
   return res.data
 }

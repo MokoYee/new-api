@@ -157,6 +157,7 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.POST("/manage", controller.ManageUser)
 				adminRoute.PUT("/", controller.UpdateUser)
 				adminRoute.PUT("/:id/agent", controller.AssignUserAgent)
+				adminRoute.PUT("/:id/role", middleware.RootAuth(), controller.UpdateUserRole)
 				adminRoute.DELETE("/:id", controller.DeleteUser)
 				adminRoute.DELETE("/:id/reset_passkey", controller.AdminResetPasskey)
 
@@ -388,6 +389,14 @@ func SetApiRouter(router *gin.Engine) {
 			usageStatsRoute.GET("/self/user/export", middleware.UserAuth(), controller.ExportSelfUsageUserStats)
 			usageStatsRoute.GET("/self/summary", middleware.UserAuth(), controller.GetSelfUsageSummaryStats)
 			usageStatsRoute.GET("/self/summary/export", middleware.UserAuth(), controller.ExportSelfUsageSummaryStats)
+			managedUsageStatsRoute := usageStatsRoute.Group("/managed")
+			managedUsageStatsRoute.Use(middleware.AgentAuth())
+			{
+				managedUsageStatsRoute.GET("/user", controller.GetManagedUsageUserStats)
+				managedUsageStatsRoute.GET("/user/export", controller.ExportManagedUsageUserStats)
+				managedUsageStatsRoute.GET("/summary", controller.GetManagedUsageSummaryStats)
+				managedUsageStatsRoute.GET("/summary/export", controller.ExportManagedUsageSummaryStats)
+			}
 		}
 
 		vendorRoute := apiRouter.Group("/vendors")

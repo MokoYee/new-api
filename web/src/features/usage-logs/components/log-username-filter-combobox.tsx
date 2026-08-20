@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/popover'
 import { useDebounce } from '@/hooks/use-debounce'
 import { cn } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getAgentManagedUsers, searchUsers } from '../../users/api'
 
@@ -66,6 +67,7 @@ export function LogUsernameFilterCombobox(
   props: LogUsernameFilterComboboxProps
 ) {
   const { t } = useTranslation()
+  const currentUser = useAuthStore((state) => state.auth.user)
   const [open, setOpen] = useState(false)
   const [searchValue, setSearchValue] = useState('')
   const [pendingSearchValue, setPendingSearchValue] = useState('')
@@ -99,26 +101,37 @@ export function LogUsernameFilterCombobox(
   const usernameOptions = useMemo(() => {
     const seen = new Set<string>()
     const stableData = keyword === currentKeyword ? data : undefined
-    const options =
-      stableData
-        ?.map((user) => {
-          const username = String(user.username || '').trim()
-          if (!username || seen.has(username)) return null
-          seen.add(username)
-          const displayName = String(user.display_name || '').trim()
-          return {
-            value: username,
-            label: formatUsernameOptionLabel(username, displayName),
-          }
-        })
-        .filter((user): user is { value: string; label: string } =>
-          Boolean(user)
-        ) || []
+    const options: { value: string; label: string }[] = []
+    const currentUsername = String(currentUser?.username || '').trim()
+    if (
+      dataScope === 'managed' &&
+      currentUsername &&
+      currentUsername.toLowerCase().includes(keyword.toLowerCase())
+    ) {
+      seen.add(currentUsername)
+      options.push({
+        value: currentUsername,
+        label: formatUsernameOptionLabel(
+          currentUsername,
+          String(currentUser?.display_name || '')
+        ),
+      })
+    }
+    for (const user of stableData || []) {
+      const username = String(user.username || '').trim()
+      if (!username || seen.has(username)) continue
+      seen.add(username)
+      const displayName = String(user.display_name || '').trim()
+      options.push({
+        value: username,
+        label: formatUsernameOptionLabel(username, displayName),
+      })
+    }
     if (props.value && !seen.has(props.value)) {
       options.unshift({ value: props.value, label: props.value })
     }
     return options
-  }, [currentKeyword, data, keyword, props.value])
+  }, [currentKeyword, currentUser, data, dataScope, keyword, props.value])
 
   const handleSelect = (username: string) => {
     props.onValueChange(username)

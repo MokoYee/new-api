@@ -291,11 +291,56 @@ func ExportSelfUsageUserStats(c *gin.Context) {
 	writeUserStatsCSV(c, rows, false, model.UsageStatsGroupByDetail)
 }
 
-func writeUserStatsCSV(c *gin.Context, rows []model.UsageUserStats, includeUser bool, groupBy string) {
-	header := buildUserStatsCSVHeader(includeUser, groupBy)
+func GetManagedUsageUserStats(c *gin.Context) {
+	query, err := parseUsageStatsQuery(c, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	query.AgentId = c.GetInt("id")
+	query = managedUsageUserStatsQuery(query)
+	query.GroupBy = parseUsageStatsGroupBy(c, model.UsageStatsGroupByUser)
+	pageInfo := common.GetPageQuery(c)
+	rows, total, err := model.GetUsageUserStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	totals, err := model.GetUsageUserStatsTotals(query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	clearUsageUserStatsRemarks(rows)
+	writeUsageStatsResponse(c, buildSelfUsageUserStatsRows(rows), buildSelfUsageStatsTotals(totals), query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
+}
+
+func ExportManagedUsageUserStats(c *gin.Context) {
+	query, err := parseUsageStatsQuery(c, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	query.AgentId = c.GetInt("id")
+	query = managedUsageUserStatsQuery(query)
+	query.GroupBy = parseUsageStatsGroupBy(c, model.UsageStatsGroupByUser)
+	rows, err := model.GetUsageUserStats(query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	recordUsageStatsAudit(c, "usage_stats.export.user", query, map[string]interface{}{
+		"scope": "managed",
+	})
+	writeUserStatsCSV(c, rows, true, query.GroupBy, false)
+}
+
+func writeUserStatsCSV(c *gin.Context, rows []model.UsageUserStats, includeUser bool, groupBy string, includeUserRemark ...bool) {
+	showUserRemark := includeUser && (len(includeUserRemark) == 0 || includeUserRemark[0])
+	header := buildUserStatsCSVHeader(includeUser, groupBy, showUserRemark)
 	writeCSV(c, "usage-user-stats", header, func(w *csv.Writer) error {
 		for _, row := range rows {
-			record := buildUserStatsCSVRecord(row, includeUser, groupBy)
+			record := buildUserStatsCSVRecord(row, includeUser, groupBy, showUserRemark)
 			if err := w.Write(record); err != nil {
 				return err
 			}
@@ -304,20 +349,30 @@ func writeUserStatsCSV(c *gin.Context, rows []model.UsageUserStats, includeUser 
 	})
 }
 
-func buildUserStatsCSVHeader(includeUser bool, groupBy string) []string {
+func buildUserStatsCSVHeader(includeUser bool, groupBy string, includeUserRemark ...bool) []string {
+	showUserRemark := includeUser && (len(includeUserRemark) == 0 || includeUserRemark[0])
 	header := []string{}
 	switch groupBy {
 	case model.UsageStatsGroupByDate:
 		header = append(header, "日期")
 		if includeUser {
-			header = append(header, "用户名", "用户备注")
+			header = append(header, "用户名")
+			if showUserRemark {
+				header = append(header, "用户备注")
+			}
 		}
 	case model.UsageStatsGroupByUser:
-		header = append(header, "用户名", "用户备注")
+		header = append(header, "用户名")
+		if showUserRemark {
+			header = append(header, "用户备注")
+		}
 	default:
 		header = append(header, "日期")
 		if includeUser {
-			header = append(header, "用户名", "用户备注")
+			header = append(header, "用户名")
+			if showUserRemark {
+				header = append(header, "用户备注")
+			}
 		}
 		header = append(header, "令牌名称", "模型", "上游模型", "计费来源")
 	}
@@ -329,20 +384,30 @@ func buildUserStatsCSVHeader(includeUser bool, groupBy string) []string {
 	return header
 }
 
-func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool, groupBy string) []string {
+func buildUserStatsCSVRecord(row model.UsageUserStats, includeUser bool, groupBy string, includeUserRemark ...bool) []string {
+	showUserRemark := includeUser && (len(includeUserRemark) == 0 || includeUserRemark[0])
 	record := []string{}
 	switch groupBy {
 	case model.UsageStatsGroupByDate:
 		record = append(record, row.StatDate)
 		if includeUser {
-			record = append(record, displayNameOrId(row.Username, row.UserId), row.UserRemark)
+			record = append(record, displayNameOrId(row.Username, row.UserId))
+			if showUserRemark {
+				record = append(record, row.UserRemark)
+			}
 		}
 	case model.UsageStatsGroupByUser:
-		record = append(record, displayNameOrId(row.Username, row.UserId), row.UserRemark)
+		record = append(record, displayNameOrId(row.Username, row.UserId))
+		if showUserRemark {
+			record = append(record, row.UserRemark)
+		}
 	default:
 		record = append(record, row.StatDate)
 		if includeUser {
-			record = append(record, displayNameOrId(row.Username, row.UserId), row.UserRemark)
+			record = append(record, displayNameOrId(row.Username, row.UserId))
+			if showUserRemark {
+				record = append(record, row.UserRemark)
+			}
 		}
 		record = append(record, displayNameOrId(row.TokenName, row.TokenId), row.ModelName, row.UpstreamModelName, formatBillingSource(row.BillingSource))
 	}
@@ -443,6 +508,47 @@ func ExportSelfUsageSummaryStats(c *gin.Context) {
 	}
 	recordUsageStatsAudit(c, "usage_stats.export.summary", query, map[string]interface{}{
 		"scope": "self",
+	})
+	writeSummaryStatsCSV(c, rows, false)
+}
+
+func GetManagedUsageSummaryStats(c *gin.Context) {
+	query, err := parseUsageStatsQuery(c, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	query.AgentId = c.GetInt("id")
+	query = managedUsageSummaryStatsQuery(query)
+	pageInfo := common.GetPageQuery(c)
+	rows, total, err := model.GetUsageSummaryStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	totals, err := model.GetUsageStatsTotals(query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	writeUsageStatsResponse(c, buildSelfUsageSummaryStatsRows(rows), buildSelfUsageStatsTotals(totals), query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
+}
+
+func ExportManagedUsageSummaryStats(c *gin.Context) {
+	query, err := parseUsageStatsQuery(c, false)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	query.AgentId = c.GetInt("id")
+	query = managedUsageSummaryStatsQuery(query)
+	rows, err := model.GetUsageSummaryStats(query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	recordUsageStatsAudit(c, "usage_stats.export.summary", query, map[string]interface{}{
+		"scope": "managed",
 	})
 	writeSummaryStatsCSV(c, rows, false)
 }
@@ -764,11 +870,23 @@ func usageUserStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	return query
 }
 
+func managedUsageUserStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
+	query.ChannelId = 0
+	query.UserRemark = ""
+	return usageUserStatsQuery(query)
+}
+
 func usageSummaryStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.TokenName = ""
 	query.UserRemark = ""
 	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, false)
 	return query
+}
+
+func managedUsageSummaryStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
+	query.ChannelId = 0
+	query.UserRemark = ""
+	return usageSummaryStatsQuery(query)
 }
 
 func usageProfitStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {

@@ -165,6 +165,63 @@ func TestGetUsageUserStatsPageCountsGroupedRows(t *testing.T) {
 	assert.EqualValues(t, 2, tokenStats[0].RequestCount)
 }
 
+func TestUsageStatsAgentScopeIncludesOnlyAgentAndDirectUsers(t *testing.T) {
+	db := setupAgentTestDB(t)
+	require.NoError(t, db.AutoMigrate(&UsageDailyStats{}))
+	truncateUsageDailyStatsForTest(t)
+
+	agent := User{Username: "usage-agent", Role: common.RoleAgentUser, Status: common.UserStatusEnabled, AffCode: "usage-agent-code"}
+	managed := User{Username: "usage-managed", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AffCode: "usage-managed-code"}
+	otherAgent := User{Username: "usage-other-agent", Role: common.RoleAgentUser, Status: common.UserStatusEnabled, AffCode: "usage-other-agent-code"}
+	otherManaged := User{Username: "usage-other-managed", Role: common.RoleCommonUser, Status: common.UserStatusEnabled, AffCode: "usage-other-managed-code"}
+	require.NoError(t, DB.Create(&agent).Error)
+	require.NoError(t, DB.Create(&otherAgent).Error)
+	managed.AgentId = agent.Id
+	otherManaged.AgentId = otherAgent.Id
+	require.NoError(t, DB.Create(&managed).Error)
+	require.NoError(t, DB.Create(&otherManaged).Error)
+	require.NoError(t, DB.Create(&[]UsageDailyStats{
+		{StatDate: "2026-06-01", UserId: agent.Id, UsernameSnapshot: agent.Username, NetQuota: 100},
+		{StatDate: "2026-06-01", UserId: managed.Id, UsernameSnapshot: managed.Username, NetQuota: 200},
+		{StatDate: "2026-06-01", UserId: otherAgent.Id, UsernameSnapshot: otherAgent.Username, NetQuota: 400},
+		{StatDate: "2026-06-01", UserId: otherManaged.Id, UsernameSnapshot: otherManaged.Username, NetQuota: 800},
+	}).Error)
+
+	rows, total, err := GetUsageUserStatsPage(UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-01",
+		AgentId:   agent.Id,
+		GroupBy:   UsageStatsGroupByUser,
+	}, 0, 20)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, total)
+	require.Len(t, rows, 2)
+	assert.EqualValues(t, 200, rows[0].NetQuota)
+	assert.Equal(t, managed.Username, rows[0].Username)
+	assert.EqualValues(t, 100, rows[1].NetQuota)
+	assert.Equal(t, agent.Username, rows[1].Username)
+
+	rows, total, err = GetUsageUserStatsPage(UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-01",
+		AgentId:   agent.Id,
+		UserId:    otherManaged.Id,
+		GroupBy:   UsageStatsGroupByUser,
+	}, 0, 20)
+	require.NoError(t, err)
+	assert.Zero(t, total)
+	assert.Empty(t, rows)
+
+	totals, err := GetUsageStatsTotals(UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-01",
+		AgentId:   agent.Id,
+		Username:  otherManaged.Username,
+	})
+	require.NoError(t, err)
+	assert.Zero(t, totals.NetQuota)
+}
+
 func TestUsageUserStatsDateGroupAggregatesEachUserPerDay(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
 	truncateUsageDailyStatsForTest(t)

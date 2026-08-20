@@ -146,6 +146,11 @@ export interface AssignUserAgentPayload {
   agentId: number
 }
 
+export interface UpdateUserRolePayload {
+  userId: number
+  role: number
+}
+
 export type ManageUserAction =
   | 'promote'
   | 'demote'

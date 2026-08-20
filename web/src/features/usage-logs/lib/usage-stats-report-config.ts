@@ -37,7 +37,8 @@ export interface UsageStatsReportConfig {
 export function getUsageStatsReportConfig(
   reportType: UsageStatsReportType,
   canViewAll: boolean,
-  groupBy: UsageStatsGroupBy
+  groupBy: UsageStatsGroupBy,
+  isManaged = false
 ): UsageStatsReportConfig {
   switch (reportType) {
     case 'channel':
@@ -62,13 +63,13 @@ export function getUsageStatsReportConfig(
         showModelFilter: true,
         showPrimaryChannelFilter: canViewAll,
         showAdvancedChannelFilter: false,
-        showUsernameFilter: canViewAll,
+        showUsernameFilter: canViewAll || isManaged,
         showUserRemarkFilter: canViewAll,
         showTokenNameFilter: true,
         showVolumeTotals: true,
         includeModelParam: true,
         includeChannelParam: canViewAll,
-        includeUsernameParam: canViewAll,
+        includeUsernameParam: canViewAll || isManaged,
         includeUserRemarkParam: canViewAll,
         includeTokenNameParam: true,
       }
@@ -97,13 +98,13 @@ export function getUsageStatsReportConfig(
         showModelFilter: true,
         showPrimaryChannelFilter: false,
         showAdvancedChannelFilter: canViewAll,
-        showUsernameFilter: canViewAll,
+        showUsernameFilter: canViewAll || isManaged,
         showUserRemarkFilter: false,
         showTokenNameFilter: false,
         showVolumeTotals: false,
         includeModelParam: true,
         includeChannelParam: canViewAll,
-        includeUsernameParam: canViewAll,
+        includeUsernameParam: canViewAll || isManaged,
         includeUserRemarkParam: false,
         includeTokenNameParam: false,
       }

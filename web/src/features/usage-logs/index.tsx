@@ -150,7 +150,7 @@ function UsageLogsContent() {
               <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
                 <TabsList>
                   <TabsTrigger value={isAgent ? 'managed' : 'all'}>
-                    {isAgent ? t('Managed Users') : t('All')}
+                    {t('All')}
                   </TabsTrigger>
                   <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
                 </TabsList>

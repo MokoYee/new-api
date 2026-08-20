@@ -22,6 +22,7 @@ type agentRouteSecurityFixture struct {
 	engine     *gin.Engine
 	tokens     map[int]string
 	roleTokens map[int]string
+	commonUser model.User
 	agentA     model.User
 	agentB     model.User
 	managedA   model.User
@@ -45,7 +46,7 @@ func setupAgentRouteSecurityFixture(t *testing.T) agentRouteSecurityFixture {
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Log{}, &model.CasbinRule{}))
 	model.DB = db
 	model.LOG_DB = db
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
@@ -86,8 +87,10 @@ func setupAgentRouteSecurityFixture(t *testing.T) agentRouteSecurityFixture {
 
 	return agentRouteSecurityFixture{
 		engine: newSecurityTestAPIRouter(), tokens: tokens,
+		commonUser: commonUser,
 		roleTokens: map[int]string{
 			common.RoleCommonUser: tokens[commonUser.Id],
+			common.RoleAgentUser:  tokens[agentA.Id],
 			common.RoleAdminUser:  tokens[admin.Id],
 			common.RoleRootUser:   tokens[root.Id],
 		},
@@ -99,6 +102,15 @@ func performSecurityRequest(engine *gin.Engine, token string, target string) *ht
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, target, nil)
 	request.Header.Set("Authorization", "Bearer "+token)
+	engine.ServeHTTP(response, request)
+	return response
+}
+
+func performSecurityJSONRequest(engine *gin.Engine, token string, method string, target string, body string) *httptest.ResponseRecorder {
+	response := httptest.NewRecorder()
+	request := httptest.NewRequest(method, target, strings.NewReader(body))
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
 	engine.ServeHTTP(response, request)
 	return response
 }
@@ -227,15 +239,43 @@ func TestAgentRoutesRequireExactAgentRole(t *testing.T) {
 		{name: "root", role: common.RoleRootUser},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			response := performSecurityRequest(fixture.engine, fixture.roleTokens[testCase.role], "/api/agent/users")
-			require.Equal(t, http.StatusForbidden, response.Code)
-			require.Contains(t, response.Body.String(), "AUTH_INSUFFICIENT_PRIVILEGE")
+			for _, target := range []string{"/api/agent/users", "/api/usage-stats/managed/user"} {
+				response := performSecurityRequest(fixture.engine, fixture.roleTokens[testCase.role], target)
+				require.Equal(t, http.StatusForbidden, response.Code, target)
+				require.Contains(t, response.Body.String(), "AUTH_INSUFFICIENT_PRIVILEGE", target)
+			}
 		})
 	}
 
 	agentResponse := performSecurityRequest(fixture.engine, fixture.tokens[fixture.agentA.Id], "/api/agent/users")
 	require.Equal(t, http.StatusOK, agentResponse.Code)
 	require.Contains(t, agentResponse.Body.String(), `"success":true`)
+}
+
+func TestUserRoleRouteRequiresRoot(t *testing.T) {
+	fixture := setupAgentRouteSecurityFixture(t)
+	body := fmt.Sprintf(`{"role":%d}`, common.RoleAgentUser)
+
+	for _, role := range []int{common.RoleCommonUser, common.RoleAdminUser, common.RoleAgentUser} {
+		response := performSecurityJSONRequest(
+			fixture.engine,
+			fixture.roleTokens[role],
+			http.MethodPut,
+			fmt.Sprintf("/api/user/%d/role", fixture.managedA.Id),
+			body,
+		)
+		require.Equal(t, http.StatusForbidden, response.Code)
+	}
+
+	response := performSecurityJSONRequest(
+		fixture.engine,
+		fixture.roleTokens[common.RoleRootUser],
+		http.MethodPut,
+		fmt.Sprintf("/api/user/%d/role", fixture.commonUser.Id),
+		body,
+	)
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Contains(t, response.Body.String(), `"success":true`)
 }
 
 func TestAgentCannotReadAnotherAgentsUser(t *testing.T) {

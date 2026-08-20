@@ -5648,6 +5648,7 @@
     "Zero retention": "Không lưu dữ liệu",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Changed user role from {{previous_role}} to {{role}}": "Đã thay đổi vai trò người dùng từ {{previous_role}} thành {{role}}"
   }
 }

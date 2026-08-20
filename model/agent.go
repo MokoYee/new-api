@@ -16,7 +16,18 @@ var (
 	ErrAgentInvalidAssignment = errors.New("invalid agent assignment")
 	ErrAgentHasManagedUsers   = errors.New("agent still has managed users")
 	ErrAgentUserNotManaged    = errors.New("user is not managed by this agent")
+	ErrUserAssignedToAgent    = errors.New("user is still assigned to an agent")
+	ErrInvalidRoleChange      = errors.New("invalid user role change")
 )
+
+// RoleChangeResult records the roles and ownership state changed by a role
+// mutation. The caller uses Changed to avoid revoking sessions for a no-op.
+type RoleChangeResult struct {
+	PreviousRole int
+	Role         int
+	AgentId      int
+	Changed      bool
+}
 
 // AgentManagedUser 是代理商接口唯一允许返回的用户投影，避免账号绑定和管理凭证泄漏。
 type AgentManagedUser struct {
@@ -56,6 +67,81 @@ func GetAgentManagedUserIds(agentId int) ([]int, error) {
 	var userIds []int
 	err := agentManagedUserQuery(agentId).Pluck("id", &userIds).Error
 	return userIds, err
+}
+
+// GetAgentVisibleUserIds returns the agent itself and its direct common users.
+// It is the server-side scope for the agent's "all" usage/log views.
+func GetAgentVisibleUserIds(agentId int) ([]int, error) {
+	managedUserIds, err := GetAgentManagedUserIds(agentId)
+	if err != nil {
+		return nil, err
+	}
+	return append([]int{agentId}, managedUserIds...), nil
+}
+
+// ChangeUserRoleWithTx changes only the role/ownership fields under a row
+// lock. Session/cache invalidation and policy refresh happen after commit in
+// the controller, while this method keeps the database invariant atomic.
+func ChangeUserRoleWithTx(tx *gorm.DB, userId int, targetRole int) (RoleChangeResult, error) {
+	if tx == nil || userId <= 0 {
+		return RoleChangeResult{}, ErrInvalidRoleChange
+	}
+	switch targetRole {
+	case common.RoleCommonUser, common.RoleAgentUser, common.RoleAdminUser:
+	default:
+		return RoleChangeResult{}, ErrInvalidRoleChange
+	}
+
+	var current User
+	if err := lockForUpdate(tx).Where("id = ?", userId).Take(&current).Error; err != nil {
+		return RoleChangeResult{}, err
+	}
+	if current.Role == common.RoleRootUser {
+		return RoleChangeResult{}, ErrInvalidRoleChange
+	}
+	result := RoleChangeResult{
+		PreviousRole: current.Role,
+		Role:         current.Role,
+		AgentId:      current.AgentId,
+	}
+	if current.Role == targetRole {
+		return result, nil
+	}
+
+	if current.Role == common.RoleAgentUser {
+		var managedCount int64
+		if err := tx.Unscoped().Model(&User{}).Where("agent_id = ?", userId).Count(&managedCount).Error; err != nil {
+			return RoleChangeResult{}, err
+		}
+		if managedCount > 0 {
+			return RoleChangeResult{}, ErrAgentHasManagedUsers
+		}
+	}
+	if current.Role == common.RoleCommonUser && targetRole != common.RoleCommonUser && current.AgentId != 0 {
+		return RoleChangeResult{}, ErrUserAssignedToAgent
+	}
+
+	if _, err := IncrementUserAuthVersionWithTx(tx, userId); err != nil {
+		return RoleChangeResult{}, err
+	}
+	updates := map[string]interface{}{
+		"role":     targetRole,
+		"agent_id": 0,
+	}
+	setting := current.GetSetting()
+	setting.SidebarModules = generateDefaultSidebarConfigForRole(targetRole)
+	setting.AnalyticsScope = ""
+	current.SetSetting(setting)
+	updates["setting"] = current.Setting
+	if err := tx.Unscoped().Model(&User{}).Where("id = ?", userId).Updates(updates).Error; err != nil {
+		return RoleChangeResult{}, err
+	}
+	return RoleChangeResult{
+		PreviousRole: current.Role,
+		Role:         targetRole,
+		AgentId:      0,
+		Changed:      true,
+	}, nil
 }
 
 // GetAgentManagedUsers 按当前归属分页返回最小用户投影，不暴露认证凭证和账号绑定信息。

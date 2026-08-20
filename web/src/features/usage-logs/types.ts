@@ -474,6 +474,7 @@ export interface GetMaterialLogDetailResponse {
 }
 
 export type UsageStatsReportType = 'summary' | 'user' | 'channel' | 'profit'
+export type UsageStatsDataScope = 'all' | 'managed' | 'self'
 export type UsageStatsGroupBy = 'detail' | 'date' | 'user' | 'channel'
 export type UsageStatsSortBy =
   | 'date'
