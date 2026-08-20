@@ -760,7 +760,6 @@ func usageChannelStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 }
 
 func usageUserStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
-	query.ChannelId = 0
 	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, false)
 	return query
 }

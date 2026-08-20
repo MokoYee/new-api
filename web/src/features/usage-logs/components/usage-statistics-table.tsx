@@ -99,6 +99,10 @@ import {
   rebuildUsageStats,
   repriceUsageStats,
 } from '../api'
+import {
+  getUsageStatsReportConfig,
+  type UsageStatsReportConfig,
+} from '../lib/usage-stats-report-config'
 import type {
   UsageStatsGroupBy,
   UsageStatsBaseRow,
@@ -156,22 +160,6 @@ interface UsageStatsFilters {
   username: string
   userRemark: string
   tokenName: string
-}
-
-interface UsageStatsReportConfig {
-  reportType: UsageStatsReportType
-  showModelFilter: boolean
-  showPrimaryChannelFilter: boolean
-  showAdvancedChannelFilter: boolean
-  showUsernameFilter: boolean
-  showUserRemarkFilter: boolean
-  showTokenNameFilter: boolean
-  showVolumeTotals: boolean
-  includeModelParam: boolean
-  includeChannelParam: boolean
-  includeUsernameParam: boolean
-  includeUserRemarkParam: boolean
-  includeTokenNameParam: boolean
 }
 
 function getDefaultUsageStatsFilters(): UsageStatsFilters {
@@ -2254,81 +2242,6 @@ function isUsageStatsGroupByValue(value: string): value is UsageStatsGroupBy {
     value === 'user' ||
     value === 'channel'
   )
-}
-
-function getUsageStatsReportConfig(
-  reportType: UsageStatsReportType,
-  canViewAll: boolean,
-  groupBy: UsageStatsGroupBy
-): UsageStatsReportConfig {
-  switch (reportType) {
-    case 'channel':
-      return {
-        reportType,
-        showModelFilter: true,
-        showPrimaryChannelFilter: canViewAll,
-        showAdvancedChannelFilter: false,
-        showUsernameFilter: false,
-        showUserRemarkFilter: false,
-        showTokenNameFilter: false,
-        showVolumeTotals: true,
-        includeModelParam: true,
-        includeChannelParam: canViewAll,
-        includeUsernameParam: false,
-        includeUserRemarkParam: false,
-        includeTokenNameParam: false,
-      }
-    case 'user':
-      return {
-        reportType,
-        showModelFilter: true,
-        showPrimaryChannelFilter: false,
-        showAdvancedChannelFilter: false,
-        showUsernameFilter: canViewAll,
-        showUserRemarkFilter: canViewAll,
-        showTokenNameFilter: true,
-        showVolumeTotals: true,
-        includeModelParam: true,
-        includeChannelParam: false,
-        includeUsernameParam: canViewAll,
-        includeUserRemarkParam: canViewAll,
-        includeTokenNameParam: true,
-      }
-    case 'profit':
-      const isDetail = groupBy === usageStatsGroupByDetail
-      const isChannel = groupBy === 'channel'
-      return {
-        reportType,
-        showModelFilter: canViewAll && (isDetail || isChannel),
-        showPrimaryChannelFilter: canViewAll && (isDetail || isChannel),
-        showAdvancedChannelFilter: false,
-        showUsernameFilter: canViewAll && !isChannel,
-        showUserRemarkFilter: canViewAll && !isChannel,
-        showTokenNameFilter: false,
-        showVolumeTotals: false,
-        includeModelParam: canViewAll && (isDetail || isChannel),
-        includeChannelParam: canViewAll && (isDetail || isChannel),
-        includeUsernameParam: canViewAll && !isChannel,
-        includeUserRemarkParam: canViewAll && !isChannel,
-        includeTokenNameParam: false,
-      }
-    default:
-      return {
-        reportType,
-        showModelFilter: true,
-        showPrimaryChannelFilter: false,
-        showAdvancedChannelFilter: canViewAll,
-        showUsernameFilter: canViewAll,
-        showUserRemarkFilter: false,
-        showTokenNameFilter: false,
-        showVolumeTotals: false,
-        includeModelParam: true,
-        includeChannelParam: canViewAll,
-        includeUsernameParam: canViewAll,
-        includeUserRemarkParam: false,
-        includeTokenNameParam: false,
-      }
-  }
 }
 
 function toNumber(value: string) {
