@@ -106,6 +106,7 @@ type User struct {
 	AffHistoryQuota       int                        `json:"aff_history_quota" gorm:"type:int;default:0;column:aff_history"` // 邀请历史额度
 	InviterId             int                        `json:"inviter_id" gorm:"type:int;column:inviter_id;index"`
 	AgentId               int                        `json:"agent_id" gorm:"type:int;column:agent_id;index"`
+	AgentUsername         string                     `json:"agent_username,omitempty" gorm:"-"`
 	DeletedAt             gorm.DeletedAt             `gorm:"index"`
 	LinuxDOId             string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
 	Setting               string                     `json:"setting" gorm:"type:text;column:setting"`
@@ -395,8 +396,42 @@ func GetAllUsers(pageInfo *common.PageInfo, sortOptions ...UserSortOptions) (use
 	if err = tx.Commit().Error; err != nil {
 		return nil, 0, err
 	}
+	if enrichErr := populateAgentUsernames(users); enrichErr != nil {
+		common.SysLog("failed to populate agent usernames: " + enrichErr.Error())
+	}
 
 	return users, total, nil
+}
+
+// populateAgentUsernames 批量补充列表中的代理商用户名，避免按用户逐条查询代理商。
+func populateAgentUsernames(users []*User) error {
+	agentIds := make([]int, 0)
+	seen := make(map[int]struct{})
+	for _, user := range users {
+		if user == nil || user.AgentId <= 0 {
+			continue
+		}
+		if _, ok := seen[user.AgentId]; ok {
+			continue
+		}
+		seen[user.AgentId] = struct{}{}
+		agentIds = append(agentIds, user.AgentId)
+	}
+	if len(agentIds) == 0 {
+		return nil
+	}
+
+	usernames, err := GetUsernamesByIds(agentIds)
+	if err != nil {
+		return err
+	}
+	for _, user := range users {
+		if user == nil {
+			continue
+		}
+		user.AgentUsername = usernames[user.AgentId]
+	}
+	return nil
 }
 
 // GetUsernamesByIds 批量读取用户名，供跨用户日志投影使用，避免逐条访问缓存或数据库。
@@ -444,6 +479,10 @@ func GetUserGroupsByIds(userIds []int) (map[int]string, error) {
 }
 
 func SearchUsers(keyword string, groups []string, role *int, status *int, startIdx int, num int, sortOptions ...UserSortOptions) ([]*User, int64, error) {
+	return SearchUsersWithAgent(keyword, groups, role, status, nil, startIdx, num, sortOptions...)
+}
+
+func SearchUsersWithAgent(keyword string, groups []string, role *int, status *int, agentId *int, startIdx int, num int, sortOptions ...UserSortOptions) ([]*User, int64, error) {
 	var users []*User
 	var total int64
 	var err error
@@ -488,6 +527,9 @@ func SearchUsers(keyword string, groups []string, role *int, status *int, startI
 			query = query.Where("deleted_at IS NULL").Where("status = ?", *status)
 		}
 	}
+	if agentId != nil {
+		query = query.Where("agent_id = ? AND role = ?", *agentId, common.RoleCommonUser)
+	}
 
 	// 获取总数
 	err = query.Count(&total).Error
@@ -507,6 +549,9 @@ func SearchUsers(keyword string, groups []string, role *int, status *int, startI
 	// 提交事务
 	if err = tx.Commit().Error; err != nil {
 		return nil, 0, err
+	}
+	if enrichErr := populateAgentUsernames(users); enrichErr != nil {
+		common.SysLog("failed to populate agent usernames: " + enrichErr.Error())
 	}
 
 	return users, total, nil

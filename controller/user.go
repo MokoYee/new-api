@@ -470,6 +470,12 @@ func SearchUsers(c *gin.Context) {
 			status = &parsed
 		}
 	}
+	var agentId *int
+	if agentIdStr := c.Query("agent_id"); agentIdStr != "" {
+		if parsed, err := strconv.Atoi(agentIdStr); err == nil && parsed > 0 {
+			agentId = &parsed
+		}
+	}
 	pageInfo := common.GetPageQuery(c)
 	if len(selectedGroups) > 0 && len(groups) == 0 {
 		pageInfo.SetTotal(0)
@@ -478,7 +484,7 @@ func SearchUsers(c *gin.Context) {
 		return
 	}
 	sortOptions := model.NewUserSortOptions(c.Query("sort_by"), c.Query("sort_order"))
-	users, total, err := model.SearchUsers(keyword, groups, role, status, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
+	users, total, err := model.SearchUsersWithAgent(keyword, groups, role, status, agentId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), sortOptions)
 	if err != nil {
 		common.ApiError(c, err)
 		return

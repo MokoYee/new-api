@@ -797,6 +797,7 @@
     "Change To": "Changer en",
     "Changed agent assignment for user ID {{target_user_id}} to agent ID {{agent_id}}": "Affectation de l'utilisateur ID {{target_user_id}} à l'agent ID {{agent_id}} modifiée",
     "Changed Fields": "Champs modifiés",
+    "Changed user role from {{previous_role}} to {{role}}": "Rôle utilisateur modifié de {{previous_role}} à {{role}}",
     "Changes are written to the settings draft on save.": "Les modifications sont écrites dans le brouillon des paramètres lors de l’enregistrement.",
     "Changing...": "Modification en cours...",
     "Channel": "Canal",
@@ -4490,6 +4491,7 @@
     "Set Project to io.cloud when creating/selecting key": "Définir le projet sur io.cloud lors de la création/sélection de la clé",
     "Set quota amount and limits": "Définir le quota et les limites",
     "Set Request Header": "Définir un en-tête de requête",
+    "Set Role": "Définir le rôle",
     "Set runtime request header: override entire value, or manipulate comma-separated tokens": "Définir l'en-tête de requête : remplacer la valeur ou manipuler les tokens séparés par des virgules",
     "Set separate prices for cache reads and writes.": "Définissez des prix distincts pour les lectures et écritures de cache.",
     "Set Tag": "Définir un tag",
@@ -4497,6 +4499,7 @@
     "Set the language used across the interface": "Définir la langue utilisée dans l'interface",
     "Set the user's role (cannot be Root)": "Définir le rôle de l'utilisateur (ne peut pas être Root)",
     "Set these values in the provider application before enabling login.": "Renseignez ces valeurs dans l'application du fournisseur avant d'activer la connexion.",
+    "Set user role": "Définir le rôle de l'utilisateur",
     "Setting Key": "Clé de paramètre",
     "Setting saved": "Paramètre sauvegardé",
     "Setting up 2FA...": "Configuration de la 2FA...",
@@ -5648,7 +5651,6 @@
     "Zero retention": "Aucune rétention",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "Changed user role from {{previous_role}} to {{role}}": "Rôle utilisateur modifié de {{previous_role}} à {{role}}"
+    "Zoom": "Zoom"
   }
 }

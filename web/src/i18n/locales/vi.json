@@ -797,6 +797,7 @@
     "Change To": "Thay đổi thành",
     "Changed agent assignment for user ID {{target_user_id}} to agent ID {{agent_id}}": "Đã đổi đại lý phụ trách người dùng ID {{target_user_id}} thành đại lý ID {{agent_id}}",
     "Changed Fields": "Trường đã thay đổi",
+    "Changed user role from {{previous_role}} to {{role}}": "Đã thay đổi vai trò người dùng từ {{previous_role}} thành {{role}}",
     "Changes are written to the settings draft on save.": "Các thay đổi sẽ được ghi vào bản nháp cài đặt khi lưu.",
     "Changing...": "Đang thay đổi...",
     "Channel": "Kênh",
@@ -4490,6 +4491,7 @@
     "Set Project to io.cloud when creating/selecting key": "Đặt Dự án thành io.cloud khi tạo/chọn khóa",
     "Set quota amount and limits": "Thiết lập hạn mức và giới hạn",
     "Set Request Header": "Đặt header yêu cầu",
+    "Set Role": "Đặt vai trò",
     "Set runtime request header: override entire value, or manipulate comma-separated tokens": "Đặt header yêu cầu runtime: ghi đè toàn bộ giá trị hoặc thao tác token phân cách bằng dấu phẩy",
     "Set separate prices for cache reads and writes.": "Đặt giá riêng cho đọc và ghi bộ nhớ đệm.",
     "Set Tag": "Gán Thẻ",
@@ -4497,6 +4499,7 @@
     "Set the language used across the interface": "Đặt ngôn ngữ sử dụng trong giao diện",
     "Set the user's role (cannot be Root)": "Đặt vai trò của người dùng (không được là Root)",
     "Set these values in the provider application before enabling login.": "Thiết lập các giá trị này trong ứng dụng của nhà cung cấp trước khi bật đăng nhập.",
+    "Set user role": "Đặt vai trò người dùng",
     "Setting Key": "Khóa cài đặt",
     "Setting saved": "Cài đặt đã được lưu",
     "Setting up 2FA...": "Đang thiết lập 2FA...",
@@ -5648,7 +5651,6 @@
     "Zero retention": "Không lưu dữ liệu",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "Changed user role from {{previous_role}} to {{role}}": "Đã thay đổi vai trò người dùng từ {{previous_role}} thành {{role}}"
+    "Zoom": "Zoom"
   }
 }

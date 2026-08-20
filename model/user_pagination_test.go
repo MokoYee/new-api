@@ -65,6 +65,47 @@ func TestSearchUsersSortsBeforePagination(t *testing.T) {
 	assert.Equal(t, []int{21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40}, collectUserIDs(users))
 }
 
+func TestUserListsIncludeAgentUsername(t *testing.T) {
+	truncateTables(t)
+	agent := &User{
+		Username: "agent-for-list",
+		Password: "password123",
+		Role:     common.RoleAgentUser,
+		Status:   common.UserStatusEnabled,
+		Group:    "default",
+		AffCode:  "agent-for-list-code",
+	}
+	managed := &User{
+		Username: "managed-for-list",
+		Password: "password123",
+		Role:     common.RoleCommonUser,
+		Status:   common.UserStatusEnabled,
+		Group:    "default",
+		AgentId:  agent.Id,
+		AffCode:  "managed-for-list-code",
+	}
+	require.NoError(t, DB.Create(agent).Error)
+	managed.AgentId = agent.Id
+	require.NoError(t, DB.Create(managed).Error)
+
+	users, _, err := GetAllUsers(&common.PageInfo{Page: 1, PageSize: 20}, NewUserSortOptions("id", "asc"))
+	require.NoError(t, err)
+	require.Len(t, users, 2)
+	assert.Equal(t, agent.Username, users[1].AgentUsername)
+
+	users, _, err = SearchUsers(managed.Username, nil, nil, nil, 0, 20, NewUserSortOptions("id", "asc"))
+	require.NoError(t, err)
+	require.Len(t, users, 1)
+	assert.Equal(t, agent.Username, users[0].AgentUsername)
+
+	agentId := agent.Id
+	users, total, err := SearchUsersWithAgent("", nil, nil, nil, &agentId, 0, 20, NewUserSortOptions("id", "asc"))
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, users, 1)
+	assert.Equal(t, managed.Id, users[0].Id)
+}
+
 func TestSearchUsersFiltersMultipleGroups(t *testing.T) {
 	truncateTables(t)
 	insertUsersForPaginationTest(t, 6)

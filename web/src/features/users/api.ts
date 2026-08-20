@@ -66,6 +66,7 @@ export async function searchUsers(
     group = [],
     role = '',
     status = '',
+    agent_id = '',
     p = 1,
     page_size = 10,
     sort_by,
@@ -76,6 +77,7 @@ export async function searchUsers(
   group.forEach((groupName) => queryParams.append('group', groupName))
   if (role) queryParams.set('role', role)
   if (status) queryParams.set('status', status)
+  if (agent_id) queryParams.set('agent_id', agent_id)
   queryParams.set('p', String(p))
   queryParams.set('page_size', String(page_size))
   if (sort_by) queryParams.set('sort_by', sort_by)

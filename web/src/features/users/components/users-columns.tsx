@@ -227,9 +227,12 @@ export function useUsersColumns(): ColumnDef<User>[] {
         if (row.original.role !== USER_ROLE.USER || agentId === 0) {
           return <span className='text-muted-foreground/60 text-sm'>-</span>
         }
+        const agentUsername = row.original.agent_username?.trim()
         return (
           <StatusBadge
-            label={`${t('Agent')} #${agentId}`}
+            label={
+              agentUsername ? `${agentUsername} (#${agentId})` : `#${agentId}`
+            }
             variant='neutral'
             copyable={false}
           />

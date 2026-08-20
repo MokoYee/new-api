@@ -50,6 +50,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { Switch } from '@/components/ui/switch'
 import {
   Tooltip,
   TooltipContent,
@@ -205,6 +206,18 @@ export function AgentUserCreateDrawer(props: AgentUserCreateDrawerProps) {
                   </FormItem>
                 )}
               />
+              <FormItem className='flex flex-row items-center justify-between gap-3 rounded-lg border p-3 opacity-70'>
+                <FormLabel className='cursor-not-allowed'>
+                  {t('Require password change')}
+                </FormLabel>
+                <FormControl>
+                  <Switch
+                    checked
+                    disabled
+                    aria-label={t('Require password change')}
+                  />
+                </FormControl>
+              </FormItem>
             </SideDrawerSection>
           </form>
         </Form>

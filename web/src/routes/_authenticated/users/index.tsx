@@ -39,6 +39,10 @@ export const usersSearchSchema = z.object({
     .union([z.string().transform((value) => [value]), z.array(z.string())])
     .optional()
     .catch([]),
+  agent_id: z
+    .union([z.string().transform((value) => [value]), z.array(z.string())])
+    .optional()
+    .catch([]),
 })
 
 export const Route = createFileRoute('/_authenticated/users/')({

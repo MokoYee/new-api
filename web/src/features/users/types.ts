@@ -52,6 +52,7 @@ export const userSchema = z.object({
   aff_history_quota: z.number().optional(),
   inviter_id: z.number().optional(),
   agent_id: z.number().optional(),
+  agent_username: z.string().optional(),
   linux_do_id: z.string().optional(),
   status: userStatusSchema,
   role: userRoleSchema,
@@ -115,6 +116,7 @@ export interface SearchUsersParams {
   group?: string[]
   role?: string
   status?: string
+  agent_id?: string
   p?: number
   page_size?: number
   sort_by?: UserSortBy

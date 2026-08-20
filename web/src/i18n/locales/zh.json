@@ -797,6 +797,7 @@
     "Change To": "更改为",
     "Changed agent assignment for user ID {{target_user_id}} to agent ID {{agent_id}}": "已将用户 ID {{target_user_id}} 的代理商归属更改为代理商 ID {{agent_id}}",
     "Changed Fields": "变更字段",
+    "Changed user role from {{previous_role}} to {{role}}": "将用户角色从 {{previous_role}} 更改为 {{role}}",
     "Changes are written to the settings draft on save.": "保存后会写入设置草稿。",
     "Changing...": "修改中...",
     "Channel": "渠道",
@@ -4490,6 +4491,7 @@
     "Set Project to io.cloud when creating/selecting key": "创建/选择密钥时将项目设置为 io.cloud",
     "Set quota amount and limits": "设置令牌可用额度和数量",
     "Set Request Header": "设置请求头",
+    "Set Role": "设置角色",
     "Set runtime request header: override entire value, or manipulate comma-separated tokens": "设置运行期请求头：可直接覆盖整条值，也可对逗号分隔的 token 做处理",
     "Set separate prices for cache reads and writes.": "为缓存读取和写入设置单独价格。",
     "Set Tag": "设置标签",
@@ -4497,6 +4499,7 @@
     "Set the language used across the interface": "设置界面显示语言",
     "Set the user's role (cannot be Root)": "设置用户角色（不能是 Root）",
     "Set these values in the provider application before enabling login.": "启用登录前，请先在提供商应用中设置这些值。",
+    "Set user role": "设置用户角色",
     "Setting Key": "配置项",
     "Setting saved": "设置已保存",
     "Setting up 2FA...": "正在设置 2FA...",
@@ -5648,7 +5651,6 @@
     "Zero retention": "零数据保留",
     "Zhipu": "智谱",
     "Zhipu V4": "智谱 V4",
-    "Zoom": "缩放",
-    "Changed user role from {{previous_role}} to {{role}}": "将用户角色从 {{previous_role}} 更改为 {{role}}"
+    "Zoom": "缩放"
   }
 }

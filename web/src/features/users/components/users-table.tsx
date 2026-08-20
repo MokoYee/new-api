@@ -88,6 +88,7 @@ export function UsersTable() {
       { columnId: 'status', searchKey: 'status', type: 'array' },
       { columnId: 'role', searchKey: 'role', type: 'array' },
       { columnId: 'group', searchKey: 'group', type: 'array' },
+      { columnId: 'agent_id', searchKey: 'agent_id', type: 'array' },
     ],
   })
   const statusFilter =
@@ -102,6 +103,10 @@ export function UsersTable() {
     (columnFilters.find((filter) => filter.id === 'group')?.value as
       | string[]
       | undefined) ?? []
+  const agentFilter =
+    (columnFilters.find((filter) => filter.id === 'agent_id')?.value as
+      | string[]
+      | undefined) ?? []
 
   const { data: groupsData } = useQuery({
     queryKey: ['groups'],
@@ -114,6 +119,22 @@ export function UsersTable() {
         .sort((left, right) => left.localeCompare(right))
         .map((group) => ({ value: group, label: group })),
     [groupsData?.data]
+  )
+  const { data: agentsData } = useQuery({
+    queryKey: ['active-agent-filter-options'],
+    queryFn: () =>
+      searchUsers({ role: '5', status: '1', p: 1, page_size: 100 }),
+    staleTime: 60_000,
+  })
+  const agentOptions = useMemo(
+    () =>
+      (agentsData?.data?.items || []).map((agent) => ({
+        value: String(agent.id),
+        label: agent.display_name
+          ? `${agent.display_name} (${agent.username}) #${agent.id}`
+          : `${agent.username} #${agent.id}`,
+      })),
+    [agentsData?.data?.items]
   )
 
   const sortParams = useMemo(() => {
@@ -148,6 +169,7 @@ export function UsersTable() {
       statusFilter,
       roleFilter,
       groupFilter,
+      agentFilter,
       sortParams,
       refreshTrigger,
     ],
@@ -156,7 +178,8 @@ export function UsersTable() {
       const hasColumnFilter =
         statusFilter.length > 0 ||
         roleFilter.length > 0 ||
-        groupFilter.length > 0
+        groupFilter.length > 0 ||
+        agentFilter.length > 0
       const params = {
         p: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
@@ -169,6 +192,7 @@ export function UsersTable() {
               ...params,
               keyword: globalFilter,
               status: statusFilter[0] ?? '',
+              agent_id: agentFilter[0] ?? '',
               role: roleFilter[0] ?? '',
               group: groupFilter,
             })
@@ -255,6 +279,12 @@ export function UsersTable() {
             columnId: 'group',
             title: t('Group'),
             options: groupOptions,
+          },
+          {
+            columnId: 'agent_id',
+            title: t('Agent'),
+            options: agentOptions,
+            singleSelect: true,
           },
         ],
       }}

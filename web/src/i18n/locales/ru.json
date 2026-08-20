@@ -797,6 +797,7 @@
     "Change To": "Изменить на",
     "Changed agent assignment for user ID {{target_user_id}} to agent ID {{agent_id}}": "Назначение агента для пользователя ID {{target_user_id}} изменено на агента ID {{agent_id}}",
     "Changed Fields": "Изменённые поля",
+    "Changed user role from {{previous_role}} to {{role}}": "Роль пользователя изменена с {{previous_role}} на {{role}}",
     "Changes are written to the settings draft on save.": "Изменения будут записаны в черновик настроек при сохранении.",
     "Changing...": "Изменение...",
     "Channel": "Канал",
@@ -4490,6 +4491,7 @@
     "Set Project to io.cloud when creating/selecting key": "Установите Проект в io.cloud при создании/выборе ключа",
     "Set quota amount and limits": "Настройте квоту и лимиты",
     "Set Request Header": "Установить заголовок запроса",
+    "Set Role": "Установить роль",
     "Set runtime request header: override entire value, or manipulate comma-separated tokens": "Установить заголовок запроса: переопределить значение или управлять токенами через запятую",
     "Set separate prices for cache reads and writes.": "Задайте отдельные цены для чтения и записи кэша.",
     "Set Tag": "Установить тег",
@@ -4497,6 +4499,7 @@
     "Set the language used across the interface": "Настроить язык интерфейса",
     "Set the user's role (cannot be Root)": "Установить роль пользователя (не может быть Root)",
     "Set these values in the provider application before enabling login.": "Укажите эти значения в приложении провайдера перед включением входа.",
+    "Set user role": "Установить роль пользователя",
     "Setting Key": "Ключ настройки",
     "Setting saved": "Настройка сохранена",
     "Setting up 2FA...": "Настройка 2FA...",
@@ -5648,7 +5651,6 @@
     "Zero retention": "Без хранения данных",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "Changed user role from {{previous_role}} to {{role}}": "Роль пользователя изменена с {{previous_role}} на {{role}}"
+    "Zoom": "Zoom"
   }
 }

@@ -90,8 +90,9 @@ export function UserRoleDialog(props: UserRoleDialogProps) {
     <ConfirmDialog
       open={props.open}
       onOpenChange={props.onOpenChange}
-      title={t('Role')}
-      desc={t("Set the user's role (cannot be Root)")}
+      className='gap-5 sm:max-w-md'
+      title={t('Set Role')}
+      desc={t('Set user role')}
       confirmText={t('Confirm')}
       isLoading={isSubmitting}
       disabled={selectedRole === String(props.user.role)}
@@ -102,7 +103,7 @@ export function UserRoleDialog(props: UserRoleDialogProps) {
         value={selectedRole}
         onValueChange={(value) => value !== null && setSelectedRole(value)}
       >
-        <SelectTrigger>
+        <SelectTrigger className='w-full'>
           <SelectValue placeholder={t('Select a role')} />
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false}>

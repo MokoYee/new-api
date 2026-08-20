@@ -210,7 +210,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
               setRoleDialogOpen(true)
             }}
           >
-            {t('Role')}
+            {t('Set Role')}
             <DropdownMenuShortcut>
               <UserCog size={16} />
             </DropdownMenuShortcut>

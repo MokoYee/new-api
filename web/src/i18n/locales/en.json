@@ -797,6 +797,7 @@
     "Change To": "Change To",
     "Changed agent assignment for user ID {{target_user_id}} to agent ID {{agent_id}}": "Changed agent assignment for user ID {{target_user_id}} to agent ID {{agent_id}}",
     "Changed Fields": "Changed Fields",
+    "Changed user role from {{previous_role}} to {{role}}": "Changed user role from {{previous_role}} to {{role}}",
     "Changes are written to the settings draft on save.": "Changes are written to the settings draft on save.",
     "Changing...": "Changing...",
     "Channel": "Channel",
@@ -4490,6 +4491,7 @@
     "Set Project to io.cloud when creating/selecting key": "Set Project to io.cloud when creating/selecting key",
     "Set quota amount and limits": "Set quota amount and limits",
     "Set Request Header": "Set Request Header",
+    "Set Role": "Set Role",
     "Set runtime request header: override entire value, or manipulate comma-separated tokens": "Set runtime request header: override entire value, or manipulate comma-separated tokens",
     "Set separate prices for cache reads and writes.": "Set separate prices for cache reads and writes.",
     "Set Tag": "Set Tag",
@@ -4497,6 +4499,7 @@
     "Set the language used across the interface": "Set the language used across the interface",
     "Set the user's role (cannot be Root)": "Set the user's role (cannot be Root)",
     "Set these values in the provider application before enabling login.": "Set these values in the provider application before enabling login.",
+    "Set user role": "Set user role",
     "Setting Key": "Setting Key",
     "Setting saved": "Setting saved",
     "Setting up 2FA...": "Setting up 2FA...",
@@ -5648,7 +5651,6 @@
     "Zero retention": "Zero retention",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "Changed user role from {{previous_role}} to {{role}}": "Changed user role from {{previous_role}} to {{role}}"
+    "Zoom": "Zoom"
   }
 }
