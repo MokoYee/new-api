@@ -17,10 +17,12 @@ import (
 // action 的 params 填充。本地化展示文案在前端 i18n 模板中维护，本表是语言中立的
 // 英文基线——调用方因此无需在每个埋点处手写句子（避免与 params 重复书写同一份值）。
 var auditContentTemplates = map[string]string{
+	"agent.user_create":          "Created managed user ${username} (ID: ${target_user_id})",
 	"user.create":                "Created user ${username} (role ${role})",
 	"user.update":                "Updated user ${username} (ID: ${id})",
 	"user.delete":                "Deleted user ${username} (ID: ${id})",
 	"user.manage":                "Performed ${action} on user ${username} (ID: ${id})",
+	"user.agent_assign":          "Changed agent assignment for user ID ${target_user_id} to agent ID ${agent_id}",
 	"user.quota_add":             "Administrator increased quota by ${quota}",
 	"user.quota_subtract":        "Administrator decreased quota by ${quota}",
 	"user.quota_override":        "Administrator changed quota from ${from} to ${to}",

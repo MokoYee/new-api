@@ -28,6 +28,7 @@ import {
   ShieldAlert,
   Link2,
   CreditCard,
+  UserRoundCog,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -47,16 +48,14 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { UserSubscriptionsDialog } from '@/features/subscriptions/components/dialogs/user-subscriptions-dialog'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { manageUser, resetUserPasskey, resetUserTwoFA } from '../api'
-import {
-  USER_STATUS,
-  USER_ROLE,
-  ERROR_MESSAGES,
-  isUserDeleted,
-} from '../constants'
+import { USER_STATUS, USER_ROLE, ERROR_MESSAGES } from '../constants'
 import { getUserActionMessage } from '../lib'
+import { resolveUserRowActionMode } from '../lib/user-row-action-access'
 import type { User, ManageUserAction } from '../types'
+import { UserAgentDialog } from './dialogs/user-agent-dialog'
 import { UserBindingDialog } from './dialogs/user-binding-dialog'
 import { useUsers } from './users-provider'
 
@@ -72,6 +71,8 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const [resetTwoFAOpen, setResetTwoFAOpen] = useState(false)
   const [bindingDialogOpen, setBindingDialogOpen] = useState(false)
   const [subscriptionsDialogOpen, setSubscriptionsDialogOpen] = useState(false)
+  const [agentDialogOpen, setAgentDialogOpen] = useState(false)
+  const viewerRole = useAuthStore((state) => state.auth.user?.role)
 
   const handleEdit = () => {
     setCurrentRow(user)
@@ -134,53 +135,76 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
   const isDisabled = user.status === USER_STATUS.DISABLED
   const isAdmin = user.role >= USER_ROLE.ADMIN
   const isRoot = user.role === USER_ROLE.ROOT
+  const isAgent = user.role === USER_ROLE.AGENT
+  const canChangeRole = viewerRole === USER_ROLE.ROOT
+  const actionMode = resolveUserRowActionMode(user, viewerRole)
+  const isDeleted = actionMode === 'unassign-only'
 
-  if (isUserDeleted(user)) {
+  if (actionMode === 'hidden') {
     return null
+  }
+
+  let statusAction = (
+    <DropdownMenuItem onClick={() => handleManage('disable')} disabled={isRoot}>
+      {t('Disable')}
+      <DropdownMenuShortcut>
+        <PowerOff size={16} />
+      </DropdownMenuShortcut>
+    </DropdownMenuItem>
+  )
+
+  if (isDeleted) {
+    statusAction = (
+      <DropdownMenuItem
+        onSelect={(event) => {
+          event.preventDefault()
+          setAgentDialogOpen(true)
+        }}
+      >
+        {t('Assign Agent')}
+        <DropdownMenuShortcut>
+          <UserRoundCog size={16} />
+        </DropdownMenuShortcut>
+      </DropdownMenuItem>
+    )
+  } else if (isDisabled) {
+    statusAction = (
+      <DropdownMenuItem onClick={() => handleManage('enable')}>
+        {t('Enable')}
+        <DropdownMenuShortcut>
+          <Power size={16} />
+        </DropdownMenuShortcut>
+      </DropdownMenuItem>
+    )
   }
 
   return (
     <div className='-ml-1.5 flex items-center gap-1'>
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button
-              variant='ghost'
-              size='icon-sm'
-              onClick={handleEdit}
-              aria-label={t('Edit')}
-            />
-          }
-        >
-          <Pencil />
-        </TooltipTrigger>
-        <TooltipContent>{t('Edit')}</TooltipContent>
-      </Tooltip>
+      {!isDeleted && (
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='ghost'
+                size='icon-sm'
+                onClick={handleEdit}
+                aria-label={t('Edit')}
+              />
+            }
+          >
+            <Pencil />
+          </TooltipTrigger>
+          <TooltipContent>{t('Edit')}</TooltipContent>
+        </Tooltip>
+      )}
 
       <DataTableRowActionMenu
         ariaLabel={t('Open menu')}
         contentClassName='w-48'
       >
-        {isDisabled ? (
-          <DropdownMenuItem onClick={() => handleManage('enable')}>
-            {t('Enable')}
-            <DropdownMenuShortcut>
-              <Power size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        ) : (
-          <DropdownMenuItem
-            onClick={() => handleManage('disable')}
-            disabled={isRoot}
-          >
-            {t('Disable')}
-            <DropdownMenuShortcut>
-              <PowerOff size={16} />
-            </DropdownMenuShortcut>
-          </DropdownMenuItem>
-        )}
+        {statusAction}
 
-        {isAdmin && !isRoot && (
+        {!isDeleted && canChangeRole && (isAdmin || isAgent) && !isRoot && (
           <DropdownMenuItem onClick={() => handleManage('demote')}>
             {t('Demote')}
             <DropdownMenuShortcut>
@@ -189,7 +213,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           </DropdownMenuItem>
         )}
 
-        {!isAdmin && (
+        {!isDeleted && canChangeRole && !isAdmin && (
           <DropdownMenuItem onClick={() => handleManage('promote')}>
             {t('Promote')}
             <DropdownMenuShortcut>
@@ -198,70 +222,94 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           </DropdownMenuItem>
         )}
 
-        <DropdownMenuItem
-          onSelect={(event) => {
-            event.preventDefault()
-            setBindingDialogOpen(true)
-          }}
-        >
-          {t('Manage Bindings')}
-          <DropdownMenuShortcut>
-            <Link2 size={16} />
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
+        {!isDeleted && (
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault()
+              setBindingDialogOpen(true)
+            }}
+          >
+            {t('Manage Bindings')}
+            <DropdownMenuShortcut>
+              <Link2 size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
 
-        <DropdownMenuItem
-          onSelect={(event) => {
-            event.preventDefault()
-            setSubscriptionsDialogOpen(true)
-          }}
-        >
-          {t('Manage Subscriptions')}
-          <DropdownMenuShortcut>
-            <CreditCard size={16} />
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
+        {!isDeleted && user.role === USER_ROLE.USER && (
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault()
+              setAgentDialogOpen(true)
+            }}
+          >
+            {t('Assign Agent')}
+            <DropdownMenuShortcut>
+              <UserRoundCog size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
 
-        <DropdownMenuSeparator />
+        {!isDeleted && (
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault()
+              setSubscriptionsDialogOpen(true)
+            }}
+          >
+            {t('Manage Subscriptions')}
+            <DropdownMenuShortcut>
+              <CreditCard size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
 
-        <DropdownMenuItem
-          onSelect={(event) => {
-            event.preventDefault()
-            setResetPasskeyOpen(true)
-          }}
-          disabled={isRoot}
-        >
-          {t('Reset Passkey')}
-          <DropdownMenuShortcut>
-            <KeyRound size={16} />
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
+        {!isDeleted && <DropdownMenuSeparator />}
 
-        <DropdownMenuItem
-          onSelect={(event) => {
-            event.preventDefault()
-            setResetTwoFAOpen(true)
-          }}
-          disabled={isRoot}
-        >
-          {t('Reset 2FA')}
-          <DropdownMenuShortcut>
-            <ShieldAlert size={16} />
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
+        {!isDeleted && (
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault()
+              setResetPasskeyOpen(true)
+            }}
+            disabled={isRoot}
+          >
+            {t('Reset Passkey')}
+            <DropdownMenuShortcut>
+              <KeyRound size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
 
-        <DropdownMenuSeparator />
+        {!isDeleted && (
+          <DropdownMenuItem
+            onSelect={(event) => {
+              event.preventDefault()
+              setResetTwoFAOpen(true)
+            }}
+            disabled={isRoot}
+          >
+            {t('Reset 2FA')}
+            <DropdownMenuShortcut>
+              <ShieldAlert size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
 
-        <DropdownMenuItem
-          onClick={handleDelete}
-          className='text-destructive focus:text-destructive'
-          disabled={isRoot}
-        >
-          {t('Delete')}
-          <DropdownMenuShortcut>
-            <Trash2 size={16} />
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
+        {!isDeleted && <DropdownMenuSeparator />}
+
+        {!isDeleted && (
+          <DropdownMenuItem
+            onClick={handleDelete}
+            className='text-destructive focus:text-destructive'
+            disabled={isRoot}
+          >
+            {t('Delete')}
+            <DropdownMenuShortcut>
+              <Trash2 size={16} />
+            </DropdownMenuShortcut>
+          </DropdownMenuItem>
+        )}
       </DataTableRowActionMenu>
 
       <ConfirmDialog
@@ -293,6 +341,13 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
         onOpenChange={setBindingDialogOpen}
         userId={user.id}
         onUnbindSuccess={triggerRefresh}
+      />
+
+      <UserAgentDialog
+        user={user}
+        open={agentDialogOpen}
+        onOpenChange={setAgentDialogOpen}
+        onSuccess={triggerRefresh}
       />
 
       <UserSubscriptionsDialog

@@ -32,7 +32,7 @@ export const usersSearchSchema = z.object({
     .optional()
     .catch([]),
   role: z
-    .array(z.enum(['1', '10', '100']))
+    .array(z.enum(['1', '5', '10', '100']))
     .optional()
     .catch([]),
   group: z
@@ -45,7 +45,9 @@ export const Route = createFileRoute('/_authenticated/users/')({
   beforeLoad: () => {
     const { auth } = useAuthStore.getState()
 
-    if (!auth.user || auth.user.role < ROLE.ADMIN) {
+    const canAccessUsers =
+      auth.user?.role === ROLE.AGENT || (auth.user?.role ?? 0) >= ROLE.ADMIN
+    if (!canAccessUsers) {
       throw redirect({
         to: '/403',
       })

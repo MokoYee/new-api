@@ -96,6 +96,7 @@ import {
   USER_FORM_DEFAULT_VALUES,
   transformFormDataToPayload,
   transformUserToFormDefaults,
+  generateRandomPassword,
 } from '../lib'
 import type { User } from '../types'
 import { UserQuotaDialog } from './user-quota-dialog'
@@ -105,41 +106,6 @@ type UsersMutateDrawerProps = {
   open: boolean
   onOpenChange: (open: boolean) => void
   currentRow?: User
-}
-
-const RANDOM_PASSWORD_LENGTH = 16
-const RANDOM_PASSWORD_GROUPS = [
-  'ABCDEFGHJKLMNPQRSTUVWXYZ',
-  'abcdefghijkmnopqrstuvwxyz',
-  '23456789',
-  '!@#$%^&*',
-] as const
-const RANDOM_PASSWORD_CHARS = RANDOM_PASSWORD_GROUPS.join('')
-
-function randomIndex(max: number) {
-  if (max <= 0) return 0
-  const values = new Uint32Array(1)
-  const limit = Math.floor(0x100000000 / max) * max
-  do {
-    globalThis.crypto.getRandomValues(values)
-  } while (values[0] >= limit)
-  return values[0] % max
-}
-
-function charAtRandom(chars: string) {
-  return chars.charAt(randomIndex(chars.length))
-}
-
-function generateRandomPassword() {
-  const chars = RANDOM_PASSWORD_GROUPS.map(charAtRandom)
-  while (chars.length < RANDOM_PASSWORD_LENGTH) {
-    chars.push(charAtRandom(RANDOM_PASSWORD_CHARS))
-  }
-  for (let index = chars.length - 1; index > 0; index--) {
-    const swapIndex = randomIndex(index + 1)
-    ;[chars[index], chars[swapIndex]] = [chars[swapIndex], chars[index]]
-  }
-  return chars.join('')
 }
 
 export function UsersMutateDrawer({
@@ -207,6 +173,16 @@ export function UsersMutateDrawer({
   const selectedRole = form.watch('role')
   const canEditAdminPermissions = currentUser?.role === ROLE.SUPER_ADMIN
   const targetIsAdmin = (selectedRole ?? currentRow?.role ?? 0) >= ROLE.ADMIN
+  const roleOptions = useMemo(
+    () => [
+      { value: String(ROLE.USER), label: t('Common User') },
+      ...(currentUser?.role === ROLE.SUPER_ADMIN
+        ? [{ value: String(ROLE.AGENT), label: t('Agent') }]
+        : []),
+      { value: String(ROLE.ADMIN), label: t('Admin') },
+    ],
+    [currentUser?.role, t]
+  )
 
   const handleGeneratePassword = () => {
     const password = generateRandomPassword()
@@ -336,10 +312,7 @@ export function UsersMutateDrawer({
                       <FormItem>
                         <FormLabel>{t('Role')}</FormLabel>
                         <Select
-                          items={[
-                            { value: '1', label: t('Common User') },
-                            { value: '10', label: t('Admin') },
-                          ]}
+                          items={roleOptions}
                           onValueChange={(value) =>
                             value !== null &&
                             field.onChange(Number.parseInt(value))
@@ -353,10 +326,14 @@ export function UsersMutateDrawer({
                           </FormControl>
                           <SelectContent alignItemWithTrigger={false}>
                             <SelectGroup>
-                              <SelectItem value='1'>
-                                {t('Common User')}
-                              </SelectItem>
-                              <SelectItem value='10'>{t('Admin')}</SelectItem>
+                              {roleOptions.map((option) => (
+                                <SelectItem
+                                  key={option.value}
+                                  value={option.value}
+                                >
+                                  {option.label}
+                                </SelectItem>
+                              ))}
                             </SelectGroup>
                           </SelectContent>
                         </Select>

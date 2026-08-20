@@ -105,6 +105,43 @@ func TestUserAuthAllowsOpaqueDottedPAT(t *testing.T) {
 	assert.Equal(t, user.Id, body.ID)
 }
 
+func TestAgentAuthRequiresExactAgentRole(t *testing.T) {
+	setupDashboardAuthMiddlewareTest(t)
+	router := gin.New()
+	router.GET("/agent", AgentAuth(), func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	testCases := []struct {
+		name       string
+		role       int
+		wantStatus int
+	}{
+		{name: "agent", role: common.RoleAgentUser, wantStatus: http.StatusNoContent},
+		{name: "common user", role: common.RoleCommonUser, wantStatus: http.StatusForbidden},
+		{name: "administrator", role: common.RoleAdminUser, wantStatus: http.StatusForbidden},
+		{name: "root", role: common.RoleRootUser, wantStatus: http.StatusForbidden},
+	}
+	for index, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			token := fmt.Sprintf("agent-auth-token-%d", index)
+			user := model.User{
+				Username: fmt.Sprintf("agent-auth-user-%d", index), Password: "password-placeholder",
+				Role: testCase.role, Status: common.UserStatusEnabled, Group: "default",
+				AccessToken: &token, AuthVersion: 1, AffCode: fmt.Sprintf("agent-auth-aff-%d", index),
+			}
+			require.NoError(t, model.DB.Create(&user).Error)
+
+			request := httptest.NewRequest(http.MethodGet, "/agent", nil)
+			request.Header.Set("Authorization", "Bearer "+token)
+			response := httptest.NewRecorder()
+			router.ServeHTTP(response, request)
+
+			assert.Equal(t, testCase.wantStatus, response.Code)
+		})
+	}
+}
+
 func TestUserAuthNeverFallsBackForRecognizedInvalidInternalJWT(t *testing.T) {
 	setupDashboardAuthMiddlewareTest(t)
 	identity := service.AuthIdentity{UserID: 42, SessionID: "session-42", UserAuthVersion: 1, SessionVersion: 1}

@@ -90,7 +90,7 @@ export function CommonLogsFilterBar<TData>(
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
-  const { isAdminView: isAdmin } = useLogsViewScope()
+  const { dataScope, showUserFields, showAdminFields } = useLogsViewScope()
   const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
   const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
 
@@ -146,16 +146,16 @@ export function CommonLogsFilterBar<TData>(
 
   const refreshStats = useCallback(() => {
     void queryClient.invalidateQueries({
-      queryKey: ['usage-logs-stats', isAdmin],
+      queryKey: ['usage-logs-stats', dataScope],
     })
-  }, [isAdmin, queryClient])
+  }, [dataScope, queryClient])
 
   const refreshCurrentSearch = useCallback(() => {
     void queryClient.invalidateQueries({
-      queryKey: ['logs', 'common', isAdmin],
+      queryKey: ['logs', 'common', dataScope],
     })
     refreshStats()
-  }, [isAdmin, queryClient, refreshStats])
+  }, [dataScope, queryClient, refreshStats])
 
   const handleChange = useCallback(
     (field: keyof CommonLogFilters, value: Date | string | undefined) => {
@@ -173,7 +173,17 @@ export function CommonLogsFilterBar<TData>(
   )
 
   const handleApply = useCallback(() => {
-    const filterParams = buildSearchParams(filters, 'common')
+    const filterParams = buildSearchParams(
+      {
+        ...filters,
+        username: showUserFields ? filters.username : undefined,
+        channel: showAdminFields ? filters.channel : undefined,
+        upstreamRequestId: showAdminFields
+          ? filters.upstreamRequestId
+          : undefined,
+      },
+      'common'
+    )
     const nextSearch = {
       ...filterParams,
       type: [logType],
@@ -203,6 +213,8 @@ export function CommonLogsFilterBar<TData>(
     refreshStats,
     searchParams.page,
     searchState.sourceKey,
+    showAdminFields,
+    showUserFields,
   ])
 
   const handleReset = useCallback(() => {
@@ -253,10 +265,10 @@ export function CommonLogsFilterBar<TData>(
 
   const hasExpandedFilters =
     !!filters.token ||
-    !!filters.username ||
-    !!filters.channel ||
+    (showUserFields && !!filters.username) ||
+    (showAdminFields && !!filters.channel) ||
     !!filters.requestId ||
-    !!filters.upstreamRequestId
+    (showAdminFields && !!filters.upstreamRequestId)
 
   const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
   const hasAdditionalFilters =
@@ -264,10 +276,10 @@ export function CommonLogsFilterBar<TData>(
 
   const expandedFilterCount = [
     filters.token,
-    isAdmin ? filters.username : undefined,
-    isAdmin ? filters.channel : undefined,
+    showUserFields ? filters.username : undefined,
+    showAdminFields ? filters.channel : undefined,
     filters.requestId,
-    filters.upstreamRequestId,
+    showAdminFields ? filters.upstreamRequestId : undefined,
   ].filter(Boolean).length
   const sensitiveType = sensitiveVisible ? 'text' : 'password'
   const logTypeItems = useMemo(
@@ -385,15 +397,16 @@ export function CommonLogsFilterBar<TData>(
           onKeyDown={handleKeyDown}
         />
       </LogsFilterField>
-      {isAdmin && (
+      {showUserFields && (
         <LogsFilterField>
           <LogUsernameFilterCombobox
+            dataScope={dataScope === 'managed' ? 'managed' : 'all'}
             value={filters.username || ''}
             onValueChange={(value) => handleChange('username', value)}
           />
         </LogsFilterField>
       )}
-      {isAdmin && (
+      {showAdminFields && (
         <LogsFilterField>
           <LogsFilterInput
             placeholder={t('Channel ID')}
@@ -411,14 +424,16 @@ export function CommonLogsFilterBar<TData>(
           onKeyDown={handleKeyDown}
         />
       </LogsFilterField>
-      <LogsFilterField>
-        <LogsFilterInput
-          placeholder={t('Upstream Request ID')}
-          value={filters.upstreamRequestId || ''}
-          onChange={(e) => handleChange('upstreamRequestId', e.target.value)}
-          onKeyDown={handleKeyDown}
-        />
-      </LogsFilterField>
+      {showAdminFields && (
+        <LogsFilterField>
+          <LogsFilterInput
+            placeholder={t('Upstream Request ID')}
+            value={filters.upstreamRequestId || ''}
+            onChange={(e) => handleChange('upstreamRequestId', e.target.value)}
+            onKeyDown={handleKeyDown}
+          />
+        </LogsFilterField>
+      )}
     </>
   )
 

@@ -23,6 +23,7 @@ type Midjourney struct {
 	Quota       int    `json:"quota"`
 	Buttons     string `json:"buttons"`
 	Properties  string `json:"properties"`
+	Username    string `json:"username,omitempty" gorm:"-"`
 }
 
 // TaskQueryParams 用于包含所有搜索条件的结构体，可以根据需求添加更多字段
@@ -31,6 +32,8 @@ type TaskQueryParams struct {
 	MjID           string
 	StartTimestamp string
 	EndTimestamp   string
+	Username       string
+	UserIDs        []int
 }
 
 func GetAllUserTask(userId int, startIdx int, num int, queryParams TaskQueryParams) []*Midjourney {
@@ -70,6 +73,13 @@ func GetAllTasks(startIdx int, num int, queryParams TaskQueryParams) []*Midjourn
 	// 添加过滤条件
 	if queryParams.ChannelID != "" {
 		query = query.Where("channel_id = ?", queryParams.ChannelID)
+	}
+	if len(queryParams.UserIDs) > 0 {
+		query = query.Where("user_id IN ?", queryParams.UserIDs)
+	}
+	if queryParams.Username != "" {
+		userIds := DB.Unscoped().Model(&User{}).Select("id").Where("username = ?", queryParams.Username)
+		query = query.Where("user_id IN (?)", userIds)
 	}
 	if queryParams.MjID != "" {
 		query = query.Where("mj_id = ?", queryParams.MjID)
@@ -201,6 +211,13 @@ func CountAllTasks(queryParams TaskQueryParams) int64 {
 	query := DB.Model(&Midjourney{})
 	if queryParams.ChannelID != "" {
 		query = query.Where("channel_id = ?", queryParams.ChannelID)
+	}
+	if len(queryParams.UserIDs) > 0 {
+		query = query.Where("user_id IN ?", queryParams.UserIDs)
+	}
+	if queryParams.Username != "" {
+		userIds := DB.Unscoped().Model(&User{}).Select("id").Where("username = ?", queryParams.Username)
+		query = query.Where("user_id IN (?)", userIds)
 	}
 	if queryParams.MjID != "" {
 		query = query.Where("mj_id = ?", queryParams.MjID)

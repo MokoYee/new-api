@@ -81,11 +81,10 @@ function UsageLogsContent() {
     affinityDialogOpen,
     setAffinityDialogOpen,
   } = useUsageLogsContext()
-  const { canManageScope, viewScope, setViewScope } = useLogsViewScope()
+  const { canManageScope, isAdmin, isAgent, viewScope, setViewScope } =
+    useLogsViewScope()
   const tabNavGroups = useMemo<NavGroup[]>(() => {
-    const sections = canManageScope
-      ? ADMIN_TASK_LOG_SECTIONS
-      : TASK_LOG_SECTIONS
+    const sections = isAdmin ? ADMIN_TASK_LOG_SECTIONS : TASK_LOG_SECTIONS
     return [
       {
         title: 'Task Logs',
@@ -95,7 +94,7 @@ function UsageLogsContent() {
         })),
       },
     ]
-  }, [canManageScope])
+  }, [isAdmin])
   const filteredTabGroups = useSidebarConfig(tabNavGroups)
   const visibleSections = useMemo(
     () =>
@@ -122,7 +121,7 @@ function UsageLogsContent() {
 
   const handleViewScopeChange = useCallback(
     (scope: string) => {
-      if (scope === 'all' || scope === 'self') {
+      if (scope === 'all' || scope === 'managed' || scope === 'self') {
         setViewScope(scope as LogsViewScope)
       }
     },
@@ -150,7 +149,9 @@ function UsageLogsContent() {
             <SectionPageLayout.Actions>
               <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
                 <TabsList>
-                  <TabsTrigger value='all'>{t('All')}</TabsTrigger>
+                  <TabsTrigger value={isAgent ? 'managed' : 'all'}>
+                    {isAgent ? t('Managed Users') : t('All')}
+                  </TabsTrigger>
                   <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
                 </TabsList>
               </Tabs>
@@ -182,29 +183,33 @@ function UsageLogsContent() {
         </SectionPageLayout.Content>
       </SectionPageLayout>
 
-      <UserInfoDialog
-        userId={selectedUserId}
-        open={userInfoDialogOpen}
-        onOpenChange={setUserInfoDialogOpen}
-      />
+      {isAdmin && (
+        <>
+          <UserInfoDialog
+            userId={selectedUserId}
+            open={userInfoDialogOpen}
+            onOpenChange={setUserInfoDialogOpen}
+          />
 
-      <CacheStatsDialog
-        open={affinityDialogOpen}
-        onOpenChange={setAffinityDialogOpen}
-        target={
-          affinityTarget
-            ? {
-                rule_name: affinityTarget.rule_name || '',
-                using_group:
-                  affinityTarget.using_group ||
-                  affinityTarget.selected_group ||
-                  '',
-                key_hint: affinityTarget.key_hint || '',
-                key_fp: affinityTarget.key_fp || '',
-              }
-            : null
-        }
-      />
+          <CacheStatsDialog
+            open={affinityDialogOpen}
+            onOpenChange={setAffinityDialogOpen}
+            target={
+              affinityTarget
+                ? {
+                    rule_name: affinityTarget.rule_name || '',
+                    using_group:
+                      affinityTarget.using_group ||
+                      affinityTarget.selected_group ||
+                      '',
+                    key_hint: affinityTarget.key_hint || '',
+                    key_fp: affinityTarget.key_fp || '',
+                  }
+                : null
+            }
+          />
+        </>
+      )}
     </>
   )
 }

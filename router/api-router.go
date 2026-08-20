@@ -156,12 +156,21 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.POST("/", controller.CreateUser)
 				adminRoute.POST("/manage", controller.ManageUser)
 				adminRoute.PUT("/", controller.UpdateUser)
+				adminRoute.PUT("/:id/agent", controller.AssignUserAgent)
 				adminRoute.DELETE("/:id", controller.DeleteUser)
 				adminRoute.DELETE("/:id/reset_passkey", controller.AdminResetPasskey)
 
 				// Admin 2FA routes
 				adminRoute.GET("/2fa/stats", controller.Admin2FAStats)
 				adminRoute.DELETE("/:id/2fa", controller.AdminDisable2FA)
+			}
+
+			agentRoute := apiRouter.Group("/agent")
+			agentRoute.Use(middleware.AgentAuth())
+			{
+				agentRoute.GET("/users", controller.GetAgentManagedUsers)
+				agentRoute.GET("/users/:id", controller.GetAgentManagedUser)
+				agentRoute.POST("/users", middleware.CriticalRateLimit(), controller.CreateAgentManagedUser)
 			}
 		}
 
@@ -293,6 +302,8 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/", middleware.AdminAuth(), controller.GetAllLogs)
 		logRoute.GET("/stat", middleware.AdminAuth(), controller.GetLogsStat)
 		logRoute.GET("/self/stat", middleware.UserAuth(), controller.GetLogsSelfStat)
+		logRoute.GET("/managed", middleware.AgentAuth(), controller.GetManagedLogs)
+		logRoute.GET("/managed/stat", middleware.AgentAuth(), controller.GetLogsManagedStat)
 		logRoute.GET("/models", middleware.UserAuth(), controller.GetLogModelOptions)
 		logRoute.GET("/channel_affinity_usage_cache", middleware.AdminAuth(), controller.GetChannelAffinityUsageCacheStats)
 		logRoute.GET("/search", middleware.AdminAuth(), controller.SearchAllLogs)
@@ -350,11 +361,13 @@ func SetApiRouter(router *gin.Engine) {
 
 		mjRoute := apiRouter.Group("/mj")
 		mjRoute.GET("/self", middleware.UserAuth(), controller.GetUserMidjourney)
+		mjRoute.GET("/managed", middleware.AgentAuth(), controller.GetManagedMidjourney)
 		mjRoute.GET("/", middleware.AdminAuth(), controller.GetAllMidjourney)
 
 		taskRoute := apiRouter.Group("/task")
 		{
 			taskRoute.GET("/self", middleware.UserAuth(), controller.GetUserTask)
+			taskRoute.GET("/managed", middleware.AgentAuth(), controller.GetManagedTask)
 			taskRoute.GET("/", middleware.AdminAuth(), controller.GetAllTask)
 		}
 

@@ -199,6 +199,55 @@ func TestUsageUserStatsDateGroupAggregatesEachUserPerDay(t *testing.T) {
 	assert.EqualValues(t, 1000, stats[2].NetQuota)
 }
 
+func TestUsageUserStatsFiltersChannelAcrossGroupingModes(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	truncateUsageDailyStatsForTest(t)
+	require.NoError(t, DB.Create(&[]UsageDailyStats{
+		{StatDate: "2026-06-01", UserId: 1, TokenId: 10, ChannelId: 10, ModelName: "gpt-a", NetQuota: 100},
+		{StatDate: "2026-06-01", UserId: 1, TokenId: 10, ChannelId: 20, ModelName: "gpt-a", NetQuota: 900},
+		{StatDate: "2026-06-01", UserId: 1, TokenId: 11, ChannelId: 10, ModelName: "gpt-b", NetQuota: 200},
+		{StatDate: "2026-06-01", UserId: 2, TokenId: 20, ChannelId: 10, ModelName: "gpt-a", NetQuota: 300},
+		{StatDate: "2026-06-02", UserId: 1, TokenId: 10, ChannelId: 10, ModelName: "gpt-a", NetQuota: 400},
+	}).Error)
+
+	tests := []struct {
+		groupBy   string
+		wantTotal int64
+	}{
+		{groupBy: UsageStatsGroupByDate, wantTotal: 3},
+		{groupBy: UsageStatsGroupByUser, wantTotal: 2},
+		{groupBy: UsageStatsGroupByDetail, wantTotal: 4},
+	}
+	for _, test := range tests {
+		t.Run(test.groupBy, func(t *testing.T) {
+			query := UsageStatsQuery{
+				StartDate: "2026-06-01",
+				EndDate:   "2026-06-02",
+				ChannelId: 10,
+				GroupBy:   test.groupBy,
+			}
+			stats, total, err := GetUsageUserStatsPage(query, 0, 10)
+
+			require.NoError(t, err)
+			assert.Equal(t, test.wantTotal, total)
+			var netQuota int64
+			for _, row := range stats {
+				netQuota += row.NetQuota
+			}
+			assert.EqualValues(t, 1000, netQuota)
+		})
+	}
+
+	totals, err := GetUsageUserStatsTotals(UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-02",
+		ChannelId: 10,
+	})
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 1000, totals.NetQuota)
+}
+
 func TestUsageChannelStatsDateGroupAggregatesEachChannelPerDay(t *testing.T) {
 	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
 	truncateUsageDailyStatsForTest(t)

@@ -109,6 +109,23 @@ func TestParseUsageStatsQueryKeepsSortParams(t *testing.T) {
 	assert.Equal(t, model.UsageStatsSortOrderAsc, query.SortOrder)
 }
 
+func TestParseSelfUsageStatsQueryIgnoresChannelFilter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	yesterday := time.Now().AddDate(0, 0, -1).Format("2006-01-02")
+	ctx := &gin.Context{}
+	ctx.Request = httptest.NewRequest(
+		http.MethodGet,
+		"/api/usage-stats/self/user?start_date="+yesterday+"&end_date="+yesterday+"&channel_id=34",
+		nil,
+	)
+
+	query, err := parseUsageStatsQuery(ctx, true)
+
+	require.NoError(t, err)
+	assert.Zero(t, query.ChannelId)
+}
+
 func TestParseUsageStatsGroupByKeepsDetailDefault(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 
@@ -310,6 +327,16 @@ func TestNormalizeUsageStatsSortByKeepsCostSortOnlyForProfit(t *testing.T) {
 	assert.Equal(t, model.UsageStatsSortByCost, normalizeUsageStatsSortBy(model.UsageStatsSortByCost, true))
 	assert.Equal(t, model.UsageStatsSortByProfitRate, normalizeUsageStatsSortBy(model.UsageStatsSortByProfitRate, true))
 	assert.Equal(t, model.UsageStatsSortByNetQuota, normalizeUsageStatsSortBy(model.UsageStatsSortByNetQuota, false))
+}
+
+func TestUsageUserStatsQueryKeepsChannelFilter(t *testing.T) {
+	query := usageUserStatsQuery(model.UsageStatsQuery{
+		ChannelId: 34,
+		SortBy:    model.UsageStatsSortByNetQuota,
+	})
+
+	assert.Equal(t, 34, query.ChannelId)
+	assert.Equal(t, model.UsageStatsSortByNetQuota, query.SortBy)
 }
 
 func TestUsageProfitStatsQueryClearsUserFiltersForChannelGroup(t *testing.T) {

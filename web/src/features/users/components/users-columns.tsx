@@ -35,6 +35,7 @@ import { formatQuota, formatTimestamp } from '@/lib/format'
 import {
   USER_STATUS,
   USER_STATUSES,
+  USER_ROLE,
   USER_ROLES,
   isUserDeleted,
 } from '../constants'
@@ -217,6 +218,26 @@ export function useUsersColumns(): ColumnDef<User>[] {
       enableSorting: false,
       size: 120,
       meta: { mobileOrder: 20 },
+    },
+    {
+      accessorKey: 'agent_id',
+      header: t('Agent'),
+      cell: ({ row }) => {
+        const agentId = row.original.agent_id || 0
+        if (row.original.role !== USER_ROLE.USER || agentId === 0) {
+          return <span className='text-muted-foreground/60 text-sm'>-</span>
+        }
+        return (
+          <StatusBadge
+            label={`${t('Agent')} #${agentId}`}
+            variant='neutral'
+            copyable={false}
+          />
+        )
+      },
+      enableSorting: false,
+      size: 140,
+      meta: { mobileHidden: true },
     },
     {
       id: 'invite_info',

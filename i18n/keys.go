@@ -28,6 +28,14 @@ const (
 	MsgBatchTooMany      = "common.batch_too_many"
 )
 
+// 代理商相关消息
+const (
+	MsgAgentInvalidAssignment = "agent.invalid_assignment"
+	MsgAgentHasManagedUsers   = "agent.has_managed_users"
+	MsgAgentUserNotManaged    = "agent.user_not_managed"
+	MsgAgentCannotDeleteSelf  = "agent.cannot_delete_self"
+)
+
 // Auth middleware messages
 const (
 	MsgAuthNotLoggedIn           = "auth.not_logged_in"

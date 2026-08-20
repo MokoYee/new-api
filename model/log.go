@@ -134,6 +134,25 @@ func formatUserLogs(logs []*Log, startIdx int) {
 	assignDisplayLogIds(logs, startIdx)
 }
 
+func formatManagedLogs(logs []*Log, startIdx int) {
+	formatUserLogs(logs, startIdx)
+	for i := range logs {
+		logs[i].ChannelId = 0
+		logs[i].ChannelName = ""
+		logs[i].UpstreamRequestId = ""
+		otherMap, _ := common.StrToMap(logs[i].Other)
+		if otherMap != nil {
+			// 错误日志会把渠道快照写在 Other 顶层；Agent 只能看到名下用户的业务日志，不能据此反推出渠道配置。
+			delete(otherMap, "channel_id")
+			delete(otherMap, "channel_name")
+			delete(otherMap, "channel_type")
+			delete(otherMap, "upstream_model_name")
+			delete(otherMap, "is_model_mapped")
+		}
+		logs[i].Other = common.MapToJsonStr(otherMap)
+	}
+}
+
 func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 	order := "id desc"
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
@@ -683,6 +702,53 @@ func GetUserLogs(userId int, logType int, startTimestamp int64, endTimestamp int
 	return logs, total, err
 }
 
+func GetManagedLogs(userIds []int, logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, group string, requestId string) (logs []*Log, total int64, err error) {
+	if len(userIds) == 0 {
+		return []*Log{}, 0, nil
+	}
+	tx := LOG_DB.Where("logs.user_id IN ?", userIds)
+	if logType != LogTypeUnknown {
+		tx = tx.Where("logs.type = ?", logType)
+	}
+	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", modelName); err != nil {
+		return nil, 0, err
+	}
+	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", username); err != nil {
+		return nil, 0, err
+	}
+	if tokenName != "" {
+		tx = tx.Where("logs.token_name = ?", tokenName)
+	}
+	if requestId != "" {
+		tx = tx.Where("logs.request_id = ?", requestId)
+	}
+	if startTimestamp != 0 {
+		tx = tx.Where("logs.created_at >= ?", startTimestamp)
+	}
+	if endTimestamp != 0 {
+		tx = tx.Where("logs.created_at <= ?", endTimestamp)
+	}
+	if group != "" {
+		tx = tx.Where("logs."+logGroupCol+" = ?", group)
+	}
+	if err = tx.Model(&Log{}).Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	order := "logs.created_at desc, logs.id desc"
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		order = clickHouseLogOrder("logs.")
+	}
+	if err = tx.Select([]string{
+		"id", "user_id", "created_at", "type", "content", "username", "token_name",
+		"model_name", "quota", "prompt_tokens", "completion_tokens", "use_time",
+		"is_stream", "token_id", "group", "ip", "request_id", "other",
+	}).Order(order).Limit(num).Offset(startIdx).Find(&logs).Error; err != nil {
+		return nil, 0, err
+	}
+	formatManagedLogs(logs, startIdx)
+	return logs, total, nil
+}
+
 type Stat struct {
 	Quota int64 `json:"quota"`
 	Rpm   int   `json:"rpm"`
@@ -763,6 +829,61 @@ func SumUsedQuota(ctx context.Context, logType int, startTimestamp int64, endTim
 		return stat, errors.New("查询统计数据失败")
 	}
 
+	return stat, nil
+}
+
+func SumManagedUsedQuota(ctx context.Context, userIds []int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, group string) (stat Stat, err error) {
+	if len(userIds) == 0 {
+		return stat, nil
+	}
+	now := time.Now()
+	quotaQuery := LOG_DB.WithContext(ctx).Table("logs").
+		Select("COALESCE(sum(quota), 0) quota").
+		Where("user_id IN ?", userIds)
+	rpmTpmQuery := LOG_DB.WithContext(ctx).Table("logs").
+		Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm").
+		Where("user_id IN ?", userIds)
+
+	if quotaQuery, err = applyExplicitLogTextFilter(quotaQuery, "username", username); err != nil {
+		return stat, err
+	}
+	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "username", username); err != nil {
+		return stat, err
+	}
+	if quotaQuery, err = applyExplicitLogTextFilter(quotaQuery, "model_name", modelName); err != nil {
+		return stat, err
+	}
+	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "model_name", modelName); err != nil {
+		return stat, err
+	}
+	if tokenName != "" {
+		quotaQuery = quotaQuery.Where("token_name = ?", tokenName)
+		rpmTpmQuery = rpmTpmQuery.Where("token_name = ?", tokenName)
+	}
+	if startTimestamp != 0 {
+		quotaQuery = quotaQuery.Where("created_at >= ?", startTimestamp)
+	}
+	if endTimestamp != 0 {
+		quotaQuery = quotaQuery.Where("created_at <= ?", endTimestamp)
+	}
+	if group != "" {
+		quotaQuery = quotaQuery.Where(logGroupCol+" = ?", group)
+		rpmTpmQuery = rpmTpmQuery.Where(logGroupCol+" = ?", group)
+	}
+	quotaQuery = quotaQuery.Where("type = ?", LogTypeConsume)
+	rpmTpmQuery = rpmTpmQuery.Where("type = ?", LogTypeConsume).
+		Where("created_at >= ?", now.Add(-60*time.Second).Unix())
+
+	var rawQuota struct {
+		Quota int64 `gorm:"column:quota"`
+	}
+	if err = quotaQuery.Scan(&rawQuota).Error; err != nil {
+		return stat, err
+	}
+	stat.Quota = rawQuota.Quota
+	if err = rpmTpmQuery.Scan(&stat).Error; err != nil {
+		return stat, err
+	}
 	return stat, nil
 }
 

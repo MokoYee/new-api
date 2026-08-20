@@ -28,6 +28,8 @@ import type {
   ManageUserAction,
   ManageUserQuotaPayload,
   ApiResponse,
+  AgentManagedUserFormData,
+  AssignUserAgentPayload,
 } from './types'
 
 // ============================================================================
@@ -172,6 +174,29 @@ export async function getPermissionCatalog(): Promise<PermissionCatalog> {
     resources: res.data?.data?.resources ?? [],
     roles: res.data?.data?.roles ?? [],
   }
+}
+
+export async function getAgentManagedUsers(
+  params: GetUsersParams & { keyword?: string; status?: string } = {}
+): Promise<GetUsersResponse> {
+  const res = await api.get('/api/agent/users', { params })
+  return res.data
+}
+
+export async function createAgentManagedUser(
+  data: AgentManagedUserFormData
+): Promise<ApiResponse<User>> {
+  const res = await api.post('/api/agent/users', data)
+  return res.data
+}
+
+export async function assignUserAgent(
+  payload: AssignUserAgentPayload
+): Promise<ApiResponse<{ agent_id: number }>> {
+  const res = await api.put(`/api/user/${payload.userId}/agent`, {
+    agent_id: payload.agentId,
+  })
+  return res.data
 }
 
 // ============================================================================

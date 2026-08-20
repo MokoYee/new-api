@@ -48,6 +48,10 @@ func setupManageUserTestDB(t *testing.T) *gorm.DB {
 }
 
 func performManageUserRequest(t *testing.T, body string) *httptest.ResponseRecorder {
+	return performManageUserRequestAsRole(t, common.RoleRootUser, body)
+}
+
+func performManageUserRequestAsRole(t *testing.T, role int, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
@@ -55,10 +59,55 @@ func performManageUserRequest(t *testing.T, body string) *httptest.ResponseRecor
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/manage", strings.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set("id", 9999)
-	c.Set("role", common.RoleRootUser)
+	c.Set("role", role)
 	c.Set("username", "root-operator")
 	ManageUser(c)
 	return recorder
+}
+
+func performCreateUserRequestAsRole(t *testing.T, role int, body string) *httptest.ResponseRecorder {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/", strings.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 9999)
+	c.Set("role", role)
+	c.Set("username", "operator")
+	CreateUser(c)
+	return recorder
+}
+
+func TestOnlyRootCanCreateOrDisableAgent(t *testing.T) {
+	db := setupManageUserTestDB(t)
+
+	adminCreate := performCreateUserRequestAsRole(t, common.RoleAdminUser,
+		`{"username":"admin-created-agent","password":"password123","display_name":"Agent","role":5}`)
+	assert.Contains(t, adminCreate.Body.String(), `"success":false`)
+	var count int64
+	require.NoError(t, db.Model(&model.User{}).Where("username = ?", "admin-created-agent").Count(&count).Error)
+	assert.Zero(t, count)
+
+	rootCreate := performCreateUserRequestAsRole(t, common.RoleRootUser,
+		`{"username":"root-created-agent","password":"password123","display_name":"Agent","role":5}`)
+	assert.Contains(t, rootCreate.Body.String(), `"success":true`)
+	var agent model.User
+	require.NoError(t, db.Where("username = ?", "root-created-agent").First(&agent).Error)
+	assert.Equal(t, common.RoleAgentUser, agent.Role)
+	assert.Equal(t, common.UserStatusEnabled, agent.Status)
+
+	adminDisable := performManageUserRequestAsRole(t, common.RoleAdminUser,
+		fmt.Sprintf(`{"id":%d,"action":"disable"}`, agent.Id))
+	assert.Contains(t, adminDisable.Body.String(), `"success":false`)
+	require.NoError(t, db.First(&agent, agent.Id).Error)
+	assert.Equal(t, common.UserStatusEnabled, agent.Status)
+
+	rootDisable := performManageUserRequestAsRole(t, common.RoleRootUser,
+		fmt.Sprintf(`{"id":%d,"action":"disable"}`, agent.Id))
+	assert.Contains(t, rootDisable.Body.String(), `"success":true`)
+	require.NoError(t, db.First(&agent, agent.Id).Error)
+	assert.Equal(t, common.UserStatusDisabled, agent.Status)
 }
 
 func TestManageUserDisableAdvancesAuthVersionOnceAndRevokesSession(t *testing.T) {

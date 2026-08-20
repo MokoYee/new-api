@@ -342,3 +342,42 @@ func GetUserMidjourney(c *gin.Context) {
 	pageInfo.SetItems(items)
 	common.ApiSuccess(c, pageInfo)
 }
+
+func GetManagedMidjourney(c *gin.Context) {
+	pageInfo := common.GetPageQuery(c)
+	userIds, err := model.GetAgentManagedUserIds(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if len(userIds) == 0 {
+		pageInfo.SetTotal(0)
+		pageInfo.SetItems([]*model.Midjourney{})
+		common.ApiSuccess(c, pageInfo)
+		return
+	}
+	queryParams := model.TaskQueryParams{
+		MjID:           c.Query("mj_id"),
+		Username:       c.Query("username"),
+		StartTimestamp: c.Query("start_timestamp"),
+		EndTimestamp:   c.Query("end_timestamp"),
+		UserIDs:        userIds,
+	}
+	items := model.GetAllTasks(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
+	total := model.CountAllTasks(queryParams)
+	usernames, err := model.GetUsernamesByIds(userIds)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	for i := range items {
+		items[i].Username = usernames[items[i].UserId]
+		items[i].ChannelId = 0
+		if setting.MjForwardUrlEnabled {
+			items[i].ImageUrl = system_setting.ServerAddress + "/mj/image/" + items[i].MjId
+		}
+	}
+	pageInfo.SetTotal(int(total))
+	pageInfo.SetItems(items)
+	common.ApiSuccess(c, pageInfo)
+}

@@ -21,10 +21,13 @@ For commercial licensing, please contact support@quantumnous.com
  */
 import {
   getAllLogs,
+  getManagedLogs,
   getUserLogs,
   getAllMidjourneyLogs,
+  getManagedMidjourneyLogs,
   getUserMidjourneyLogs,
   getAllTaskLogs,
+  getManagedTaskLogs,
   getUserTaskLogs,
   getMaterialLogs,
 } from '../api'
@@ -40,6 +43,7 @@ import type {
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
   GetMaterialLogsParams,
+  LogsDataScope,
 } from '../types'
 
 // ============================================================================
@@ -130,6 +134,7 @@ export function buildBaseParams(config: {
   pageSize: number
   searchParams: Record<string, unknown>
   useMilliseconds?: boolean
+  includeChannel?: boolean
 }): {
   p: number
   page_size: number
@@ -137,12 +142,18 @@ export function buildBaseParams(config: {
   start_timestamp?: number
   end_timestamp?: number
 } {
-  const { page, pageSize, searchParams, useMilliseconds = false } = config
+  const {
+    page,
+    pageSize,
+    searchParams,
+    useMilliseconds = false,
+    includeChannel = false,
+  } = config
 
   return {
     p: page,
     page_size: pageSize,
-    ...(searchParams.channel
+    ...(includeChannel && searchParams.channel
       ? {
           channel_id: String(searchParams.channel),
         }
@@ -159,9 +170,11 @@ export function buildApiParams(config: {
   pageSize: number
   searchParams: Record<string, unknown>
   columnFilters?: Array<{ id: string; value: unknown }>
-  isAdmin: boolean
+  dataScope: LogsDataScope
 }): GetLogsParams {
-  const { page, pageSize, searchParams, columnFilters = [], isAdmin } = config
+  const { page, pageSize, searchParams, columnFilters = [], dataScope } = config
+  const showUserFields = dataScope !== 'self'
+  const showAdminFields = dataScope === 'all'
 
   // Helper to process type parameter (single value from array)
   const processType = (value: unknown): number | undefined => {
@@ -187,16 +200,16 @@ export function buildApiParams(config: {
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
     ...(searchParams.group ? { group: String(searchParams.group) } : {}),
-    ...(isAdmin && searchParams.channel
+    ...(showAdminFields && searchParams.channel
       ? { channel: Number(searchParams.channel) || 0 }
       : {}),
-    ...(isAdmin && searchParams.username
+    ...(showUserFields && searchParams.username
       ? { username: String(searchParams.username) }
       : {}),
     ...(searchParams.requestId
       ? { request_id: String(searchParams.requestId) }
       : {}),
-    ...(searchParams.upstreamRequestId
+    ...(showAdminFields && searchParams.upstreamRequestId
       ? { upstream_request_id: String(searchParams.upstreamRequestId) }
       : {}),
     ...buildTimeRangeParams(searchParams, false),
@@ -221,10 +234,10 @@ export function buildApiParams(config: {
           params.group = String(value)
           break
         case 'channel':
-          if (isAdmin) params.channel = Number(value) || 0
+          if (showAdminFields) params.channel = Number(value) || 0
           break
         case 'username':
-          if (isAdmin) params.username = String(value)
+          if (showUserFields) params.username = String(value)
           break
       }
     })
@@ -276,8 +289,14 @@ export function buildCommonLogSearchKey(
 export async function fetchLogsByCategory(
   config: FetchLogsConfig
 ): Promise<GetLogsResponse> {
-  const { logCategory, isAdmin, page, pageSize, searchParams, columnFilters } =
-    config
+  const {
+    logCategory,
+    dataScope,
+    page,
+    pageSize,
+    searchParams,
+    columnFilters,
+  } = config
 
   if (logCategory === 'common') {
     const params = buildApiParams({
@@ -285,9 +304,11 @@ export async function fetchLogsByCategory(
       pageSize,
       searchParams,
       columnFilters,
-      isAdmin,
+      dataScope,
     })
-    return isAdmin ? await getAllLogs(params) : await getUserLogs(params)
+    if (dataScope === 'all') return await getAllLogs(params)
+    if (dataScope === 'managed') return await getManagedLogs(params)
+    return await getUserLogs(params)
   }
 
   if (logCategory === 'material') {
@@ -324,21 +345,27 @@ export async function fetchLogsByCategory(
     pageSize,
     searchParams,
     useMilliseconds: logCategory === 'drawing',
+    includeChannel: dataScope === 'all',
   })
 
   const paramsWithFilter = {
     ...baseParams,
     ...(logCategory === 'drawing'
-      ? { mj_id: searchParams.filter as string | undefined }
+      ? {
+          mj_id: searchParams.filter as string | undefined,
+          ...(dataScope !== 'self' && searchParams.username
+            ? { username: String(searchParams.username) }
+            : {}),
+        }
       : {}),
     ...(logCategory === 'task'
       ? {
           task_id: searchParams.filter as string | undefined,
           request_id: searchParams.requestId as string | undefined,
-          ...(isAdmin && searchParams.username
+          ...(dataScope !== 'self' && searchParams.username
             ? { username: String(searchParams.username) }
             : {}),
-          ...(isAdmin && searchParams.status
+          ...(dataScope !== 'self' && searchParams.status
             ? {
                 status: String(
                   searchParams.status
@@ -350,13 +377,15 @@ export async function fetchLogsByCategory(
   }
 
   if (logCategory === 'drawing') {
-    return isAdmin
-      ? await getAllMidjourneyLogs(paramsWithFilter as GetMidjourneyLogsParams)
-      : await getUserMidjourneyLogs(paramsWithFilter as GetMidjourneyLogsParams)
+    const params = paramsWithFilter as GetMidjourneyLogsParams
+    if (dataScope === 'all') return await getAllMidjourneyLogs(params)
+    if (dataScope === 'managed') return await getManagedMidjourneyLogs(params)
+    return await getUserMidjourneyLogs(params)
   }
 
   // task logs
-  return isAdmin
-    ? await getAllTaskLogs(paramsWithFilter as GetTaskLogsParams)
-    : await getUserTaskLogs(paramsWithFilter as GetTaskLogsParams)
+  const params = paramsWithFilter as GetTaskLogsParams
+  if (dataScope === 'all') return await getAllTaskLogs(params)
+  if (dataScope === 'managed') return await getManagedTaskLogs(params)
+  return await getUserTaskLogs(params)
 }

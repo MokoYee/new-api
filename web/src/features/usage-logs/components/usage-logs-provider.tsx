@@ -19,11 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, type ReactNode } from 'react'
 
-import { useIsAdmin } from '@/hooks/use-admin'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
-import type { ChannelAffinityInfo } from '../types'
+import type { ChannelAffinityInfo, LogsDataScope } from '../types'
 
-export type LogsViewScope = 'all' | 'self'
+export type LogsViewScope = LogsDataScope
 
 interface UsageLogsContextValue {
   selectedUserId: number | null
@@ -45,13 +46,16 @@ const UsageLogsContext = createContext<UsageLogsContextValue | undefined>(
 )
 
 export function UsageLogsProvider({ children }: { children: ReactNode }) {
+  const role = useAuthStore((state) => state.auth.user?.role)
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null)
   const [userInfoDialogOpen, setUserInfoDialogOpen] = useState(false)
   const [affinityTarget, setAffinityTarget] =
     useState<ChannelAffinityInfo | null>(null)
   const [affinityDialogOpen, setAffinityDialogOpen] = useState(false)
   const [sensitiveVisible, setSensitiveVisible] = useState(true)
-  const [viewScope, setViewScope] = useState<LogsViewScope>('all')
+  const [viewScope, setViewScope] = useState<LogsViewScope>(() =>
+    role === ROLE.AGENT ? 'managed' : 'all'
+  )
 
   return (
     <UsageLogsContext.Provider
@@ -84,21 +88,30 @@ export function useUsageLogsContext() {
 }
 
 /**
- * Resolves the effective admin scope for usage logs: whether the current
- * user is allowed to view all users' logs (`canManageScope`), and whether
- * their current view preference (`viewScope`) has that scope active
- * (`isAdminView`). Data fetching and admin-only UI should key off
- * `isAdminView` rather than raw role, so an admin who switches to "only
- * mine" is treated exactly like a regular user for that view.
+ * 将角色和页面选择归一化为后端数据范围，并分别暴露跨用户字段与管理员字段权限。
+ * Agent 的 managed 范围只能看到名下用户字段，不能复用管理员字段权限。
  */
 export function useLogsViewScope() {
-  const canManageScope = useIsAdmin()
+  const role = useAuthStore((state) => state.auth.user?.role ?? ROLE.GUEST)
   const { viewScope, setViewScope } = useUsageLogsContext()
+  const isAdmin = role >= ROLE.ADMIN
+  const isAgent = role === ROLE.AGENT
+  let dataScope: LogsDataScope = 'self'
+  if (isAdmin && viewScope !== 'self') {
+    dataScope = 'all'
+  } else if (isAgent && viewScope !== 'self') {
+    dataScope = 'managed'
+  }
 
   return {
-    canManageScope,
-    viewScope,
+    canManageScope: isAdmin || isAgent,
+    isAdmin,
+    isAgent,
+    viewScope: dataScope,
     setViewScope,
-    isAdminView: canManageScope && viewScope === 'all',
+    dataScope,
+    showUserFields: dataScope !== 'self',
+    showAdminFields: dataScope === 'all',
+    isAdminView: dataScope === 'all',
   }
 }

@@ -29,6 +29,7 @@ import type { UsageLog } from './data/schema'
  * Log category for different log types
  */
 export type LogCategory = 'common' | 'drawing' | 'task' | 'material'
+export type LogsDataScope = 'all' | 'managed' | 'self'
 
 // ============================================================================
 // Filter Types
@@ -290,6 +291,7 @@ export interface LogStatistics {
 export interface MidjourneyLog {
   id: number
   user_id: number
+  username?: string
   channel_id: number
   code: number
   mj_id: string
@@ -430,6 +432,7 @@ export interface GetLogStatsResponse {
 export interface GetMidjourneyLogsParams {
   p?: number
   page_size?: number
+  username?: string
   channel_id?: string
   mj_id?: string
   start_timestamp?: number
@@ -644,7 +647,7 @@ export interface GetIntradayUsageStatsResponse {
  */
 export interface FetchLogsConfig {
   logCategory: LogCategory
-  isAdmin: boolean
+  dataScope: LogsDataScope
   page: number
   pageSize: number
   searchParams: Record<string, unknown>

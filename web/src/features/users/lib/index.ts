@@ -20,12 +20,16 @@ For commercial licensing, please contact support@quantumnous.com
 // User Actions
 // ============================================================================
 export { getUserActionMessage } from './user-actions'
+export { generateRandomPassword } from './random-password'
 
 // ============================================================================
 // Form Utilities
 // ============================================================================
 export {
   MAX_VIDEO_MATERIAL_RPM,
+  agentManagedUserFormSchema,
+  type AgentManagedUserFormValues,
+  AGENT_MANAGED_USER_FORM_DEFAULT_VALUES,
   userFormSchema,
   type UserFormValues,
   USER_FORM_DEFAULT_VALUES,

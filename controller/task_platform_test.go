@@ -65,15 +65,21 @@ func TestTaskLogDTOOnlyExposesAdminFieldsToAdmin(t *testing.T) {
 		PrivateData: model.TaskPrivateData{
 			UpstreamTaskID: "cms-upstream",
 		},
+		Data: []byte(`{"id":"cms-upstream","status":"running"}`),
 	}
 
-	userItems := tasksToDto([]*model.Task{task}, false)
+	userItems := tasksToDto([]*model.Task{task}, taskLogScopeSelf)
 	require.Len(t, userItems, 1)
 	assert.Equal(t, "req-submit", userItems[0].RequestID)
 	assert.Equal(t, "dreamina-seedance-2-0", userItems[0].Model)
 	assert.Equal(t, 123456, userItems[0].Quota)
+	assert.Equal(t, 321, userItems[0].ChannelId)
 	assert.Empty(t, userItems[0].UpstreamTaskID)
 	assert.Empty(t, userItems[0].ChannelName)
+	assert.NotEmpty(t, userItems[0].Data)
+	userProperties, ok := userItems[0].Properties.(model.Properties)
+	require.True(t, ok)
+	assert.Equal(t, "provider-internal-model", userProperties.UpstreamModelName)
 
 	originalDB := model.DB
 	db, err := gorm.Open(sqlite.Open("file:task-admin-dto?mode=memory&cache=shared"), &gorm.Config{})
@@ -82,12 +88,30 @@ func TestTaskLogDTOOnlyExposesAdminFieldsToAdmin(t *testing.T) {
 	model.DB = db
 	t.Cleanup(func() { model.DB = originalDB })
 	require.NoError(t, db.Create(&model.Channel{Id: 321, Name: "video-primary", Key: "test-key"}).Error)
+	require.NoError(t, db.Create(&model.User{
+		Id: task.UserId, Username: "managed-task-user", Password: "password-placeholder",
+		Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default",
+		AffCode: "managed-task-user-aff",
+	}).Error)
 
-	adminItems := tasksToDto([]*model.Task{task}, true)
+	managedItems := tasksToDto([]*model.Task{task}, taskLogScopeManaged)
+	require.Len(t, managedItems, 1)
+	assert.Equal(t, "managed-task-user", managedItems[0].Username)
+	assert.Zero(t, managedItems[0].ChannelId)
+	assert.Empty(t, managedItems[0].ChannelName)
+	assert.Empty(t, managedItems[0].UpstreamTaskID)
+	assert.Empty(t, managedItems[0].Data)
+	managedProperties, ok := managedItems[0].Properties.(model.Properties)
+	require.True(t, ok)
+	assert.Empty(t, managedProperties.UpstreamModelName)
+	assert.Equal(t, "dreamina-seedance-2-0", managedProperties.OriginModelName)
+
+	adminItems := tasksToDto([]*model.Task{task}, taskLogScopeAdmin)
 	require.Len(t, adminItems, 1)
 	assert.Equal(t, "req-submit", adminItems[0].RequestID)
 	assert.Equal(t, "dreamina-seedance-2-0", adminItems[0].Model)
 	assert.Equal(t, 123456, adminItems[0].Quota)
 	assert.Equal(t, "cms-upstream", adminItems[0].UpstreamTaskID)
 	assert.Equal(t, "video-primary", adminItems[0].ChannelName)
+	assert.NotEmpty(t, adminItems[0].Data)
 }

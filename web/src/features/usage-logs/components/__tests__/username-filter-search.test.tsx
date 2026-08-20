@@ -29,10 +29,27 @@ import {
 import { Window } from 'happy-dom'
 
 const searchCalls: string[] = []
+const managedSearchCalls: string[] = []
+const usersApi = await import('../../../users/api')
 
 mock.module('../../../users/api', () => ({
+  ...usersApi,
   searchUsers: async (params: { keyword: string }) => {
     searchCalls.push(params.keyword)
+    return {
+      success: true,
+      data: {
+        items: [
+          {
+            username: params.keyword,
+            display_name: params.keyword,
+          },
+        ],
+      },
+    }
+  },
+  getAgentManagedUsers: async (params: { keyword: string }) => {
+    managedSearchCalls.push(params.keyword)
     return {
       success: true,
       data: {
@@ -120,6 +137,7 @@ function changeInputValue(input: HTMLInputElement, value: string) {
 describe('username filter search', () => {
   beforeEach(() => {
     searchCalls.length = 0
+    managedSearchCalls.length = 0
     document.body.replaceChildren()
   })
 
@@ -234,6 +252,52 @@ describe('username filter search', () => {
       await Promise.resolve()
     })
     expect(searchCalls).toEqual(['嘉瑶'])
+
+    await act(async () => root.unmount())
+    queryClient.clear()
+    jest.useRealTimers()
+  })
+
+  test('uses the managed-user endpoint for an agent scope', async () => {
+    jest.useFakeTimers()
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <I18nextProvider i18n={i18n}>
+            <LogUsernameFilterCombobox
+              dataScope='managed'
+              onValueChange={() => undefined}
+            />
+          </I18nextProvider>
+        </QueryClientProvider>
+      )
+    })
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[role="combobox"]'
+    )
+    await act(async () => trigger?.click())
+    const input = document.querySelector<HTMLInputElement>(
+      'input[placeholder="Search usernames..."]'
+    )
+    expect(input).not.toBeNull()
+
+    await act(async () => {
+      if (!input) return
+      changeInputValue(input, 'alice')
+      jest.advanceTimersByTime(400)
+      await Promise.resolve()
+    })
+
+    expect(managedSearchCalls).toEqual(['alice'])
+    expect(searchCalls).toEqual([])
 
     await act(async () => root.unmount())
     queryClient.clear()

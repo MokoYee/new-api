@@ -19,7 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
+import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
+import { AgentUsersPage } from './components/agent-users-page'
 import { UsersDeleteDialog } from './components/users-delete-dialog'
 import { UsersMutateDrawer } from './components/users-mutate-drawer'
 import { UsersPrimaryButtons } from './components/users-primary-buttons'
@@ -53,6 +56,9 @@ function UsersContent() {
 }
 
 export function Users() {
+  const role = useAuthStore((state) => state.auth.user?.role)
+  if (role === ROLE.AGENT) return <AgentUsersPage />
+
   return (
     <UsersProvider>
       <UsersContent />

@@ -35,7 +35,7 @@ func GetAllTask(c *gin.Context) {
 	items := model.TaskGetAllTasks(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
 	total := model.TaskCountAllTasks(queryParams)
 	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(tasksToDto(items, true))
+	pageInfo.SetItems(tasksToDto(items, taskLogScopeAdmin))
 	common.ApiSuccess(c, pageInfo)
 }
 
@@ -60,47 +60,98 @@ func GetUserTask(c *gin.Context) {
 	items := model.TaskGetAllUserTask(userId, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
 	total := model.TaskCountAllUserTask(userId, queryParams)
 	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(tasksToDto(items, false))
+	pageInfo.SetItems(tasksToDto(items, taskLogScopeSelf))
 	common.ApiSuccess(c, pageInfo)
 }
 
-func tasksToDto(tasks []*model.Task, fillUser bool) []*dto.TaskDto {
-	var userIdMap map[int]*model.UserBase
+func GetManagedTask(c *gin.Context) {
+	pageInfo := common.GetPageQuery(c)
+	userIds, err := model.GetAgentManagedUserIds(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if len(userIds) == 0 {
+		pageInfo.SetTotal(0)
+		pageInfo.SetItems([]*dto.TaskDto{})
+		common.ApiSuccess(c, pageInfo)
+		return
+	}
+	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	queryParams := model.SyncTaskQueryParams{
+		Platform:       constant.TaskPlatform(c.Query("platform")),
+		TaskID:         c.Query("task_id"),
+		RequestID:      c.Query("request_id"),
+		Username:       c.Query("username"),
+		Status:         c.Query("status"),
+		Action:         c.Query("action"),
+		StartTimestamp: startTimestamp,
+		EndTimestamp:   endTimestamp,
+		UserIDs:        userIds,
+	}
+	items := model.TaskGetAllTasks(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), queryParams)
+	total := model.TaskCountAllTasks(queryParams)
+	pageInfo.SetTotal(int(total))
+	pageInfo.SetItems(tasksToDto(items, taskLogScopeManaged))
+	common.ApiSuccess(c, pageInfo)
+}
+
+type taskLogScope int
+
+const (
+	taskLogScopeSelf taskLogScope = iota
+	taskLogScopeManaged
+	taskLogScopeAdmin
+)
+
+func tasksToDto(tasks []*model.Task, scope taskLogScope) []*dto.TaskDto {
+	fillUser := scope != taskLogScopeSelf
+	fillAdminFields := scope == taskLogScopeAdmin
+	var usernameByID map[int]string
 	var channelNameByID map[int]string
 	if fillUser {
-		userIdMap = make(map[int]*model.UserBase)
 		userIds := types.NewSet[int]()
 		channelIDs := types.NewSet[int]()
 		for _, task := range tasks {
 			userIds.Add(task.UserId)
-			if task.ChannelId > 0 {
+			if fillAdminFields && task.ChannelId > 0 {
 				channelIDs.Add(task.ChannelId)
 			}
 		}
-		for _, userId := range userIds.Items() {
-			cacheUser, err := model.GetUserCache(userId)
-			if err == nil {
-				userIdMap[userId] = cacheUser
-			}
-		}
 		var err error
-		channelNameByID, err = model.GetChannelNamesByIds(channelIDs.Items())
+		usernameByID, err = model.GetUsernamesByIds(userIds.Items())
 		if err != nil {
-			common.SysError("failed to load task channel names: " + err.Error())
+			common.SysError("failed to load task usernames: " + err.Error())
+		}
+		if fillAdminFields {
+			channelNameByID, err = model.GetChannelNamesByIds(channelIDs.Items())
+			if err != nil {
+				common.SysError("failed to load task channel names: " + err.Error())
+			}
 		}
 	}
 	result := make([]*dto.TaskDto, len(tasks))
 	for i, task := range tasks {
 		if fillUser {
-			if user, ok := userIdMap[task.UserId]; ok {
-				task.Username = user.Username
+			if username, ok := usernameByID[task.UserId]; ok {
+				task.Username = username
 			}
 		}
 		item := relay.TaskModel2Dto(task)
 		item.RequestID = task.GetRequestID()
-		if fillUser {
+		if fillAdminFields {
 			item.UpstreamTaskID = task.PrivateData.UpstreamTaskID
 			item.ChannelName = channelNameByID[task.ChannelId]
+		} else if scope == taskLogScopeManaged {
+			item.ChannelId = 0
+			item.Properties = model.Properties{
+				Input:           task.Properties.Input,
+				OriginModelName: task.Properties.OriginModelName,
+			}
+			// 原始任务响应由上游定义，可能在任意层级携带真实任务 ID 或供应商字段。
+			// Agent 任务列表已有公开任务 ID、结果地址和状态，原始响应按最小权限关闭。
+			item.Data = nil
 		}
 		modelName := task.Properties.OriginModelName
 		if modelName == "" {
