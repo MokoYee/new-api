@@ -50,13 +50,15 @@ mock.module('../../../users/api', () => ({
   },
   getAgentManagedUsers: async (params: { keyword: string }) => {
     managedSearchCalls.push(params.keyword)
+    const username = params.keyword || 'managed-user'
     return {
       success: true,
       data: {
         items: [
           {
-            username: params.keyword,
-            display_name: params.keyword,
+            username,
+            display_name:
+              username === 'managed-user' ? 'Managed User' : username,
           },
         ],
       },
@@ -296,12 +298,49 @@ describe('username filter search', () => {
       await Promise.resolve()
     })
 
-    expect(managedSearchCalls).toEqual(['alice'])
+    expect(managedSearchCalls).toEqual(['', 'alice'])
     expect(searchCalls).toEqual([])
 
     await act(async () => root.unmount())
     queryClient.clear()
     jest.useRealTimers()
+  })
+
+  test('loads managed users when an agent opens the filter without a keyword', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+
+    await act(async () => {
+      root.render(
+        <QueryClientProvider client={queryClient}>
+          <I18nextProvider i18n={i18n}>
+            <LogUsernameFilterCombobox
+              dataScope='managed'
+              onValueChange={() => undefined}
+            />
+          </I18nextProvider>
+        </QueryClientProvider>
+      )
+    })
+
+    const trigger = container.querySelector<HTMLButtonElement>(
+      'button[role="combobox"]'
+    )
+    await act(async () => {
+      trigger?.click()
+      await Promise.resolve()
+    })
+
+    expect(managedSearchCalls).toEqual([''])
+    expect(document.body.textContent).toContain('managed-user (Managed User)')
+    expect(searchCalls).toEqual([])
+
+    await act(async () => root.unmount())
+    queryClient.clear()
   })
 
   test('keeps the options popup inside a mobile filter drawer', async () => {

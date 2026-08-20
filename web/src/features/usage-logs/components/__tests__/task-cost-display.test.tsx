@@ -144,6 +144,22 @@ function TaskAdminChannelCell(props: { task: TaskLog }) {
   return flexRender(channelCell.column.columnDef.cell, channelCell.getContext())
 }
 
+function TaskRequestIdCell(props: { task: TaskLog; isAdmin: boolean }) {
+  const columns = useTaskLogsColumns(props.isAdmin)
+  const table = useReactTable({
+    data: [props.task],
+    columns,
+    getCoreRowModel: getCoreRowModel(),
+  })
+  const requestCell = table
+    .getRowModel()
+    .rows[0]?.getVisibleCells()
+    .find((cell) => cell.column.id === 'request_id')
+
+  if (!requestCell) return null
+  return flexRender(requestCell.column.columnDef.cell, requestCell.getContext())
+}
+
 function taskLog(overrides: Partial<TaskLog> = {}): TaskLog {
   return {
     id: 1,
@@ -212,6 +228,22 @@ describe('task log cost display', () => {
 
       await unmountNode(rendered)
     }
+  })
+
+  test('lets the request ID badge use the agent view column width', async () => {
+    const rendered = await renderNode(
+      <TaskRequestIdCell
+        isAdmin={false}
+        task={taskLog({ request_id: 'request-id-with-a-long-value' })}
+      />
+    )
+
+    const badge = rendered.container.querySelector('[data-slot="status-badge"]')
+    assert.ok(badge)
+    assert.equal(badge?.classList.contains('max-w-full'), true)
+    assert.equal(badge?.classList.contains('max-w-[190px]'), false)
+
+    await unmountNode(rendered)
   })
 
   test('shows the Doubao icon for domestic and global Seedance model IDs', async () => {

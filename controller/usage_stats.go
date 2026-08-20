@@ -512,47 +512,6 @@ func ExportSelfUsageSummaryStats(c *gin.Context) {
 	writeSummaryStatsCSV(c, rows, false)
 }
 
-func GetManagedUsageSummaryStats(c *gin.Context) {
-	query, err := parseUsageStatsQuery(c, false)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	query.AgentId = c.GetInt("id")
-	query = managedUsageSummaryStatsQuery(query)
-	pageInfo := common.GetPageQuery(c)
-	rows, total, err := model.GetUsageSummaryStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	totals, err := model.GetUsageStatsTotals(query)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	writeUsageStatsResponse(c, buildSelfUsageSummaryStatsRows(rows), buildSelfUsageStatsTotals(totals), query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
-}
-
-func ExportManagedUsageSummaryStats(c *gin.Context) {
-	query, err := parseUsageStatsQuery(c, false)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	query.AgentId = c.GetInt("id")
-	query = managedUsageSummaryStatsQuery(query)
-	rows, err := model.GetUsageSummaryStats(query)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	recordUsageStatsAudit(c, "usage_stats.export.summary", query, map[string]interface{}{
-		"scope": "managed",
-	})
-	writeSummaryStatsCSV(c, rows, false)
-}
-
 func GetUsageProfitStats(c *gin.Context) {
 	query, err := parseUsageStatsQuery(c, false)
 	if err != nil {
@@ -881,12 +840,6 @@ func usageSummaryStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.UserRemark = ""
 	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, false)
 	return query
-}
-
-func managedUsageSummaryStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
-	query.ChannelId = 0
-	query.UserRemark = ""
-	return usageSummaryStatsQuery(query)
 }
 
 func usageProfitStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {

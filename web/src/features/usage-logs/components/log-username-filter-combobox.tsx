@@ -83,10 +83,13 @@ export function LogUsernameFilterCombobox(
     usernameSearchDebounceMs
   ).trim()
   const dataScope = props.dataScope ?? 'all'
+  const shouldQuery =
+    open &&
+    keyword === currentKeyword &&
+    (dataScope === 'managed' || keyword.length > 0)
   const { data } = useQuery({
     queryKey: ['log-username-options', dataScope, keyword],
     queryFn: async () => {
-      if (!keyword) return []
       const result =
         dataScope === 'managed'
           ? await getAgentManagedUsers({ keyword, p: 1, page_size: 20 })
@@ -94,7 +97,7 @@ export function LogUsernameFilterCombobox(
       if (!result?.success) return []
       return result.data?.items || []
     },
-    enabled: open && keyword.length > 0 && keyword === currentKeyword,
+    enabled: shouldQuery,
     staleTime: 60 * 1000,
   })
 

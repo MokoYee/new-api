@@ -394,8 +394,6 @@ func SetApiRouter(router *gin.Engine) {
 			{
 				managedUsageStatsRoute.GET("/user", controller.GetManagedUsageUserStats)
 				managedUsageStatsRoute.GET("/user/export", controller.ExportManagedUsageUserStats)
-				managedUsageStatsRoute.GET("/summary", controller.GetManagedUsageSummaryStats)
-				managedUsageStatsRoute.GET("/summary/export", controller.ExportManagedUsageSummaryStats)
 			}
 		}
 
