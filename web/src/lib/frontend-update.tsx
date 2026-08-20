@@ -21,16 +21,26 @@ import { HugeiconsIcon } from '@hugeicons/react'
 import i18next from 'i18next'
 import { toast } from 'sonner'
 
+import {
+  advanceFrontendUpdateCandidate,
+  type FrontendUpdateCandidate,
+} from './frontend-update-state'
+
 const UPDATE_CHECK_INTERVAL_MS = 5 * 60 * 1000
 const UPDATE_CHECK_MIN_GAP_MS = 60 * 1000
 const UPDATE_CHECK_TIMEOUT_MS = 10 * 1000
+const UPDATE_CONFIRMATION_INTERVAL_MS = 5 * 1000
+const UPDATE_CONFIRMATION_REQUIRED = 3
 const UPDATE_TOAST_ID = 'frontend-update-available'
 const FRONTEND_REFRESH_PARAM = '_frontend_refresh'
+const FRONTEND_UPDATE_SESSION_KEY = 'frontend-update-notified-revisions'
 
 let updateChecksStarted = false
 let checkInFlight = false
 let updateDetected = false
 let lastCheckAt = 0
+let pendingUpdateCandidate: FrontendUpdateCandidate | null = null
+let pendingUpdateCheckTimer: number | undefined
 
 const FRONTEND_ASSET_ERROR_PATTERN =
   /ChunkLoadError|Loading (?:CSS )?chunk .+ failed|Failed to fetch dynamically imported module|Importing a module script failed|error loading dynamically imported module|Unable to preload CSS/i
@@ -57,7 +67,7 @@ export function reloadLatestFrontend(): void {
   window.location.replace(refreshUrl)
 }
 
-function getFrontendAssetSignature(documentRoot: Document): string {
+function getFrontendAssetUrls(documentRoot: Document): string[] {
   const assetUrls = new Set<string>()
   const candidates = [
     ...documentRoot.querySelectorAll<HTMLScriptElement>('script[src]'),
@@ -83,10 +93,29 @@ function getFrontendAssetSignature(documentRoot: Document): string {
     }
   }
 
-  return [...assetUrls].sort().join('|')
+  return [...assetUrls].sort()
 }
 
-async function fetchLatestFrontendSignature(): Promise<string> {
+function getFrontendAssetSignature(documentRoot: Document): string {
+  return getFrontendAssetUrls(documentRoot).join('|')
+}
+
+interface FrontendAssetManifest {
+  signature: string
+  assetUrls: string[]
+}
+
+function getFrontendAssetManifest(
+  documentRoot: Document
+): FrontendAssetManifest {
+  const assetUrls = getFrontendAssetUrls(documentRoot)
+  return {
+    signature: assetUrls.join('|'),
+    assetUrls,
+  }
+}
+
+async function fetchLatestFrontendManifest(): Promise<FrontendAssetManifest | null> {
   const controller = new AbortController()
   const timeoutId = window.setTimeout(
     () => controller.abort(),
@@ -102,19 +131,105 @@ async function fetchLatestFrontendSignature(): Promise<string> {
       headers: { Accept: 'text/html' },
       signal: controller.signal,
     })
-    if (!response.ok) return ''
+    if (!response.ok) return null
 
     const contentType = response.headers.get('Content-Type') || ''
-    if (!contentType.toLowerCase().includes('text/html')) return ''
+    if (!contentType.toLowerCase().includes('text/html')) return null
 
     const html = await response.text()
     const latestDocument = new DOMParser().parseFromString(html, 'text/html')
-    return getFrontendAssetSignature(latestDocument)
+    const manifest = getFrontendAssetManifest(latestDocument)
+    return manifest.signature ? manifest : null
   } catch {
-    return ''
+    return null
   } finally {
     window.clearTimeout(timeoutId)
   }
+}
+
+async function areFrontendAssetsAvailable(
+  assetUrls: string[]
+): Promise<boolean> {
+  if (assetUrls.length === 0) return false
+
+  const controller = new AbortController()
+  const timeoutId = window.setTimeout(
+    () => controller.abort(),
+    UPDATE_CHECK_TIMEOUT_MS
+  )
+
+  try {
+    const results = await Promise.all(
+      assetUrls.map(async (assetUrl) => {
+        try {
+          const response = await fetch(assetUrl, {
+            method: 'HEAD',
+            cache: 'no-store',
+            credentials: 'same-origin',
+            signal: controller.signal,
+          })
+          return response.ok
+        } catch {
+          return false
+        }
+      })
+    )
+    return results.every(Boolean)
+  } finally {
+    window.clearTimeout(timeoutId)
+  }
+}
+
+function getNotifiedFrontendRevisions(): string[] {
+  try {
+    const raw = window.sessionStorage.getItem(FRONTEND_UPDATE_SESSION_KEY)
+    if (!raw) return []
+
+    const revisions: unknown = JSON.parse(raw)
+    if (!Array.isArray(revisions)) return []
+    return revisions.filter(
+      (revision): revision is string => typeof revision === 'string'
+    )
+  } catch {
+    return []
+  }
+}
+
+function hasNotifiedFrontendRevision(signature: string): boolean {
+  return getNotifiedFrontendRevisions().includes(signature)
+}
+
+function markFrontendRevisionNotified(signature: string): void {
+  try {
+    const revisions = getNotifiedFrontendRevisions().filter(
+      (revision) => revision !== signature
+    )
+    // 只保留最近几个版本，避免长期会话的 sessionStorage 无限制增长。
+    revisions.push(signature)
+    window.sessionStorage.setItem(
+      FRONTEND_UPDATE_SESSION_KEY,
+      JSON.stringify(revisions.slice(-8))
+    )
+  } catch {
+    // sessionStorage 被禁用时仍保持当前页面生命周期内的防重复逻辑。
+  }
+}
+
+function resetPendingFrontendUpdate(): void {
+  pendingUpdateCandidate = null
+  if (pendingUpdateCheckTimer !== undefined) {
+    window.clearTimeout(pendingUpdateCheckTimer)
+    pendingUpdateCheckTimer = undefined
+  }
+}
+
+function scheduleFrontendUpdateConfirmation(currentSignature: string): void {
+  if (pendingUpdateCheckTimer !== undefined) return
+
+  pendingUpdateCheckTimer = window.setTimeout(() => {
+    pendingUpdateCheckTimer = undefined
+    void checkForFrontendUpdate(currentSignature)
+  }, UPDATE_CONFIRMATION_INTERVAL_MS)
 }
 
 async function checkForFrontendUpdate(currentSignature: string): Promise<void> {
@@ -129,9 +244,35 @@ async function checkForFrontendUpdate(currentSignature: string): Promise<void> {
   checkInFlight = true
   lastCheckAt = Date.now()
   try {
-    const latestSignature = await fetchLatestFrontendSignature()
-    if (!latestSignature || latestSignature === currentSignature) return
+    const latestManifest = await fetchLatestFrontendManifest()
+    if (!latestManifest || latestManifest.signature === currentSignature) {
+      resetPendingFrontendUpdate()
+      return
+    }
 
+    if (hasNotifiedFrontendRevision(latestManifest.signature)) {
+      resetPendingFrontendUpdate()
+      return
+    }
+
+    const confirmation = advanceFrontendUpdateCandidate(
+      pendingUpdateCandidate,
+      latestManifest.signature,
+      UPDATE_CONFIRMATION_REQUIRED
+    )
+    pendingUpdateCandidate = confirmation.candidate
+    if (!confirmation.confirmed) {
+      scheduleFrontendUpdateConfirmation(currentSignature)
+      return
+    }
+
+    // 版本签名连续稳定后，再确认入口资源已经能从当前域名访问，避免过早刷新导致样式或首屏脚本 404。
+    if (!(await areFrontendAssetsAvailable(latestManifest.assetUrls))) {
+      scheduleFrontendUpdateConfirmation(currentSignature)
+      return
+    }
+
+    markFrontendRevisionNotified(latestManifest.signature)
     updateDetected = true
     toast.info(i18next.t('Page updated. Please refresh.'), {
       id: UPDATE_TOAST_ID,
