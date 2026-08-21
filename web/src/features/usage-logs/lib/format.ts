@@ -176,6 +176,12 @@ export interface TaskSettlementSummary {
   deltaQuota: number
 }
 
+export type TaskBillingEvent =
+  | 'pre_consumed'
+  | 'additional_charge'
+  | 'refunded_difference'
+  | 'failure_refund'
+
 /**
  * 识别异步任务结算日志。结算差额由预扣和实际费用计算，避免把日志行的
  * 绝对值退款金额误认为正向扣费。
@@ -220,6 +226,68 @@ export function getTaskSettlementSummary(
     preConsumedQuota: log.quota,
     actualQuota: 0,
     deltaQuota: -log.quota,
+  }
+}
+
+/**
+ * Identify the user-facing billing event for an asynchronous task log.
+ * The numeric log type remains the accounting contract; this is display-only.
+ */
+export function getTaskBillingEvent(
+  log: Pick<UsageLog, 'type' | 'quota'>,
+  other: LogOtherData | null
+): TaskBillingEvent | null {
+  const isTaskLog = other?.is_task === true || Boolean(other?.task_id)
+  if (!isTaskLog) return null
+
+  const hasPreConsumedQuota = Object.hasOwn(other ?? {}, 'pre_consumed_quota')
+  const hasActualQuota = Object.hasOwn(other ?? {}, 'actual_quota')
+
+  if (hasPreConsumedQuota || hasActualQuota) {
+    const settlement = getTaskSettlementSummary(log, other)
+    if (settlement) {
+      if (log.type === 2 && settlement.deltaQuota > 0) {
+        return 'additional_charge'
+      }
+      if (log.type === 6 && settlement.deltaQuota < 0) {
+        return 'refunded_difference'
+      }
+    }
+    return null
+  }
+
+  if (!hasPreConsumedQuota && !hasActualQuota) {
+    if (log.type === 2) return 'pre_consumed'
+    if (log.type === 6) return 'failure_refund'
+  }
+
+  return null
+}
+
+export function getTaskBillingEventLabelKey(event: TaskBillingEvent): string {
+  switch (event) {
+    case 'pre_consumed':
+      return 'Pre-consumed quota'
+    case 'additional_charge':
+      return 'Additional charge difference'
+    case 'refunded_difference':
+      return 'Refunded difference'
+    case 'failure_refund':
+      return 'Async task refund'
+  }
+}
+
+export function getTaskBillingEventVariant(
+  event: TaskBillingEvent
+): 'warning' | 'green' | 'blue' {
+  switch (event) {
+    case 'pre_consumed':
+      return 'warning'
+    case 'additional_charge':
+      return 'green'
+    case 'refunded_difference':
+    case 'failure_refund':
+      return 'blue'
   }
 }
 

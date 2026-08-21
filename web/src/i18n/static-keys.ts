@@ -534,7 +534,10 @@ export const STATIC_I18N_KEYS = [
   'Batch detection failed',
   'Batch detection complete: {{channels}} channels, {{add}} to add, {{remove}} to remove, {{fails}} failed',
 
-  // Usage statistics audit logs
+  // Usage log billing event labels
+  'Pre-consumed quota',
+  'Additional charge difference',
+  'Refunded difference',
   'Exported channel usage statistics ({{startDate}} to {{endDate}})',
   'Exported profit analysis ({{startDate}} to {{endDate}})',
   'Exported summary usage statistics ({{startDate}} to {{endDate}})',

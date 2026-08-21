@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 
-import { getTaskSettlementSummary } from '../format'
+import { getTaskBillingEvent, getTaskSettlementSummary } from '../format'
 
 describe('getTaskSettlementSummary', () => {
   test('returns a positive delta for an additional task charge', () => {
@@ -89,5 +89,60 @@ describe('getTaskSettlementSummary', () => {
       ),
       null
     )
+  })
+})
+
+describe('getTaskBillingEvent', () => {
+  test('labels a task submission without settlement metadata as pre-consumed', () => {
+    assert.equal(
+      getTaskBillingEvent(
+        { type: 2, quota: 14_000 },
+        { is_task: true, task_id: 'task-1' }
+      ),
+      'pre_consumed'
+    )
+  })
+
+  test('labels a higher actual task cost as an additional charge', () => {
+    assert.equal(
+      getTaskBillingEvent(
+        { type: 2, quota: 4_000 },
+        {
+          task_id: 'task-1',
+          pre_consumed_quota: 14_000,
+          actual_quota: 18_000,
+        }
+      ),
+      'additional_charge'
+    )
+  })
+
+  test('labels a lower actual task cost as a refunded difference', () => {
+    assert.equal(
+      getTaskBillingEvent(
+        { type: 6, quota: 4_000 },
+        {
+          task_id: 'task-1',
+          pre_consumed_quota: 18_000,
+          actual_quota: 14_000,
+        }
+      ),
+      'refunded_difference'
+    )
+  })
+
+  test('keeps a failed full task refund as an async task refund', () => {
+    assert.equal(
+      getTaskBillingEvent(
+        { type: 6, quota: 18_000 },
+        { task_id: 'task-failed', reason: 'upstream failed' }
+      ),
+      'failure_refund'
+    )
+  })
+
+  test('does not relabel ordinary consume or refund logs', () => {
+    assert.equal(getTaskBillingEvent({ type: 2, quota: 1 }, null), null)
+    assert.equal(getTaskBillingEvent({ type: 6, quota: 1 }, null), null)
   })
 })

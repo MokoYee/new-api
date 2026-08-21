@@ -40,7 +40,12 @@ import { cn } from '@/lib/utils'
 
 import { LOG_TYPE_ENUM } from '../constants'
 import type { UsageLog } from '../data/schema'
-import { parseLogOther } from '../lib/format'
+import {
+  getTaskBillingEvent,
+  getTaskBillingEventLabelKey,
+  getTaskBillingEventVariant,
+  parseLogOther,
+} from '../lib/format'
 import {
   getLogTypeConfig,
   isDisplayableLogType,
@@ -156,15 +161,29 @@ function SummaryField<TData>({
 function MobileLogTimeStatus({
   createdAt,
   type,
+  other,
 }: {
   createdAt: unknown
   type: unknown
+  other: string
 }) {
   const { t } = useTranslation()
   const timestamp = typeof createdAt === 'number' ? createdAt : undefined
   const logType = typeof type === 'number' ? type : undefined
   const config = getLogTypeConfig(logType ?? LOG_TYPE_ENUM.UNKNOWN)
-  const variant = config.color as StatusVariant
+  const taskBillingEvent = getTaskBillingEvent(
+    {
+      type: logType ?? LOG_TYPE_ENUM.UNKNOWN,
+      quota: 0,
+    },
+    parseLogOther(other)
+  )
+  const label = taskBillingEvent
+    ? t(getTaskBillingEventLabelKey(taskBillingEvent))
+    : t(config.label)
+  const variant = taskBillingEvent
+    ? getTaskBillingEventVariant(taskBillingEvent)
+    : (config.color as StatusVariant)
 
   return (
     <div className='space-y-1'>
@@ -181,7 +200,7 @@ function MobileLogTimeStatus({
           className={cn('size-1.5 shrink-0 rounded-full', dotColorMap[variant])}
           aria-hidden='true'
         />
-        <span>{t(config.label)}</span>
+        <span>{label}</span>
       </div>
     </div>
   )
@@ -334,6 +353,7 @@ function CommonLogsCard<TData>({
           <MobileLogTimeStatus
             createdAt={rowData?.created_at}
             type={rowData?.type}
+            other={rowData?.other ?? ''}
           />
         </div>
         <SummaryField

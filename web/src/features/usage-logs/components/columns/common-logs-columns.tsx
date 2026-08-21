@@ -45,6 +45,9 @@ import type { UsageLog } from '../../data/schema'
 import {
   formatModelName,
   getTieredBillingSummary,
+  getTaskBillingEvent,
+  getTaskBillingEventLabelKey,
+  getTaskBillingEventVariant,
   hasAnyCacheTokens,
   parseLogOther,
   isViolationFeeLog,
@@ -296,6 +299,16 @@ export function useCommonLogsColumns(
         const log = row.original
         const timestamp = row.getValue('created_at') as number
         const config = getLogTypeConfig(log.type)
+        const taskBillingEvent = getTaskBillingEvent(
+          log,
+          parseLogOther(log.other)
+        )
+        const statusLabel = taskBillingEvent
+          ? t(getTaskBillingEventLabelKey(taskBillingEvent))
+          : t(config.label)
+        const statusVariant = taskBillingEvent
+          ? getTaskBillingEventVariant(taskBillingEvent)
+          : (config.color as StatusBadgeProps['variant'])
 
         return (
           <div className='flex min-w-0 flex-col gap-0.5'>
@@ -303,8 +316,8 @@ export function useCommonLogsColumns(
               {formatTimestampToDate(timestamp)}
             </span>
             <StatusBadge
-              label={t(config.label)}
-              variant={config.color as StatusBadgeProps['variant']}
+              label={statusLabel}
+              variant={statusVariant}
               size='sm'
               copyable={false}
               className='-ml-1.5 !text-xs [&_span]:!text-xs'
