@@ -68,7 +68,7 @@ const { useCommonLogsColumns } = await import('../columns/common-logs-columns')
 const i18n = createInstance()
 await i18n.use(initReactI18next).init({ lng: 'en', resources: {} })
 
-function DetailsPreview(props: { log: UsageLog }) {
+function ColumnPreview(props: { log: UsageLog; columnId: string }) {
   const columns = useCommonLogsColumns(false)
   const table = useReactTable({
     data: [props.log],
@@ -78,10 +78,14 @@ function DetailsPreview(props: { log: UsageLog }) {
   const detailsCell = table
     .getRowModel()
     .rows[0]?.getVisibleCells()
-    .find((cell) => cell.column.id === 'content')
+    .find((cell) => cell.column.id === props.columnId)
 
   if (!detailsCell) return null
   return flexRender(detailsCell.column.columnDef.cell, detailsCell.getContext())
+}
+
+function DetailsPreview(props: { log: UsageLog }) {
+  return <ColumnPreview log={props.log} columnId='content' />
 }
 
 test('keeps task settlement amounts out of the log list preview', async () => {
@@ -135,6 +139,50 @@ test('keeps task settlement amounts out of the log list preview', async () => {
   assert.equal(document.body.textContent?.includes('Task settlement'), true)
   assert.equal(document.body.textContent?.includes('Pre-consumed'), true)
   assert.equal(document.body.textContent?.includes('Actual cost'), true)
+
+  await act(async () => root.unmount())
+  container.remove()
+})
+
+test('keeps the original type label in time and shows task billing in details', async () => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  const log: UsageLog = {
+    id: 2,
+    user_id: 7,
+    created_at: 1,
+    type: 2,
+    content: 'seedance task submitted',
+    username: '',
+    token_name: '',
+    model_name: 'doubao-seedance-2-0',
+    quota: 14_000,
+    prompt_tokens: 0,
+    completion_tokens: 0,
+    use_time: 0,
+    is_stream: false,
+    channel: 0,
+    channel_name: '',
+    token_id: 0,
+    group: '',
+    ip: '',
+    other: JSON.stringify({ is_task: true, task_id: 'task-2' }),
+    request_id: 'request-2',
+    upstream_request_id: '',
+  }
+
+  await act(async () => {
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <ColumnPreview log={log} columnId='created_at' />
+        <ColumnPreview log={log} columnId='content' />
+      </I18nextProvider>
+    )
+  })
+
+  assert.equal(container.textContent?.includes('Consume'), true)
+  assert.equal(container.textContent?.includes('Pre-consumed quota'), true)
 
   await act(async () => root.unmount())
   container.remove()

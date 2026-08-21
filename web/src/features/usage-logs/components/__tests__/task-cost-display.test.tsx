@@ -230,7 +230,7 @@ describe('task log cost display', () => {
     }
   })
 
-  test('lets the request ID badge use the agent view column width', async () => {
+  test('keeps a long request ID badge within its stable column width', async () => {
     const rendered = await renderNode(
       <TaskRequestIdCell
         isAdmin={false}
@@ -240,8 +240,8 @@ describe('task log cost display', () => {
 
     const badge = rendered.container.querySelector('[data-slot="status-badge"]')
     assert.ok(badge)
-    assert.equal(badge?.classList.contains('max-w-full'), true)
-    assert.equal(badge?.classList.contains('max-w-[190px]'), false)
+    assert.equal(badge?.classList.contains('max-w-[190px]'), true)
+    assert.equal(badge?.classList.contains('max-w-full'), false)
 
     await unmountNode(rendered)
   })

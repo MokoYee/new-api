@@ -47,7 +47,6 @@ import {
   getTieredBillingSummary,
   getTaskBillingEvent,
   getTaskBillingEventLabelKey,
-  getTaskBillingEventVariant,
   hasAnyCacheTokens,
   parseLogOther,
   isViolationFeeLog,
@@ -124,6 +123,11 @@ function buildTypeDetailSegments(
   if (log.type === 3 || log.type === 7) {
     const text = renderAuditContent(other, t)
     return text ? [{ text }] : []
+  }
+
+  const taskBillingEvent = getTaskBillingEvent(log, other)
+  if (taskBillingEvent) {
+    return [{ text: t(getTaskBillingEventLabelKey(taskBillingEvent)) }]
   }
 
   if (log.type === 6) {
@@ -299,16 +303,6 @@ export function useCommonLogsColumns(
         const log = row.original
         const timestamp = row.getValue('created_at') as number
         const config = getLogTypeConfig(log.type)
-        const taskBillingEvent = getTaskBillingEvent(
-          log,
-          parseLogOther(log.other)
-        )
-        const statusLabel = taskBillingEvent
-          ? t(getTaskBillingEventLabelKey(taskBillingEvent))
-          : t(config.label)
-        const statusVariant = taskBillingEvent
-          ? getTaskBillingEventVariant(taskBillingEvent)
-          : (config.color as StatusBadgeProps['variant'])
 
         return (
           <div className='flex min-w-0 flex-col gap-0.5'>
@@ -316,8 +310,8 @@ export function useCommonLogsColumns(
               {formatTimestampToDate(timestamp)}
             </span>
             <StatusBadge
-              label={statusLabel}
-              variant={statusVariant}
+              label={t(config.label)}
+              variant={config.color as StatusBadgeProps['variant']}
               size='sm'
               copyable={false}
               className='-ml-1.5 !text-xs [&_span]:!text-xs'

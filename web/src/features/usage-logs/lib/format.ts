@@ -180,7 +180,6 @@ export type TaskBillingEvent =
   | 'pre_consumed'
   | 'additional_charge'
   | 'refunded_difference'
-  | 'failure_refund'
 
 /**
  * 识别异步任务结算日志。结算差额由预扣和实际费用计算，避免把日志行的
@@ -258,7 +257,6 @@ export function getTaskBillingEvent(
 
   if (!hasPreConsumedQuota && !hasActualQuota) {
     if (log.type === 2) return 'pre_consumed'
-    if (log.type === 6) return 'failure_refund'
   }
 
   return null
@@ -272,22 +270,6 @@ export function getTaskBillingEventLabelKey(event: TaskBillingEvent): string {
       return 'Additional charge difference'
     case 'refunded_difference':
       return 'Refunded difference'
-    case 'failure_refund':
-      return 'Async task refund'
-  }
-}
-
-export function getTaskBillingEventVariant(
-  event: TaskBillingEvent
-): 'warning' | 'green' | 'blue' {
-  switch (event) {
-    case 'pre_consumed':
-      return 'warning'
-    case 'additional_charge':
-      return 'green'
-    case 'refunded_difference':
-    case 'failure_refund':
-      return 'blue'
   }
 }
 

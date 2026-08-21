@@ -131,13 +131,13 @@ describe('getTaskBillingEvent', () => {
     )
   })
 
-  test('keeps a failed full task refund as an async task refund', () => {
+  test('leaves a failed full task refund to the existing refund label', () => {
     assert.equal(
       getTaskBillingEvent(
         { type: 6, quota: 18_000 },
         { task_id: 'task-failed', reason: 'upstream failed' }
       ),
-      'failure_refund'
+      null
     )
   })
 
