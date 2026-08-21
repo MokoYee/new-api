@@ -160,7 +160,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
           setAgentDialogOpen(true)
         }}
       >
-        {t('Assign Agent')}
+        {t('Assign Main Account')}
         <DropdownMenuShortcut>
           <UserRoundCog size={16} />
         </DropdownMenuShortcut>
@@ -238,7 +238,7 @@ export function DataTableRowActions({ row }: DataTableRowActionsProps) {
               setAgentDialogOpen(true)
             }}
           >
-            {t('Assign Agent')}
+            {t('Assign Main Account')}
             <DropdownMenuShortcut>
               <UserRoundCog size={16} />
             </DropdownMenuShortcut>

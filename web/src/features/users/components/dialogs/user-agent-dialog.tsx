@@ -56,7 +56,7 @@ export function UserAgentDialog(props: UserAgentDialogProps) {
 
   const options = useMemo(() => {
     const items = [
-      { value: '0', label: t('No Agent') },
+      { value: '0', label: t('No Main Account') },
       ...(canOnlyUnassign
         ? []
         : (data?.data?.items || []).map((agent) => ({
@@ -73,7 +73,7 @@ export function UserAgentDialog(props: UserAgentDialogProps) {
     ) {
       items.push({
         value: currentAgentId,
-        label: `${t('Agent')} #${currentAgentId}`,
+        label: `${t('Main Account')} #${currentAgentId}`,
       })
     }
     return items
@@ -89,10 +89,10 @@ export function UserAgentDialog(props: UserAgentDialogProps) {
         agentId,
       })
       if (!result.success) {
-        toast.error(result.message || t('Failed to assign agent'))
+        toast.error(result.message || t('Failed to assign main account'))
         return
       }
-      toast.success(t('Agent assignment updated'))
+      toast.success(t('Main account assignment updated'))
       props.onOpenChange(false)
       props.onSuccess()
     } catch {
@@ -106,8 +106,8 @@ export function UserAgentDialog(props: UserAgentDialogProps) {
     <ConfirmDialog
       open={props.open}
       onOpenChange={props.onOpenChange}
-      title={t('Assign Agent')}
-      desc={t('Assign an agent to {{username}}.', {
+      title={t('Assign Main Account')}
+      desc={t('Assign a main account to {{username}}.', {
         username: props.user.username,
       })}
       confirmText={t('Confirm')}
@@ -119,9 +119,9 @@ export function UserAgentDialog(props: UserAgentDialogProps) {
         options={options}
         value={selectedAgentId}
         onValueChange={(value) => value !== null && setSelectedAgentId(value)}
-        placeholder={t('Select an agent')}
-        searchPlaceholder={t('Search agents...')}
-        emptyText={t('No agents found')}
+        placeholder={t('Select a main account')}
+        searchPlaceholder={t('Search main accounts...')}
+        emptyText={t('No main accounts found')}
         openOnFocus
       />
     </ConfirmDialog>

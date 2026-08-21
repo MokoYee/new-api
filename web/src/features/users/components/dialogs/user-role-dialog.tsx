@@ -53,7 +53,7 @@ export function UserRoleDialog(props: UserRoleDialogProps) {
   const roleOptions = useMemo(
     () => [
       { value: String(USER_ROLE.USER), label: t('User') },
-      { value: String(USER_ROLE.AGENT), label: t('Agent') },
+      { value: String(USER_ROLE.AGENT), label: t('Main Account') },
       { value: String(USER_ROLE.ADMIN), label: t('Admin') },
     ],
     [t]

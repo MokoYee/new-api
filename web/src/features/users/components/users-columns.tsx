@@ -221,7 +221,7 @@ export function useUsersColumns(): ColumnDef<User>[] {
     },
     {
       accessorKey: 'agent_id',
-      header: t('Agent'),
+      header: t('Main Account'),
       cell: ({ row }) => {
         const agentId = row.original.agent_id || 0
         if (row.original.role !== USER_ROLE.USER || agentId === 0) {

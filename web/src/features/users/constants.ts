@@ -80,7 +80,7 @@ export const USER_ROLES = {
     icon: User,
   },
   [USER_ROLE.AGENT]: {
-    labelKey: 'Agent',
+    labelKey: 'Main Account',
     value: USER_ROLE.AGENT,
     icon: Handshake,
   },
@@ -98,7 +98,11 @@ export const USER_ROLES = {
 
 export const getUserRoleOptions = (t: (key: string) => string) => [
   { label: t('User'), value: String(USER_ROLE.USER), icon: User },
-  { label: t('Agent'), value: String(USER_ROLE.AGENT), icon: Handshake },
+  {
+    label: t('Main Account'),
+    value: String(USER_ROLE.AGENT),
+    icon: Handshake,
+  },
   { label: t('Admin'), value: String(USER_ROLE.ADMIN), icon: Users },
   { label: t('Root'), value: String(USER_ROLE.ROOT), icon: Shield },
 ]

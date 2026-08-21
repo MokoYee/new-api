@@ -282,7 +282,7 @@ export function UsersTable() {
           },
           {
             columnId: 'agent_id',
-            title: t('Agent'),
+            title: t('Main Account'),
             options: agentOptions,
             singleSelect: true,
           },

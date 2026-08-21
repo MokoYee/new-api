@@ -177,7 +177,7 @@ export function UsersMutateDrawer({
     () => [
       { value: String(ROLE.USER), label: t('Common User') },
       ...(currentUser?.role === ROLE.SUPER_ADMIN
-        ? [{ value: String(ROLE.AGENT), label: t('Agent') }]
+        ? [{ value: String(ROLE.AGENT), label: t('Main Account') }]
         : []),
       { value: String(ROLE.ADMIN), label: t('Admin') },
     ],
