@@ -160,6 +160,31 @@ function TaskRequestIdCell(props: { task: TaskLog; isAdmin: boolean }) {
   return flexRender(requestCell.column.columnDef.cell, requestCell.getContext())
 }
 
+function TaskModelCell(props: { task: TaskLog; isAdmin: boolean }) {
+  const columns = useTaskLogsColumns(props.isAdmin)
+  const table = useReactTable({
+    data: [props.task],
+    columns,
+    getCoreRowModel: getCoreRowModel(),
+  })
+  const modelCell = table
+    .getRowModel()
+    .rows[0]?.getVisibleCells()
+    .find((cell) => cell.column.id === 'model')
+
+  if (!modelCell) return null
+  return flexRender(modelCell.column.columnDef.cell, modelCell.getContext())
+}
+
+function TaskModelColumnSizing() {
+  const columns = useTaskLogsColumns(false)
+  const modelColumn = columns.find(
+    (column) => 'accessorKey' in column && column.accessorKey === 'model'
+  )
+
+  return <output>{`${modelColumn?.size},${modelColumn?.maxSize}`}</output>
+}
+
 function taskLog(overrides: Partial<TaskLog> = {}): TaskLog {
   return {
     id: 1,
@@ -242,6 +267,30 @@ describe('task log cost display', () => {
     assert.ok(badge)
     assert.equal(badge?.classList.contains('max-w-[190px]'), true)
     assert.equal(badge?.classList.contains('max-w-full'), false)
+
+    await unmountNode(rendered)
+  })
+
+  test('bounds the model column while keeping long model names truncatable', async () => {
+    const sizing = await renderNode(<TaskModelColumnSizing />)
+    assert.equal(sizing.container.textContent, '250,280')
+    await unmountNode(sizing)
+
+    const rendered = await renderNode(
+      <TaskModelCell
+        isAdmin={false}
+        task={taskLog({
+          model: 'doubao-seedance-2-0-mini-260615',
+        })}
+      />
+    )
+
+    const container = rendered.container.firstElementChild
+    const badge = rendered.container.querySelector('[data-slot="status-badge"]')
+    assert.ok(container)
+    assert.equal(container?.classList.contains('max-w-[280px]'), true)
+    assert.ok(badge)
+    assert.equal(badge?.classList.contains('max-w-full'), true)
 
     await unmountNode(rendered)
   })

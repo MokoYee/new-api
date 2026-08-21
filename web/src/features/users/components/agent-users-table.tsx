@@ -156,9 +156,9 @@ export function AgentUsersTable(props: AgentUsersTableProps) {
       columns={columns}
       isLoading={isLoading}
       isFetching={isFetching}
-      emptyTitle={t('No Users Found')}
+      emptyTitle={t('No Sub-accounts Found')}
       emptyDescription={t(
-        'No managed users available. Try adjusting your search or filters.'
+        'No sub-accounts available. Try adjusting your search or filters.'
       )}
       skeletonKeyPrefix='agent-users-skeleton'
       applyHeaderSize

@@ -39,6 +39,7 @@ import { useTranslation } from 'react-i18next'
 
 import type { SidebarData } from '@/components/layout/types'
 import { ROLE } from '@/lib/roles'
+import { useAuthStore } from '@/stores/auth-store'
 
 /**
  * Root navigation groups for the application sidebar.
@@ -48,6 +49,8 @@ import { ROLE } from '@/lib/roles'
  */
 export function useSidebarData(): SidebarData {
   const { t } = useTranslation()
+  const userRole = useAuthStore((state) => state.auth.user?.role)
+  const isAgent = userRole === ROLE.AGENT
 
   return {
     navGroups: [
@@ -140,7 +143,7 @@ export function useSidebarData(): SidebarData {
             icon: Box,
           },
           {
-            title: t('Users'),
+            title: isAgent ? t('Sub-accounts') : t('Users'),
             url: '/users',
             icon: Users,
           },

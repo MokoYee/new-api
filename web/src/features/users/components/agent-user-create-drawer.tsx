@@ -121,10 +121,8 @@ export function AgentUserCreateDrawer(props: AgentUserCreateDrawerProps) {
     <Sheet open={props.open} onOpenChange={handleOpenChange}>
       <SheetContent className={sideDrawerContentClassName('sm:max-w-[520px]')}>
         <SheetHeader className={sideDrawerHeaderClassName()}>
-          <SheetTitle>{t('Add User')}</SheetTitle>
-          <SheetDescription>
-            {t('Create a managed user account.')}
-          </SheetDescription>
+          <SheetTitle>{t('Add Sub-account')}</SheetTitle>
+          <SheetDescription>{t('Create a sub-account.')}</SheetDescription>
         </SheetHeader>
         <Form {...form}>
           <form

@@ -34,11 +34,11 @@ export function AgentUsersPage() {
   return (
     <>
       <SectionPageLayout fixedContent>
-        <SectionPageLayout.Title>{t('Managed Users')}</SectionPageLayout.Title>
+        <SectionPageLayout.Title>{t('Sub-accounts')}</SectionPageLayout.Title>
         <SectionPageLayout.Actions>
           <Button size='sm' onClick={() => setCreateOpen(true)}>
             <Plus />
-            {t('Add User')}
+            {t('Add Sub-account')}
           </Button>
         </SectionPageLayout.Actions>
         <SectionPageLayout.Content>

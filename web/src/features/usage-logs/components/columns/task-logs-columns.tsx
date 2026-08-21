@@ -207,8 +207,14 @@ export function useTaskLogsColumns(
         if (!modelName) {
           return <span className='text-muted-foreground/60 text-xs'>-</span>
         }
-        return <ModelBadge modelName={modelName} />
+        return (
+          <div className='flex max-w-[280px] min-w-0 overflow-hidden'>
+            <ModelBadge modelName={modelName} className='max-w-full min-w-0' />
+          </div>
+        )
       },
+      size: 250,
+      maxSize: 280,
     },
     {
       accessorKey: 'request_id',

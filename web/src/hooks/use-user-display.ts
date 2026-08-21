@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { getRoleLabel } from '@/lib/roles'
+import { ROLE, getRoleLabel } from '@/lib/roles'
 import type { AuthUser } from '@/stores/auth-store'
 
 /**
@@ -63,7 +63,8 @@ export function useUserDisplay(user: AuthUser | null | undefined) {
       .slice(0, 2)
 
     // Get role label
-    const roleLabel = getRoleLabel(user.role)
+    const roleLabel =
+      user.role === ROLE.AGENT ? t('Main Account') : getRoleLabel(user.role)
 
     return {
       displayName,
