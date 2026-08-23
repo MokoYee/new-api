@@ -441,6 +441,7 @@ function SeedanceLogsCard<TData>({
           label={t('Main Parameters')}
           cell={cells.get('parameters')}
         />
+        <SummaryField label={t('Discount')} cell={cells.get('discount')} />
         <SummaryField
           label={t('Cost')}
           cell={cells.get('cost')}

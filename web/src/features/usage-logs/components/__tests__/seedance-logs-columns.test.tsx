@@ -53,6 +53,7 @@ const { flexRender, getCoreRowModel, useReactTable } =
   await import('@tanstack/react-table')
 const { useSeedanceLogsColumns } =
   await import('../columns/seedance-logs-columns')
+const { SeedanceLogsStats } = await import('../seedance-logs-stats')
 const { UsageLogsProvider } = await import('../usage-logs-provider')
 
 const i18n = createInstance()
@@ -62,41 +63,57 @@ await i18n
 
 test('builds task-level billing columns without a separate upstream task ID column', async () => {
   const columnIds: string[] = []
+  let modelColumnSize: number | undefined
+  let modelColumnMaxSize: number | undefined
+  let taskIdColumnMinSize: number | undefined
+  let taskIdColumnSize: number | undefined
+  let taskIdColumnMaxSize: number | undefined
   const getColumnId = (column: {
     id?: string
     accessorKey?: string | number
   }) => column.id || String(column.accessorKey || '')
+  const taskLog = {
+    id: 1,
+    user_id: 1,
+    group: 'default',
+    token_id: 1,
+    token_name: 'test',
+    submit_time: 100,
+    finish_time: 200,
+    task_id: 'system-task',
+    upstream_task_id: 'upstream-task',
+    status: 'SUCCESS',
+    model: 'doubao-seedance-2-0',
+    resolution: '720p',
+    duration: 5,
+    model_price: 46,
+    group_ratio: 0.8,
+    pre_consumed_quota: 4600000,
+    actual_quota: 2000000,
+    quota_delta: -2600000,
+    total_tokens: 108900,
+    completion_tokens: 108900,
+  }
   function Preview() {
     const columns = useSeedanceLogsColumns(false, false)
+    const modelColumn = columns.find(
+      (column) => getColumnId(column) === 'model'
+    )
+    const taskIdColumn = columns.find(
+      (column) => getColumnId(column) === 'task_id'
+    )
+    modelColumnSize = modelColumn?.size
+    modelColumnMaxSize = modelColumn?.maxSize
+    taskIdColumnMinSize = taskIdColumn?.minSize
+    taskIdColumnSize = taskIdColumn?.size
+    taskIdColumnMaxSize = taskIdColumn?.maxSize
     columnIds.splice(
       0,
       columnIds.length,
       ...columns.map((column) => getColumnId(column))
     )
     const table = useReactTable({
-      data: [
-        {
-          id: 1,
-          user_id: 1,
-          group: 'default',
-          token_id: 1,
-          token_name: 'test',
-          submit_time: 100,
-          finish_time: 200,
-          task_id: 'system-task',
-          status: 'SUCCESS',
-          model: 'doubao-seedance-2-0',
-          resolution: '720p',
-          duration: 5,
-          model_price: 46,
-          group_ratio: 0.8,
-          pre_consumed_quota: 4600000,
-          actual_quota: 2000000,
-          quota_delta: -2600000,
-          total_tokens: 108900,
-          completion_tokens: 108900,
-        },
-      ],
+      data: [taskLog],
       columns,
       getCoreRowModel: getCoreRowModel(),
     })
@@ -127,8 +144,26 @@ test('builds task-level billing columns without a separate upstream task ID colu
   assert.equal(columnIds.includes('parameters'), true)
   assert.equal(columnIds.includes('token_name'), true)
   assert.equal(columnIds.includes('group'), false)
-  assert.equal(columnIds.includes('discount'), false)
+  assert.equal(columnIds.includes('discount'), true)
   assert.equal(columnIds[0], 'submit_time')
+  assert.equal(modelColumnSize, undefined)
+  assert.equal(modelColumnMaxSize, undefined)
+  assert.equal(taskIdColumnMinSize, undefined)
+  assert.equal(taskIdColumnSize, undefined)
+  assert.equal(taskIdColumnMaxSize, undefined)
+  const taskIdBadge = container.querySelector(
+    '[title="Click to copy: system-task"]'
+  )
+  assert.ok(taskIdBadge)
+  assert.equal(taskIdBadge.parentElement?.classList.contains('w-fit'), true)
+  assert.equal(
+    taskIdBadge.parentElement?.classList.contains('max-w-[380px]'),
+    true
+  )
+  assert.equal(
+    taskIdBadge.firstElementChild?.classList.contains('truncate'),
+    true
+  )
 
   function AdminPreview() {
     const columns = useSeedanceLogsColumns(true, true)
@@ -137,7 +172,18 @@ test('builds task-level billing columns without a separate upstream task ID colu
       columnIds.length,
       ...columns.map((column) => getColumnId(column))
     )
-    return null
+    const table = useReactTable({
+      data: [taskLog],
+      columns,
+      getCoreRowModel: getCoreRowModel(),
+    })
+    const taskIdCell = table
+      .getRowModel()
+      .rows[0]?.getVisibleCells()
+      .find((cell) => cell.column.id === 'task_id')
+    return taskIdCell
+      ? flexRender(taskIdCell.column.columnDef.cell, taskIdCell.getContext())
+      : null
   }
   await act(async () => {
     root.render(
@@ -151,6 +197,42 @@ test('builds task-level billing columns without a separate upstream task ID colu
   assert.equal(columnIds[0], 'submit_time')
   assert.equal(columnIds[1], 'channel_id')
   assert.equal(columnIds.includes('upstream_task_id'), false)
+  const upstreamTaskBadge = container.querySelector(
+    '[title="Click to copy: upstream-task"]'
+  )
+  assert.ok(upstreamTaskBadge)
+  assert.equal(upstreamTaskBadge.classList.contains('border'), true)
+  assert.equal(upstreamTaskBadge.classList.contains('bg-amber-500/10'), false)
+  await act(async () => root.unmount())
+  container.remove()
+})
+
+test('renders the Seedance total token count without thousands separators', async () => {
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+
+  await act(async () => {
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <UsageLogsProvider>
+          <SeedanceLogsStats
+            summary={{
+              total_count: 1,
+              success_count: 1,
+              failure_count: 0,
+              total_quota: 0,
+              total_tokens: 1234567,
+              total_pre_consume: 0,
+            }}
+          />
+        </UsageLogsProvider>
+      </I18nextProvider>
+    )
+  })
+
+  assert.equal(container.textContent?.includes('1234567'), true)
+  assert.equal(container.textContent?.includes('1,234,567'), false)
   await act(async () => root.unmount())
   container.remove()
 })

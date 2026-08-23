@@ -227,10 +227,6 @@ export function useSeedanceLogsColumns(
                   className='inline align-baseline text-xs leading-none [&>span]:leading-none'
                 />
               ) : null}
-              {log.group ? ' ' : null}
-              <span className='text-muted-foreground/60 relative top-px align-baseline tabular-nums'>
-                {formatRatio(log.group_ratio)}
-              </span>
             </span>
           </div>
         )
@@ -244,14 +240,14 @@ export function useSeedanceLogsColumns(
       cell: ({ row }) => {
         const log = row.original
         return (
-          <div className='flex min-w-0 flex-col items-start gap-1 sm:min-w-[300px]'>
+          <div className='flex w-fit max-w-[380px] min-w-0 flex-col items-start gap-1'>
             <StatusBadge
               label={log.task_id || '-'}
               copyText={log.task_id}
               variant='neutral'
               type='text'
               size='sm'
-              className='!text-foreground max-w-none font-mono break-all sm:whitespace-nowrap'
+              className='!text-foreground max-w-full font-mono'
             />
             {showAdminFields && log.upstream_task_id ? (
               <StatusBadge
@@ -259,15 +255,12 @@ export function useSeedanceLogsColumns(
                 copyText={log.upstream_task_id}
                 variant='amber'
                 size='sm'
-                className='max-w-none rounded-full border border-amber-500/80 bg-amber-500/10 !text-amber-500'
+                className='max-w-full rounded-full border border-amber-500/80 !text-amber-500'
               />
             ) : null}
           </div>
         )
       },
-      minSize: 300,
-      size: 330,
-      maxSize: 380,
     },
     {
       accessorKey: 'status',
@@ -324,10 +317,11 @@ export function useSeedanceLogsColumns(
       accessorKey: 'model',
       header: t('Model'),
       cell: ({ row }) => (
-        <ModelBadge modelName={row.original.model} className='max-w-[270px]' />
+        <div className='flex w-fit flex-col gap-0.5'>
+          <ModelBadge modelName={row.original.model} />
+        </div>
       ),
-      size: 270,
-      maxSize: 300,
+      meta: { mobileTitle: true },
     },
     {
       id: 'parameters',
@@ -371,6 +365,17 @@ export function useSeedanceLogsColumns(
       id: 'cost',
       header: t('Cost'),
       cell: ({ row }) => <CostCell log={row.original} />,
+    },
+    {
+      id: 'discount',
+      header: t('Discount'),
+      cell: ({ row }) => (
+        <span className='font-mono text-emerald-600 dark:text-emerald-400'>
+          {formatRatio(row.original.group_ratio)}
+        </span>
+      ),
+      size: 70,
+      maxSize: 85,
     },
     {
       id: 'tokens',
