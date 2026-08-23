@@ -18,10 +18,12 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
 import dayjs from 'dayjs'
+import { KeyRound } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 /* eslint-disable react-refresh/only-export-components */
 
+import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
 import { parseTiersFromExpr } from '@/features/pricing/lib/billing-expr'
 import {
@@ -37,7 +39,8 @@ import { taskStatusMapper } from '../../lib/mappers'
 import type { SeedanceTaskLog } from '../../types'
 import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
 import { ModelBadge } from '../model-badge'
-import { createChannelColumn, getDurationStatusVariant } from './column-helpers'
+import { useUsageLogsContext } from '../usage-logs-provider'
+import { createChannelColumn } from './column-helpers'
 
 function formatRatio(ratio: number) {
   if (!Number.isFinite(ratio)) return '-'
@@ -156,26 +159,7 @@ export function useSeedanceLogsColumns(
   showUserFields: boolean
 ): ColumnDef<SeedanceTaskLog>[] {
   const { t } = useTranslation()
-  const columns: ColumnDef<SeedanceTaskLog>[] = []
-
-  if (showAdminFields) {
-    columns.push({
-      ...createChannelColumn<SeedanceTaskLog>({ headerLabel: t('Channel') }),
-      size: 150,
-      maxSize: 190,
-    })
-  }
-
-  if (showUserFields) {
-    columns.push({
-      accessorKey: 'username',
-      header: t('User'),
-      cell: ({ row }) => row.original.username || '-',
-    })
-  }
-  columns.push(
-    { accessorKey: 'group', header: t('Group') },
-    { accessorKey: 'token_name', header: t('Token') },
+  const columns: ColumnDef<SeedanceTaskLog>[] = [
     {
       accessorKey: 'submit_time',
       header: t('Submit Time'),
@@ -197,6 +181,63 @@ export function useSeedanceLogsColumns(
       size: 185,
       maxSize: 210,
     },
+  ]
+
+  if (showAdminFields) {
+    columns.push({
+      ...createChannelColumn<SeedanceTaskLog>({ headerLabel: t('Channel') }),
+      size: 150,
+      maxSize: 190,
+    })
+  }
+
+  if (showUserFields) {
+    columns.push({
+      accessorKey: 'username',
+      header: t('User'),
+      cell: ({ row }) => row.original.username || '-',
+    })
+  }
+  columns.push(
+    {
+      accessorKey: 'token_name',
+      header: t('Token'),
+      cell: function TokenCell({ row }) {
+        const { sensitiveVisible } = useUsageLogsContext()
+        const log = row.original
+        const tokenName = log.token_name || '-'
+        const displayName = sensitiveVisible ? tokenName : '••••'
+
+        return (
+          <div className='flex max-w-[200px] flex-col items-start gap-0.5'>
+            <StatusBadge
+              label={displayName}
+              icon={KeyRound}
+              copyText={sensitiveVisible ? tokenName : undefined}
+              size='sm'
+              className='border-border/60 bg-muted/30 !text-foreground h-6 max-w-full gap-1.5 rounded-md border px-2 py-0.5 [font-family:var(--font-body)]'
+            />
+            <span className='block max-w-full truncate text-xs leading-none'>
+              {log.group ? (
+                <GroupBadge
+                  group={log.group}
+                  label={sensitiveVisible ? undefined : '••••'}
+                  type='text'
+                  size='sm'
+                  className='inline align-baseline text-xs leading-none [&>span]:leading-none'
+                />
+              ) : null}
+              {log.group ? ' ' : null}
+              <span className='text-muted-foreground/60 relative top-px align-baseline tabular-nums'>
+                {formatRatio(log.group_ratio)}
+              </span>
+            </span>
+          </div>
+        )
+      },
+      size: 170,
+      maxSize: 210,
+    },
     {
       accessorKey: 'task_id',
       header: t('Task ID'),
@@ -204,12 +245,14 @@ export function useSeedanceLogsColumns(
         const log = row.original
         return (
           <div className='flex min-w-0 flex-col items-start gap-1 sm:min-w-[300px]'>
-            <span
-              className='font-mono text-xs break-all sm:whitespace-nowrap'
-              title={log.task_id}
-            >
-              {log.task_id || '-'}
-            </span>
+            <StatusBadge
+              label={log.task_id || '-'}
+              copyText={log.task_id}
+              variant='neutral'
+              type='text'
+              size='sm'
+              className='!text-foreground max-w-none font-mono break-all sm:whitespace-nowrap'
+            />
             {showAdminFields && log.upstream_task_id ? (
               <StatusBadge
                 label={log.upstream_task_id}
@@ -249,7 +292,7 @@ export function useSeedanceLogsColumns(
 
         return (
           <>
-            <div className='flex max-w-[210px] flex-col items-start gap-1'>
+            <div className='flex max-w-[160px] flex-col items-start gap-1'>
               <button
                 type='button'
                 onClick={() => setDialogOpen(true)}
@@ -274,8 +317,8 @@ export function useSeedanceLogsColumns(
           </>
         )
       },
-      size: 190,
-      maxSize: 230,
+      size: 150,
+      maxSize: 180,
     },
     {
       accessorKey: 'model',
@@ -330,23 +373,12 @@ export function useSeedanceLogsColumns(
       cell: ({ row }) => <CostCell log={row.original} />,
     },
     {
-      id: 'discount',
-      header: t('Discount'),
-      cell: ({ row }) => (
-        <span className='font-mono text-emerald-600 dark:text-emerald-400'>
-          {formatRatio(row.original.group_ratio)}
-        </span>
-      ),
-      size: 70,
-      maxSize: 85,
-    },
-    {
       id: 'tokens',
       header: t('Token Count'),
       cell: ({ row }) => (
         <span className='font-mono tabular-nums'>
           {row.original.total_tokens > 0
-            ? row.original.total_tokens.toLocaleString()
+            ? row.original.total_tokens.toString()
             : '-'}
         </span>
       ),
@@ -366,13 +398,9 @@ export function useSeedanceLogsColumns(
           return <span className='text-muted-foreground/60'>-</span>
         }
         return (
-          <StatusBadge
-            label={formatCompactDuration(duration.durationSec)}
-            variant={getDurationStatusVariant(duration.durationSec, 180, 900)}
-            size='sm'
-            copyable={false}
-            className='rounded-md font-mono'
-          />
+          <span className='font-mono text-xs tabular-nums'>
+            {formatCompactDuration(duration.durationSec)}
+          </span>
         )
       },
       size: 100,

@@ -433,10 +433,14 @@ function SeedanceLogsCard<TData>({
           className='col-span-2'
         />
         <SummaryField
+          label={t('Token')}
+          cell={cells.get('token_name')}
+          className='col-span-2'
+        />
+        <SummaryField
           label={t('Main Parameters')}
           cell={cells.get('parameters')}
         />
-        <SummaryField label={t('Discount')} cell={cells.get('discount')} />
         <SummaryField
           label={t('Cost')}
           cell={cells.get('cost')}

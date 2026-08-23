@@ -53,6 +53,7 @@ const { flexRender, getCoreRowModel, useReactTable } =
   await import('@tanstack/react-table')
 const { useSeedanceLogsColumns } =
   await import('../columns/seedance-logs-columns')
+const { UsageLogsProvider } = await import('../usage-logs-provider')
 
 const i18n = createInstance()
 await i18n
@@ -115,13 +116,19 @@ test('builds task-level billing columns without a separate upstream task ID colu
   await act(async () => {
     root.render(
       <I18nextProvider i18n={i18n}>
-        <Preview />
+        <UsageLogsProvider>
+          <Preview />
+        </UsageLogsProvider>
       </I18nextProvider>
     )
   })
   assert.equal(columnIds.includes('upstream_task_id'), false)
   assert.equal(columnIds.includes('cost'), true)
   assert.equal(columnIds.includes('parameters'), true)
+  assert.equal(columnIds.includes('token_name'), true)
+  assert.equal(columnIds.includes('group'), false)
+  assert.equal(columnIds.includes('discount'), false)
+  assert.equal(columnIds[0], 'submit_time')
 
   function AdminPreview() {
     const columns = useSeedanceLogsColumns(true, true)
@@ -135,11 +142,14 @@ test('builds task-level billing columns without a separate upstream task ID colu
   await act(async () => {
     root.render(
       <I18nextProvider i18n={i18n}>
-        <AdminPreview />
+        <UsageLogsProvider>
+          <AdminPreview />
+        </UsageLogsProvider>
       </I18nextProvider>
     )
   })
-  assert.equal(columnIds[0], 'channel_id')
+  assert.equal(columnIds[0], 'submit_time')
+  assert.equal(columnIds[1], 'channel_id')
   assert.equal(columnIds.includes('upstream_task_id'), false)
   await act(async () => root.unmount())
   container.remove()

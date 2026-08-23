@@ -37,6 +37,7 @@ import {
 import { UsageLogsTable } from './components/usage-logs-table'
 import { UsageStatisticsTable } from './components/usage-statistics-table'
 import { UsageStatisticsWatermark } from './components/usage-statistics-watermark'
+import { getDefaultSeedanceTimeRange, getDefaultTimeRange } from './lib/utils'
 import {
   isUsageLogsSectionId,
   USAGE_LOGS_DEFAULT_SECTION,
@@ -69,6 +70,7 @@ const SECTION_META: Record<UsageLogsSectionId, { titleKey: string }> = {
 function UsageLogsContent() {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const searchParams = route.useSearch()
   const params = route.useParams()
   const activeCategory: UsageLogsSectionId =
     params.section && isUsageLogsSectionId(params.section)
@@ -131,6 +133,26 @@ function UsageLogsContent() {
     [setViewScope]
   )
 
+  const handleViewModeChange = useCallback(
+    (seedance: boolean) => {
+      const nextMode = seedance ? 'seedance' : 'common'
+      const range = seedance
+        ? getDefaultSeedanceTimeRange()
+        : getDefaultTimeRange()
+      void navigate({
+        to: '/usage-logs/$section',
+        params: { section: activeCategory },
+        search: {
+          page: 1,
+          pageSize: searchParams.pageSize,
+          startTime: range.start.getTime(),
+          endTime: range.end.getTime(),
+        },
+      }).then(() => setViewMode(nextMode))
+    },
+    [activeCategory, navigate, searchParams.pageSize, setViewMode]
+  )
+
   let pageMeta = SECTION_META.task
   if (
     viewMode === 'seedance' &&
@@ -158,9 +180,7 @@ function UsageLogsContent() {
         </span>
         <Switch
           checked={viewMode === 'seedance'}
-          onCheckedChange={(checked) =>
-            setViewMode(checked ? 'seedance' : 'common')
-          }
+          onCheckedChange={handleViewModeChange}
           aria-label={t('Switch log view')}
         />
         <span

@@ -94,8 +94,10 @@ export function getDefaultTimeRange(): { start: Date; end: Date } {
 
 export function getDefaultSeedanceTimeRange(): { start: Date; end: Date } {
   const now = new Date()
-  const start = new Date(now.getFullYear(), now.getMonth(), 1)
-  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59)
+  const start = new Date(now)
+  start.setHours(0, 0, 0, 0)
+  const end = new Date(now)
+  end.setHours(23, 59, 59, 999)
   return { start, end }
 }
 
@@ -285,6 +287,26 @@ export function buildCommonLogSearchKey(
     .map((value) =>
       Array.isArray(value) ? value.join(',') : String(value ?? '')
     )
+    .join('\u001f')
+}
+
+export function buildSeedanceLogSearchKey(
+  searchParams: Record<string, unknown>
+): string {
+  return [
+    searchParams.page ?? 1,
+    searchParams.pageSize,
+    searchParams.startTime,
+    searchParams.endTime,
+    searchParams.model,
+    searchParams.group,
+    searchParams.token,
+    searchParams.username,
+    searchParams.filter,
+    searchParams.channel,
+    searchParams.status,
+  ]
+    .map((value) => String(value ?? ''))
     .join('\u001f')
 }
 

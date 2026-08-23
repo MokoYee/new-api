@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useIsFetching } from '@tanstack/react-query'
+import { useIsFetching, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
 import { useMemo, useState } from 'react'
@@ -32,7 +32,10 @@ import {
 } from '@/components/ui/select'
 
 import { TASK_STATUS } from '../constants'
-import { getDefaultSeedanceTimeRange } from '../lib/utils'
+import {
+  buildSeedanceLogSearchKey,
+  getDefaultSeedanceTimeRange,
+} from '../lib/utils'
 import type { SeedanceTaskSummary, TaskLogStatusFilter } from '../types'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
 import { LogModelFilterCombobox } from './log-model-filter-combobox'
@@ -66,6 +69,8 @@ export function SeedanceLogsFilterBar<TData>(props: {
 }) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const routeParams = route.useParams()
   const searchParams = route.useSearch()
   const { dataScope, showUserFields, showAdminFields } = useLogsViewScope()
   const { sensitiveVisible } = useUsageLogsContext()
@@ -103,36 +108,57 @@ export function SeedanceLogsFilterBar<TData>(props: {
   const inputType = sensitiveVisible ? 'text' : 'password'
 
   const apply = () => {
+    const nextSearch = {
+      page: 1,
+      pageSize: searchParams.pageSize,
+      startTime: filters.startTime.getTime(),
+      endTime: filters.endTime.getTime(),
+      model: filters.model,
+      group: filters.group,
+      token: filters.token,
+      username: showUserFields ? filters.username : undefined,
+      filter: filters.taskId,
+      channel: showAdminFields ? filters.channel : undefined,
+      status: filters.status,
+    }
+    if (
+      buildSeedanceLogSearchKey(nextSearch) ===
+      buildSeedanceLogSearchKey(searchParams)
+    ) {
+      void queryClient.invalidateQueries({
+        queryKey: ['logs', 'seedance', dataScope],
+      })
+      return
+    }
     void navigate({
       to: '/usage-logs/$section',
-      params: { section: 'common' },
-      search: {
-        page: 1,
-        pageSize: searchParams.pageSize,
-        startTime: filters.startTime.getTime(),
-        endTime: filters.endTime.getTime(),
-        model: filters.model,
-        group: filters.group,
-        token: filters.token,
-        username: showUserFields ? filters.username : undefined,
-        filter: filters.taskId,
-        channel: showAdminFields ? filters.channel : undefined,
-        status: filters.status,
-      },
+      params: { section: routeParams.section },
+      search: nextSearch,
     })
   }
   const reset = () => {
     const range = getDefaultSeedanceTimeRange()
     const next = { startTime: range.start, endTime: range.end }
     setFilters(next)
+    const nextSearch = {
+      page: 1,
+      pageSize: searchParams.pageSize,
+      startTime: range.start.getTime(),
+      endTime: range.end.getTime(),
+    }
+    if (
+      buildSeedanceLogSearchKey(nextSearch) ===
+      buildSeedanceLogSearchKey(searchParams)
+    ) {
+      void queryClient.invalidateQueries({
+        queryKey: ['logs', 'seedance', dataScope],
+      })
+      return
+    }
     void navigate({
       to: '/usage-logs/$section',
-      params: { section: 'common' },
-      search: {
-        page: 1,
-        startTime: range.start.getTime(),
-        endTime: range.end.getTime(),
-      },
+      params: { section: routeParams.section },
+      search: nextSearch,
     })
   }
   const onKeyDown = (event: React.KeyboardEvent) => {
