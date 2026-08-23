@@ -117,10 +117,11 @@ func TestTaskLogDTOOnlyExposesAdminFieldsToAdmin(t *testing.T) {
 }
 
 func TestSeedanceTaskLogDTOHidesProviderFieldsOutsideAdmin(t *testing.T) {
-	self := seedanceTaskLogsToDto([]*model.SeedanceTaskLog{{
+	log := &model.SeedanceTaskLog{
 		ID: 1, TaskID: "cgt-public", UserID: 42, ChannelID: 9, ModelName: "doubao-seedance-2-0",
-		Status: model.TaskStatusSuccess, ActualQuota: 80, QuotaDelta: -20,
-	}}, taskLogScopeSelf)
+		UpstreamTaskID: "provider-private", Status: model.TaskStatusSuccess, ActualQuota: 80, QuotaDelta: -20,
+	}
+	self := seedanceTaskLogsToDto([]*model.SeedanceTaskLog{log}, taskLogScopeSelf)
 	require.Len(t, self, 1)
 	assert.Empty(t, self[0].UpstreamTaskID)
 	assert.Zero(t, self[0].ChannelID)
@@ -129,4 +130,8 @@ func TestSeedanceTaskLogDTOHidesProviderFieldsOutsideAdmin(t *testing.T) {
 	assert.Equal(t, 80, *self[0].ActualQuota)
 	require.NotNil(t, self[0].QuotaDelta)
 	assert.Equal(t, -20, *self[0].QuotaDelta)
+
+	admin := seedanceTaskLogsToDto([]*model.SeedanceTaskLog{log}, taskLogScopeAdmin)
+	require.Len(t, admin, 1)
+	assert.Equal(t, "provider-private", admin[0].UpstreamTaskID)
 }

@@ -160,6 +160,7 @@ func seedanceTaskLogsToDto(logs []*model.SeedanceTaskLog, scope taskLogScope) []
 		if fillAdminFields {
 			item.ChannelID = log.ChannelID
 			item.ChannelName = channelNameByID[log.ChannelID]
+			item.UpstreamTaskID = log.UpstreamTaskID
 		}
 		result = append(result, item)
 	}

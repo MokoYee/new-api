@@ -66,7 +66,7 @@ func TestUpsertSeedanceTaskLogKeepsPreConsumedQuotaAfterSettlement(t *testing.T)
 		ID: 7, TaskID: "seedance-settlement", Platform: constant.TaskPlatform("10025"), UserId: 10,
 		Status: TaskStatusInProgress, Quota: preConsumed, SubmitTime: 200,
 		Properties:  Properties{OriginModelName: "doubao-seedance-2-0"},
-		PrivateData: TaskPrivateData{BillingContext: &TaskBillingContext{PreConsumedQuota: &preConsumed}},
+		PrivateData: TaskPrivateData{UpstreamTaskID: "upstream-seedance-settlement", BillingContext: &TaskBillingContext{PreConsumedQuota: &preConsumed}},
 	}
 	require.NoError(t, UpsertSeedanceTaskLog(task))
 	task.Status = TaskStatusSuccess
@@ -79,6 +79,7 @@ func TestUpsertSeedanceTaskLogKeepsPreConsumedQuotaAfterSettlement(t *testing.T)
 	assert.Equal(t, 120, log.ActualQuota)
 	assert.Equal(t, 20, log.QuotaDelta)
 	assert.Equal(t, "actual-1080p", log.MatchedTier)
+	assert.Equal(t, "upstream-seedance-settlement", log.UpstreamTaskID)
 }
 
 func intPointer(value int) *int {

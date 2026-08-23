@@ -20,6 +20,7 @@ import (
 type SeedanceTaskLog struct {
 	ID                int64                 `json:"id" gorm:"primaryKey;autoIncrement:false"`
 	TaskID            string                `json:"task_id" gorm:"type:varchar(191);index"`
+	UpstreamTaskID    string                `json:"-" gorm:"type:varchar(191)"`
 	Platform          constant.TaskPlatform `json:"platform" gorm:"type:varchar(30);index"`
 	UserID            int                   `json:"user_id" gorm:"index"`
 	Username          string                `json:"username" gorm:"type:varchar(191);index"`
@@ -188,7 +189,7 @@ func upsertSeedanceTaskLog(task *Task, matchedTier string) error {
 		Columns: []clause.Column{{Name: "id"}},
 		// 预扣额度只在创建投影时写入；后续结算/退款更新不得用实际额度覆盖它。
 		DoUpdates: clause.AssignmentColumns([]string{
-			"task_id", "platform", "user_id", "username", "group", "token_id", "token_name",
+			"task_id", "upstream_task_id", "platform", "user_id", "username", "group", "token_id", "token_name",
 			"channel_id", "model_name", "upstream_model_name", "action", "status", "submit_time",
 			"start_time", "finish_time", "updated_at", "progress", "resolution", "ratio", "duration",
 			"frames", "frames_per_second", "generate_audio", "input_has_video", "model_price", "group_ratio",
@@ -251,7 +252,8 @@ func seedanceTaskLogFromTask(task *Task) *SeedanceTaskLog {
 		actualQuota = task.Quota
 	}
 	projection := &SeedanceTaskLog{
-		ID: task.ID, TaskID: task.TaskID, Platform: task.Platform, UserID: task.UserId, Username: username,
+		ID: task.ID, TaskID: task.TaskID, UpstreamTaskID: task.PrivateData.UpstreamTaskID,
+		Platform: task.Platform, UserID: task.UserId, Username: username,
 		Group: task.Group, TokenID: tokenID, TokenName: tokenName, ChannelID: task.ChannelId,
 		ModelName: modelName, UpstreamModelName: upstreamModelName, Action: task.Action,
 		Status: task.Status, SubmitTime: task.SubmitTime, StartTime: task.StartTime,
