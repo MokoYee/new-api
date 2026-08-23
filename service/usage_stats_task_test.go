@@ -9,6 +9,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUsageStatsDailyScheduleDefaultsToMidnight(t *testing.T) {
+	t.Setenv("USAGE_STATS_DAILY_HOUR", "")
+	t.Setenv("USAGE_STATS_DAILY_MINUTE", "")
+
+	hour, minute := usageStatsDailySchedule()
+
+	assert.Equal(t, 0, hour)
+	assert.Equal(t, 0, minute)
+}
+
+func TestUsageStatsDailyScheduleFallsBackToMidnightForInvalidValues(t *testing.T) {
+	t.Setenv("USAGE_STATS_DAILY_HOUR", "24")
+	t.Setenv("USAGE_STATS_DAILY_MINUTE", "60")
+
+	hour, minute := usageStatsDailySchedule()
+
+	assert.Equal(t, 0, hour)
+	assert.Equal(t, 0, minute)
+}
+
 func TestUsageStatsRebuildDatesBootstrapsRecentDays(t *testing.T) {
 	truncateUsageStatsTables(t)
 	t.Setenv("USAGE_STATS_BOOTSTRAP_DAYS", "7")

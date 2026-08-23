@@ -23,6 +23,8 @@ const (
 	usageStatsDefaultDateInterval  = 2 * time.Second
 	usageStatsMaxDateInterval      = 10 * time.Second
 	usageStatsLockRefreshThreshold = 1
+	usageStatsDailyDefaultHour     = 0
+	usageStatsDailyDefaultMinute   = 0
 )
 
 var (
@@ -61,13 +63,13 @@ func StartUsageStatsDailyTask() {
 }
 
 func usageStatsDailySchedule() (int, int) {
-	hour := common.GetEnvOrDefault("USAGE_STATS_DAILY_HOUR", 3)
-	minute := common.GetEnvOrDefault("USAGE_STATS_DAILY_MINUTE", 10)
+	hour := common.GetEnvOrDefault("USAGE_STATS_DAILY_HOUR", usageStatsDailyDefaultHour)
+	minute := common.GetEnvOrDefault("USAGE_STATS_DAILY_MINUTE", usageStatsDailyDefaultMinute)
 	if hour < 0 || hour > 23 {
-		hour = 3
+		hour = usageStatsDailyDefaultHour
 	}
 	if minute < 0 || minute > 59 {
-		minute = 10
+		minute = usageStatsDailyDefaultMinute
 	}
 	return hour, minute
 }
