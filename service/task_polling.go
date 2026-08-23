@@ -94,6 +94,8 @@ func sweepTimedOutTasks(ctx context.Context) {
 		timedOutCount++
 		if !isLegacy && task.Quota != 0 {
 			RefundTaskQuota(ctx, task, reason)
+		} else if err := model.UpsertSeedanceTaskLog(task); err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after timeout for %s failed: %v", task.TaskID, err))
 		}
 	}
 
@@ -647,6 +649,9 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			shouldSettle = false
 		} else {
 			pollTrace.persisted = true
+			if err := model.UpsertSeedanceTaskLog(task); err != nil {
+				logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log failed for %s: %v", task.TaskID, err))
+			}
 		}
 	} else if !snap.Equal(task.Snapshot()) {
 		won, err := task.UpdateWithStatus(snap.Status)
@@ -654,6 +659,9 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 			logger.LogError(ctx, fmt.Sprintf("Failed to update task %s: %s", task.TaskID, err.Error()))
 		} else if won {
 			pollTrace.persisted = true
+			if err := model.UpsertSeedanceTaskLog(task); err != nil {
+				logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log failed for %s: %v", task.TaskID, err))
+			}
 		}
 	} else {
 		// No changes, skip update

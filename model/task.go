@@ -148,6 +148,7 @@ type TaskBillingContext struct {
 	Resolution            string                           `json:"resolution,omitempty"`              // 视频任务提交时的分辨率
 	Duration              int                              `json:"duration,omitempty"`                // 视频任务提交时的时长，-1 表示智能时长
 	InputHasVideo         *bool                            `json:"input_has_video,omitempty"`         // 是否包含 video_url 输入；指针用于兼容旧任务
+	PreConsumedQuota      *int                             `json:"pre_consumed_quota,omitempty"`      // 提交时实际预扣额度；指针用于区分旧任务与零费用任务
 	BillingUsageType      commonRelay.TaskBillingUsageType `json:"billing_usage_type,omitempty"`      // 终态表达式结算使用的上游用量语义
 	TieredBillingSnapshot *billingexpr.BillingSnapshot     `json:"tiered_billing_snapshot,omitempty"` // 表达式与分组倍率的提交时冻结快照
 }

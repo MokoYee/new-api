@@ -237,6 +237,9 @@ func attachTaskRefundStatsAdjustment(other map[string]interface{}, adjustment ta
 func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool {
 	quota := task.Quota
 	if quota == 0 {
+		if err := model.UpsertSeedanceTaskLog(task); err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after zero-quota refund for %s failed: %v", task.TaskID, err))
+		}
 		return true
 	}
 
@@ -276,6 +279,9 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	if err := task.UpdateQuota(); err != nil {
 		logger.LogError(ctx, fmt.Sprintf("退款成功但清除 task quota 失败 task %s: %s", task.TaskID, err.Error()))
 	}
+	if err := model.UpsertSeedanceTaskLog(task); err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after refund for %s failed: %v", task.TaskID, err))
+	}
 	return true
 }
 
@@ -297,6 +303,9 @@ func recalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	quotaDelta := actualQuota - preConsumedQuota
 
 	if quotaDelta == 0 {
+		if err := model.UpsertSeedanceTaskLogSettlement(task, matchedTier); err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after unchanged settlement for %s failed: %v", task.TaskID, err))
+		}
 		logger.LogInfo(ctx, fmt.Sprintf("任务 %s 预扣费准确（%s，%s）",
 			task.TaskID, logger.LogQuota(actualQuota), reason))
 		return
@@ -322,6 +331,9 @@ func recalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	task.Quota = actualQuota
 	if err := task.UpdateQuota(); err != nil {
 		logger.LogError(ctx, fmt.Sprintf("差额结算回写 quota 失败 task %s: %s", task.TaskID, err.Error()))
+	}
+	if err := model.UpsertSeedanceTaskLogSettlement(task, matchedTier); err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after settlement failed for %s: %v", task.TaskID, err))
 	}
 
 	var logType int

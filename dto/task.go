@@ -59,6 +59,39 @@ type TaskDto struct {
 	Data           json.RawMessage `json:"data"`
 }
 
+// SeedanceTaskLogDto 是 Seedance 专用任务视图的稳定公开契约。
+// 原始任务响应、凭证和私有计费上下文不得进入该结构。
+type SeedanceTaskLogDto struct {
+	ID               int64   `json:"id"`
+	UserID           int     `json:"user_id"`
+	Username         string  `json:"username,omitempty"`
+	Group            string  `json:"group"`
+	TokenID          int     `json:"token_id"`
+	TokenName        string  `json:"token_name"`
+	SubmitTime       int64   `json:"submit_time"`
+	FinishTime       int64   `json:"finish_time,omitempty"`
+	TaskID           string  `json:"task_id"`
+	Status           string  `json:"status"`
+	Model            string  `json:"model"`
+	Resolution       string  `json:"resolution,omitempty"`
+	Duration         int     `json:"duration,omitempty"`
+	InputHasVideo    *bool   `json:"input_has_video,omitempty"`
+	ModelPrice       float64 `json:"model_price,omitempty"`
+	BillingExprB64   string  `json:"expr_b64,omitempty"`
+	MatchedTier      string  `json:"matched_tier,omitempty"`
+	GroupRatio       float64 `json:"group_ratio"`
+	PreConsumedQuota int     `json:"pre_consumed_quota"`
+	ActualQuota      *int    `json:"actual_quota,omitempty"`
+	QuotaDelta       *int    `json:"quota_delta,omitempty"`
+	TotalTokens      int     `json:"total_tokens"`
+	CompletionTokens int     `json:"completion_tokens"`
+	FailReason       string  `json:"fail_reason,omitempty"`
+	ResultURL        string  `json:"result_url,omitempty"`
+	ChannelID        int     `json:"channel_id,omitempty"`
+	ChannelName      string  `json:"channel_name,omitempty"`
+	UpstreamTaskID   string  `json:"upstream_task_id,omitempty"`
+}
+
 type FetchReq struct {
 	IDs []string `json:"ids"`
 }

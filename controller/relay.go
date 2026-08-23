@@ -1063,6 +1063,11 @@ func RelayTask(c *gin.Context) {
 			PerCallBilling:        relayInfo.TieredBillingSnapshot == nil && (common.StringsContains(constant.TaskPricePatches, relayInfo.OriginModelName) || relayInfo.PriceData.UsePrice),
 			TieredBillingSnapshot: relayInfo.TieredBillingSnapshot,
 		}
+		preConsumedQuota := result.Quota
+		if relayInfo.Billing != nil {
+			preConsumedQuota = relayInfo.Billing.GetPreConsumedQuota()
+		}
+		billingContext.PreConsumedQuota = &preConsumedQuota
 		if relayInfo.TaskRelayInfo != nil {
 			billingContext.BillingUsageType = relayInfo.TaskRelayInfo.BillingUsageType
 			billingContext.Resolution = relayInfo.TaskRelayInfo.BillingResolution
@@ -1083,6 +1088,9 @@ func RelayTask(c *gin.Context) {
 				)
 			}
 		} else {
+			if err := model.UpsertSeedanceTaskLog(task); err != nil {
+				common.SysError("insert seedance task log error: " + err.Error())
+			}
 			logger.LogInfo(c, fmt.Sprintf(
 				"task_submit_success channel_id=%d platform=%q public_task_id=%q upstream_task_id=%q",
 				task.ChannelId, task.Platform, task.TaskID, task.PrivateData.UpstreamTaskID,
