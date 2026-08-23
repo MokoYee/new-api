@@ -37,6 +37,8 @@ import type {
   UsageUserStatsRow,
   UserInfo,
   LogsDataScope,
+  GetSeedanceTaskLogsParams,
+  GetSeedanceTaskLogsResponse,
 } from './types'
 
 // ============================================================================
@@ -145,6 +147,20 @@ export const getManagedTaskLogs = (params: GetTaskLogsParams) =>
 
 export const getUserTaskLogs = (params: GetTaskLogsParams) =>
   fetchLogs('/api/task', params, 'self')
+
+// ============================================================================
+// Seedance Task Logs API
+// ============================================================================
+
+export async function getSeedanceTaskLogs(
+  params: GetSeedanceTaskLogsParams,
+  dataScope: LogsDataScope
+): Promise<GetSeedanceTaskLogsResponse> {
+  const queryParams = buildQueryParams(params as Record<string, unknown>)
+  const path = buildApiPath('/api/seedance-task-log', dataScope)
+  const res = await api.get(`${path}?${queryParams}`)
+  return res.data
+}
 
 // ============================================================================
 // Material Library Logs API (admin only)

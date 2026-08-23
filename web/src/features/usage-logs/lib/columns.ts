@@ -24,6 +24,7 @@ import type { ColumnDef } from '@tanstack/react-table'
 import { useCommonLogsColumns } from '../components/columns/common-logs-columns'
 import { useDrawingLogsColumns } from '../components/columns/drawing-logs-columns'
 import { useMaterialLogsColumns } from '../components/columns/material-logs-columns'
+import { useSeedanceLogsColumns } from '../components/columns/seedance-logs-columns'
 import { useTaskLogsColumns } from '../components/columns/task-logs-columns'
 import type { LogCategory } from '../types'
 
@@ -40,6 +41,10 @@ export function useColumnsByCategory(
   const commonColumns = useCommonLogsColumns(showAdminFields, showUserFields)
   const drawingColumns = useDrawingLogsColumns(showAdminFields, showUserFields)
   const taskColumns = useTaskLogsColumns(showAdminFields, showUserFields)
+  const seedanceColumns = useSeedanceLogsColumns(
+    showAdminFields,
+    showUserFields
+  )
   const materialColumns = useMaterialLogsColumns()
 
   switch (logCategory) {
@@ -51,6 +56,8 @@ export function useColumnsByCategory(
       return taskColumns
     case 'material':
       return materialColumns
+    case 'seedance':
+      return seedanceColumns
     default:
       return commonColumns
   }

@@ -50,7 +50,7 @@ const usageLogsSearchSchema = z.object({
   publicAssetId: z.string().optional().catch(''),
   outcome: z.enum(['success', 'failure']).optional().catch(undefined),
   status: z
-    .enum(['NOT_START', 'IN_PROGRESS', 'SUCCESS', 'FAILURE'])
+	.enum(['NOT_START', 'SUBMITTED', 'QUEUED', 'IN_PROGRESS', 'SUCCESS', 'FAILURE'])
     .optional()
     .catch(undefined),
   startTime: z.number().optional(),

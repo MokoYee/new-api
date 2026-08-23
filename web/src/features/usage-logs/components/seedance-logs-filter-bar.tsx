@@ -1,0 +1,299 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+import { useIsFetching } from '@tanstack/react-query'
+import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import type { Table } from '@tanstack/react-table'
+import { useMemo, useState } from 'react'
+import { useTranslation } from 'react-i18next'
+
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+
+import { TASK_STATUS } from '../constants'
+import { getDefaultSeedanceTimeRange } from '../lib/utils'
+import type { SeedanceTaskSummary, TaskLogStatusFilter } from '../types'
+import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
+import { LogModelFilterCombobox } from './log-model-filter-combobox'
+import { LogUsernameFilterCombobox } from './log-username-filter-combobox'
+import {
+  LogsFilterField,
+  LogsFilterInput,
+  LogsFilterToolbar,
+} from './logs-filter-toolbar'
+import { SeedanceLogsStats } from './seedance-logs-stats'
+import { useLogsViewScope, useUsageLogsContext } from './usage-logs-provider'
+
+const route = getRouteApi('/_authenticated/usage-logs/$section')
+const ALL_STATUS_VALUE = 'all'
+
+type SeedanceFilters = {
+  startTime: Date
+  endTime: Date
+  model?: string
+  group?: string
+  token?: string
+  username?: string
+  taskId?: string
+  channel?: string
+  status?: TaskLogStatusFilter
+}
+
+export function SeedanceLogsFilterBar<TData>(props: {
+  table: Table<TData>
+  summary?: SeedanceTaskSummary
+}) {
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const searchParams = route.useSearch()
+  const { dataScope, showUserFields, showAdminFields } = useLogsViewScope()
+  const { sensitiveVisible } = useUsageLogsContext()
+  const fetchingLogs = useIsFetching({ queryKey: ['logs', 'seedance'] })
+  const defaultRange = useMemo(() => getDefaultSeedanceTimeRange(), [])
+  const [filters, setFilters] = useState<SeedanceFilters>(() => ({
+    startTime: searchParams.startTime
+      ? new Date(searchParams.startTime)
+      : defaultRange.start,
+    endTime: searchParams.endTime
+      ? new Date(searchParams.endTime)
+      : defaultRange.end,
+    model: searchParams.model || undefined,
+    group: searchParams.group || undefined,
+    token: searchParams.token || undefined,
+    username: searchParams.username || undefined,
+    taskId: searchParams.filter || undefined,
+    channel: searchParams.channel || undefined,
+    status: searchParams.status,
+  }))
+  const statusItems = useMemo(
+    () => [
+      { value: ALL_STATUS_VALUE, label: t('All Status') },
+      { value: TASK_STATUS.SUCCESS, label: t('Success') },
+      { value: TASK_STATUS.IN_PROGRESS, label: t('In Progress') },
+      { value: TASK_STATUS.QUEUED, label: t('Queued') },
+      { value: TASK_STATUS.FAILURE, label: t('Failed') },
+    ],
+    [t]
+  )
+  const statusValue = filters.status ?? ALL_STATUS_VALUE
+  const statusLabel =
+    statusItems.find((item) => item.value === statusValue)?.label ??
+    t('All Status')
+  const inputType = sensitiveVisible ? 'text' : 'password'
+
+  const apply = () => {
+    void navigate({
+      to: '/usage-logs/$section',
+      params: { section: 'common' },
+      search: {
+        page: 1,
+        pageSize: searchParams.pageSize,
+        startTime: filters.startTime.getTime(),
+        endTime: filters.endTime.getTime(),
+        model: filters.model,
+        group: filters.group,
+        token: filters.token,
+        username: showUserFields ? filters.username : undefined,
+        filter: filters.taskId,
+        channel: showAdminFields ? filters.channel : undefined,
+        status: filters.status,
+      },
+    })
+  }
+  const reset = () => {
+    const range = getDefaultSeedanceTimeRange()
+    const next = { startTime: range.start, endTime: range.end }
+    setFilters(next)
+    void navigate({
+      to: '/usage-logs/$section',
+      params: { section: 'common' },
+      search: {
+        page: 1,
+        startTime: range.start.getTime(),
+        endTime: range.end.getTime(),
+      },
+    })
+  }
+  const onKeyDown = (event: React.KeyboardEvent) => {
+    if (event.key === 'Enter') apply()
+  }
+  const change = (
+    field: keyof SeedanceFilters,
+    value: Date | string | undefined
+  ) => {
+    setFilters((current) => ({ ...current, [field]: value }))
+  }
+  const dateFilter = (
+    <LogsFilterField wide>
+      <CompactDateTimeRangePicker
+        start={filters.startTime}
+        end={filters.endTime}
+        onChange={({ start, end }) =>
+          setFilters((current) => ({
+            ...current,
+            startTime: start ?? current.startTime,
+            endTime: end ?? current.endTime,
+          }))
+        }
+      />
+    </LogsFilterField>
+  )
+  const statusFilter = (
+    <LogsFilterField>
+      <Select
+        items={statusItems}
+        value={statusValue}
+        onValueChange={(value) =>
+          change(
+            'status',
+            value == null || value === ALL_STATUS_VALUE
+              ? undefined
+              : (value as TaskLogStatusFilter)
+          )
+        }
+      >
+        <SelectTrigger aria-label={t('Status')}>
+          <SelectValue>{statusLabel}</SelectValue>
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          <SelectGroup>
+            {statusItems.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </LogsFilterField>
+  )
+  const fields = (
+    <>
+      <LogsFilterField>
+        <LogModelFilterCombobox
+          value={filters.model}
+          onValueChange={(value) => change('model', value)}
+        />
+      </LogsFilterField>
+      <LogsFilterField>
+        <LogsFilterInput
+          placeholder={t('Group')}
+          type={inputType}
+          value={filters.group || ''}
+          onChange={(event) => change('group', event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+      </LogsFilterField>
+      <LogsFilterField>
+        <LogsFilterInput
+          placeholder={t('Filter by task ID')}
+          value={filters.taskId || ''}
+          onChange={(event) => change('taskId', event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+      </LogsFilterField>
+      {statusFilter}
+    </>
+  )
+  const advanced = (
+    <>
+      <LogsFilterField>
+        <LogsFilterInput
+          placeholder={t('Token Name')}
+          type={inputType}
+          value={filters.token || ''}
+          onChange={(event) => change('token', event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+      </LogsFilterField>
+      {showUserFields && (
+        <LogsFilterField>
+          <LogUsernameFilterCombobox
+            dataScope={dataScope === 'managed' ? 'managed' : 'all'}
+            value={filters.username || ''}
+            onValueChange={(value) => change('username', value)}
+          />
+        </LogsFilterField>
+      )}
+      {showAdminFields && (
+        <LogsFilterField>
+          <LogsFilterInput
+            placeholder={t('Channel ID')}
+            value={filters.channel || ''}
+            onChange={(event) => change('channel', event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+        </LogsFilterField>
+      )}
+    </>
+  )
+  const activeFilters = [
+    filters.model,
+    filters.group,
+    filters.taskId,
+    filters.status,
+    filters.token,
+    showUserFields ? filters.username : undefined,
+    showAdminFields ? filters.channel : undefined,
+  ].filter(Boolean).length
+
+  return (
+    <LogsFilterToolbar
+      table={props.table}
+      primaryFilters={
+        <>
+          {dateFilter}
+          {fields}
+        </>
+      }
+      advancedFilters={advanced}
+      mobilePinnedFilters={dateFilter}
+      mobileFilters={
+        <>
+          {fields}
+          {advanced}
+        </>
+      }
+      stats={<SeedanceLogsStats summary={props.summary} />}
+      mobileFilterCount={activeFilters}
+      advancedFilterCount={
+        [
+          filters.token,
+          showUserFields ? filters.username : undefined,
+          showAdminFields ? filters.channel : undefined,
+        ].filter(Boolean).length
+      }
+      hasAdvancedActiveFilters={Boolean(
+        filters.token ||
+        (showUserFields && filters.username) ||
+        (showAdminFields && filters.channel)
+      )}
+      hasActiveFilters={activeFilters > 0}
+      onReset={reset}
+      onSearch={apply}
+      searchLoading={fetchingLogs > 0}
+      viewOptionsKey={`seedance-${dataScope}`}
+    />
+  )
+}

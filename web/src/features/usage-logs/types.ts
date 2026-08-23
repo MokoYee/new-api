@@ -28,8 +28,14 @@ import type { UsageLog } from './data/schema'
 /**
  * Log category for different log types
  */
-export type LogCategory = 'common' | 'drawing' | 'task' | 'material'
+export type LogCategory =
+  | 'common'
+  | 'drawing'
+  | 'task'
+  | 'material'
+  | 'seedance'
 export type LogsDataScope = 'all' | 'managed' | 'self'
+export type UsageLogsViewMode = 'common' | 'seedance'
 
 // ============================================================================
 // Filter Types
@@ -75,6 +81,8 @@ export interface TaskLogFilters extends CommonFilters {
 
 export type TaskLogStatusFilter =
   | 'NOT_START'
+  | 'SUBMITTED'
+  | 'QUEUED'
   | 'IN_PROGRESS'
   | 'SUCCESS'
   | 'FAILURE'
@@ -344,6 +352,72 @@ export interface TaskLog {
   updated_at?: number
 }
 
+export interface SeedanceTaskLog {
+  id: number
+  user_id: number
+  username?: string
+  group: string
+  token_id: number
+  token_name: string
+  submit_time: number
+  finish_time?: number
+  task_id: string
+  status: string
+  model: string
+  resolution?: string
+  duration?: number
+  input_has_video?: boolean
+  model_price?: number
+  expr_b64?: string
+  matched_tier?: string
+  group_ratio: number
+  pre_consumed_quota: number
+  actual_quota?: number
+  quota_delta?: number
+  total_tokens: number
+  completion_tokens: number
+  fail_reason?: string
+  result_url?: string
+  channel_id?: number
+  channel_name?: string
+  upstream_task_id?: string
+}
+
+export interface SeedanceTaskSummary {
+  total_count: number
+  success_count: number
+  failure_count: number
+  total_quota: number
+  total_tokens: number
+  total_pre_consume: number
+}
+
+export interface GetSeedanceTaskLogsResponse {
+  success: boolean
+  message?: string
+  data?: {
+    items: SeedanceTaskLog[]
+    total: number
+    page: number
+    page_size: number
+    summary: SeedanceTaskSummary
+  }
+}
+
+export interface GetSeedanceTaskLogsParams {
+  p?: number
+  page_size?: number
+  model_name?: string
+  group?: string
+  token_name?: string
+  username?: string
+  task_id?: string
+  status?: TaskLogStatusFilter
+  start_timestamp?: number
+  end_timestamp?: number
+  channel_id?: string
+}
+
 // ============================================================================
 // Material Library Log Types
 // ============================================================================
@@ -399,10 +473,16 @@ export interface GetLogsResponse {
   success: boolean
   message?: string
   data?: {
-    items: UsageLog[] | MidjourneyLog[] | TaskLog[] | MaterialLog[]
+    items:
+      | UsageLog[]
+      | MidjourneyLog[]
+      | TaskLog[]
+      | MaterialLog[]
+      | SeedanceTaskLog[]
     total: number
     page: number
     page_size: number
+    summary?: SeedanceTaskSummary
   }
 }
 

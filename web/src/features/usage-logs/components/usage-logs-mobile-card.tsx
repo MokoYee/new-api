@@ -414,6 +414,44 @@ function TaskLogsCard<TData>({
   )
 }
 
+function SeedanceLogsCard<TData>({
+  cells,
+}: {
+  cells: Map<string, Cell<TData, unknown>>
+}) {
+  const { t } = useTranslation()
+  return (
+    <div className='space-y-2.5'>
+      <div className='flex min-w-0 items-start justify-between gap-3'>
+        <CompactCell cell={cells.get('model')} className='flex-1' />
+        <CompactCell cell={cells.get('status')} className='shrink-0' />
+      </div>
+      <div className='grid grid-cols-2 gap-1.5'>
+        <SummaryField
+          label={t('Task ID')}
+          cell={cells.get('task_id')}
+          className='col-span-2'
+        />
+        <SummaryField
+          label={t('Main Parameters')}
+          cell={cells.get('parameters')}
+        />
+        <SummaryField label={t('Discount')} cell={cells.get('discount')} />
+        <SummaryField
+          label={t('Cost')}
+          cell={cells.get('cost')}
+          className='col-span-2'
+        />
+        <SummaryField
+          label={t('Submit Time')}
+          cell={cells.get('submit_time')}
+        />
+        <SummaryField label={t('Duration')} cell={cells.get('duration')} />
+      </div>
+    </div>
+  )
+}
+
 function MaterialLogsCard<TData>({
   cells,
 }: {
@@ -573,6 +611,7 @@ export function UsageLogsMobileList<TData>({
             {logCategory === 'task' && <TaskLogsCard cells={cells} />}
             {logCategory === 'drawing' && <DrawingLogsCard cells={cells} />}
             {logCategory === 'material' && <MaterialLogsCard cells={cells} />}
+            {logCategory === 'seedance' && <SeedanceLogsCard cells={cells} />}
           </div>
         )
       })}

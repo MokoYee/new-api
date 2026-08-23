@@ -42,6 +42,7 @@ import { fetchLogsByCategory } from '../lib/utils'
 import type { LogCategory } from '../types'
 import { CommonLogsFilterBar } from './common-logs-filter-bar'
 import { MaterialLogsFilterBar } from './material-logs-filter-bar'
+import { SeedanceLogsFilterBar } from './seedance-logs-filter-bar'
 import { TaskLogsFilterBar } from './task-logs-filter-bar'
 import { UsageLogsMobileList } from './usage-logs-mobile-card'
 import { useLogsViewScope } from './usage-logs-provider'
@@ -103,7 +104,10 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   } = useTableUrlState({
     search: route.useSearch(),
     navigate: route.useNavigate(),
-    pagination: { defaultPage: 1, defaultPageSize: isMobile ? 20 : 100 },
+    pagination: {
+      defaultPage: 1,
+      defaultPageSize: logCategory === 'seedance' || isMobile ? 20 : 100,
+    },
     globalFilter: { enabled: false },
     columnFilters: [
       {
@@ -203,6 +207,13 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   let toolbar: React.ReactNode
   if (isCommon) {
     toolbar = <CommonLogsFilterBar table={table} />
+  } else if (logCategory === 'seedance') {
+    toolbar = (
+      <SeedanceLogsFilterBar
+        table={table}
+        summary={data && 'summary' in data ? data.summary : undefined}
+      />
+    )
   } else if (logCategory === 'material') {
     toolbar = <MaterialLogsFilterBar table={table} />
   } else {

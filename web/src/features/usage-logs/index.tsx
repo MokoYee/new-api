@@ -17,11 +17,12 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { useCallback, useMemo } from 'react'
+import { useCallback, useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import type { NavGroup } from '@/components/layout/types'
+import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CacheStatsDialog } from '@/features/system-settings/general/channel-affinity/cache-stats-dialog'
 import { useSidebarConfig } from '@/hooks/use-sidebar-config'
@@ -74,6 +75,8 @@ function UsageLogsContent() {
       ? params.section
       : USAGE_LOGS_DEFAULT_SECTION
   const {
+    viewMode,
+    setViewMode,
     selectedUserId,
     userInfoDialogOpen,
     setUserInfoDialogOpen,
@@ -128,14 +131,65 @@ function UsageLogsContent() {
     [setViewScope]
   )
 
-  const pageMeta =
-    activeCategory === 'common' || activeCategory === 'statistics'
-      ? SECTION_META[activeCategory]
-      : SECTION_META.task
+  let pageMeta = SECTION_META.task
+  if (
+    viewMode === 'seedance' &&
+    activeCategory !== 'statistics' &&
+    activeCategory !== 'material'
+  ) {
+    pageMeta = { titleKey: 'Seedance Logs' }
+  } else if (activeCategory === 'common' || activeCategory === 'statistics') {
+    pageMeta = SECTION_META[activeCategory]
+  }
   const showTaskSwitcher =
+    viewMode !== 'seedance' &&
     activeCategory !== 'common' &&
     activeCategory !== 'statistics' &&
     visibleSections.length > 1
+  const viewModeSwitch = activeCategory !== 'statistics' &&
+    activeCategory !== 'material' && (
+      <div className='flex items-center gap-2 text-xs font-medium'>
+        <span
+          className={
+            viewMode === 'common' ? 'text-foreground' : 'text-muted-foreground'
+          }
+        >
+          {t('Common')}
+        </span>
+        <Switch
+          checked={viewMode === 'seedance'}
+          onCheckedChange={(checked) =>
+            setViewMode(checked ? 'seedance' : 'common')
+          }
+          aria-label={t('Switch log view')}
+        />
+        <span
+          className={
+            viewMode === 'seedance'
+              ? 'text-foreground'
+              : 'text-muted-foreground'
+          }
+        >
+          Seedance
+        </span>
+      </div>
+    )
+  let content: ReactNode
+  if (
+    viewMode === 'seedance' &&
+    activeCategory !== 'statistics' &&
+    activeCategory !== 'material'
+  ) {
+    content = <UsageLogsTable logCategory='seedance' />
+  } else if (activeCategory === 'statistics') {
+    content = (
+      <UsageStatisticsWatermark>
+        <UsageStatisticsTable />
+      </UsageStatisticsWatermark>
+    )
+  } else {
+    content = <UsageLogsTable logCategory={activeCategory as LogCategory} />
+  }
 
   return (
     <>
@@ -143,10 +197,13 @@ function UsageLogsContent() {
         <SectionPageLayout.Title>
           {t(pageMeta.titleKey)}
         </SectionPageLayout.Title>
-        {canManageScope &&
-          activeCategory !== 'statistics' &&
-          activeCategory !== 'material' && (
-            <SectionPageLayout.Actions>
+        {(viewModeSwitch ||
+          (canManageScope &&
+            activeCategory !== 'statistics' &&
+            activeCategory !== 'material')) && (
+          <SectionPageLayout.Actions>
+            {viewModeSwitch}
+            {canManageScope && (
               <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
                 <TabsList>
                   <TabsTrigger value={isAgent ? 'managed' : 'all'}>
@@ -155,8 +212,9 @@ function UsageLogsContent() {
                   <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
                 </TabsList>
               </Tabs>
-            </SectionPageLayout.Actions>
-          )}
+            )}
+          </SectionPageLayout.Actions>
+        )}
         <SectionPageLayout.Content>
           <div className='flex h-full min-h-0 flex-col gap-4'>
             {showTaskSwitcher && (
@@ -170,15 +228,7 @@ function UsageLogsContent() {
                 </TabsList>
               </Tabs>
             )}
-            <div className='min-h-0 flex-1'>
-              {activeCategory === 'statistics' ? (
-                <UsageStatisticsWatermark>
-                  <UsageStatisticsTable />
-                </UsageStatisticsWatermark>
-              ) : (
-                <UsageLogsTable logCategory={activeCategory as LogCategory} />
-              )}
-            </div>
+            <div className='min-h-0 flex-1'>{content}</div>
           </div>
         </SectionPageLayout.Content>
       </SectionPageLayout>

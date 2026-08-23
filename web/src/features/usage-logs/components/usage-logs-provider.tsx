@@ -22,11 +22,17 @@ import { createContext, useContext, useState, type ReactNode } from 'react'
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
-import type { ChannelAffinityInfo, LogsDataScope } from '../types'
+import type {
+  ChannelAffinityInfo,
+  LogsDataScope,
+  UsageLogsViewMode,
+} from '../types'
 
 export type LogsViewScope = LogsDataScope
 
 interface UsageLogsContextValue {
+  viewMode: UsageLogsViewMode
+  setViewMode: (mode: UsageLogsViewMode) => void
   selectedUserId: number | null
   setSelectedUserId: (userId: number | null) => void
   userInfoDialogOpen: boolean
@@ -56,10 +62,24 @@ export function UsageLogsProvider({ children }: { children: ReactNode }) {
   const [viewScope, setViewScope] = useState<LogsViewScope>(() =>
     role === ROLE.AGENT ? 'managed' : 'all'
   )
+  const [viewMode, setViewModeState] = useState<UsageLogsViewMode>(() => {
+    if (typeof window === 'undefined') return 'common'
+    return window.localStorage.getItem('usage_logs_view_mode') === 'seedance'
+      ? 'seedance'
+      : 'common'
+  })
+  const setViewMode = (mode: UsageLogsViewMode) => {
+    setViewModeState(mode)
+    if (typeof window !== 'undefined') {
+      window.localStorage.setItem('usage_logs_view_mode', mode)
+    }
+  }
 
   return (
     <UsageLogsContext.Provider
       value={{
+        viewMode,
+        setViewMode,
         selectedUserId,
         setSelectedUserId,
         userInfoDialogOpen,

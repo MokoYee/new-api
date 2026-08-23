@@ -30,6 +30,7 @@ import {
   getManagedTaskLogs,
   getUserTaskLogs,
   getMaterialLogs,
+  getSeedanceTaskLogs,
 } from '../api'
 import {
   LOG_TYPES,
@@ -44,6 +45,7 @@ import type {
   GetTaskLogsParams,
   GetMaterialLogsParams,
   LogsDataScope,
+  GetSeedanceTaskLogsParams,
 } from '../types'
 
 // ============================================================================
@@ -87,6 +89,13 @@ export function getDefaultTimeRange(): { start: Date; end: Date } {
   start.setHours(0, 0, 0, 0)
   const end = new Date(now.getTime() + 3600 * 1000) // +1 hour
 
+  return { start, end }
+}
+
+export function getDefaultSeedanceTimeRange(): { start: Date; end: Date } {
+  const now = new Date()
+  const start = new Date(now.getFullYear(), now.getMonth(), 1)
+  const end = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59)
   return { start, end }
 }
 
@@ -297,6 +306,38 @@ export async function fetchLogsByCategory(
     searchParams,
     columnFilters,
   } = config
+
+  if (logCategory === 'seedance') {
+    const defaultRange = getDefaultSeedanceTimeRange()
+    const params: GetSeedanceTaskLogsParams = {
+      p: page,
+      page_size: pageSize,
+      start_timestamp: timestampToSeconds(
+        Number(searchParams.startTime) || defaultRange.start.getTime()
+      ),
+      end_timestamp: timestampToSeconds(
+        Number(searchParams.endTime) || defaultRange.end.getTime()
+      ),
+      ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
+      ...(searchParams.group ? { group: String(searchParams.group) } : {}),
+      ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
+      ...(searchParams.filter ? { task_id: String(searchParams.filter) } : {}),
+      ...(searchParams.status
+        ? {
+            status: String(
+              searchParams.status
+            ) as GetSeedanceTaskLogsParams['status'],
+          }
+        : {}),
+      ...(dataScope !== 'self' && searchParams.username
+        ? { username: String(searchParams.username) }
+        : {}),
+      ...(dataScope === 'all' && searchParams.channel
+        ? { channel_id: String(searchParams.channel) }
+        : {}),
+    }
+    return await getSeedanceTaskLogs(params, dataScope)
+  }
 
   if (logCategory === 'common') {
     const params = buildApiParams({
