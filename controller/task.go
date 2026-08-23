@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -105,6 +106,58 @@ const (
 	taskLogScopeAdmin
 )
 
+type publicTaskAudioClip struct {
+	Title         string  `json:"title,omitempty"`
+	AudioURL      string  `json:"audio_url"`
+	ImageURL      string  `json:"image_url,omitempty"`
+	ImageLargeURL string  `json:"image_large_url,omitempty"`
+	Tags          string  `json:"tags,omitempty"`
+	Duration      float64 `json:"duration,omitempty"`
+}
+
+// publicTaskData 只保留任务列表实际需要的公开媒体字段，禁止回传原始上游响应。
+func publicTaskData(task *model.Task) json.RawMessage {
+	if task == nil || task.Status != model.TaskStatusSuccess {
+		return nil
+	}
+	if task.Platform != constant.TaskPlatformSuno || len(task.Data) == 0 {
+		return nil
+	}
+	var songs []dto.SunoSong
+	if err := common.Unmarshal(task.Data, &songs); err != nil {
+		return nil
+	}
+	clips := make([]publicTaskAudioClip, 0, len(songs))
+	for _, song := range songs {
+		if strings.TrimSpace(song.AudioURL) == "" {
+			continue
+		}
+		duration := 0.0
+		switch value := song.Metadata.Duration.(type) {
+		case float64:
+			duration = value
+		case string:
+			duration, _ = strconv.ParseFloat(value, 64)
+		}
+		clips = append(clips, publicTaskAudioClip{
+			Title:         song.Title,
+			AudioURL:      song.AudioURL,
+			ImageURL:      song.ImageURL,
+			ImageLargeURL: song.ImageLargeURL,
+			Tags:          song.Metadata.Tags,
+			Duration:      duration,
+		})
+	}
+	if len(clips) == 0 {
+		return nil
+	}
+	data, err := common.Marshal(clips)
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
 func tasksToDto(tasks []*model.Task, scope taskLogScope) []*dto.TaskDto {
 	fillUser := scope != taskLogScopeSelf
 	fillAdminFields := scope == taskLogScopeAdmin
@@ -143,15 +196,20 @@ func tasksToDto(tasks []*model.Task, scope taskLogScope) []*dto.TaskDto {
 		if fillAdminFields {
 			item.UpstreamTaskID = task.PrivateData.UpstreamTaskID
 			item.ChannelName = channelNameByID[task.ChannelId]
-		} else if scope == taskLogScopeManaged {
+		} else {
 			item.ChannelId = 0
 			item.Properties = model.Properties{
-				Input:           task.Properties.Input,
-				OriginModelName: task.Properties.OriginModelName,
+				OriginModelName: item.Model,
 			}
-			// 原始任务响应由上游定义，可能在任意层级携带真实任务 ID 或供应商字段。
-			// Agent 任务列表已有公开任务 ID、结果地址和状态，原始响应按最小权限关闭。
-			item.Data = nil
+			// 原始响应和 Properties 可能携带真实任务 ID、上游模型或供应商字段。
+			// 非管理员任务列表只保留稳定公开字段，失败原因单独按公开错误语义脱敏。
+			item.Data = publicTaskData(task)
+			if task.Status == model.TaskStatusFailure {
+				item.FailReason = relay.SanitizeTaskFailureReason(task)
+				item.ResultURL = ""
+			} else {
+				item.FailReason = ""
+			}
 		}
 		modelName := task.Properties.OriginModelName
 		if modelName == "" {

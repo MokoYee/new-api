@@ -776,9 +776,35 @@ func TaskModel2VideoGenerationTask(task *model.Task) *taskdto.VideoGenerationTas
 func publicVideoGenerationTaskError(task *model.Task) *taskdto.VideoGenerationTaskError {
 	const fallbackMessage = "The video generation task failed."
 
-	reason := strings.TrimSpace(task.FailReason)
+	reason := SanitizeTaskFailureReason(task)
 	if reason == "" {
 		return &taskdto.VideoGenerationTaskError{Code: "task_failed", Message: fallbackMessage}
+	}
+
+	code := "task_failed"
+	message := reason
+	if candidate, detail, found := strings.Cut(reason, ":"); found {
+		candidate = strings.TrimSpace(candidate)
+		detail = strings.TrimSpace(detail)
+		if isVideoTaskErrorCode(candidate) && detail != "" {
+			code = candidate
+			message = detail
+		}
+	}
+	if message == "" {
+		message = fallbackMessage
+	}
+	return &taskdto.VideoGenerationTaskError{Code: code, Message: message}
+}
+
+// SanitizeTaskFailureReason 保留客户可理解的错误语义，同时移除内部路由标识和敏感地址。
+func SanitizeTaskFailureReason(task *model.Task) string {
+	if task == nil {
+		return ""
+	}
+	reason := strings.TrimSpace(task.FailReason)
+	if reason == "" {
+		return ""
 	}
 
 	// 内部任务日志保留完整 FailReason；对外响应仅移除会暴露路由实现的上游标识。
@@ -796,23 +822,25 @@ func publicVideoGenerationTaskError(task *model.Task) *taskdto.VideoGenerationTa
 		}
 		reason = strings.ReplaceAll(reason, privateValue, "[redacted]")
 	}
+	if task.ChannelId > 0 {
+		channelID := strconv.Itoa(task.ChannelId)
+		for _, prefix := range []string{"channel ID: ", "channel_id=", "渠道ID：", "渠道 ID："} {
+			reason = strings.ReplaceAll(reason, prefix+channelID, prefix+"[redacted]")
+		}
+	}
 	reason = upstreamVideoAssetIDPattern.ReplaceAllString(reason, "[redacted]")
-
-	code := "task_failed"
-	message := reason
 	if candidate, detail, found := strings.Cut(reason, ":"); found {
 		candidate = strings.TrimSpace(candidate)
 		detail = strings.TrimSpace(detail)
 		if isVideoTaskErrorCode(candidate) && detail != "" {
-			code = candidate
-			message = detail
+			detail = strings.TrimSpace(common.MaskSensitiveInfo(detail))
+			if detail == "" {
+				return candidate
+			}
+			return candidate + ": " + detail
 		}
 	}
-	message = strings.TrimSpace(common.MaskSensitiveInfo(message))
-	if message == "" {
-		message = fallbackMessage
-	}
-	return &taskdto.VideoGenerationTaskError{Code: code, Message: message}
+	return strings.TrimSpace(common.MaskSensitiveInfo(reason))
 }
 
 func isVideoTaskErrorCode(value string) bool {

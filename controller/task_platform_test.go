@@ -65,7 +65,10 @@ func TestTaskLogDTOOnlyExposesAdminFieldsToAdmin(t *testing.T) {
 		PrivateData: model.TaskPrivateData{
 			UpstreamTaskID: "cms-upstream",
 		},
-		Data: []byte(`{"id":"cms-upstream","status":"running"}`),
+		Status: model.TaskStatusFailure,
+		FailReason: "UPSTREAM_FAILURE: task cms-upstream using provider-internal-model failed at " +
+			"https://provider.example.com/internal?api_key=secret, channel ID: 321",
+		Data: []byte(`{"id":"cms-upstream","status":"failed"}`),
 	}
 
 	userItems := tasksToDto([]*model.Task{task}, taskLogScopeSelf)
@@ -73,13 +76,28 @@ func TestTaskLogDTOOnlyExposesAdminFieldsToAdmin(t *testing.T) {
 	assert.Equal(t, "req-submit", userItems[0].RequestID)
 	assert.Equal(t, "dreamina-seedance-2-0", userItems[0].Model)
 	assert.Equal(t, 123456, userItems[0].Quota)
-	assert.Equal(t, 321, userItems[0].ChannelId)
+	assert.Zero(t, userItems[0].ChannelId)
 	assert.Empty(t, userItems[0].UpstreamTaskID)
 	assert.Empty(t, userItems[0].ChannelName)
-	assert.NotEmpty(t, userItems[0].Data)
+	assert.Empty(t, userItems[0].Data)
 	userProperties, ok := userItems[0].Properties.(model.Properties)
 	require.True(t, ok)
-	assert.Equal(t, "provider-internal-model", userProperties.UpstreamModelName)
+	assert.Empty(t, userProperties.UpstreamModelName)
+	assert.Equal(t, "dreamina-seedance-2-0", userProperties.OriginModelName)
+	assert.NotEmpty(t, userItems[0].FailReason)
+	assert.NotContains(t, userItems[0].FailReason, "cms-upstream")
+	assert.NotContains(t, userItems[0].FailReason, "provider-internal-model")
+	assert.NotContains(t, userItems[0].FailReason, "provider.example.com")
+	assert.NotContains(t, userItems[0].FailReason, "secret")
+	assert.NotContains(t, userItems[0].FailReason, "channel ID: 321")
+	userJSON, err := common.Marshal(userItems[0])
+	require.NoError(t, err)
+	assert.NotContains(t, string(userJSON), "channel_id")
+	assert.NotContains(t, string(userJSON), "upstream_task_id")
+	assert.NotContains(t, string(userJSON), `"data"`)
+	assert.NotContains(t, string(userJSON), "result_url")
+	assert.NotContains(t, string(userJSON), "provider-internal-model")
+	assert.NotContains(t, string(userJSON), "cms-upstream")
 
 	originalDB := model.DB
 	db, err := gorm.Open(sqlite.Open("file:task-admin-dto?mode=memory&cache=shared"), &gorm.Config{})
@@ -101,6 +119,14 @@ func TestTaskLogDTOOnlyExposesAdminFieldsToAdmin(t *testing.T) {
 	assert.Empty(t, managedItems[0].ChannelName)
 	assert.Empty(t, managedItems[0].UpstreamTaskID)
 	assert.Empty(t, managedItems[0].Data)
+	assert.NotContains(t, managedItems[0].FailReason, "cms-upstream")
+	assert.NotContains(t, managedItems[0].FailReason, "provider-internal-model")
+	managedJSON, err := common.Marshal(managedItems[0])
+	require.NoError(t, err)
+	assert.NotContains(t, string(managedJSON), "channel_id")
+	assert.NotContains(t, string(managedJSON), "upstream_task_id")
+	assert.NotContains(t, string(managedJSON), `"data"`)
+	assert.NotContains(t, string(managedJSON), "result_url")
 	managedProperties, ok := managedItems[0].Properties.(model.Properties)
 	require.True(t, ok)
 	assert.Empty(t, managedProperties.UpstreamModelName)
@@ -114,6 +140,13 @@ func TestTaskLogDTOOnlyExposesAdminFieldsToAdmin(t *testing.T) {
 	assert.Equal(t, "cms-upstream", adminItems[0].UpstreamTaskID)
 	assert.Equal(t, "video-primary", adminItems[0].ChannelName)
 	assert.NotEmpty(t, adminItems[0].Data)
+	assert.Contains(t, adminItems[0].FailReason, "cms-upstream")
+	assert.Contains(t, adminItems[0].FailReason, "provider-internal-model")
+	adminJSON, err := common.Marshal(adminItems[0])
+	require.NoError(t, err)
+	assert.Contains(t, string(adminJSON), `"channel_id":321`)
+	assert.Contains(t, string(adminJSON), `"upstream_task_id":"cms-upstream"`)
+	assert.Contains(t, string(adminJSON), `"data"`)
 }
 
 func TestSeedanceTaskLogDTOHidesProviderFieldsOutsideAdmin(t *testing.T) {
@@ -134,4 +167,32 @@ func TestSeedanceTaskLogDTOHidesProviderFieldsOutsideAdmin(t *testing.T) {
 	admin := seedanceTaskLogsToDto([]*model.SeedanceTaskLog{log}, taskLogScopeAdmin)
 	require.Len(t, admin, 1)
 	assert.Equal(t, "provider-private", admin[0].UpstreamTaskID)
+}
+
+func TestTaskLogDTOPreservesOnlyPublicSunoPreviewData(t *testing.T) {
+	task := &model.Task{
+		TaskID:   "suno-public",
+		Platform: constant.TaskPlatformSuno,
+		Status:   model.TaskStatusSuccess,
+		Data: []byte(`[{
+			"id":"upstream-clip-private",
+			"audio_url":"https://cdn.example.com/audio.mp3",
+			"image_url":"https://cdn.example.com/cover.jpg",
+			"model_name":"provider-internal-model",
+			"title":"Public song",
+			"metadata":{"tags":"pop","duration":123.5,"prompt":"private prompt"}
+		}]`),
+	}
+
+	items := tasksToDto([]*model.Task{task}, taskLogScopeSelf)
+	require.Len(t, items, 1)
+	require.NotEmpty(t, items[0].Data)
+	data := string(items[0].Data)
+	assert.Contains(t, data, "audio.mp3")
+	assert.Contains(t, data, "cover.jpg")
+	assert.Contains(t, data, "Public song")
+	assert.Contains(t, data, `"duration":123.5`)
+	assert.NotContains(t, data, "upstream-clip-private")
+	assert.NotContains(t, data, "provider-internal-model")
+	assert.NotContains(t, data, "private prompt")
 }

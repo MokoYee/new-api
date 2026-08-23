@@ -42,7 +42,7 @@ type TaskDto struct {
 	Model          string          `json:"model,omitempty"`
 	UserId         int             `json:"user_id"`
 	Group          string          `json:"group"`
-	ChannelId      int             `json:"channel_id"`
+	ChannelId      int             `json:"channel_id,omitempty"`
 	ChannelName    string          `json:"channel_name,omitempty"` // 仅由管理员任务日志接口填充，不得进入普通用户响应。
 	Quota          int             `json:"quota"`
 	Action         string          `json:"action"`
@@ -56,7 +56,7 @@ type TaskDto struct {
 	Progress       string          `json:"progress"`
 	Properties     any             `json:"properties"`
 	Username       string          `json:"username,omitempty"`
-	Data           json.RawMessage `json:"data"`
+	Data           json.RawMessage `json:"data,omitempty"`
 }
 
 // SeedanceTaskLogDto 是 Seedance 专用任务视图的稳定公开契约。
