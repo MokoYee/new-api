@@ -749,8 +749,15 @@ func TaskModel2VideoGenerationTask(task *model.Task) *taskdto.VideoGenerationTas
 				"data.data.content.video_url",
 			)
 		}
+		lastFrameURL := firstTaskDataString(task.Data,
+			"content.last_frame_url",
+			"data.content.last_frame_url",
+			"data.data.content.last_frame_url",
+		)
 		if videoURL != "" {
-			response.Content = &taskdto.VideoGenerationTaskContent{VideoURL: videoURL}
+			response.Content = &taskdto.VideoGenerationTaskContent{VideoURL: videoURL, LastFrameURL: lastFrameURL}
+		} else if lastFrameURL != "" {
+			response.Content = &taskdto.VideoGenerationTaskContent{LastFrameURL: lastFrameURL}
 		}
 		completionTokens, totalTokens := relaycommon.ExtractTaskUsageTokens(task.Data)
 		if completionTokens > 0 || totalTokens > 0 {

@@ -60,8 +60,10 @@ type VideoGenerationTaskResponse struct {
 }
 
 // VideoGenerationTaskContent 保存成功任务的视频结果。
+// 新增官方字段应在此统一映射，适配器只负责保存脱敏后的上游详情。
 type VideoGenerationTaskContent struct {
-	VideoURL string `json:"video_url"`
+	VideoURL     string `json:"video_url"`
+	LastFrameURL string `json:"last_frame_url,omitempty"`
 }
 
 // VideoGenerationTaskUsage 保存上游返回的视频生成 Token 用量。

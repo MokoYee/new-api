@@ -77,7 +77,7 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 				OriginModelName: "doubao-seedance-2-0-fast-260128",
 			},
 			PrivateData: model.TaskPrivateData{TokenId: 2002, ResultURL: "https://example.com/video.mp4"},
-			Data:        []byte(`{"usage":{"completion_tokens":110000,"total_tokens":120000}}`),
+			Data:        []byte(`{"content":{"last_frame_url":"https://example.com/last-frame.png"},"usage":{"completion_tokens":110000,"total_tokens":120000}}`),
 		},
 		{
 			TaskID:    "task_failed",
@@ -131,6 +131,7 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 		wantStatus           string
 		wantModel            string
 		wantURL              string
+		wantLastFrameURL     string
 		wantCompletionTokens int
 		wantTotalTokens      int
 		wantErrorCode        string
@@ -148,6 +149,7 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 			wantStatus:           "succeeded",
 			wantModel:            "doubao-seedance-2-0-fast-260128",
 			wantURL:              "https://example.com/video.mp4",
+			wantLastFrameURL:     "https://example.com/last-frame.png",
 			wantCompletionTokens: 110000,
 			wantTotalTokens:      120000,
 		},
@@ -189,6 +191,9 @@ func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) 
 			} else {
 				require.NotNil(t, response.Content)
 				assert.Equal(t, tt.wantURL, response.Content.VideoURL)
+				assert.Equal(t, tt.wantLastFrameURL, response.Content.LastFrameURL)
+				assert.Equal(t, tt.wantLastFrameURL, gjson.GetBytes(responseBody, "content.last_frame_url").String())
+				assert.False(t, gjson.GetBytes(responseBody, "last_frame_url").Exists())
 			}
 			if tt.wantCompletionTokens == 0 && tt.wantTotalTokens == 0 {
 				assert.Nil(t, response.Usage)
