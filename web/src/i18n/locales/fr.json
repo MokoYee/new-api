@@ -4530,6 +4530,7 @@
     "Settings & Preferences": "Paramètres et préférences",
     "Settings updated successfully": "Paramètres mis à jour avec succès",
     "Settled": "Réglé",
+    "Settlement Difference": "Différence de règlement",
     "Setup guide": "Guide de configuration",
     "Setup guide complete": "Guide de configuration terminé",
     "Setup guide is collapsed. Expand it anytime.": "Le guide de configuration est réduit. Vous pouvez le rouvrir à tout moment.",
@@ -5035,6 +5036,7 @@
     "Toggle theme": "Basculer le thème",
     "Token": "Jeton",
     "Token Breakdown": "Détails des tokens",
+    "Token Count": "Jetons",
     "Token Endpoint": "Point de terminaison de jeton",
     "Token Endpoint (Optional)": "Point de terminaison du jeton (Facultatif)",
     "Token estimator": "Estimation des jetons",
@@ -5121,6 +5123,7 @@
     "Total requests allowed per period. 0 = unlimited.": "Total des requêtes autorisées par période. 0 = illimité.",
     "Total requests made": "Requêtes totales effectuées",
     "Total time": "Durée totale",
+    "Total Token Count": "Total des jetons",
     "Total tokens": "Jetons totaux",
     "Total Tokens": "Jetons totaux",
     "Total Usage": "Utilisation totale",
@@ -5677,7 +5680,6 @@
     "Zero retention": "Aucune rétention",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "Settlement Difference": "Différence de règlement"
+    "Zoom": "Zoom"
   }
 }

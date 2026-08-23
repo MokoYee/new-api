@@ -4530,6 +4530,7 @@
     "Settings & Preferences": "設定與偏好",
     "Settings updated successfully": "設定更新成功",
     "Settled": "已結算",
+    "Settlement Difference": "結算差額",
     "Setup guide": "設定引導",
     "Setup guide complete": "設定引導已完成",
     "Setup guide is collapsed. Expand it anytime.": "設定引導已收起，可隨時展開。",
@@ -5035,6 +5036,7 @@
     "Toggle theme": "切換主題",
     "Token": "令牌",
     "Token Breakdown": "Token 明細",
+    "Token Count": "詞元",
     "Token Endpoint": "令牌端點",
     "Token Endpoint (Optional)": "Token 端點（可選）",
     "Token estimator": "Token 估算器",
@@ -5121,6 +5123,7 @@
     "Total requests allowed per period. 0 = unlimited.": "每周期允許的總請求數。0 = 無限制。",
     "Total requests made": "總請求數",
     "Total time": "總耗時",
+    "Total Token Count": "總詞元數",
     "Total tokens": "總 Token",
     "Total Tokens": "總 Token 數",
     "Total Usage": "總用量",
@@ -5677,7 +5680,6 @@
     "Zero retention": "零數據保留",
     "Zhipu": "智譜",
     "Zhipu V4": "智譜 V4",
-    "Zoom": "縮放",
-    "Settlement Difference": "結算差額"
+    "Zoom": "縮放"
   }
 }

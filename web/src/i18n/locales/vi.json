@@ -4530,6 +4530,7 @@
     "Settings & Preferences": "Cài đặt & Tùy chọn",
     "Settings updated successfully": "Cài đặt đã được cập nhật thành công",
     "Settled": "Đã quyết toán",
+    "Settlement Difference": "Chênh lệch quyết toán",
     "Setup guide": "Hướng dẫn thiết lập",
     "Setup guide complete": "Đã hoàn tất hướng dẫn thiết lập",
     "Setup guide is collapsed. Expand it anytime.": "Hướng dẫn thiết lập đã được thu gọn. Bạn có thể mở lại bất cứ lúc nào.",
@@ -5035,6 +5036,7 @@
     "Toggle theme": "Chuyển đổi giao diện",
     "Token": "Mã thông báo",
     "Token Breakdown": "Chi tiết token",
+    "Token Count": "Số token",
     "Token Endpoint": "Điểm cuối Token",
     "Token Endpoint (Optional)": "Điểm cuối Token (Tùy chọn)",
     "Token estimator": "Ước tính token",
@@ -5121,6 +5123,7 @@
     "Total requests allowed per period. 0 = unlimited.": "Tổng số yêu cầu được phép mỗi kỳ. 0 = không giới hạn.",
     "Total requests made": "Tổng lượt yêu cầu",
     "Total time": "Tổng thời gian",
+    "Total Token Count": "Tổng số token",
     "Total tokens": "Tổng số token",
     "Total Tokens": "Tổng số token",
     "Total Usage": "Tổng Mức Sử dụng",
@@ -5677,7 +5680,6 @@
     "Zero retention": "Không lưu dữ liệu",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "Settlement Difference": "Chênh lệch quyết toán"
+    "Zoom": "Zoom"
   }
 }

@@ -230,11 +230,13 @@ export function useTaskLogsColumns(
             copyText={requestId}
             variant='neutral'
             size='sm'
-            className='border-border/60 bg-muted/30 !text-foreground max-w-[190px] truncate rounded-md border px-1.5 py-0.5 font-mono'
+            className='border-border/60 bg-muted/30 !text-foreground max-w-none rounded-md border px-1.5 py-0.5 font-mono'
           />
         )
       },
-      size: 210,
+      minSize: 300,
+      size: 330,
+      maxSize: 420,
     },
     {
       accessorKey: 'task_id',
@@ -252,46 +254,44 @@ export function useTaskLogsColumns(
           platformLabel = 'Wan'
         }
         return (
-          <div className='flex max-w-[170px] flex-col gap-0.5'>
+          <div className='flex min-w-[320px] flex-col items-start gap-1'>
             <StatusBadge
               label={taskId}
               copyText={taskId}
               variant='neutral'
               size='sm'
-              className='border-border/60 bg-muted/30 !text-foreground max-w-full truncate rounded-md border px-1.5 py-0.5 font-mono'
+              className='border-border/60 bg-muted/30 !text-foreground max-w-none rounded-md border px-1.5 py-0.5 font-mono'
             />
+            {showAdminFields && log.upstream_task_id ? (
+              <div className='flex max-w-full min-w-0 items-center gap-1'>
+                <StatusBadge
+                  label={t('Upstream')}
+                  variant='blue'
+                  size='sm'
+                  copyable={false}
+                  className='shrink-0 rounded-md'
+                />
+                <StatusBadge
+                  label={log.upstream_task_id}
+                  copyText={log.upstream_task_id}
+                  variant='neutral'
+                  size='sm'
+                  className='border-border/60 bg-muted/30 !text-foreground max-w-none rounded-md border px-1.5 py-0.5 font-mono'
+                />
+              </div>
+            ) : null}
             <span className='text-muted-foreground/60 truncate text-[11px]'>
               {t(platformLabel)} · {t(taskActionMapper.getLabel(log.action))}
             </span>
           </div>
         )
       },
+      minSize: 320,
+      size: 350,
+      maxSize: 440,
       meta: { mobileTitle: true },
     }
   )
-
-  if (showAdminFields) {
-    columns.push({
-      accessorKey: 'upstream_task_id',
-      header: t('Upstream Task ID'),
-      cell: ({ row }) => {
-        const upstreamTaskId = row.getValue('upstream_task_id') as string
-        if (!upstreamTaskId) {
-          return <span className='text-muted-foreground/60 text-xs'>-</span>
-        }
-        return (
-          <StatusBadge
-            label={upstreamTaskId}
-            copyText={upstreamTaskId}
-            variant='neutral'
-            size='sm'
-            className='border-border/60 bg-muted/30 !text-foreground max-w-[190px] truncate rounded-md border px-1.5 py-0.5 font-mono'
-          />
-        )
-      },
-      size: 210,
-    })
-  }
 
   columns.push(
     {

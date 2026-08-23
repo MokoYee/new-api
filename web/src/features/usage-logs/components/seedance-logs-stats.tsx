@@ -51,7 +51,7 @@ export function SeedanceLogsStats(props: { summary?: SeedanceTaskSummary }) {
         }
       />
       <Stat
-        label={t('Total Tokens')}
+        label={t('Total Token Count')}
         value={(summary?.total_tokens ?? 0).toLocaleString()}
       />
     </div>

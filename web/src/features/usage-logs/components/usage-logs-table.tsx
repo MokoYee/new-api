@@ -58,6 +58,16 @@ const logTypeRowTint: Record<number, string> = {
 // Takes precedence over the per-type tint since it flags a billing anomaly.
 const quotaSaturationRowTint = 'bg-amber-50/60 dark:bg-amber-950/25'
 const defaultColumnVisibility: VisibilityState = {}
+const taskDefaultColumnVisibility: VisibilityState = {
+  model: false,
+  quota: false,
+}
+
+function getDefaultColumnVisibility(logCategory: LogCategory): VisibilityState {
+  return logCategory === 'task'
+    ? taskDefaultColumnVisibility
+    : defaultColumnVisibility
+}
 
 function getColumnVisibilityStorageKey(
   logCategory: LogCategory,
@@ -69,7 +79,8 @@ function getColumnVisibilityStorageKey(
   } else if (dataScope === 'self') {
     storageScope = 'user'
   }
-  return `usage-logs:${logCategory}:${storageScope}:column-visibility`
+  const version = logCategory === 'task' ? ':v2' : ''
+  return `usage-logs:${logCategory}:${storageScope}:column-visibility${version}`
 }
 
 function deserializeLogTypeFilter(value: unknown): unknown[] {
@@ -188,7 +199,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     data: logs as Record<string, unknown>[],
     columns: columns as ColumnDef<Record<string, unknown>>[],
     columnFilters,
-    initialColumnVisibility: defaultColumnVisibility,
+    initialColumnVisibility: getDefaultColumnVisibility(logCategory),
     columnVisibilityStorageKey: getColumnVisibilityStorageKey(
       logCategory,
       dataScope

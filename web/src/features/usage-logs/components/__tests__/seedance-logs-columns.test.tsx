@@ -59,14 +59,18 @@ await i18n
   .use(initReactI18next)
   .init({ lng: 'en', resources: { en: { translation: {} } } })
 
-test('builds task-level billing columns without an upstream task ID column', async () => {
+test('builds task-level billing columns without a separate upstream task ID column', async () => {
   const columnIds: string[] = []
+  const getColumnId = (column: {
+    id?: string
+    accessorKey?: string | number
+  }) => column.id || String(column.accessorKey || '')
   function Preview() {
     const columns = useSeedanceLogsColumns(false, false)
     columnIds.splice(
       0,
       columnIds.length,
-      ...columns.map((column) => column.id || '')
+      ...columns.map((column) => getColumnId(column))
     )
     const table = useReactTable({
       data: [
@@ -118,6 +122,25 @@ test('builds task-level billing columns without an upstream task ID column', asy
   assert.equal(columnIds.includes('upstream_task_id'), false)
   assert.equal(columnIds.includes('cost'), true)
   assert.equal(columnIds.includes('parameters'), true)
+
+  function AdminPreview() {
+    const columns = useSeedanceLogsColumns(true, true)
+    columnIds.splice(
+      0,
+      columnIds.length,
+      ...columns.map((column) => getColumnId(column))
+    )
+    return null
+  }
+  await act(async () => {
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <AdminPreview />
+      </I18nextProvider>
+    )
+  })
+  assert.equal(columnIds[0], 'channel_id')
+  assert.equal(columnIds.includes('upstream_task_id'), false)
   await act(async () => root.unmount())
   container.remove()
 })

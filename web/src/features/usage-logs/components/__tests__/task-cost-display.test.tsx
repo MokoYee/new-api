@@ -160,6 +160,33 @@ function TaskRequestIdCell(props: { task: TaskLog; isAdmin: boolean }) {
   return flexRender(requestCell.column.columnDef.cell, requestCell.getContext())
 }
 
+function TaskRequestIdColumnSizing() {
+  const columns = useTaskLogsColumns(false)
+  const requestIdColumn = columns.find(
+    (column) => 'accessorKey' in column && column.accessorKey === 'request_id'
+  )
+
+  return (
+    <output>{`${requestIdColumn?.minSize},${requestIdColumn?.size},${requestIdColumn?.maxSize}`}</output>
+  )
+}
+
+function TaskIdCell(props: { task: TaskLog; isAdmin: boolean }) {
+  const columns = useTaskLogsColumns(props.isAdmin)
+  const table = useReactTable({
+    data: [props.task],
+    columns,
+    getCoreRowModel: getCoreRowModel(),
+  })
+  const taskIdCell = table
+    .getRowModel()
+    .rows[0]?.getVisibleCells()
+    .find((cell) => cell.column.id === 'task_id')
+
+  if (!taskIdCell) return null
+  return flexRender(taskIdCell.column.columnDef.cell, taskIdCell.getContext())
+}
+
 function TaskModelCell(props: { task: TaskLog; isAdmin: boolean }) {
   const columns = useTaskLogsColumns(props.isAdmin)
   const table = useReactTable({
@@ -250,12 +277,17 @@ describe('task log cost display', () => {
       assert.ok(columnIds.indexOf('model') < columnIds.indexOf('request_id'))
       assert.ok(columnIds.indexOf('quota') < columnIds.indexOf('duration'))
       assert.ok(columnIds.indexOf('quota') < columnIds.indexOf('status'))
+      assert.equal(columnIds.includes('upstream_task_id'), false)
 
       await unmountNode(rendered)
     }
   })
 
-  test('keeps a long request ID badge within its stable column width', async () => {
+  test('shows a long request ID in an expanded stable column', async () => {
+    const sizing = await renderNode(<TaskRequestIdColumnSizing />)
+    assert.equal(sizing.container.textContent, '300,330,420')
+    await unmountNode(sizing)
+
     const rendered = await renderNode(
       <TaskRequestIdCell
         isAdmin={false}
@@ -265,10 +297,28 @@ describe('task log cost display', () => {
 
     const badge = rendered.container.querySelector('[data-slot="status-badge"]')
     assert.ok(badge)
-    assert.equal(badge?.classList.contains('max-w-[190px]'), true)
-    assert.equal(badge?.classList.contains('max-w-full'), false)
+    assert.equal(badge?.classList.contains('max-w-none'), true)
 
     await unmountNode(rendered)
+  })
+
+  test('shows upstream task ID inside task ID only for administrators', async () => {
+    const task = taskLog({ upstream_task_id: 'task_upstream_private' })
+
+    const user = await renderNode(<TaskIdCell isAdmin={false} task={task} />)
+    assert.equal(
+      user.container.textContent?.includes('task_upstream_private'),
+      false
+    )
+    await unmountNode(user)
+
+    const admin = await renderNode(<TaskIdCell isAdmin task={task} />)
+    assert.equal(admin.container.textContent?.includes('Upstream'), true)
+    assert.equal(
+      admin.container.textContent?.includes('task_upstream_private'),
+      true
+    )
+    await unmountNode(admin)
   })
 
   test('bounds the model column while keeping long model names truncatable', async () => {

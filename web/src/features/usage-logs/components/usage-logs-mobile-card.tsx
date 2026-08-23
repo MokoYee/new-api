@@ -397,13 +397,6 @@ function TaskLogsCard<TData>({
           cell={cells.get('request_id')}
           className='col-span-2'
         />
-        {cells.has('upstream_task_id') && (
-          <SummaryField
-            label={t('Upstream Task ID')}
-            cell={cells.get('upstream_task_id')}
-            className='col-span-2'
-          />
-        )}
         <SummaryField
           label={t('Result')}
           cell={cells.get('fail_reason')}
@@ -427,6 +420,13 @@ function SeedanceLogsCard<TData>({
         <CompactCell cell={cells.get('status')} className='shrink-0' />
       </div>
       <div className='grid grid-cols-2 gap-1.5'>
+        {cells.has('channel_id') && (
+          <SummaryField
+            label={t('Channel')}
+            cell={cells.get('channel_id')}
+            className='col-span-2'
+          />
+        )}
         <SummaryField
           label={t('Task ID')}
           cell={cells.get('task_id')}

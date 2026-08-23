@@ -4530,6 +4530,7 @@
     "Settings & Preferences": "Настройки и предпочтения",
     "Settings updated successfully": "Настройки успешно обновлены",
     "Settled": "Рассчитано",
+    "Settlement Difference": "Разница при расчёте",
     "Setup guide": "Руководство по настройке",
     "Setup guide complete": "Руководство по настройке завершено",
     "Setup guide is collapsed. Expand it anytime.": "Руководство по настройке свернуто. Его можно открыть в любой момент.",
@@ -5035,6 +5036,7 @@
     "Toggle theme": "Переключить тему",
     "Token": "Токен",
     "Token Breakdown": "Детализация токенов",
+    "Token Count": "Токены",
     "Token Endpoint": "Конечная точка токена",
     "Token Endpoint (Optional)": "Конечная точка токена (необязательно)",
     "Token estimator": "Оценка токенов",
@@ -5121,6 +5123,7 @@
     "Total requests allowed per period. 0 = unlimited.": "Общее количество запросов, разрешенных за период. 0 = без ограничений.",
     "Total requests made": "Всего сделанных запросов",
     "Total time": "Общее время",
+    "Total Token Count": "Всего токенов",
     "Total tokens": "Всего токенов",
     "Total Tokens": "Всего токенов",
     "Total Usage": "Общее использование",
@@ -5677,7 +5680,6 @@
     "Zero retention": "Без хранения данных",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom",
-    "Settlement Difference": "Разница при расчёте"
+    "Zoom": "Zoom"
   }
 }

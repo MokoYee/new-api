@@ -17,6 +17,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
+import dayjs from 'dayjs'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 /* eslint-disable react-refresh/only-export-components */
 
@@ -27,20 +29,36 @@ import {
   tryParseVideoPricingConfig,
 } from '@/features/pricing/lib/tier-expr'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
-import {
-  formatLogQuota,
-  formatTimestampToDate,
-  formatTokens,
-} from '@/lib/format'
+import { formatLogQuota } from '@/lib/format'
 
-import { resolveMatchedTier } from '../../lib/format'
+import { TASK_STATUS } from '../../constants'
+import { formatDuration, resolveMatchedTier } from '../../lib/format'
+import { taskStatusMapper } from '../../lib/mappers'
 import type { SeedanceTaskLog } from '../../types'
+import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
 import { ModelBadge } from '../model-badge'
-import { createDurationColumn } from './column-helpers'
+import { createChannelColumn, getDurationStatusVariant } from './column-helpers'
 
 function formatRatio(ratio: number) {
   if (!Number.isFinite(ratio)) return '-'
   return `${ratio.toFixed(2).replace(/\.00$/, '')}x`
+}
+
+function formatSeedanceTime(timestamp?: number): string {
+  if (!timestamp) return '-'
+  return dayjs(timestamp * 1000).format('YYYY/M/D HH:mm:ss')
+}
+
+function formatCompactDuration(durationSec: number): string {
+  const totalSeconds = Math.max(0, Math.round(durationSec))
+  const seconds = totalSeconds % 60
+  const totalMinutes = Math.floor(totalSeconds / 60)
+  if (totalMinutes === 0) return `${seconds}s`
+
+  const minutes = totalMinutes % 60
+  const hours = Math.floor(totalMinutes / 60)
+  if (hours === 0) return `${totalMinutes}m${String(seconds).padStart(2, '0')}s`
+  return `${hours}h${String(minutes).padStart(2, '0')}m${String(seconds).padStart(2, '0')}s`
 }
 
 function billingPrice(log: SeedanceTaskLog): string {
@@ -105,6 +123,8 @@ function CostCell({ log }: { log: SeedanceTaskLog }) {
   }
   const actual = formatLogQuota(log.actual_quota)
   const delta = log.quota_delta || 0
+  const showActualCharge =
+    log.status !== TASK_STATUS.FAILURE || log.actual_quota !== 0
   const deltaLabel = t('Settlement Difference')
   const deltaClass =
     delta > 0
@@ -118,9 +138,11 @@ function CostCell({ log }: { log: SeedanceTaskLog }) {
       <span className='text-muted-foreground'>
         {t('Reserved')}: {pre}
       </span>
-      <span className='font-semibold'>
-        {t('Actual Charge')}: {actual}
-      </span>
+      {showActualCharge ? (
+        <span className='font-semibold'>
+          {t('Actual Charge')}: {actual}
+        </span>
+      ) : null}
       <span className={deltaClass}>
         {deltaLabel}: {deltaSign}
         {formatLogQuota(Math.abs(delta))}
@@ -135,6 +157,15 @@ export function useSeedanceLogsColumns(
 ): ColumnDef<SeedanceTaskLog>[] {
   const { t } = useTranslation()
   const columns: ColumnDef<SeedanceTaskLog>[] = []
+
+  if (showAdminFields) {
+    columns.push({
+      ...createChannelColumn<SeedanceTaskLog>({ headerLabel: t('Channel') }),
+      size: 150,
+      maxSize: 190,
+    })
+  }
+
   if (showUserFields) {
     columns.push({
       accessorKey: 'username',
@@ -148,48 +179,103 @@ export function useSeedanceLogsColumns(
     {
       accessorKey: 'submit_time',
       header: t('Submit Time'),
-      cell: ({ row }) => (
-        <div className='flex flex-col text-xs'>
-          <span>
-            {formatTimestampToDate(row.original.submit_time, 'seconds')}
-          </span>
-          {row.original.finish_time ? (
-            <span className='text-muted-foreground'>
-              {formatTimestampToDate(row.original.finish_time, 'seconds')}
+      cell: ({ row }) => {
+        const log = row.original
+        return (
+          <div className='flex min-w-[170px] flex-col gap-0.5 font-mono text-xs tabular-nums'>
+            <span className='truncate'>
+              {formatSeedanceTime(log.submit_time)}
             </span>
-          ) : null}
-        </div>
-      ),
+            <span className='text-muted-foreground/70 truncate'>
+              {log.finish_time
+                ? `→ ${formatSeedanceTime(log.finish_time)}`
+                : '→ -'}
+            </span>
+          </div>
+        )
+      },
+      size: 185,
+      maxSize: 210,
     },
     {
       accessorKey: 'task_id',
       header: t('Task ID'),
-      cell: ({ row }) => (
-        <StatusBadge
-          label={row.original.task_id}
-          copyText={row.original.task_id}
-          variant='neutral'
-          size='sm'
-          className='max-w-[220px] truncate font-mono'
-        />
-      ),
+      cell: ({ row }) => {
+        const log = row.original
+        return (
+          <div className='flex min-w-0 flex-col items-start gap-1 sm:min-w-[300px]'>
+            <span
+              className='font-mono text-xs break-all sm:whitespace-nowrap'
+              title={log.task_id}
+            >
+              {log.task_id || '-'}
+            </span>
+            {showAdminFields && log.upstream_task_id ? (
+              <StatusBadge
+                label={log.upstream_task_id}
+                copyText={log.upstream_task_id}
+                variant='amber'
+                size='sm'
+                className='max-w-none rounded-full border border-amber-500/80 bg-amber-500/10 !text-amber-500'
+              />
+            ) : null}
+          </div>
+        )
+      },
+      minSize: 300,
+      size: 330,
+      maxSize: 380,
     },
     {
       accessorKey: 'status',
       header: t('Status'),
-      cell: ({ row }) => {
-        let variant: 'green' | 'red' | 'blue' = 'blue'
-        if (row.original.status === 'SUCCESS') variant = 'green'
-        if (row.original.status === 'FAILURE') variant = 'red'
-        return (
+      cell: function StatusCell({ row }) {
+        const log = row.original
+        const [dialogOpen, setDialogOpen] = useState(false)
+        const statusBadge = (
           <StatusBadge
-            label={row.original.status}
-            variant={variant}
+            label={t(
+              taskStatusMapper.getLabel(log.status, log.status || 'Submitting')
+            )}
+            variant={taskStatusMapper.getVariant(log.status)}
             size='sm'
             copyable={false}
           />
         )
+
+        if (log.status !== TASK_STATUS.FAILURE || !log.fail_reason) {
+          return statusBadge
+        }
+
+        return (
+          <>
+            <div className='flex max-w-[210px] flex-col items-start gap-1'>
+              <button
+                type='button'
+                onClick={() => setDialogOpen(true)}
+                title={t('Click to view full error message')}
+              >
+                {statusBadge}
+              </button>
+              <button
+                type='button'
+                className='max-w-full truncate text-left text-xs text-red-600 underline underline-offset-2 dark:text-red-400'
+                onClick={() => setDialogOpen(true)}
+                title={t('Click to view full error message')}
+              >
+                {log.fail_reason}
+              </button>
+            </div>
+            <FailReasonDialog
+              failReason={log.fail_reason}
+              open={dialogOpen}
+              onOpenChange={setDialogOpen}
+            />
+          </>
+        )
       },
+      size: 190,
+      maxSize: 230,
     },
     {
       accessorKey: 'model',
@@ -204,7 +290,7 @@ export function useSeedanceLogsColumns(
       id: 'parameters',
       header: t('Main Parameters'),
       cell: ({ row }) => (
-        <div className='flex flex-wrap gap-1'>
+        <div className='flex flex-col items-start gap-1'>
           {row.original.resolution ? (
             <StatusBadge
               label={row.original.resolution}
@@ -213,18 +299,19 @@ export function useSeedanceLogsColumns(
               copyable={false}
             />
           ) : null}
-          {row.original.duration ? (
-            <StatusBadge
-              label={`${row.original.duration}s`}
-              variant='neutral'
-              size='sm'
-              copyable={false}
-            />
-          ) : null}
           {row.original.input_has_video ? (
             <StatusBadge
               label={t('Video Input')}
               variant='orange'
+              size='sm'
+              copyable={false}
+              className='border border-amber-500/60 bg-amber-500/10 !text-amber-500'
+            />
+          ) : null}
+          {row.original.duration ? (
+            <StatusBadge
+              label={`${row.original.duration}s`}
+              variant='neutral'
               size='sm'
               copyable={false}
             />
@@ -250,32 +337,47 @@ export function useSeedanceLogsColumns(
           {formatRatio(row.original.group_ratio)}
         </span>
       ),
+      size: 70,
+      maxSize: 85,
     },
     {
       id: 'tokens',
-      header: t('Tokens'),
+      header: t('Token Count'),
       cell: ({ row }) => (
         <span className='font-mono tabular-nums'>
-          {formatTokens(row.original.total_tokens)}
+          {row.original.total_tokens > 0
+            ? row.original.total_tokens.toLocaleString()
+            : '-'}
         </span>
       ),
+      size: 100,
+      maxSize: 130,
     },
-    createDurationColumn<SeedanceTaskLog>({
-      submitTimeKey: 'submit_time',
-      finishTimeKey: 'finish_time',
-      unit: 'seconds',
-      headerLabel: t('Duration'),
-      warningThresholdSec: 180,
-      dangerThresholdSec: 900,
-      colorTone: 'subtle',
-    })
+    {
+      id: 'duration',
+      header: t('Duration'),
+      cell: ({ row }) => {
+        const duration = formatDuration(
+          row.original.submit_time,
+          row.original.finish_time,
+          'seconds'
+        )
+        if (!duration) {
+          return <span className='text-muted-foreground/60'>-</span>
+        }
+        return (
+          <StatusBadge
+            label={formatCompactDuration(duration.durationSec)}
+            variant={getDurationStatusVariant(duration.durationSec, 180, 900)}
+            size='sm'
+            copyable={false}
+            className='rounded-md font-mono'
+          />
+        )
+      },
+      size: 100,
+      maxSize: 120,
+    }
   )
-  if (showAdminFields) {
-    columns.push({
-      accessorKey: 'channel_id',
-      header: t('Channel ID'),
-      cell: ({ row }) => <span>{row.original.channel_id || '-'}</span>,
-    })
-  }
   return columns
 }

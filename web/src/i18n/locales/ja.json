@@ -4530,6 +4530,7 @@
     "Settings & Preferences": "設定と環境設定",
     "Settings updated successfully": "設定が正常に更新されました",
     "Settled": "精算済み",
+    "Settlement Difference": "精算差額",
     "Setup guide": "セットアップガイド",
     "Setup guide complete": "セットアップガイド完了",
     "Setup guide is collapsed. Expand it anytime.": "セットアップガイドは折りたたまれています。いつでも展開できます。",
@@ -5035,6 +5036,7 @@
     "Toggle theme": "テーマの切り替え",
     "Token": "トークン",
     "Token Breakdown": "トークン内訳",
+    "Token Count": "トークン数",
     "Token Endpoint": "トークンエンドポイント",
     "Token Endpoint (Optional)": "トークンエンドポイント (オプション)",
     "Token estimator": "トークン見積り",
@@ -5121,6 +5123,7 @@
     "Total requests allowed per period. 0 = unlimited.": "期間ごとに許可されるリクエストの総数。0 = 無制限。",
     "Total requests made": "合計リクエスト数",
     "Total time": "総時間",
+    "Total Token Count": "総トークン数",
     "Total tokens": "合計トークン",
     "Total Tokens": "合計トークン",
     "Total Usage": "総使用量",
@@ -5677,7 +5680,6 @@
     "Zero retention": "データ保持なし",
     "Zhipu": "Zhipu",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム",
-    "Settlement Difference": "精算差額"
+    "Zoom": "ズーム"
   }
 }
