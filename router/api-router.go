@@ -378,6 +378,12 @@ func SetApiRouter(router *gin.Engine) {
 			seedanceTaskLogRoute.GET("/managed", middleware.AgentAuth(), controller.GetManagedSeedanceTaskLogs)
 			seedanceTaskLogRoute.GET("/", middleware.AdminAuth(), controller.GetAllSeedanceTaskLogs)
 		}
+		seedanceUpstreamRoute := apiRouter.Group("/seedance/upstream")
+		seedanceUpstreamRoute.Use(middleware.RootAuth(), middleware.CriticalRateLimit(), middleware.DisableCache())
+		{
+			seedanceUpstreamRoute.GET("/assets/:asset_id", controller.GetSeedanceAssetUpstreamDetail)
+			seedanceUpstreamRoute.GET("/tasks/:task_id", controller.GetSeedanceTaskUpstreamDetail)
+		}
 
 		usageStatsRoute := apiRouter.Group("/usage-stats")
 		{

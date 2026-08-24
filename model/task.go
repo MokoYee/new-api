@@ -424,6 +424,19 @@ func GetByTaskIdCandidates(userID int, taskID string) ([]*Task, error) {
 	return tasks, err
 }
 
+// GetSeedanceTaskCandidatesForRoot 仅供 Root 诊断接口使用，按公开任务 ID 查询 Seedance 任务。
+// 任务详情不能允许普通查询路径通过该方法绕过 UserID/TokenID 可见性边界。
+func GetSeedanceTaskCandidatesForRoot(taskID string) ([]*Task, error) {
+	taskID = strings.TrimSpace(taskID)
+	if taskID == "" {
+		return nil, nil
+	}
+	var tasks []*Task
+	err := DB.Where("task_id = ? AND platform IN ?", taskID, seedanceTaskPlatforms).
+		Order("id DESC").Find(&tasks).Error
+	return tasks, err
+}
+
 func GetByTaskIds(userId int, taskIds []any) ([]*Task, error) {
 	if len(taskIds) == 0 {
 		return nil, nil

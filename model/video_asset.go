@@ -130,6 +130,24 @@ func GetVideoAssetByPublicID(userID int, publicAssetID string) (*VideoAsset, boo
 	return &asset, true, nil
 }
 
+// GetVideoAssetByPublicIDForRoot 仅供 Root 诊断接口使用，按平台公开素材 ID 查询。
+// 普通素材接口必须继续使用 TokenID 边界，不能复用此方法绕过租户隔离。
+func GetVideoAssetByPublicIDForRoot(publicAssetID string) (*VideoAsset, bool, error) {
+	publicAssetID = NormalizeVideoAssetID(publicAssetID)
+	if publicAssetID == "" {
+		return nil, false, nil
+	}
+	var asset VideoAsset
+	err := DB.Where("public_asset_id = ? and deleted_at = ?", publicAssetID, 0).First(&asset).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	return &asset, true, nil
+}
+
 func GetVideoAssetByTokenAndPublicID(tokenID int, publicAssetID string) (*VideoAsset, bool, error) {
 	publicAssetID = NormalizeVideoAssetID(publicAssetID)
 	if tokenID <= 0 || publicAssetID == "" {
