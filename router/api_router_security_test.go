@@ -278,6 +278,29 @@ func TestUserRoleRouteRequiresRoot(t *testing.T) {
 	require.Contains(t, response.Body.String(), `"success":true`)
 }
 
+func TestSeedanceUpstreamRoutesRequireRoot(t *testing.T) {
+	fixture := setupAgentRouteSecurityFixture(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Task{}, &model.Channel{}, &model.VideoAsset{}))
+
+	for _, role := range []int{common.RoleCommonUser, common.RoleAgentUser, common.RoleAdminUser} {
+		for _, target := range []string{
+			"/api/seedance/upstream/assets/asset-missing",
+			"/api/seedance/upstream/tasks/task-missing",
+		} {
+			response := performSecurityRequest(fixture.engine, fixture.roleTokens[role], target)
+			require.Equal(t, http.StatusForbidden, response.Code, target)
+		}
+	}
+
+	for _, target := range []string{
+		"/api/seedance/upstream/assets/asset-missing",
+		"/api/seedance/upstream/tasks/task-missing",
+	} {
+		response := performSecurityRequest(fixture.engine, fixture.roleTokens[common.RoleRootUser], target)
+		require.Equal(t, http.StatusNotFound, response.Code, target)
+	}
+}
+
 func TestAgentCannotReadAnotherAgentsUser(t *testing.T) {
 	fixture := setupAgentRouteSecurityFixture(t)
 	target := fmt.Sprintf("/api/agent/users/%d", fixture.managedB.Id)
