@@ -255,7 +255,7 @@ export function useSeedanceLogsColumns(
                 copyText={log.upstream_task_id}
                 variant='amber'
                 size='sm'
-                className='max-w-full rounded-full border border-amber-500/80 !text-amber-500'
+                className='max-w-full rounded-full border border-amber-500/80 !text-amber-600 dark:!text-amber-400'
               />
             ) : null}
           </div>
@@ -342,7 +342,7 @@ export function useSeedanceLogsColumns(
               variant='orange'
               size='sm'
               copyable={false}
-              className='border border-amber-500/60 bg-amber-500/10 !text-amber-500'
+              className='border border-amber-500/60 !text-amber-600 dark:!text-amber-400'
             />
           ) : null}
           {row.original.duration ? (

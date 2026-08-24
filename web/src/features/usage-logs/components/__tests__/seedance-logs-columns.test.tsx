@@ -93,6 +93,7 @@ test('builds task-level billing columns without a separate upstream task ID colu
     quota_delta: -2600000,
     total_tokens: 108900,
     completion_tokens: 108900,
+    input_has_video: true,
   }
   function Preview() {
     const columns = useSeedanceLogsColumns(false, false)
@@ -181,9 +182,26 @@ test('builds task-level billing columns without a separate upstream task ID colu
       .getRowModel()
       .rows[0]?.getVisibleCells()
       .find((cell) => cell.column.id === 'task_id')
-    return taskIdCell
-      ? flexRender(taskIdCell.column.columnDef.cell, taskIdCell.getContext())
-      : null
+    const parametersCell = table
+      .getRowModel()
+      .rows[0]?.getVisibleCells()
+      .find((cell) => cell.column.id === 'parameters')
+    return (
+      <>
+        {taskIdCell
+          ? flexRender(
+              taskIdCell.column.columnDef.cell,
+              taskIdCell.getContext()
+            )
+          : null}
+        {parametersCell
+          ? flexRender(
+              parametersCell.column.columnDef.cell,
+              parametersCell.getContext()
+            )
+          : null}
+      </>
+    )
   }
   await act(async () => {
     root.render(
@@ -203,6 +221,12 @@ test('builds task-level billing columns without a separate upstream task ID colu
   assert.ok(upstreamTaskBadge)
   assert.equal(upstreamTaskBadge.classList.contains('border'), true)
   assert.equal(upstreamTaskBadge.classList.contains('bg-amber-500/10'), false)
+  assert.equal(upstreamTaskBadge.classList.contains('!text-amber-600'), true)
+  const videoInputBadge = container.querySelector('[title="Video Input"]')
+  assert.ok(videoInputBadge)
+  assert.equal(videoInputBadge.classList.contains('border'), true)
+  assert.equal(videoInputBadge.classList.contains('bg-amber-500/10'), false)
+  assert.equal(videoInputBadge.classList.contains('!text-amber-600'), true)
   await act(async () => root.unmount())
   container.remove()
 })
