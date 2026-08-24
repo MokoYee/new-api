@@ -23,16 +23,25 @@ const (
 	wan3MaxReferenceAudio = 5
 )
 
-// isWan3XModel 仅识别 wan3.<数字>-video，避免未知后缀误入 Wan 3.x 协议分支。
-// 后续 3.1 若保持相同协议，只需配置渠道模型与价格，无需增加模型名分支。
+// isWan3XModel 识别 wan3.<数字>-video 及其正式版/预览版后缀。
+// 只允许在完整的 -video 标记后出现连字符后缀，避免误匹配相似模型名。
 func isWan3XModel(model string) bool {
 	model = strings.ToLower(strings.TrimSpace(model))
 	const prefix = "wan3."
-	const suffix = "-video"
-	if !strings.HasPrefix(model, prefix) || !strings.HasSuffix(model, suffix) {
+	const videoMarker = "-video"
+	if !strings.HasPrefix(model, prefix) {
 		return false
 	}
-	version := strings.TrimSuffix(strings.TrimPrefix(model, prefix), suffix)
+	modelVersion := strings.TrimPrefix(model, prefix)
+	markerIndex := strings.Index(modelVersion, videoMarker)
+	if markerIndex <= 0 {
+		return false
+	}
+	version := modelVersion[:markerIndex]
+	modelSuffix := modelVersion[markerIndex+len(videoMarker):]
+	if modelSuffix != "" && (!strings.HasPrefix(modelSuffix, "-") || len(modelSuffix) == 1) {
+		return false
+	}
 	if version == "" {
 		return false
 	}
@@ -178,7 +187,6 @@ func normalizeWan3Request(aliReq *AliVideoRequest, req relaycommon.TaskSubmitReq
 		aliReq.Input.Media[index].URL = strings.TrimSpace(aliReq.Input.Media[index].URL)
 		aliReq.Input.Media[index].ReferenceVoice = ""
 	}
-	aliReq.Parameters.PromptExtend = nil
 	aliReq.Parameters.AudioSetting = ""
 	return nil
 }

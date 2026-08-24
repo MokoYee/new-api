@@ -21,10 +21,13 @@ func TestIsWan3XModelMatchesCompatibleModelFamily(t *testing.T) {
 		want  bool
 	}{
 		{model: "wan3.0-video", want: true},
+		{model: "wan3.0-video-prime", want: true},
 		{model: "wan3.1-video", want: true},
 		{model: "WAN3.12-VIDEO", want: true},
 		{model: "wan3-video", want: false},
-		{model: "wan3.0-video-preview", want: false},
+		{model: "wan3.0-video-preview", want: true},
+		{model: "wan3.0-videox", want: false},
+		{model: "wan3.0-video-", want: false},
 		{model: "wan3.x-video", want: false},
 	}
 
@@ -127,9 +130,28 @@ func TestConvertToAliRequestWan3UsesOfficialDefaults(t *testing.T) {
 	assert.Equal(t, "adaptive", aliReq.Parameters.Ratio)
 	assert.Equal(t, 5, aliReq.Parameters.Duration)
 	assert.Nil(t, aliReq.Parameters.Audio)
-	assert.Nil(t, aliReq.Parameters.PromptExtend)
+	require.NotNil(t, aliReq.Parameters.PromptExtend)
+	assert.True(t, *aliReq.Parameters.PromptExtend)
 	assert.Empty(t, aliReq.Input.NegativePrompt)
 	assert.Empty(t, aliReq.Parameters.Size)
+}
+
+func TestConvertToAliRequestWan3PreservesPromptExtendOverride(t *testing.T) {
+	falseValue := false
+	req := relaycommon.TaskSubmitReq{
+		Model:  "wan3.0-video-prime",
+		Prompt: "a cinematic sunrise",
+		Parameters: map[string]interface{}{
+			"prompt_extend": falseValue,
+		},
+	}
+
+	aliReq, err := (&TaskAdaptor{}).convertToAliRequest(testRelayInfo(), req)
+
+	require.NoError(t, err)
+	require.NotNil(t, aliReq.Parameters.PromptExtend)
+	assert.False(t, *aliReq.Parameters.PromptExtend)
+	assert.Equal(t, "wan3.0-video-prime", aliReq.Model)
 }
 
 func TestConvertToAliRequestWan3PreservesNativeMediaAndOptionalScalars(t *testing.T) {
