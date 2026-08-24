@@ -243,14 +243,14 @@ export function useSeedanceLogsColumns(
       cell: ({ row }) => {
         const log = row.original
         return (
-          <div className='flex w-fit max-w-[380px] min-w-0 flex-col items-start gap-1'>
+          <div className='flex w-full max-w-full min-w-0 flex-col items-start gap-1 overflow-hidden'>
             <StatusBadge
               label={log.task_id || '-'}
               copyText={log.task_id}
               variant='neutral'
               type='text'
               size='sm'
-              className='!text-foreground max-w-full font-mono'
+              className='!text-foreground !w-full max-w-full min-w-0 overflow-hidden font-mono'
             />
             {showAdminFields && log.upstream_task_id ? (
               <StatusBadge
@@ -258,12 +258,15 @@ export function useSeedanceLogsColumns(
                 copyText={log.upstream_task_id}
                 variant='amber'
                 size='sm'
-                className='max-w-full rounded-full border border-amber-500/80 !text-amber-600 dark:!text-amber-400'
+                className='!w-full max-w-full min-w-0 overflow-hidden rounded-full border border-amber-500/80 !text-amber-600 dark:!text-amber-400'
               />
             ) : null}
           </div>
         )
       },
+      minSize: 240,
+      size: 330,
+      maxSize: 380,
     },
     {
       accessorKey: 'status',

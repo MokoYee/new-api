@@ -149,18 +149,19 @@ test('builds task-level billing columns without a separate upstream task ID colu
   assert.equal(columnIds[0], 'submit_time')
   assert.equal(modelColumnSize, undefined)
   assert.equal(modelColumnMaxSize, undefined)
-  assert.equal(taskIdColumnMinSize, undefined)
-  assert.equal(taskIdColumnSize, undefined)
-  assert.equal(taskIdColumnMaxSize, undefined)
+  assert.equal(taskIdColumnMinSize, 240)
+  assert.equal(taskIdColumnSize, 330)
+  assert.equal(taskIdColumnMaxSize, 380)
   const taskIdBadge = container.querySelector(
     '[title="Click to copy: system-task"]'
   )
   assert.ok(taskIdBadge)
-  assert.equal(taskIdBadge.parentElement?.classList.contains('w-fit'), true)
+  assert.equal(taskIdBadge.parentElement?.classList.contains('w-full'), true)
   assert.equal(
-    taskIdBadge.parentElement?.classList.contains('max-w-[380px]'),
+    taskIdBadge.parentElement?.classList.contains('overflow-hidden'),
     true
   )
+  assert.equal(taskIdBadge.classList.contains('!w-full'), true)
   assert.equal(
     taskIdBadge.firstElementChild?.classList.contains('truncate'),
     true
