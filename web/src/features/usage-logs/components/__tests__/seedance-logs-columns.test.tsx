@@ -212,8 +212,10 @@ test('builds task-level billing columns without a separate upstream task ID colu
       </I18nextProvider>
     )
   })
-  assert.equal(columnIds[0], 'submit_time')
+  assert.equal(columnIds[0], 'username')
   assert.equal(columnIds[1], 'channel_id')
+  assert.equal(columnIds[2], 'submit_time')
+  assert.equal(columnIds[3], 'token_name')
   assert.equal(columnIds.includes('upstream_task_id'), false)
   const upstreamTaskBadge = container.querySelector(
     '[title="Click to copy: upstream-task"]'

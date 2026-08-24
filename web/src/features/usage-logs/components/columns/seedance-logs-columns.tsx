@@ -23,7 +23,6 @@ import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 /* eslint-disable react-refresh/only-export-components */
 
-import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
 import { parseTiersFromExpr } from '@/features/pricing/lib/billing-expr'
 import {
@@ -159,29 +158,15 @@ export function useSeedanceLogsColumns(
   showUserFields: boolean
 ): ColumnDef<SeedanceTaskLog>[] {
   const { t } = useTranslation()
-  const columns: ColumnDef<SeedanceTaskLog>[] = [
-    {
-      accessorKey: 'submit_time',
-      header: t('Submit Time'),
-      cell: ({ row }) => {
-        const log = row.original
-        return (
-          <div className='flex min-w-[170px] flex-col gap-0.5 font-mono text-xs tabular-nums'>
-            <span className='truncate'>
-              {formatSeedanceTime(log.submit_time)}
-            </span>
-            <span className='text-muted-foreground/70 truncate'>
-              {log.finish_time
-                ? `→ ${formatSeedanceTime(log.finish_time)}`
-                : '→ -'}
-            </span>
-          </div>
-        )
-      },
-      size: 185,
-      maxSize: 210,
-    },
-  ]
+  const columns: ColumnDef<SeedanceTaskLog>[] = []
+
+  if (showAdminFields && showUserFields) {
+    columns.push({
+      accessorKey: 'username',
+      header: t('User'),
+      cell: ({ row }) => row.original.username || '-',
+    })
+  }
 
   if (showAdminFields) {
     columns.push({
@@ -191,7 +176,29 @@ export function useSeedanceLogsColumns(
     })
   }
 
-  if (showUserFields) {
+  columns.push({
+    accessorKey: 'submit_time',
+    header: t('Submit Time'),
+    cell: ({ row }) => {
+      const log = row.original
+      return (
+        <div className='flex min-w-[170px] flex-col gap-0.5 font-mono text-xs tabular-nums'>
+          <span className='truncate'>
+            {formatSeedanceTime(log.submit_time)}
+          </span>
+          <span className='text-muted-foreground/70 truncate'>
+            {log.finish_time
+              ? `→ ${formatSeedanceTime(log.finish_time)}`
+              : '→ -'}
+          </span>
+        </div>
+      )
+    },
+    size: 185,
+    maxSize: 210,
+  })
+
+  if (showUserFields && !showAdminFields) {
     columns.push({
       accessorKey: 'username',
       header: t('User'),
@@ -201,7 +208,7 @@ export function useSeedanceLogsColumns(
   columns.push(
     {
       accessorKey: 'token_name',
-      header: t('Token'),
+      header: `${t('Token')}/${t('Group')}`,
       cell: function TokenCell({ row }) {
         const { sensitiveVisible } = useUsageLogsContext()
         const log = row.original
@@ -219,13 +226,9 @@ export function useSeedanceLogsColumns(
             />
             <span className='block max-w-full truncate text-xs leading-none'>
               {log.group ? (
-                <GroupBadge
-                  group={log.group}
-                  label={sensitiveVisible ? undefined : '••••'}
-                  type='text'
-                  size='sm'
-                  className='inline align-baseline text-xs leading-none [&>span]:leading-none'
-                />
+                <span className='text-muted-foreground/70'>
+                  {sensitiveVisible ? log.group : '••••'}
+                </span>
               ) : null}
             </span>
           </div>
