@@ -113,6 +113,26 @@ type VolcArkDeleteAssetRequest struct {
 	ProjectName string `json:"ProjectName,omitempty"`
 }
 
+type VolcArkCreateVisualValidateSessionRequest struct {
+	CallbackURL string `json:"CallbackURL"`
+	ProjectName string `json:"ProjectName,omitempty"`
+}
+
+type VolcArkCreateVisualValidateSessionResult struct {
+	BytedToken  string `json:"BytedToken"`
+	H5Link      string `json:"H5Link"`
+	CallbackURL string `json:"CallbackURL"`
+}
+
+type VolcArkGetVisualValidateResultRequest struct {
+	BytedToken  string `json:"BytedToken"`
+	ProjectName string `json:"ProjectName,omitempty"`
+}
+
+type VolcArkGetVisualValidateResultResult struct {
+	GroupID string `json:"GroupId"`
+}
+
 type VolcArkAssetGroupItem struct {
 	ID          string `json:"Id"`
 	Name        string `json:"Name"`

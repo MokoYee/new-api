@@ -20,15 +20,17 @@ import (
 )
 
 const (
-	videoMaterialLogSummaryLimit     = 4 * 1024
-	videoMaterialLogWriteTimeout     = 2 * time.Second
-	videoMaterialActionCreateGroup   = "CreateAssetGroup"
-	videoMaterialActionUpdateGroup   = "UpdateAssetGroup"
-	videoMaterialActionDeleteGroup   = "DeleteAssetGroup"
-	videoMaterialActionCreateAsset   = "CreateAsset"
-	videoMaterialActionRecreateAsset = "RecreateAsset"
-	videoMaterialActionUpdateAsset   = "UpdateAsset"
-	videoMaterialActionDeleteAsset   = "DeleteAsset"
+	videoMaterialLogSummaryLimit                   = 4 * 1024
+	videoMaterialLogWriteTimeout                   = 2 * time.Second
+	videoMaterialActionCreateGroup                 = "CreateAssetGroup"
+	videoMaterialActionUpdateGroup                 = "UpdateAssetGroup"
+	videoMaterialActionDeleteGroup                 = "DeleteAssetGroup"
+	videoMaterialActionCreateAsset                 = "CreateAsset"
+	videoMaterialActionRecreateAsset               = "RecreateAsset"
+	videoMaterialActionUpdateAsset                 = "UpdateAsset"
+	videoMaterialActionDeleteAsset                 = "DeleteAsset"
+	videoMaterialActionCreateVisualValidateSession = "CreateVisualValidateSession"
+	videoMaterialActionGetVisualValidateResult     = "GetVisualValidateResult"
 )
 
 type videoMaterialLogResponseWriter struct {
@@ -184,7 +186,9 @@ func videoMaterialLogAction(c *gin.Context, mode string) (string, bool) {
 			videoMaterialActionDeleteGroup,
 			videoMaterialActionCreateAsset,
 			videoMaterialActionUpdateAsset,
-			videoMaterialActionDeleteAsset:
+			videoMaterialActionDeleteAsset,
+			videoMaterialActionCreateVisualValidateSession,
+			videoMaterialActionGetVisualValidateResult:
 			return action, true
 		default:
 			return "", false

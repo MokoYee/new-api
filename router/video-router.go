@@ -8,6 +8,12 @@ import (
 )
 
 func SetVideoRouter(router *gin.Engine) {
+	visualValidationCallbackRouter := router.Group("/api/v3")
+	visualValidationCallbackRouter.Use(middleware.RouteTag("relay"))
+	{
+		visualValidationCallbackRouter.GET("/visual-validation/callback", controller.VideoVisualValidationCallback)
+	}
+
 	videoTaskCallbackRouter := router.Group("/ark/api/v3")
 	videoTaskCallbackRouter.Use(middleware.RouteTag("relay"))
 	videoTaskCallbackRouter.Use(middleware.AnonymousRequestBodyLimit())

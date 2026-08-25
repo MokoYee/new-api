@@ -617,7 +617,7 @@ func ListUnifiedVideoAssetGroups(c *gin.Context, req dto.VolcArkListAssetGroupsR
 			return nil, 0, 0, 0, unifiedVideoMaterialGroupNotFound("One or more asset groups do not exist or are not accessible.")
 		}
 	}
-	groupType, err := normalizeUnifiedVideoMaterialGroupType(req.Filter.GroupType, "Filter.GroupType")
+	groupType, err := normalizeUnifiedVideoMaterialGroupFilterType(req.Filter.GroupType, "Filter.GroupType")
 	if err != nil {
 		return nil, 0, 0, 0, invalidUnifiedVideoMaterialRequest(err)
 	}
@@ -1047,7 +1047,7 @@ func ListUnifiedVideoAssets(c *gin.Context, req dto.VolcArkListAssetsRequest) ([
 	if err != nil {
 		return nil, 0, 0, 0, invalidUnifiedVideoMaterialRequest(err)
 	}
-	groupType, err := normalizeUnifiedVideoMaterialGroupType(req.Filter.GroupType, "Filter.GroupType")
+	groupType, err := normalizeUnifiedVideoMaterialGroupFilterType(req.Filter.GroupType, "Filter.GroupType")
 	if err != nil {
 		return nil, 0, 0, 0, invalidUnifiedVideoMaterialRequest(err)
 	}
@@ -1710,6 +1710,17 @@ func normalizeUnifiedVideoMaterialGroupType(value, field string) (string, error)
 		return "", fmt.Errorf("%s must be AIGC", field)
 	}
 	return model.VideoAssetGroupTypeAIGC, nil
+}
+
+func normalizeUnifiedVideoMaterialGroupFilterType(value, field string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || strings.EqualFold(value, model.VideoAssetGroupTypeAIGC) {
+		return model.VideoAssetGroupTypeAIGC, nil
+	}
+	if strings.EqualFold(value, model.VideoAssetGroupTypeLivenessFace) {
+		return model.VideoAssetGroupTypeLivenessFace, nil
+	}
+	return "", fmt.Errorf("%s must be AIGC or LivenessFace", field)
 }
 
 func normalizeUnifiedVideoMaterialProjectName(value string) (string, error) {

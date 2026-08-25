@@ -21,31 +21,35 @@ import (
 )
 
 const (
-	videoMaterialActionCreateGroup   = "CreateAssetGroup"
-	videoMaterialActionListGroups    = "ListAssetGroups"
-	videoMaterialActionGetGroup      = "GetAssetGroup"
-	videoMaterialActionUpdateGroup   = "UpdateAssetGroup"
-	videoMaterialActionDeleteGroup   = "DeleteAssetGroup"
-	videoMaterialActionCreateAsset   = "CreateAsset"
-	videoMaterialActionListAssets    = "ListAssets"
-	videoMaterialActionGetAsset      = "GetAsset"
-	videoMaterialActionUpdateAsset   = "UpdateAsset"
-	videoMaterialActionDeleteAsset   = "DeleteAsset"
-	unifiedVideoMaterialLogBodyLimit = 16 * 1024
-	unifiedVideoMaterialStartedAtKey = "unified_video_material_started_at"
+	videoMaterialActionCreateGroup                 = "CreateAssetGroup"
+	videoMaterialActionListGroups                  = "ListAssetGroups"
+	videoMaterialActionGetGroup                    = "GetAssetGroup"
+	videoMaterialActionUpdateGroup                 = "UpdateAssetGroup"
+	videoMaterialActionDeleteGroup                 = "DeleteAssetGroup"
+	videoMaterialActionCreateAsset                 = "CreateAsset"
+	videoMaterialActionListAssets                  = "ListAssets"
+	videoMaterialActionGetAsset                    = "GetAsset"
+	videoMaterialActionUpdateAsset                 = "UpdateAsset"
+	videoMaterialActionDeleteAsset                 = "DeleteAsset"
+	videoMaterialActionCreateVisualValidateSession = "CreateVisualValidateSession"
+	videoMaterialActionGetVisualValidateResult     = "GetVisualValidateResult"
+	unifiedVideoMaterialLogBodyLimit               = 16 * 1024
+	unifiedVideoMaterialStartedAtKey               = "unified_video_material_started_at"
 )
 
 var unifiedVideoMaterialActions = map[string]struct{}{
-	videoMaterialActionCreateGroup: {},
-	videoMaterialActionListGroups:  {},
-	videoMaterialActionGetGroup:    {},
-	videoMaterialActionUpdateGroup: {},
-	videoMaterialActionDeleteGroup: {},
-	videoMaterialActionCreateAsset: {},
-	videoMaterialActionListAssets:  {},
-	videoMaterialActionGetAsset:    {},
-	videoMaterialActionUpdateAsset: {},
-	videoMaterialActionDeleteAsset: {},
+	videoMaterialActionCreateGroup:                 {},
+	videoMaterialActionListGroups:                  {},
+	videoMaterialActionGetGroup:                    {},
+	videoMaterialActionUpdateGroup:                 {},
+	videoMaterialActionDeleteGroup:                 {},
+	videoMaterialActionCreateAsset:                 {},
+	videoMaterialActionListAssets:                  {},
+	videoMaterialActionGetAsset:                    {},
+	videoMaterialActionUpdateAsset:                 {},
+	videoMaterialActionDeleteAsset:                 {},
+	videoMaterialActionCreateVisualValidateSession: {},
+	videoMaterialActionGetVisualValidateResult:     {},
 }
 
 func UnifiedVideoMaterialVolcArk(c *gin.Context) {
@@ -200,6 +204,28 @@ func UnifiedVideoMaterialVolcArk(c *gin.Context) {
 			return
 		}
 		writeUnifiedVideoMaterialResult(c, action, version, dto.VolcArkEmptyResult{})
+	case videoMaterialActionCreateVisualValidateSession:
+		var req dto.VolcArkCreateVisualValidateSessionRequest
+		if !decodeUnifiedVideoMaterialRequest(c, action, version, &req) {
+			return
+		}
+		result, materialErr := service.CreateUnifiedVideoVisualValidationSession(c, req)
+		if materialErr != nil {
+			writeUnifiedVideoMaterialError(c, action, version, materialErr)
+			return
+		}
+		writeUnifiedVideoMaterialResult(c, action, version, *result)
+	case videoMaterialActionGetVisualValidateResult:
+		var req dto.VolcArkGetVisualValidateResultRequest
+		if !decodeUnifiedVideoMaterialRequest(c, action, version, &req) {
+			return
+		}
+		result, materialErr := service.GetUnifiedVideoVisualValidationResult(c, req)
+		if materialErr != nil {
+			writeUnifiedVideoMaterialError(c, action, version, materialErr)
+			return
+		}
+		writeUnifiedVideoMaterialResult(c, action, version, *result)
 	}
 }
 
@@ -342,6 +368,12 @@ func unifiedVideoMaterialPublicError(action string, materialErr *service.Unified
 			return "NotFound.asset_id", materialErr.Message, http.StatusNotFound
 		}
 		return "ResourceNotFound", materialErr.Message, http.StatusNotFound
+	case "visual_validation_session_not_found":
+		return "ResourceNotFound", materialErr.Message, http.StatusNotFound
+	case "visual_validation_session_expired":
+		return "ExpiredToken", materialErr.Message, http.StatusGone
+	case "visual_validation_not_supported":
+		return "UnsupportedOperation", materialErr.Message, http.StatusNotImplemented
 	}
 
 	if unifiedVideoMaterialPlatformExtension(materialErr.Code) {
@@ -403,7 +435,7 @@ func logUnifiedVideoMaterialRequest(c *gin.Context, action, version string) {
 		"material_client_request mode=%q action=%q version=%q user_id=%d token_id=%d method=%q path=%q%s body=%s",
 		"unified", action, version, c.GetInt("id"), c.GetInt("token_id"), method, requestPath,
 		idempotencyFields,
-		logger.FormatPayloadForLog(unifiedVideoMaterialRequestBody(c)),
+		logger.FormatPayloadForLog(string(service.RedactVideoVisualValidationPayload(action, []byte(unifiedVideoMaterialRequestBody(c))))),
 	))
 }
 
@@ -455,7 +487,7 @@ func logUnifiedVideoMaterialResponse(c *gin.Context, action, version string, sta
 		c.GetString("channel_name"),
 		statusCode,
 		idempotencyFields,
-		logger.FormatPayloadForLog(truncateUnifiedVideoMaterialLogValue(string(responseBody), unifiedVideoMaterialLogBodyLimit)),
+		logger.FormatPayloadForLog(truncateUnifiedVideoMaterialLogValue(string(service.RedactVideoVisualValidationPayload(action, responseBody)), unifiedVideoMaterialLogBodyLimit)),
 	)
 	if statusCode >= http.StatusBadRequest {
 		logger.LogWarn(c, message)

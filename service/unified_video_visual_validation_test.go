@@ -1,0 +1,147 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+package service
+
+import (
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestUnifiedVideoVisualValidationCreatesAndRegistersK23Group(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
+	var resultCalls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		switch r.URL.Query().Get("Action") {
+		case "CreateVisualValidateSession":
+			assert.JSONEq(t, `{"CallbackURL":"https://1.1.1.1/callback","ProjectName":"default"}`, string(body))
+			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"vvs-unified-session","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-unified-session","CallbackURL":"https://1.1.1.1/callback"}}`)
+		case "GetVisualValidateResult":
+			resultCalls.Add(1)
+			writeK23MaterialResponse(t, w, http.StatusOK, `{"GroupId":"group-unified-liveness"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useK23MaterialTestClient(t, server)
+	insertUnifiedK23Channel(t, 190, server.URL, "default")
+
+	createContext := newUnifiedVideoMaterialTestContext(t, 1900, "default")
+	created, materialErr := CreateUnifiedVideoVisualValidationSession(createContext, dto.VolcArkCreateVisualValidateSessionRequest{
+		CallbackURL: "https://1.1.1.1/callback",
+	})
+	require.Nil(t, materialErr)
+	require.NotNil(t, created)
+	assert.Equal(t, "vvs-unified-session", created.BytedToken)
+
+	resultContext := newUnifiedVideoMaterialTestContext(t, 1900, "default")
+	result, materialErr := GetUnifiedVideoVisualValidationResult(resultContext, dto.VolcArkGetVisualValidateResultRequest{
+		BytedToken: created.BytedToken,
+	})
+	require.Nil(t, materialErr)
+	require.NotNil(t, result)
+	assert.Equal(t, "group-unified-liveness", result.GroupID)
+
+	replayed, materialErr := GetUnifiedVideoVisualValidationResult(resultContext, dto.VolcArkGetVisualValidateResultRequest{
+		BytedToken: created.BytedToken, ProjectName: "default",
+	})
+	require.Nil(t, materialErr)
+	assert.Equal(t, result.GroupID, replayed.GroupID)
+	assert.EqualValues(t, 1, resultCalls.Load())
+
+	group, found, err := model.GetVideoAssetGroupByTokenAndPublicID(1900, result.GroupID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, model.VideoAssetGroupTypeLivenessFace, group.GroupType)
+	assert.Equal(t, 190, group.ChannelID)
+}
+
+func TestUnifiedVideoVisualValidationRejectsUnsupportedConfiguredAdapter(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("unsupported adapter must not call upstream")
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 191, server.URL, "default", false)
+	ctx := newUnifiedVideoMaterialTestContext(t, 1901, "default")
+
+	result, materialErr := CreateUnifiedVideoVisualValidationSession(ctx, dto.VolcArkCreateVisualValidateSessionRequest{
+		CallbackURL: "https://1.1.1.1/callback", ProjectName: "default",
+	})
+
+	assert.Nil(t, result)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "visual_validation_not_supported", materialErr.Code)
+	assert.Equal(t, http.StatusNotImplemented, materialErr.StatusCode)
+}
+
+func TestUnifiedVideoVisualValidationRejectsExpiredSession(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
+	const bytedToken = "vvs-expired"
+	require.NoError(t, model.InsertVideoVisualValidationSession(&model.VideoVisualValidationSession{
+		UserID: 7, TokenID: 1902, ChannelID: 192, Provider: model.VideoAssetProviderK23Seedance,
+		ProjectName: model.VideoAssetDefaultProjectName, ExpiresAt: common.GetTimestamp() - 1,
+	}, bytedToken))
+	ctx := newUnifiedVideoMaterialTestContext(t, 1902, "default")
+
+	result, materialErr := GetUnifiedVideoVisualValidationResult(ctx, dto.VolcArkGetVisualValidateResultRequest{
+		BytedToken: bytedToken, ProjectName: "default",
+	})
+
+	assert.Nil(t, result)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "visual_validation_session_expired", materialErr.Code)
+	assert.Equal(t, http.StatusGone, materialErr.StatusCode)
+}
+
+func TestRedactVideoVisualValidationPayloadRemovesCredentials(t *testing.T) {
+	redacted := RedactVideoVisualValidationPayload("CreateVisualValidateSession", []byte(`{
+		"ResponseMetadata":{},
+		"Result":{"BytedToken":"vvs-secret","H5Link":"https://ark.example.com/h5?byted_token=vvs-secret"}
+	}`))
+
+	assert.NotContains(t, string(redacted), "vvs-secret")
+	assert.JSONEq(t, `{"ResponseMetadata":{},"Result":{"BytedToken":"***","H5Link":"***"}}`, string(redacted))
+}
+
+func TestNormalizeVideoVisualValidationCallbackURLRejectsUnsafeTargets(t *testing.T) {
+	for _, callbackURL := range []string{
+		"http://example.com/callback",
+		"https://127.0.0.1/callback",
+		"https://user:pass@example.com/callback",
+		"https://example.com/callback#fragment",
+	} {
+		_, err := normalizeVideoVisualValidationCallbackURL(callbackURL)
+		require.Error(t, err, callbackURL)
+	}
+}

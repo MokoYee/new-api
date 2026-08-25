@@ -131,6 +131,25 @@ type videoMaterialAssetPublicURLResolver interface {
 	publicAssetURL(asset *model.VideoAsset) string
 }
 
+type videoMaterialVisualValidationInput struct {
+	CallbackURL string
+	ProjectName string
+}
+
+type videoMaterialVisualValidationSession struct {
+	BytedToken  string
+	H5Link      string
+	CallbackURL string
+}
+
+// videoMaterialVisualValidator 是真人素材认证的可选适配器能力。
+// 不实现该接口的素材渠道必须由统一层返回明确的不支持错误。
+type videoMaterialVisualValidator interface {
+	ValidateVisualValidation(channel *model.Channel, projectName string) error
+	CreateVisualValidationSession(ctx context.Context, channel *model.Channel, input videoMaterialVisualValidationInput) (*videoMaterialVisualValidationSession, *videoMaterialAdapterError)
+	GetVisualValidationResult(ctx context.Context, channel *model.Channel, bytedToken, projectName string) (string, *videoMaterialAdapterError)
+}
+
 type videoMaterialAdapterRegistration struct {
 	ChannelType int
 	Factory     func() videoMaterialAdapter

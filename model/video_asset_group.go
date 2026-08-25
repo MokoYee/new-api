@@ -11,6 +11,7 @@ import (
 const (
 	VideoAssetDefaultProjectName         = "default"
 	VideoAssetGroupTypeAIGC              = "AIGC"
+	VideoAssetGroupTypeLivenessFace      = "LivenessFace"
 	VideoMaterialIdempotencyKeyMaxLength = 128
 	maxVideoAssetFilterItems             = 100
 

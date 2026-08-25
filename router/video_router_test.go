@@ -44,6 +44,23 @@ func TestVideoTaskCallbackRouteAcceptsAnonymousProviderCallback(t *testing.T) {
 	assert.Empty(t, recorder.Body.String())
 }
 
+func TestVideoVisualValidationCallbackRouteAcceptsAnonymousBrowserRedirect(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	SetVideoRouter(engine)
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(
+		http.MethodGet,
+		"/api/v3/visual-validation/callback?bytedToken=vvs-route-secret&resultCode=10000",
+		nil,
+	)
+	engine.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Empty(t, recorder.Body.String())
+}
+
 func TestVolcArkVideoTaskRoutesAreRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	engine := gin.New()

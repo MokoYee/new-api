@@ -83,6 +83,53 @@ func TestUnifiedVideoMaterialRejectsMissingActionAndVersion(t *testing.T) {
 	}
 }
 
+func TestUnifiedVideoMaterialRecognizesVisualValidationActions(t *testing.T) {
+	for _, action := range []string{
+		videoMaterialActionCreateVisualValidateSession,
+		videoMaterialActionGetVisualValidateResult,
+	} {
+		t.Run(action, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action="+action+"&Version=2024-01-01", strings.NewReader(`{}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+
+			gotAction, version, materialErr := validateUnifiedVideoMaterialAction(c)
+
+			require.Nil(t, materialErr)
+			assert.Equal(t, action, gotAction)
+			assert.Equal(t, service.UnifiedVideoMaterialVersion, version)
+		})
+	}
+}
+
+func TestUnifiedVideoMaterialVisualValidationReturnsUnsupportedForTurboChannel(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}, &model.VideoVisualValidationSession{}))
+	channelSetting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: "https://assets.example.com"})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Create(&model.Channel{
+		Id: 9905, Type: constant.ChannelTypeTurboVideo, Key: "turbo-key", Status: common.ChannelStatusEnabled,
+		Name: "turbo-no-liveness", Group: "default", Setting: common.GetPointer(string(channelSetting)),
+	}).Error)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=CreateVisualValidateSession&Version=2024-01-01", strings.NewReader(`{
+		"CallbackURL":"https://1.1.1.1/callback",
+		"ProjectName":"default"
+	}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+	common.SetContextKey(c, constant.ContextKeyUserQuota, 1)
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	require.Equal(t, http.StatusNotImplemented, recorder.Code)
+	assert.Equal(t, "UnsupportedOperation", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+}
+
 func TestUnifiedVideoMaterialRateLimitUsesVolcArkErrorEnvelope(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -166,6 +213,20 @@ func TestUnifiedVideoMaterialPublicErrorContract(t *testing.T) {
 			wantCode:    "asset_not_ready",
 			wantStatus:  http.StatusConflict,
 		},
+		{
+			name:        "visual validation unsupported",
+			action:      videoMaterialActionCreateVisualValidateSession,
+			materialErr: &service.UnifiedVideoMaterialError{Code: "visual_validation_not_supported", Message: "unsupported", StatusCode: http.StatusNotImplemented},
+			wantCode:    "UnsupportedOperation",
+			wantStatus:  http.StatusNotImplemented,
+		},
+		{
+			name:        "visual validation expired",
+			action:      videoMaterialActionGetVisualValidateResult,
+			materialErr: &service.UnifiedVideoMaterialError{Code: "visual_validation_session_expired", Message: "expired", StatusCode: http.StatusGone},
+			wantCode:    "ExpiredToken",
+			wantStatus:  http.StatusGone,
+		},
 	}
 
 	for _, test := range tests {
@@ -201,6 +262,23 @@ func TestUnifiedVideoMaterialInternalErrorKeepsRequestIDSearchable(t *testing.T)
 	assert.Contains(t, logBuffer.String(), `request_id="req-material-internal"`)
 	assert.Contains(t, logBuffer.String(), `code="asset_get_failed"`)
 	assert.Contains(t, logBuffer.String(), "database.internal:3306")
+}
+
+func TestUnifiedVideoMaterialVisualValidationLogsRedactCredentials(t *testing.T) {
+	logBuffer := captureUnifiedVideoMaterialTestLogs(t)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=GetVisualValidateResult&Version=2024-01-01", strings.NewReader(`{"BytedToken":"vvs-client-secret","ProjectName":"default"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(common.RequestIdKey, "req-visual-redaction")
+
+	logUnifiedVideoMaterialRequest(c, videoMaterialActionGetVisualValidateResult, service.UnifiedVideoMaterialVersion)
+	logUnifiedVideoMaterialResponse(c, videoMaterialActionCreateVisualValidateSession, service.UnifiedVideoMaterialVersion, http.StatusOK, []byte(`{"Result":{"BytedToken":"vvs-response-secret","H5Link":"https://ark.example.com/h5?byted_token=vvs-response-secret"}}`))
+
+	output := logBuffer.String()
+	assert.NotContains(t, output, "vvs-client-secret")
+	assert.NotContains(t, output, "vvs-response-secret")
+	assert.Contains(t, output, `"BytedToken":"***"`)
+	assert.Contains(t, output, `"H5Link":"***"`)
 }
 
 func TestUnifiedVideoMaterialPreservesStructuredUpstreamServerError(t *testing.T) {

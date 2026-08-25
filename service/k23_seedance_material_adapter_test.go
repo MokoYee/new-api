@@ -109,6 +109,47 @@ func TestK23MaterialLifecycleUsesBearerActionProtocol(t *testing.T) {
 	assert.EqualValues(t, 1, deleteGroupHits.Load())
 }
 
+func TestK23VisualValidationUsesOfficialActionContract(t *testing.T) {
+	logBuffer := captureVideoMaterialTestLogs(t)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer sk-k23", r.Header.Get("Authorization"))
+		assert.Equal(t, "/assets/", r.URL.Path)
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		switch r.URL.Query().Get("Action") {
+		case "CreateVisualValidateSession":
+			assert.JSONEq(t, `{"CallbackURL":"https://www.example.com/callback","ProjectName":"default"}`, string(body))
+			writeK23MaterialResponse(t, w, http.StatusOK, `{
+				"BytedToken":"vvs-k23-session",
+				"H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-k23-session",
+				"CallbackURL":"https://www.example.com/callback"
+			}`)
+		case "GetVisualValidateResult":
+			assert.JSONEq(t, `{"BytedToken":"vvs-k23-session","ProjectName":"default"}`, string(body))
+			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-result"},"Result":{"GroupId":"group-liveness-k23"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useK23MaterialTestClient(t, server)
+	channel := k23MaterialTestChannel(server.URL)
+	adapter := k23SeedanceVideoMaterialAdapter{}
+
+	session, adapterErr := adapter.CreateVisualValidationSession(context.Background(), channel, videoMaterialVisualValidationInput{
+		CallbackURL: "https://www.example.com/callback", ProjectName: "default",
+	})
+	require.Nil(t, adapterErr)
+	require.NotNil(t, session)
+	assert.Equal(t, "vvs-k23-session", session.BytedToken)
+	assert.Contains(t, session.H5Link, "vvs-k23-session")
+
+	groupID, adapterErr := adapter.GetVisualValidationResult(context.Background(), channel, session.BytedToken, "default")
+	require.Nil(t, adapterErr)
+	assert.Equal(t, "group-liveness-k23", groupID)
+	assert.NotContains(t, logBuffer.String(), "vvs-k23-session")
+}
+
 func TestK23UngroupedAssetUsesAndCleansInternalFallbackGroup(t *testing.T) {
 	var deleteGroupHits atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

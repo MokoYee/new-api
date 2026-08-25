@@ -76,6 +76,26 @@ type k23CreateAssetRequest struct {
 	ProjectName string `json:"ProjectName"`
 }
 
+type k23CreateVisualValidationRequest struct {
+	CallbackURL string `json:"CallbackURL"`
+	ProjectName string `json:"ProjectName"`
+}
+
+type k23CreateVisualValidationResult struct {
+	BytedToken  string `json:"BytedToken"`
+	H5Link      string `json:"H5Link"`
+	CallbackURL string `json:"CallbackURL"`
+}
+
+type k23GetVisualValidationResultRequest struct {
+	BytedToken  string `json:"BytedToken"`
+	ProjectName string `json:"ProjectName"`
+}
+
+type k23GetVisualValidationResultResult struct {
+	GroupID string `json:"GroupId"`
+}
+
 func (k23SeedanceVideoMaterialAdapter) Provider() string {
 	return model.VideoAssetProviderK23Seedance
 }
@@ -132,6 +152,84 @@ func (a k23SeedanceVideoMaterialAdapter) MaterialLibraryIdentity(channel *model.
 		return "", err
 	}
 	return materialLibraryIdentity(a.Provider(), baseURL, projectName, apiKey)
+}
+
+func (a k23SeedanceVideoMaterialAdapter) ValidateVisualValidation(channel *model.Channel, projectName string) error {
+	if err := a.ValidateChannel(channel); err != nil {
+		return err
+	}
+	configuredProject, err := k23MaterialProjectName(channel)
+	if err != nil {
+		return err
+	}
+	if configuredProject != strings.TrimSpace(projectName) {
+		return fmt.Errorf("ProjectName does not match the configured material project")
+	}
+	return nil
+}
+
+func (a k23SeedanceVideoMaterialAdapter) CreateVisualValidationSession(ctx context.Context, channel *model.Channel, input videoMaterialVisualValidationInput) (*videoMaterialVisualValidationSession, *videoMaterialAdapterError) {
+	if err := a.ValidateVisualValidation(channel, input.ProjectName); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusBadRequest}
+	}
+	body, err := common.Marshal(k23CreateVisualValidationRequest{
+		CallbackURL: input.CallbackURL,
+		ProjectName: input.ProjectName,
+	})
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "CreateVisualValidateSession", body)
+	if requestErr != nil {
+		return nil, requestErr
+	}
+	var result k23CreateVisualValidationResult
+	if err := common.Unmarshal(k23MaterialResultPayload(response), &result); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	result.BytedToken = strings.TrimSpace(result.BytedToken)
+	result.H5Link = strings.TrimSpace(result.H5Link)
+	result.CallbackURL = strings.TrimSpace(result.CallbackURL)
+	if result.BytedToken == "" || result.H5Link == "" {
+		return nil, &videoMaterialAdapterError{Cause: fmt.Errorf("upstream response is missing visual validation session data"), OutcomeUnknown: true}
+	}
+	return &videoMaterialVisualValidationSession{
+		BytedToken: result.BytedToken, H5Link: result.H5Link, CallbackURL: result.CallbackURL,
+	}, nil
+}
+
+func (a k23SeedanceVideoMaterialAdapter) GetVisualValidationResult(ctx context.Context, channel *model.Channel, bytedToken, projectName string) (string, *videoMaterialAdapterError) {
+	if err := a.ValidateVisualValidation(channel, projectName); err != nil {
+		return "", &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusBadRequest}
+	}
+	body, err := common.Marshal(k23GetVisualValidationResultRequest{
+		BytedToken: strings.TrimSpace(bytedToken), ProjectName: projectName,
+	})
+	if err != nil {
+		return "", &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "GetVisualValidateResult", body)
+	if requestErr != nil {
+		return "", requestErr
+	}
+	var result k23GetVisualValidationResultResult
+	if err := common.Unmarshal(k23MaterialResultPayload(response), &result); err != nil {
+		return "", &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	if result.GroupID = strings.TrimSpace(result.GroupID); result.GroupID == "" {
+		return "", &videoMaterialAdapterError{Cause: fmt.Errorf("upstream response is missing visual validation group id"), OutcomeUnknown: true}
+	}
+	return result.GroupID, nil
+}
+
+func k23MaterialResultPayload(response *k23MaterialResponse) []byte {
+	if response == nil {
+		return nil
+	}
+	if len(response.Result) > 0 && string(response.Result) != "null" {
+		return response.Result
+	}
+	return response.RawBody
 }
 
 func (a k23SeedanceVideoMaterialAdapter) CreateGroup(ctx context.Context, channel *model.Channel, input videoMaterialGroupInput) (string, *videoMaterialAdapterError) {
@@ -396,13 +494,13 @@ func (a k23SeedanceVideoMaterialAdapter) do(ctx context.Context, channel *model.
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
-	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(ctx, channel, a.Provider(), http.MethodPost, target.String(), body)
+	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(ctx, channel, a.Provider(), http.MethodPost, target.String(), RedactVideoVisualValidationPayload(action, body))
 	response, err := executeVideoMaterialRequest(client, req)
 	if err != nil {
 		upstreamCall.finish(ctx, 0, nil, err)
 		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
 	}
-	upstreamCall.finish(ctx, response.StatusCode, response.Body, nil)
+	upstreamCall.finish(ctx, response.StatusCode, RedactVideoVisualValidationPayload(action, response.Body), nil)
 
 	var envelope k23MaterialEnvelope
 	decodeErr := common.Unmarshal(response.Body, &envelope)

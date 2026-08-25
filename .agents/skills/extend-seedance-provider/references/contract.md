@@ -28,6 +28,8 @@ ListAssets
 GetAsset
 UpdateAsset
 DeleteAsset
+CreateVisualValidateSession
+GetVisualValidateResult
 ```
 
 ### Video tasks
@@ -147,6 +149,11 @@ DeleteAsset
 
 Map unsupported optional capabilities explicitly. Do not add a public route or
 invent an upstream operation to emulate an unsupported capability.
+
+真人素材认证属于可选能力。统一层必须保持火山两步 Action 契约，使用短期会话
+绑定原 Token 和素材渠道，并在成功查询后登记 `LivenessFace` 素材组。未实现该
+能力的适配器必须返回明确的不支持错误，不能切换到另一个素材库或伪造本地组。
+`BytedToken` 和含令牌的 H5 链接不得写入日志或明文持久化。
 
 Model provider-specific recovery as a narrow optional adapter capability. The
 adapter identifies the exact upstream condition and performs the private

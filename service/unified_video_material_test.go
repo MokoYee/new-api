@@ -92,6 +92,15 @@ func TestUnifiedVideoMaterialErrorClientStatusCodeMapping(t *testing.T) {
 	assert.Equal(t, http.StatusBadGateway, internalErr.ClientStatusCode(`{"502":"429"}`))
 }
 
+func TestUnifiedVideoMaterialGroupTypeKeepsLivenessCreationRestrictedToValidation(t *testing.T) {
+	groupType, err := normalizeUnifiedVideoMaterialGroupFilterType("livenessface", "Filter.GroupType")
+	require.NoError(t, err)
+	assert.Equal(t, model.VideoAssetGroupTypeLivenessFace, groupType)
+
+	_, err = normalizeUnifiedVideoMaterialGroupType("LivenessFace", "GroupType")
+	require.ErrorContains(t, err, "must be AIGC")
+}
+
 func TestUnifiedVideoMaterialAssetPublicURLUsesRegisteredAdapterResponse(t *testing.T) {
 	tests := []struct {
 		name     string

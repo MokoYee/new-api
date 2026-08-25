@@ -203,6 +203,8 @@ func TestVideoMaterialOperationLogRecordsWritesAndSkipsQueries(t *testing.T) {
 		{name: "unified get asset", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=GetAsset", unified: true},
 		{name: "unified update asset", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=UpdateAsset", unified: true, wantAction: videoMaterialActionUpdateAsset},
 		{name: "unified delete asset", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=DeleteAsset", unified: true, wantAction: videoMaterialActionDeleteAsset},
+		{name: "unified create visual validation", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=CreateVisualValidateSession", unified: true, wantAction: videoMaterialActionCreateVisualValidateSession},
+		{name: "unified get visual validation", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=GetVisualValidateResult", unified: true, wantAction: videoMaterialActionGetVisualValidateResult},
 		{name: "signed create is excluded", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=CreateAsset"},
 		{name: "private create group", mode: model.VideoMaterialLogModeTurboCompatible, method: http.MethodPost, target: "/api/v1/groups", wantAction: videoMaterialActionCreateGroup},
 		{name: "private list groups", mode: model.VideoMaterialLogModeTurboCompatible, method: http.MethodGet, target: "/api/v1/groups"},

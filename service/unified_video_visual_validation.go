@@ -1,0 +1,210 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+package service
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/gin-gonic/gin"
+)
+
+const videoVisualValidationSessionTTL = 30 * time.Minute
+
+// IsVideoVisualValidationAction 判断 Action 是否属于真人认证协议。
+func IsVideoVisualValidationAction(action string) bool {
+	return action == "CreateVisualValidateSession" || action == "GetVisualValidateResult"
+}
+
+// RedactVideoVisualValidationPayload 从日志报文中移除短期认证凭证。
+func RedactVideoVisualValidationPayload(action string, body []byte) []byte {
+	if !IsVideoVisualValidationAction(action) || len(body) == 0 {
+		return body
+	}
+	var payload any
+	if common.Unmarshal(body, &payload) != nil {
+		return []byte("{\"redacted\":true}")
+	}
+	redactVideoVisualValidationValue(payload)
+	redacted, err := common.Marshal(payload)
+	if err != nil {
+		return []byte("{\"redacted\":true}")
+	}
+	return redacted
+}
+
+func redactVideoVisualValidationValue(value any) {
+	switch typed := value.(type) {
+	case map[string]any:
+		for key, child := range typed {
+			if strings.EqualFold(key, "BytedToken") || strings.EqualFold(key, "H5Link") {
+				typed[key] = "***"
+				continue
+			}
+			redactVideoVisualValidationValue(child)
+		}
+	case []any:
+		for _, child := range typed {
+			redactVideoVisualValidationValue(child)
+		}
+	}
+}
+
+// CreateUnifiedVideoVisualValidationSession 创建并绑定真人认证会话。
+func CreateUnifiedVideoVisualValidationSession(c *gin.Context, req dto.VolcArkCreateVisualValidateSessionRequest) (*dto.VolcArkCreateVisualValidateSessionResult, *UnifiedVideoMaterialError) {
+	if rateLimitErr := checkUnifiedVideoMaterialCreateRateLimit(c); rateLimitErr != nil {
+		return nil, rateLimitErr
+	}
+	callbackURL, err := normalizeVideoVisualValidationCallbackURL(req.CallbackURL)
+	if err != nil {
+		return nil, invalidUnifiedVideoMaterialRequest(err)
+	}
+	projectName, err := normalizeUnifiedVideoMaterialProjectName(req.ProjectName)
+	if err != nil {
+		return nil, invalidUnifiedVideoMaterialRequest(err)
+	}
+	candidates, selectionErr := selectUnifiedVideoMaterialCreateCandidates(c, "")
+	if selectionErr != nil {
+		return nil, selectionErr
+	}
+	selected := candidates[0]
+	adapter := videoMaterialAdapterForChannel(selected.channel)
+	applyUnifiedVideoMaterialChannelContext(c, selected.channel, adapter)
+	validator, supported := adapter.(videoMaterialVisualValidator)
+	if !supported {
+		return nil, visualValidationUnsupported()
+	}
+	if err := validator.ValidateVisualValidation(selected.channel, projectName); err != nil {
+		return nil, invalidUnifiedVideoMaterialRequest(err)
+	}
+	session, adapterErr := validator.CreateVisualValidationSession(c.Request.Context(), selected.channel, videoMaterialVisualValidationInput{
+		CallbackURL: callbackURL, ProjectName: projectName,
+	})
+	if adapterErr != nil {
+		return nil, visualValidationUpstreamError("visual_validation_session_create_failed", "The visual validation session could not be created. Please try again later.", adapterErr)
+	}
+	if session == nil || strings.TrimSpace(session.BytedToken) == "" || len(session.BytedToken) > 512 {
+		return nil, newUnifiedVideoMaterialError("visual_validation_session_invalid", "The visual validation service returned an invalid session.", http.StatusBadGateway, nil)
+	}
+	h5Link := normalizeVideoMaterialPublicURL(session.H5Link)
+	if h5Link == "" || !strings.HasPrefix(strings.ToLower(h5Link), "https://") {
+		return nil, newUnifiedVideoMaterialError("visual_validation_session_invalid", "The visual validation service returned an invalid H5 link.", http.StatusBadGateway, nil)
+	}
+	persisted := &model.VideoVisualValidationSession{
+		UserID: c.GetInt("id"), TokenID: c.GetInt("token_id"), ChannelID: selected.channel.Id,
+		Provider: adapter.Provider(), ProjectName: projectName,
+		ExpiresAt: common.GetTimestamp() + int64(videoVisualValidationSessionTTL/time.Second),
+	}
+	if err := model.InsertVideoVisualValidationSession(persisted, session.BytedToken); err != nil {
+		return nil, unifiedVideoMaterialStorageError("visual_validation_session_save_failed", "The visual validation session could not be saved. Please try again later.", err)
+	}
+	if _, err := model.DeleteExpiredVideoVisualValidationSessions(common.GetTimestamp()-int64(24*time.Hour/time.Second), 100); err != nil {
+		logger.LogWarn(c.Request.Context(), fmt.Sprintf("cleanup expired visual validation sessions failed: %v", err))
+	}
+	return &dto.VolcArkCreateVisualValidateSessionResult{
+		BytedToken: session.BytedToken, H5Link: h5Link, CallbackURL: callbackURL,
+	}, nil
+}
+
+// GetUnifiedVideoVisualValidationResult 查询认证结果并登记真人素材组。
+func GetUnifiedVideoVisualValidationResult(c *gin.Context, req dto.VolcArkGetVisualValidateResultRequest) (*dto.VolcArkGetVisualValidateResultResult, *UnifiedVideoMaterialError) {
+	bytedToken := strings.TrimSpace(req.BytedToken)
+	if bytedToken == "" || len(bytedToken) > 512 {
+		return nil, missingUnifiedVideoMaterialParameter(fmt.Errorf("BytedToken is required"))
+	}
+	projectName, err := normalizeUnifiedVideoMaterialProjectName(req.ProjectName)
+	if err != nil {
+		return nil, invalidUnifiedVideoMaterialRequest(err)
+	}
+	session, found, err := model.GetVideoVisualValidationSession(c.GetInt("token_id"), bytedToken)
+	if err != nil {
+		return nil, unifiedVideoMaterialStorageError("visual_validation_session_get_failed", "The visual validation session could not be queried. Please try again later.", err)
+	}
+	if !found || session == nil || session.ProjectName != projectName {
+		return nil, newUnifiedVideoMaterialError("visual_validation_session_not_found", "The visual validation session does not exist or is not accessible.", http.StatusNotFound, nil)
+	}
+	if strings.TrimSpace(session.GroupID) != "" {
+		return &dto.VolcArkGetVisualValidateResultResult{GroupID: session.GroupID}, nil
+	}
+	if session.ExpiresAt <= common.GetTimestamp() {
+		return nil, newUnifiedVideoMaterialError("visual_validation_session_expired", "The visual validation session has expired.", http.StatusGone, nil)
+	}
+	channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, session.ChannelID, session.Provider, false)
+	if channelErr != nil {
+		return nil, channelErr
+	}
+	validator, supported := adapter.(videoMaterialVisualValidator)
+	if !supported {
+		return nil, visualValidationUnsupported()
+	}
+	if err := validator.ValidateVisualValidation(channel, projectName); err != nil {
+		return nil, invalidUnifiedVideoMaterialRequest(err)
+	}
+	upstreamGroupID, adapterErr := validator.GetVisualValidationResult(c.Request.Context(), channel, bytedToken, projectName)
+	if adapterErr != nil {
+		return nil, visualValidationUpstreamError("visual_validation_result_get_failed", "The visual validation result could not be queried. Please try again later.", adapterErr)
+	}
+	publicGroupID := model.NewVideoAssetGroupID()
+	if _, useUpstreamID := adapter.(videoMaterialArkUpstreamPublicIDProvider); useUpstreamID {
+		publicGroupID = upstreamGroupID
+	}
+	groupID, err := model.CompleteVideoVisualValidationSession(session.TokenID, bytedToken, publicGroupID, upstreamGroupID)
+	if err != nil {
+		return nil, unifiedVideoMaterialStorageError("visual_validation_result_save_failed", "The visual validation result could not be saved. Please try again later.", err)
+	}
+	return &dto.VolcArkGetVisualValidateResultResult{GroupID: groupID}, nil
+}
+
+func normalizeVideoVisualValidationCallbackURL(value string) (string, error) {
+	value = strings.TrimSpace(value)
+	if value == "" || len(value) > 2048 {
+		return "", fmt.Errorf("CallbackURL is required and cannot exceed 2048 bytes")
+	}
+	parsed, err := url.Parse(value)
+	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" {
+		return "", fmt.Errorf("CallbackURL must be a public HTTPS URL without user info or fragment")
+	}
+	if err := ValidateSSRFProtectedFetchURL(value); err != nil {
+		return "", fmt.Errorf("CallbackURL must be publicly accessible: %w", err)
+	}
+	return parsed.String(), nil
+}
+
+func visualValidationUnsupported() *UnifiedVideoMaterialError {
+	return newUnifiedVideoMaterialError(
+		"visual_validation_not_supported",
+		"The configured asset channel does not support visual validation.",
+		http.StatusNotImplemented,
+		nil,
+	)
+}
+
+func visualValidationUpstreamError(code, message string, adapterErr *videoMaterialAdapterError) *UnifiedVideoMaterialError {
+	if adapterErr != nil && adapterErr.StatusCode == http.StatusBadRequest && len(adapterErr.ResponseBody) == 0 {
+		return invalidUnifiedVideoMaterialRequest(adapterErr.Cause)
+	}
+	return unifiedVideoMaterialUpstreamError(code, message, adapterErr)
+}
