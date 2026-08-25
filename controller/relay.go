@@ -864,6 +864,7 @@ func RelayTask(c *gin.Context) {
 	}
 	if relayInfo.LockedChannel == nil {
 		if taskErr := resolveVideoAssetsForTask(c, relayInfo); taskErr != nil {
+			logSeedanceTaskRequestSnapshot(c, nil, relayInfo, taskErr)
 			respondTaskError(c, taskErr)
 			return
 		}
@@ -1091,6 +1092,7 @@ func RelayTask(c *gin.Context) {
 			if err := model.UpsertSeedanceTaskLog(task); err != nil {
 				common.SysError("insert seedance task log error: " + err.Error())
 			}
+			logSeedanceTaskRequestSnapshot(c, task, relayInfo, nil)
 			logger.LogInfo(c, fmt.Sprintf(
 				"task_submit_success channel_id=%d platform=%q public_task_id=%q upstream_task_id=%q",
 				task.ChannelId, task.Platform, task.TaskID, task.PrivateData.UpstreamTaskID,
@@ -1111,8 +1113,11 @@ func RelayTask(c *gin.Context) {
 		}
 	}
 
-	if taskErr != nil && !(retrySafetyEnabled() && requestContextDone(c)) {
-		respondTaskError(c, taskErr)
+	if taskErr != nil {
+		logSeedanceTaskRequestSnapshot(c, nil, relayInfo, taskErr)
+		if !(retrySafetyEnabled() && requestContextDone(c)) {
+			respondTaskError(c, taskErr)
+		}
 	}
 }
 

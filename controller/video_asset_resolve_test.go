@@ -664,6 +664,45 @@ func TestBuildVideoAssetRepairContextCanonicalizesOwnedUpstreamID(t *testing.T) 
 	}`, string(canonicalBody))
 }
 
+func TestBuildSeedanceTaskRequestSnapshotUsesCustomerSourceURL(t *testing.T) {
+	asset := &model.VideoAsset{
+		PublicAssetID:    "asset-public-snapshot",
+		UserID:           7,
+		TokenID:          8,
+		Model:            "doubao-seedance-2-0",
+		ChannelID:        10,
+		Provider:         model.VideoAssetProviderVVDance,
+		AssetType:        "Image",
+		Status:           model.VideoAssetStatusCompleted,
+		SourceURL:        "https://source.example.com/reference.png",
+		UpstreamAssetID:  "asset-upstream-snapshot",
+		UpstreamAssetURL: "asset://asset-upstream-snapshot",
+	}
+	body := []byte(`{
+		"model":"doubao-seedance-2-0",
+		"content":[
+			{"type":"image_url","image_url":{"url":"asset://asset-public-snapshot"}},
+			{"type":"image_url","image_url":{"url":"asset://asset-public-snapshot"}}
+		]
+	}`)
+
+	resolvedBody, assets := buildSeedanceTaskRequestSnapshot(body, []videoAssetRewrite{{Asset: asset}, {Asset: asset}})
+
+	require.JSONEq(t, `{
+		"model":"doubao-seedance-2-0",
+		"content":[
+			{"type":"image_url","image_url":{"url":"https://source.example.com/reference.png"}},
+			{"type":"image_url","image_url":{"url":"https://source.example.com/reference.png"}}
+		]
+	}`, string(resolvedBody))
+	require.Equal(t, []seedanceTaskAssetSnapshot{{
+		AssetID:         "asset-public-snapshot",
+		AssetType:       "Image",
+		SourceURL:       "https://source.example.com/reference.png",
+		UpstreamAssetID: "asset-upstream-snapshot",
+	}}, assets)
+}
+
 func TestReplaceVideoAssetRequestBodyClosesPreviousStorage(t *testing.T) {
 	ctx := newVideoAssetResolveContext(t, `{"model":"seedance-video"}`)
 	previous, err := common.GetBodyStorage(ctx)

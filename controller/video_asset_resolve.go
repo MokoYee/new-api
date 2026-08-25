@@ -39,6 +39,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		resetVideoAssetRequestBody(c, storage)
 		return nil
 	}
+	prepareSeedanceTaskRequestAssetIDs(c, body, payload)
 
 	officialVideoTask := relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
 	strictAssetMapping := officialVideoTask
@@ -56,6 +57,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		resetVideoAssetRequestBody(c, storage)
 		return nil
 	}
+	prepareSeedanceTaskRequestSnapshot(c, body, rewrites)
 	if officialVideoTask {
 		assets := make([]*model.VideoAsset, 0, len(rewrites))
 		for _, rewrite := range rewrites {
