@@ -161,7 +161,7 @@ test('builds task-level billing columns without a separate upstream task ID colu
     taskIdBadge.parentElement?.classList.contains('overflow-hidden'),
     true
   )
-  assert.equal(taskIdBadge.classList.contains('!w-full'), true)
+  assert.equal(taskIdBadge.classList.contains('!w-full'), false)
   assert.equal(
     taskIdBadge.firstElementChild?.classList.contains('truncate'),
     true
@@ -223,6 +223,7 @@ test('builds task-level billing columns without a separate upstream task ID colu
   )
   assert.ok(upstreamTaskBadge)
   assert.equal(upstreamTaskBadge.classList.contains('border'), true)
+  assert.equal(upstreamTaskBadge.classList.contains('!w-full'), false)
   assert.equal(upstreamTaskBadge.classList.contains('bg-amber-500/10'), false)
   assert.equal(upstreamTaskBadge.classList.contains('!text-amber-600'), true)
   const videoInputBadge = container.querySelector('[title="Video Input"]')

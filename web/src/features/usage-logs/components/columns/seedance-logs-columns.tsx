@@ -250,7 +250,7 @@ export function useSeedanceLogsColumns(
               variant='neutral'
               type='text'
               size='sm'
-              className='!text-foreground !w-full max-w-full min-w-0 overflow-hidden font-mono'
+              className='!text-foreground max-w-full min-w-0 overflow-hidden font-mono'
             />
             {showAdminFields && log.upstream_task_id ? (
               <StatusBadge
@@ -258,7 +258,7 @@ export function useSeedanceLogsColumns(
                 copyText={log.upstream_task_id}
                 variant='amber'
                 size='sm'
-                className='!w-full max-w-full min-w-0 overflow-hidden rounded-full border border-amber-500/80 !text-amber-600 dark:!text-amber-400'
+                className='max-w-full min-w-0 overflow-hidden rounded-full border border-amber-500/80 !text-amber-600 dark:!text-amber-400'
               />
             ) : null}
           </div>
