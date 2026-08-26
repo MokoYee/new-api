@@ -196,3 +196,50 @@ func withDebugEnabled(t *testing.T, enabled bool) {
 		common.DebugEnabled = oldDebug
 	})
 }
+
+func TestRelayErrorHandlerParsesSSEErrorBody(t *testing.T) {
+	body := "event: error\ndata: {\"error\":{\"code\":\"data_inspection_failed\",\"message\":\"Input text data may contain inappropriate content.\",\"type\":\"data_inspection_failed\"}}\n\ndata: [DONE]\n\n"
+	resp := &http.Response{
+		StatusCode: http.StatusBadRequest,
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+
+	newAPIError := RelayErrorHandler(context.Background(), resp, false)
+
+	require.NotNil(t, newAPIError)
+	require.Equal(t, "Input text data may contain inappropriate content.", newAPIError.Error())
+	require.Equal(t, types.ErrorCode("data_inspection_failed"), newAPIError.GetErrorCode())
+	require.Equal(t, http.StatusBadRequest, newAPIError.StatusCode)
+	openAIError, ok := newAPIError.RelayError.(types.OpenAIError)
+	require.True(t, ok)
+	require.Equal(t, "data_inspection_failed", openAIError.Type)
+	require.Equal(t, "data_inspection_failed", openAIError.Code)
+}
+
+func TestRelayErrorHandlerParsesFirstSSEErrorEvent(t *testing.T) {
+	body := "data: {\"id\":\"chatcmpl-1\",\"choices\":[]}\n\n" +
+		"event: error\ndata: {\"error\":{\"message\":\"upstream rejected the request\",\"type\":\"invalid_request_error\",\"code\":\"invalid_request_error\"}}\n\n"
+	resp := &http.Response{
+		StatusCode: http.StatusBadRequest,
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+
+	newAPIError := RelayErrorHandler(context.Background(), resp, false)
+
+	require.NotNil(t, newAPIError)
+	require.Equal(t, "upstream rejected the request", newAPIError.Error())
+	require.Equal(t, types.ErrorCode("invalid_request_error"), newAPIError.GetErrorCode())
+}
+
+func TestRelayErrorHandlerFallsBackForMalformedSSEBody(t *testing.T) {
+	body := "event: error\ndata: {not-json}\n\ndata: [DONE]\n\n"
+	resp := &http.Response{
+		StatusCode: http.StatusBadRequest,
+		Body:       io.NopCloser(strings.NewReader(body)),
+	}
+
+	newAPIError := RelayErrorHandler(context.Background(), resp, false)
+
+	require.NotNil(t, newAPIError)
+	require.Equal(t, "bad response status code 400", newAPIError.Error())
+}

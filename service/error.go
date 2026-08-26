@@ -112,7 +112,6 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		}()
 	}
 
-	var errResponse dto.GeneralErrorResponse
 	responseBodyText := string(responseBody)
 	responseBodyPreview := common.LocalLogPreview(responseBodyText)
 	buildErrWithBody := func(message string) error {
@@ -122,8 +121,8 @@ func RelayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		return fmt.Errorf("bad response status code %d, message: %s, body: %s", resp.StatusCode, message, responseBodyText)
 	}
 
-	err = common.Unmarshal(responseBody, &errResponse)
-	if err != nil {
+	errResponse, parsed := parseGeneralErrorResponse(responseBody)
+	if !parsed {
 		if showBodyWhenFail {
 			newApiErr.Err = buildErrWithBody("")
 		} else {
@@ -330,4 +329,36 @@ func TaskErrorFromAPIError(apiErr *types.NewAPIError) *taskdto.TaskError {
 		StatusCode: apiErr.StatusCode,
 		Error:      apiErr.Err,
 	}
+}
+
+// parseGeneralErrorResponse accepts the regular JSON error shape and the SSE
+// error shape used by some upstreams for non-2xx responses. SSE parsing is
+// deliberately content-based because upstreams do not always set the header
+// to text/event-stream.
+func parseGeneralErrorResponse(body []byte) (dto.GeneralErrorResponse, bool) {
+	var response dto.GeneralErrorResponse
+	if common.Unmarshal(body, &response) == nil {
+		return response, true
+	}
+
+	for _, rawLine := range strings.Split(string(body), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if !strings.HasPrefix(line, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		if data == "" || data == "[DONE]" {
+			continue
+		}
+
+		var candidate dto.GeneralErrorResponse
+		if common.Unmarshal([]byte(data), &candidate) != nil {
+			continue
+		}
+		if candidate.TryToOpenAIError() != nil || candidate.ToMessage() != "" {
+			return candidate, true
+		}
+	}
+
+	return dto.GeneralErrorResponse{}, false
 }
