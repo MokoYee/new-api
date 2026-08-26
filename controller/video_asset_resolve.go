@@ -18,7 +18,8 @@ import (
 )
 
 type videoAssetRewrite struct {
-	Asset *model.VideoAsset
+	Asset              *model.VideoAsset
+	TaskTransferNeeded bool
 }
 
 func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError {
@@ -50,7 +51,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		}
 	}
 	rewrites := make([]videoAssetRewrite, 0)
-	if err := rewriteVideoAssetValue(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, &payload, &rewrites); err != nil {
+	if err := rewriteVideoAssetValueForTask(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, officialVideoTask, &payload, &rewrites); err != nil {
 		return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
 	}
 	if len(rewrites) == 0 {
@@ -58,13 +59,19 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		return nil
 	}
 	prepareSeedanceTaskRequestSnapshot(c, body, rewrites)
+	crossTokenTransferSources := collectTaskTransferSources(rewrites)
+	requiresTaskTransfer := len(crossTokenTransferSources) > 0
 	if officialVideoTask {
 		assets := make([]*model.VideoAsset, 0, len(rewrites))
 		for _, rewrite := range rewrites {
-			assets = append(assets, rewrite.Asset)
+			if !rewrite.TaskTransferNeeded {
+				assets = append(assets, rewrite.Asset)
+			}
 		}
-		if refreshErr := service.RefreshPendingUnifiedVideoAssetsForTask(c.Request.Context(), assets); refreshErr != nil {
-			return service.TaskErrorWrapperLocal(refreshErr, refreshErr.Code, refreshErr.StatusCode)
+		if len(assets) > 0 {
+			if refreshErr := service.RefreshPendingUnifiedVideoAssetsForTask(c.Request.Context(), assets); refreshErr != nil {
+				return service.TaskErrorWrapperLocal(refreshErr, refreshErr.Code, refreshErr.StatusCode)
+			}
 		}
 	}
 	repairBindings := make(map[string]string)
@@ -109,7 +116,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	provider := sourceProvider
 	allowedGroup := ""
 	var sourceBindingErr *dto.TaskError
-	if sameSourceBinding {
+	if !requiresTaskTransfer && sameSourceBinding {
 		channel, err = model.GetChannelById(sourceChannelID, true)
 		switch {
 		case err != nil:
@@ -181,7 +188,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
 		}
 		refreshedRewrites := make([]videoAssetRewrite, 0, len(rewrites))
-		if err := rewriteVideoAssetValue(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, &refreshedPayload, &refreshedRewrites); err != nil {
+		if err := rewriteVideoAssetValueForTask(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, officialVideoTask, &refreshedPayload, &refreshedRewrites); err != nil {
 			return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
 		}
 		if len(refreshedRewrites) != len(rewrites) {
@@ -199,6 +206,24 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		}
 		payload = refreshedPayload
 		rewrites = refreshedRewrites
+		crossTokenTransferSources = collectTaskTransferSources(rewrites)
+		requiresTaskTransfer = len(crossTokenTransferSources) > 0
+	}
+	if requiresTaskTransfer {
+		taskTransferSources := collectTaskTransferSourcesForTarget(rewrites, channel.Id, provider)
+		transferReplacements, transferErr := service.ReuploadUnifiedVideoAssetsForTask(
+			c.Request.Context(), c.GetInt("id"), c.GetInt("token_id"), channel.Id,
+			taskTransferSources, c.GetString(common.RequestIdKey),
+		)
+		if transferErr != nil {
+			return service.TaskErrorWrapperLocal(transferErr, transferErr.Code, transferErr.StatusCode)
+		}
+		rewrittenTransferReplacements := make(map[string]string, len(transferReplacements)*2)
+		for publicAssetID, upstreamURL := range transferReplacements {
+			rewrittenTransferReplacements[publicAssetID] = upstreamURL
+			rewrittenTransferReplacements[model.VideoAssetURLPrefix+publicAssetID] = upstreamURL
+		}
+		rewriteVideoAssetBindingValues(&payload, rewrittenTransferReplacements)
 	}
 
 	updated, err := common.Marshal(payload)
@@ -211,7 +236,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
 	}
-	repairEnabled := officialVideoTask || service.IsUnifiedVideoMaterialProvider(provider)
+	repairEnabled := !requiresTaskTransfer && (officialVideoTask || service.IsUnifiedVideoMaterialProvider(provider))
 	if repairEnabled {
 		originalBody, bindings := buildVideoAssetRepairContext(body, rewrites)
 		info.TaskRelayInfo.VideoAssetRepairOriginalBody = originalBody
@@ -312,17 +337,23 @@ func rewriteVideoAssetBindingValues(value *any, replacements map[string]string) 
 }
 
 func rewriteVideoAssetValue(userID, tokenID int, strict bool, value *any, rewrites *[]videoAssetRewrite) error {
+	return rewriteVideoAssetValueForTask(userID, tokenID, strict, false, value, rewrites)
+}
+
+func rewriteVideoAssetValueForTask(userID, tokenID int, strict, allowSameUserTaskTransfer bool, value *any, rewrites *[]videoAssetRewrite) error {
 	switch typed := (*value).(type) {
 	case map[string]any:
 		for key, child := range typed {
 			if str, ok := child.(string); ok && strings.HasPrefix(strings.TrimSpace(str), model.VideoAssetURLPrefix) {
-				asset, found, err := getVideoAssetForToken(userID, tokenID, str, strict)
+				asset, found, taskTransferNeeded, err := getVideoAssetForTask(userID, tokenID, str, strict, allowSameUserTaskTransfer)
 				if err != nil {
 					return err
 				}
 				if found {
-					typed[key] = videoAssetUpstreamURL(asset)
-					*rewrites = append(*rewrites, videoAssetRewrite{Asset: asset})
+					if !taskTransferNeeded {
+						typed[key] = videoAssetUpstreamURL(asset)
+					}
+					*rewrites = append(*rewrites, videoAssetRewrite{Asset: asset, TaskTransferNeeded: taskTransferNeeded})
 					continue
 				}
 				if strict {
@@ -330,7 +361,7 @@ func rewriteVideoAssetValue(userID, tokenID int, strict bool, value *any, rewrit
 				}
 			}
 			childAny := child
-			if err := rewriteVideoAssetValue(userID, tokenID, strict, &childAny, rewrites); err != nil {
+			if err := rewriteVideoAssetValueForTask(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites); err != nil {
 				return err
 			}
 			typed[key] = childAny
@@ -338,13 +369,15 @@ func rewriteVideoAssetValue(userID, tokenID int, strict bool, value *any, rewrit
 	case []any:
 		for i, child := range typed {
 			if str, ok := child.(string); ok && strings.HasPrefix(strings.TrimSpace(str), model.VideoAssetURLPrefix) {
-				asset, found, err := getVideoAssetForToken(userID, tokenID, str, strict)
+				asset, found, taskTransferNeeded, err := getVideoAssetForTask(userID, tokenID, str, strict, allowSameUserTaskTransfer)
 				if err != nil {
 					return err
 				}
 				if found {
-					typed[i] = videoAssetUpstreamURL(asset)
-					*rewrites = append(*rewrites, videoAssetRewrite{Asset: asset})
+					if !taskTransferNeeded {
+						typed[i] = videoAssetUpstreamURL(asset)
+					}
+					*rewrites = append(*rewrites, videoAssetRewrite{Asset: asset, TaskTransferNeeded: taskTransferNeeded})
 					continue
 				}
 				if strict {
@@ -352,13 +385,69 @@ func rewriteVideoAssetValue(userID, tokenID int, strict bool, value *any, rewrit
 				}
 			}
 			childAny := child
-			if err := rewriteVideoAssetValue(userID, tokenID, strict, &childAny, rewrites); err != nil {
+			if err := rewriteVideoAssetValueForTask(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites); err != nil {
 				return err
 			}
 			typed[i] = childAny
 		}
 	}
 	return nil
+}
+
+func getVideoAssetForTask(userID, tokenID int, assetID string, strict, allowSameUserTaskTransfer bool) (*model.VideoAsset, bool, bool, error) {
+	asset, found, err := getVideoAssetForToken(userID, tokenID, assetID, strict)
+	if err != nil || found || !allowSameUserTaskTransfer {
+		return asset, found, false, err
+	}
+	asset, found, err = model.GetVideoAssetByPublicID(userID, assetID)
+	if err != nil || !found || asset == nil || asset.TokenID == tokenID || !service.IsUnifiedVideoMaterialProvider(asset.Provider) {
+		return asset, false, false, err
+	}
+	return asset, true, true, nil
+}
+
+func collectTaskTransferSources(rewrites []videoAssetRewrite) []*model.VideoAsset {
+	sources := make([]*model.VideoAsset, 0, len(rewrites))
+	seen := make(map[string]struct{}, len(rewrites))
+	for _, rewrite := range rewrites {
+		if !rewrite.TaskTransferNeeded || rewrite.Asset == nil {
+			continue
+		}
+		publicAssetID := model.NormalizeVideoAssetID(rewrite.Asset.PublicAssetID)
+		if publicAssetID == "" {
+			continue
+		}
+		if _, exists := seen[publicAssetID]; exists {
+			continue
+		}
+		seen[publicAssetID] = struct{}{}
+		sources = append(sources, rewrite.Asset)
+	}
+	return sources
+}
+
+func collectTaskTransferSourcesForTarget(rewrites []videoAssetRewrite, targetChannelID int, targetProvider string) []*model.VideoAsset {
+	sources := make([]*model.VideoAsset, 0, len(rewrites))
+	seen := make(map[string]struct{}, len(rewrites))
+	for _, rewrite := range rewrites {
+		if rewrite.Asset == nil {
+			continue
+		}
+		if !rewrite.TaskTransferNeeded &&
+			(rewrite.Asset.ChannelID == targetChannelID && rewrite.Asset.Provider == targetProvider) {
+			continue
+		}
+		publicAssetID := model.NormalizeVideoAssetID(rewrite.Asset.PublicAssetID)
+		if publicAssetID == "" {
+			continue
+		}
+		if _, exists := seen[publicAssetID]; exists {
+			continue
+		}
+		seen[publicAssetID] = struct{}{}
+		sources = append(sources, rewrite.Asset)
+	}
+	return sources
 }
 
 func videoAssetUpstreamURL(asset *model.VideoAsset) string {
