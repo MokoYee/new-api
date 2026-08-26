@@ -219,6 +219,41 @@ func TestVVDanceArkMaterialLifecycle(t *testing.T) {
 	}
 }
 
+func TestVVDanceVisualValidationUsesArkActionContract(t *testing.T) {
+	logBuffer := captureVideoMaterialTestLogs(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		switch r.URL.Query().Get("Action") {
+		case "CreateVisualValidateSession":
+			assert.JSONEq(t, `{"CallbackURL":"https://www.example.com/callback","ProjectName":"default"}`, string(body))
+			writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"vvs-vv-session","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-vv-session","CallbackURL":"https://www.example.com/callback","ExpireTime":"2026-08-26T11:10:00+08:00"}}`)
+		case "GetVisualValidateResult":
+			assert.JSONEq(t, `{"BytedToken":"vvs-vv-session","ProjectName":"default"}`, string(body))
+			writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Status":"accepted","ResultCode":"10000","GroupId":"group-vv-liveness","BytedToken":"vvs-vv-session"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	channel := vvdanceMaterialTestChannel(server.URL)
+	adapter := vvdanceVideoMaterialAdapter{}
+	ctx := WithUnifiedVideoMaterialUpstreamLogging(context.Background(), "VisualValidation")
+
+	session, adapterErr := adapter.CreateVisualValidationSession(ctx, channel, videoMaterialVisualValidationInput{
+		CallbackURL: "https://www.example.com/callback", ProjectName: "default",
+	})
+	require.Nil(t, adapterErr)
+	require.NotNil(t, session)
+	assert.Equal(t, "vvs-vv-session", session.BytedToken)
+
+	groupID, adapterErr := adapter.GetVisualValidationResult(ctx, channel, session.BytedToken, "default")
+	require.Nil(t, adapterErr)
+	assert.Equal(t, "group-vv-liveness", groupID)
+	assert.NotContains(t, logBuffer.String(), "vvs-vv-session")
+	assert.Contains(t, logBuffer.String(), "vvs-***sion")
+}
+
 func TestVVDanceArkFallbackGroupIsDeletedWithUngroupedAsset(t *testing.T) {
 	setupVVDanceAssetTestDB(t)
 	var actions []string

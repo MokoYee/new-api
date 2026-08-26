@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -82,6 +83,49 @@ func TestUnifiedVideoVisualValidationCreatesAndRegistersK23Group(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, model.VideoAssetGroupTypeLivenessFace, group.GroupType)
 	assert.Equal(t, 190, group.ChannelID)
+}
+
+func TestUnifiedVideoVisualValidationSupportsVVDanceWithPlatformPublicGroupID(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		switch r.URL.Query().Get("Action") {
+		case "CreateVisualValidateSession":
+			assert.JSONEq(t, `{"CallbackURL":"https://1.1.1.1/callback","ProjectName":"default"}`, string(body))
+			writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"vvs-vv-unified","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-vv-unified","CallbackURL":"https://1.1.1.1/callback"}}`)
+		case "GetVisualValidateResult":
+			assert.JSONEq(t, `{"BytedToken":"vvs-vv-unified","ProjectName":"default"}`, string(body))
+			writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Status":"accepted","ResultCode":"10000","GroupId":"group-vv-upstream"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertVVDanceAssetTestChannel(t, 194, server.URL, "default", common.ChannelStatusEnabled)
+
+	createContext := newUnifiedVideoMaterialTestContext(t, 1950, "default")
+	created, materialErr := CreateUnifiedVideoVisualValidationSession(createContext, dto.VolcArkCreateVisualValidateSessionRequest{
+		CallbackURL: "https://1.1.1.1/callback", ProjectName: "default",
+	})
+	require.Nil(t, materialErr)
+	require.NotNil(t, created)
+
+	resultContext := newUnifiedVideoMaterialTestContext(t, 1950, "default")
+	result, materialErr := GetUnifiedVideoVisualValidationResult(resultContext, dto.VolcArkGetVisualValidateResultRequest{
+		BytedToken: created.BytedToken, ProjectName: "default",
+	})
+	require.Nil(t, materialErr)
+	require.NotNil(t, result)
+	assert.NotEqual(t, "group-vv-upstream", result.GroupID)
+	assert.True(t, strings.HasPrefix(result.GroupID, "group-"))
+
+	group, found, err := model.GetVideoAssetGroupByTokenAndPublicID(1950, result.GroupID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "group-vv-upstream", group.UpstreamGroupID)
+	assert.Equal(t, model.VideoAssetGroupTypeLivenessFace, group.GroupType)
 }
 
 func TestUnifiedVideoVisualValidationRejectsUnsupportedConfiguredAdapter(t *testing.T) {

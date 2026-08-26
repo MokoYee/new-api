@@ -101,6 +101,30 @@ type vvdanceCreateAssetRequest struct {
 	AssetType   string `json:"AssetType"`
 }
 
+type vvdanceCreateVisualValidationRequest struct {
+	CallbackURL string `json:"CallbackURL"`
+	ProjectName string `json:"ProjectName,omitempty"`
+}
+
+type vvdanceCreateVisualValidationResult struct {
+	BytedToken  string `json:"BytedToken"`
+	H5Link      string `json:"H5Link"`
+	CallbackURL string `json:"CallbackURL"`
+	ExpireTime  string `json:"ExpireTime,omitempty"`
+}
+
+type vvdanceGetVisualValidationRequest struct {
+	BytedToken  string `json:"BytedToken"`
+	ProjectName string `json:"ProjectName,omitempty"`
+}
+
+type vvdanceGetVisualValidationResult struct {
+	Status     string `json:"Status"`
+	ResultCode string `json:"ResultCode"`
+	GroupID    string `json:"GroupId"`
+	BytedToken string `json:"BytedToken"`
+}
+
 type vvdanceListAssetsRequest struct {
 	ProjectName string `json:"ProjectName"`
 	Filter      struct {
@@ -134,6 +158,67 @@ func (a vvdanceVideoMaterialAdapter) MaterialLibraryIdentity(channel *model.Chan
 		a.Provider(), client.baseURL, client.region, vvdanceMaterialProjectName,
 		client.credentials.APIKey, client.credentials.APISecret,
 	)
+}
+
+func (a vvdanceVideoMaterialAdapter) ValidateVisualValidation(channel *model.Channel, projectName string) error {
+	if err := a.ValidateChannel(channel); err != nil {
+		return err
+	}
+	if strings.TrimSpace(projectName) != vvdanceMaterialProjectName {
+		return fmt.Errorf("ProjectName does not match the configured material project")
+	}
+	return nil
+}
+
+func (a vvdanceVideoMaterialAdapter) CreateVisualValidationSession(ctx context.Context, channel *model.Channel, input videoMaterialVisualValidationInput) (*videoMaterialVisualValidationSession, *videoMaterialAdapterError) {
+	if err := a.ValidateVisualValidation(channel, input.ProjectName); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusBadRequest}
+	}
+	body, err := common.Marshal(vvdanceCreateVisualValidationRequest{
+		CallbackURL: input.CallbackURL,
+		ProjectName: input.ProjectName,
+	})
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "CreateVisualValidateSession", body)
+	if requestErr != nil {
+		return nil, requestErr
+	}
+	var result vvdanceCreateVisualValidationResult
+	if err := common.Unmarshal(response.Result, &result); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	result.BytedToken = strings.TrimSpace(result.BytedToken)
+	result.H5Link = strings.TrimSpace(result.H5Link)
+	result.CallbackURL = strings.TrimSpace(result.CallbackURL)
+	if result.BytedToken == "" || result.H5Link == "" {
+		return nil, &videoMaterialAdapterError{Cause: fmt.Errorf("upstream response is missing visual validation session data"), OutcomeUnknown: true}
+	}
+	return &videoMaterialVisualValidationSession{
+		BytedToken: result.BytedToken, H5Link: result.H5Link, CallbackURL: result.CallbackURL,
+	}, nil
+}
+
+func (a vvdanceVideoMaterialAdapter) GetVisualValidationResult(ctx context.Context, channel *model.Channel, bytedToken, projectName string) (string, *videoMaterialAdapterError) {
+	if err := a.ValidateVisualValidation(channel, projectName); err != nil {
+		return "", &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusBadRequest}
+	}
+	body, err := common.Marshal(vvdanceGetVisualValidationRequest{
+		BytedToken: strings.TrimSpace(bytedToken), ProjectName: projectName,
+	})
+	if err != nil {
+		return "", &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "GetVisualValidateResult", body)
+	if requestErr != nil {
+		return "", requestErr
+	}
+	var result vvdanceGetVisualValidationResult
+	if err := common.Unmarshal(response.Result, &result); err != nil {
+		return "", &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	return strings.TrimSpace(result.GroupID), nil
 }
 
 func (vvdanceVideoMaterialAdapter) do(ctx context.Context, channel *model.Channel, action string, body []byte) (*vvdanceMaterialResponse, *videoMaterialAdapterError) {
@@ -419,13 +504,14 @@ func (c *vvdanceMaterialClient) do(ctx context.Context, action string, body []by
 	}
 	req.Header.Set("Accept", "application/json")
 	vvdancepkg.ApplyMaterialHeaders(req, signedHeaders)
-	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(ctx, c.channel, model.VideoAssetProviderVVDance, http.MethodPost, target.String(), body)
+	loggedBody := RedactVideoVisualValidationPayload(action, body)
+	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(ctx, c.channel, model.VideoAssetProviderVVDance, http.MethodPost, target.String(), loggedBody)
 	response, err := executeVideoMaterialRequest(c.httpClient, req)
 	if err != nil {
 		upstreamCall.finish(ctx, 0, nil, err)
 		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
 	}
-	upstreamCall.finish(ctx, response.StatusCode, response.Body, nil)
+	upstreamCall.finish(ctx, response.StatusCode, RedactVideoVisualValidationPayload(action, response.Body), nil)
 
 	var envelope vvdanceMaterialEnvelope
 	if err := common.Unmarshal(response.Body, &envelope); err != nil {
