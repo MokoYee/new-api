@@ -34,12 +34,14 @@ import (
 
 const videoVisualValidationSessionTTL = 30 * time.Minute
 
+const videoVisualValidationTokenVisiblePrefixLength = 22
+
 // IsVideoVisualValidationAction 判断 Action 是否属于真人认证协议。
 func IsVideoVisualValidationAction(action string) bool {
 	return action == "CreateVisualValidateSession" || action == "GetVisualValidateResult"
 }
 
-// RedactVideoVisualValidationPayload 从日志报文中移除短期认证凭证。
+// RedactVideoVisualValidationPayload 对日志报文中的短期认证凭证做首尾脱敏。
 func RedactVideoVisualValidationPayload(action string, body []byte) []byte {
 	if !IsVideoVisualValidationAction(action) || len(body) == 0 {
 		return body
@@ -61,7 +63,7 @@ func redactVideoVisualValidationValue(value any) {
 	case map[string]any:
 		for key, child := range typed {
 			if strings.EqualFold(key, "BytedToken") || strings.EqualFold(key, "H5Link") {
-				typed[key] = "***"
+				typed[key] = RedactVideoVisualValidationLogValue(key, fmt.Sprint(child))
 				continue
 			}
 			redactVideoVisualValidationValue(child)
@@ -71,6 +73,52 @@ func redactVideoVisualValidationValue(value any) {
 			redactVideoVisualValidationValue(child)
 		}
 	}
+}
+
+// RedactVideoVisualValidationLogValue 保留短期凭证首尾少量字符，便于按同一会话串联日志，
+// 但不允许完整 BytedToken 或 H5Link 中的 pl 签名进入 SAE。
+func RedactVideoVisualValidationLogValue(key, value string) string {
+	value = strings.TrimSpace(value)
+	normalizedKey := strings.ToLower(strings.TrimSpace(key))
+	if normalizedKey == "h5link" {
+		parsed, err := url.Parse(value)
+		if err == nil && parsed.Hostname() != "" {
+			queryParts := strings.Split(parsed.RawQuery, "&")
+			for index, part := range queryParts {
+				name, queryValue, found := strings.Cut(part, "=")
+				if !found || (name != "pl" && name != "token" && name != "byted_token") {
+					continue
+				}
+				queryParts[index] = name + "=" + redactVideoVisualValidationSecret(queryValue)
+			}
+			parsed.RawQuery = strings.Join(queryParts, "&")
+			return parsed.String()
+		}
+	}
+	if normalizedKey == "bytedtoken" {
+		return redactVideoVisualValidationToken(value)
+	}
+	if strings.Contains(normalizedKey, "token") ||
+		strings.Contains(normalizedKey, "secret") || normalizedKey == "authorization" {
+		return redactVideoVisualValidationSecret(value)
+	}
+	return value
+}
+
+func redactVideoVisualValidationSecret(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) <= 8 {
+		return "***"
+	}
+	return value[:4] + "***" + value[len(value)-4:]
+}
+
+func redactVideoVisualValidationToken(value string) string {
+	value = strings.TrimSpace(value)
+	if len(value) <= videoVisualValidationTokenVisiblePrefixLength {
+		return redactVideoVisualValidationSecret(value)
+	}
+	return value[:videoVisualValidationTokenVisiblePrefixLength] + strings.Repeat("*", len(value)-videoVisualValidationTokenVisiblePrefixLength)
 }
 
 // CreateUnifiedVideoVisualValidationSession 创建并绑定真人认证会话。
@@ -166,6 +214,9 @@ func GetUnifiedVideoVisualValidationResult(c *gin.Context, req dto.VolcArkGetVis
 	upstreamGroupID, adapterErr := validator.GetVisualValidationResult(c.Request.Context(), channel, bytedToken, projectName)
 	if adapterErr != nil {
 		return nil, visualValidationUpstreamError("visual_validation_result_get_failed", "The visual validation result could not be queried. Please try again later.", adapterErr)
+	}
+	if strings.TrimSpace(upstreamGroupID) == "" {
+		return &dto.VolcArkGetVisualValidateResultResult{GroupID: ""}, nil
 	}
 	publicGroupID := model.NewVideoAssetGroupID()
 	if _, useUpstreamID := adapter.(videoMaterialArkUpstreamPublicIDProvider); useUpstreamID {

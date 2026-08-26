@@ -65,7 +65,7 @@ func TestVideoVisualValidationCallbackLogsRedactedQueryWithoutChangingState(t *t
 	assert.Contains(t, logLine, "futureField")
 	assert.Contains(t, logLine, "preserved")
 	assert.Contains(t, logLine, `bytedToken`)
-	assert.Contains(t, logLine, `***`)
+	assert.Contains(t, logLine, `vvs-***cret`)
 	assert.NotContains(t, logLine, "vvs-callback-secret")
 }
 

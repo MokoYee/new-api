@@ -124,6 +124,34 @@ func TestUnifiedVideoVisualValidationRejectsExpiredSession(t *testing.T) {
 	assert.Equal(t, http.StatusGone, materialErr.StatusCode)
 }
 
+func TestUnifiedVideoVisualValidationReturnsEmptyGroupWhenUpstreamIsStillProcessing(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"GroupId":""}}`)
+	}))
+	defer server.Close()
+	useK23MaterialTestClient(t, server)
+	insertUnifiedK23Channel(t, 193, server.URL, "default")
+	const bytedToken = "vvs-processing"
+	require.NoError(t, model.InsertVideoVisualValidationSession(&model.VideoVisualValidationSession{
+		UserID: 7, TokenID: 1903, ChannelID: 193, Provider: model.VideoAssetProviderK23Seedance,
+		ProjectName: model.VideoAssetDefaultProjectName, ExpiresAt: common.GetTimestamp() + 1800,
+	}, bytedToken))
+
+	ctx := newUnifiedVideoMaterialTestContext(t, 1903, "default")
+	result, materialErr := GetUnifiedVideoVisualValidationResult(ctx, dto.VolcArkGetVisualValidateResultRequest{
+		BytedToken: bytedToken,
+	})
+
+	require.Nil(t, materialErr)
+	require.NotNil(t, result)
+	assert.Empty(t, result.GroupID)
+	var groupCount int64
+	require.NoError(t, model.DB.Model(&model.VideoAssetGroup{}).Where("token_id = ?", 1903).Count(&groupCount).Error)
+	assert.Zero(t, groupCount)
+}
+
 func TestRedactVideoVisualValidationPayloadRemovesCredentials(t *testing.T) {
 	redacted := RedactVideoVisualValidationPayload("CreateVisualValidateSession", []byte(`{
 		"ResponseMetadata":{},
@@ -131,7 +159,22 @@ func TestRedactVideoVisualValidationPayloadRemovesCredentials(t *testing.T) {
 	}`))
 
 	assert.NotContains(t, string(redacted), "vvs-secret")
-	assert.JSONEq(t, `{"ResponseMetadata":{},"Result":{"BytedToken":"***","H5Link":"***"}}`, string(redacted))
+	assert.Contains(t, string(redacted), `"BytedToken":"vvs-***cret"`)
+	assert.Contains(t, string(redacted), `"H5Link":"https://ark.example.com/h5?byted_token=vvs-***cret"`)
+	assert.NotContains(t, string(redacted), `"H5Link":"***"`)
+
+	redactedH5 := RedactVideoVisualValidationLogValue(
+		"H5Link",
+		"https://ark.volcengine.com/authorization?pl=abcdefghijklmnopqrstuvwxyz0123456789&uid=uid-123",
+	)
+	assert.Contains(t, redactedH5, "pl=abcd***6789")
+	assert.Contains(t, redactedH5, "uid=uid-123")
+	assert.NotContains(t, redactedH5, "abcdefghijklmnopqrstuvwxyz0123456789")
+
+	assert.Equal(t,
+		"202603311449168C23BA26************",
+		RedactVideoVisualValidationLogValue("BytedToken", "202603311449168C23BA26ABCDEF123456"),
+	)
 }
 
 func TestNormalizeVideoVisualValidationCallbackURLRejectsUnsafeTargets(t *testing.T) {

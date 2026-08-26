@@ -216,10 +216,9 @@ func (a k23SeedanceVideoMaterialAdapter) GetVisualValidationResult(ctx context.C
 	if err := common.Unmarshal(k23MaterialResultPayload(response), &result); err != nil {
 		return "", &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
 	}
-	if result.GroupID = strings.TrimSpace(result.GroupID); result.GroupID == "" {
-		return "", &videoMaterialAdapterError{Cause: fmt.Errorf("upstream response is missing visual validation group id"), OutcomeUnknown: true}
-	}
-	return result.GroupID, nil
+	// K23 可能在认证回调成功后先返回空 GroupId，表示结果尚未完成落组。
+	// 这是上游的 HTTP 200 业务响应，不应被升级成网关错误；统一层会原样返回空 GroupId，供客户端继续查询。
+	return strings.TrimSpace(result.GroupID), nil
 }
 
 func k23MaterialResultPayload(response *k23MaterialResponse) []byte {

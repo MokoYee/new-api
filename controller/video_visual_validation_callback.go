@@ -26,6 +26,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
 
@@ -71,7 +72,7 @@ func VideoVisualValidationCallback(c *gin.Context) {
 		copiedValues := append([]string(nil), values...)
 		if strings.Contains(normalizedKey, "token") || strings.Contains(normalizedKey, "secret") || normalizedKey == "authorization" {
 			for i := range copiedValues {
-				copiedValues[i] = "***"
+				copiedValues[i] = service.RedactVideoVisualValidationLogValue(normalizedKey, copiedValues[i])
 			}
 		}
 		redactedQuery[key] = copiedValues

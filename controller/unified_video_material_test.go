@@ -277,8 +277,8 @@ func TestUnifiedVideoMaterialVisualValidationLogsRedactCredentials(t *testing.T)
 	output := logBuffer.String()
 	assert.NotContains(t, output, "vvs-client-secret")
 	assert.NotContains(t, output, "vvs-response-secret")
-	assert.Contains(t, output, `"BytedToken":"***"`)
-	assert.Contains(t, output, `"H5Link":"***"`)
+	assert.Contains(t, output, `"BytedToken":"vvs-***cret"`)
+	assert.Contains(t, output, `"H5Link":"https://ark.example.com/h5?byted_token=vvs-***cret"`)
 }
 
 func TestUnifiedVideoMaterialPreservesStructuredUpstreamServerError(t *testing.T) {
