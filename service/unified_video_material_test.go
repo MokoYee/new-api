@@ -1416,6 +1416,100 @@ func TestUnifiedVideoMaterialCreateAssetWithGroupKeepsPersistedChannel(t *testin
 	assert.Equal(t, group.Provider, stored.Provider)
 }
 
+func TestUnifiedVideoMaterialCreateAssetRebindsGroupRemovedFromCurrentRouteWithoutMigratingExistingAssets(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var groupCalls atomic.Int32
+	var assetCalls atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/groups":
+			groupCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":"target-group"}`))
+		case "/api/v1/assets":
+			assetCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":"target-asset","status":"Active"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer target.Close()
+	insertUnifiedTurboChannel(t, 1101, "https://old-material.example.com", "legacy", false)
+	insertUnifiedTurboChannel(t, 1102, target.URL, "default", false)
+	group := &model.VideoAssetGroup{
+		PublicGroupID:   "group-lazy-rebind",
+		UserID:          7,
+		TokenID:         1103,
+		ChannelID:       1101,
+		Provider:        model.VideoAssetProviderTurboVideo,
+		UpstreamGroupID: "old-group",
+		Name:            "lazy-rebind",
+		Status:          model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	ctx := newUnifiedVideoMaterialTestContext(t, group.TokenID, "default")
+
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		GroupID:   group.PublicGroupID,
+		Name:      "new-reference",
+		URL:       "https://cdn.example.com/new-reference.png",
+		AssetType: "Image",
+	})
+
+	require.Nil(t, materialErr)
+	require.NotNil(t, record)
+	assert.EqualValues(t, 1, groupCalls.Load(), "只应为旧组创建一个目标上游组")
+	assert.EqualValues(t, 1, assetCalls.Load(), "只应上传本次新增素材")
+	assert.Equal(t, 1102, record.Group.ChannelID)
+	assert.Equal(t, "target-group", record.Group.UpstreamGroupID)
+	assert.Equal(t, "target-asset", record.Asset.UpstreamAssetID)
+	assert.Equal(t, model.VideoAssetStatusCompleted, record.Asset.Status)
+}
+
+func TestUnifiedVideoMaterialCreateAssetRebindsK23GroupToVVDance(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var groupCalls atomic.Int32
+	var assetCalls atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			groupCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"vv-target-group"}}`))
+		case "CreateAsset":
+			assetCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"vv-target-asset"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer target.Close()
+	insertUnifiedK23Channel(t, 1111, "https://old-k23.example.com", "default")
+	insertVVDanceAssetTestChannel(t, 1112, target.URL, "default", common.ChannelStatusEnabled)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1111).Update("status", common.ChannelStatusManuallyDisabled).Error)
+	group := &model.VideoAssetGroup{
+		PublicGroupID: "group-k23-to-vv", UserID: 7, TokenID: 1113, ChannelID: 1111,
+		Provider: model.VideoAssetProviderK23Seedance, UpstreamGroupID: "k23-old-group",
+		Name: "k23-to-vv", Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	ctx := newUnifiedVideoMaterialTestContext(t, group.TokenID, "default")
+
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		GroupID: group.PublicGroupID, Name: "new-reference", URL: "https://cdn.example.com/new-reference.png", AssetType: "Image",
+	})
+
+	require.Nil(t, materialErr)
+	require.NotNil(t, record)
+	require.EqualValues(t, 1, groupCalls.Load())
+	require.EqualValues(t, 1, assetCalls.Load())
+	require.Equal(t, 1112, record.Group.ChannelID)
+	require.Equal(t, model.VideoAssetProviderVVDance, record.Group.Provider)
+	require.Equal(t, "vv-target-group", record.Group.UpstreamGroupID)
+	require.Equal(t, "vv-target-asset", record.Asset.UpstreamAssetID)
+	require.Equal(t, "pending", record.Asset.Status)
+}
+
 func TestUnifiedVideoMaterialCreateCandidatesDoNotCrossAutoGroupOrder(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

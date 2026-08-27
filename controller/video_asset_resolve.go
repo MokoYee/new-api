@@ -171,6 +171,37 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if !service.TokenCanUseModel(c, info.OriginModelName) {
 		return service.TaskErrorWrapperLocal(fmt.Errorf("token is not allowed to use model %s", info.OriginModelName), "model_forbidden", http.StatusForbidden)
 	}
+	if officialVideoTask {
+		migrationSources := collectTaskChannelMigrationSources(rewrites, c.GetInt("token_id"), channel.Id, provider)
+		if len(migrationSources) > 0 {
+			// 目标渠道已经确定后，只迁移本次任务引用且仍绑定旧渠道的素材。
+			// 不扫描整组，也不改变跨 Token 临时重传的原有语义。
+			if _, migrationErr := service.MigrateUnifiedVideoAssetsToChannel(
+				c.Request.Context(), c, channel.Id, provider, migrationSources, c.GetString(common.RequestIdKey),
+			); migrationErr != nil {
+				return service.TaskErrorWrapperLocal(migrationErr, migrationErr.Code, migrationErr.StatusCode)
+			}
+
+			// 迁移可能更新了素材的上游 ID，但公开 ID必须保持不变；
+			// 从原始请求重新解析，确保提交给目标适配器的是最新绑定。
+			var refreshedPayload any
+			if err := common.Unmarshal(body, &refreshedPayload); err != nil {
+				return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
+			}
+			refreshedRewrites := make([]videoAssetRewrite, 0, len(rewrites))
+			if err := rewriteVideoAssetValueForTask(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, officialVideoTask, &refreshedPayload, &refreshedRewrites); err != nil {
+				return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
+			}
+			if len(refreshedRewrites) != len(rewrites) {
+				return service.TaskErrorWrapperLocal(fmt.Errorf("asset migration mapping changed unexpectedly"), "asset_repair_state_changed", http.StatusConflict)
+			}
+			payload = refreshedPayload
+			rewrites = refreshedRewrites
+			repairBindings = collectVideoAssetRepairBindings(rewrites, officialVideoTask)
+		}
+	}
+	crossTokenTransferSources = collectTaskTransferSources(rewrites)
+	requiresTaskTransfer = len(crossTokenTransferSources) > 0
 	if len(repairBindings) > 0 {
 		repaired, repairErr := service.RepairUnifiedVideoAssets(
 			c.Request.Context(), c.GetInt("token_id"), channel.Id, provider,
@@ -448,6 +479,54 @@ func collectTaskTransferSourcesForTarget(rewrites []videoAssetRewrite, targetCha
 		sources = append(sources, rewrite.Asset)
 	}
 	return sources
+}
+
+func collectTaskChannelMigrationSources(rewrites []videoAssetRewrite, tokenID, targetChannelID int, targetProvider string) []*model.VideoAsset {
+	sources := make([]*model.VideoAsset, 0, len(rewrites))
+	seen := make(map[string]struct{}, len(rewrites))
+	for _, rewrite := range rewrites {
+		asset := rewrite.Asset
+		if rewrite.TaskTransferNeeded || asset == nil || asset.TokenID != tokenID ||
+			(asset.ChannelID == targetChannelID && asset.Provider == targetProvider) {
+			continue
+		}
+		publicAssetID := model.NormalizeVideoAssetID(asset.PublicAssetID)
+		if publicAssetID == "" {
+			continue
+		}
+		if _, exists := seen[publicAssetID]; exists {
+			continue
+		}
+		seen[publicAssetID] = struct{}{}
+		sources = append(sources, asset)
+	}
+	return sources
+}
+
+func collectVideoAssetRepairBindings(rewrites []videoAssetRewrite, officialVideoTask bool) map[string]string {
+	bindings := make(map[string]string)
+	if !officialVideoTask {
+		return bindings
+	}
+	for _, rewrite := range rewrites {
+		asset := rewrite.Asset
+		if asset == nil {
+			continue
+		}
+		status := strings.TrimSpace(asset.Status)
+		if strings.EqualFold(status, model.VideoAssetStatusStale) && shouldRepairStaleVideoAsset(true, asset.Provider) {
+			if upstreamAssetID := model.NormalizeVideoAssetID(asset.UpstreamAssetID); upstreamAssetID != "" {
+				bindings[asset.PublicAssetID] = upstreamAssetID
+			}
+			continue
+		}
+		if strings.EqualFold(status, model.VideoAssetStatusRepairing) && asset.RepairLeaseUntil <= common.GetTimestamp() {
+			if upstreamAssetID := model.NormalizeVideoAssetID(asset.UpstreamAssetID); upstreamAssetID != "" {
+				bindings[asset.PublicAssetID] = upstreamAssetID
+			}
+		}
+	}
+	return bindings
 }
 
 func videoAssetUpstreamURL(asset *model.VideoAsset) string {

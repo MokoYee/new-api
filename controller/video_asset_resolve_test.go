@@ -264,19 +264,34 @@ func TestOfficialVideoTaskRejectsOwnedTurboUpstreamAssetID(t *testing.T) {
 	require.Equal(t, "resolve_video_assets_failed", taskErr.Code)
 }
 
-func TestOfficialVideoTaskUsesUniqueCurrentChannelForStaleBinding(t *testing.T) {
+func TestOfficialVideoTaskMigratesBindingFromChannelRemovedFromCurrentRoute(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	const modelName = "seedance-video"
+	var createCalls atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/assets" {
+			http.NotFound(w, r)
+			return
+		}
+		createCalls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"asset-upstream-new","status":"Active"}`))
+	}))
+	defer target.Close()
 	insertVideoAssetResolveChannel(t, 10, "legacy", modelName)
 	insertVideoAssetResolveChannel(t, 11, "default", modelName)
-	settings, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: "https://assets.example.com"})
+	legacySettings, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: "https://legacy-assets.example.com"})
 	require.NoError(t, err)
-	for _, channelID := range []int{10, 11} {
-		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelID).Updates(map[string]any{
-			"type":    constant.ChannelTypeTurboVideo,
-			"setting": string(settings),
-		}).Error)
-	}
+	targetSettings, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: target.URL})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 10).Updates(map[string]any{
+		"type":    constant.ChannelTypeTurboVideo,
+		"setting": string(legacySettings),
+	}).Error)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 11).Updates(map[string]any{
+		"type":    constant.ChannelTypeTurboVideo,
+		"setting": string(targetSettings),
+	}).Error)
 	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
 		PublicAssetID:    "asset-public",
 		UserID:           7,
@@ -298,13 +313,19 @@ func TestOfficialVideoTaskUsesUniqueCurrentChannelForStaleBinding(t *testing.T) 
 	taskErr := resolveVideoAssetsForTask(ctx, info)
 
 	require.Nil(t, taskErr)
+	require.Equal(t, int32(1), createCalls.Load())
 	locked, ok := info.LockedChannel.(*model.Channel)
 	require.True(t, ok)
 	require.Equal(t, 11, locked.Id)
 	require.Equal(t, 11, info.TaskRelayInfo.VideoAssetRepairTargetChannel)
 	require.Equal(t, model.VideoAssetProviderTurboVideo, info.TaskRelayInfo.VideoAssetRepairTargetProvider)
-	require.Equal(t, map[string]string{"asset-public": "asset-upstream-old"}, info.TaskRelayInfo.VideoAssetRepairBindings)
-	require.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://asset-upstream-old")
+	require.Equal(t, map[string]string{"asset-public": "asset-upstream-new"}, info.TaskRelayInfo.VideoAssetRepairBindings)
+	require.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://asset-upstream-new")
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, "asset-public")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, 11, stored.ChannelID)
+	require.Equal(t, "asset-upstream-new", stored.UpstreamAssetID)
 }
 
 func TestOfficialVideoTaskResumesExpiredTurboAssetRepairBeforeRelay(t *testing.T) {

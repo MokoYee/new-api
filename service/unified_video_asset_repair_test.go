@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/require"
 )
@@ -860,4 +861,66 @@ func TestConcurrentRepairUnifiedTurboVideoAssetCreatesOnce(t *testing.T) {
 	require.True(t, found)
 	require.Equal(t, "asset-new", stored.UpstreamAssetID)
 	require.Equal(t, int64(1), stored.BindingVersion)
+}
+
+func TestMigrateUnifiedVideoAssetToK23ChannelPreservesPublicIDAndWaitsForActive(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	const (
+		targetChannelID = 2451
+		sourceChannelID = 2452
+		tokenID         = 2453
+	)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"k23-target-group"}}`)
+		case "CreateAsset":
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"k23-target-asset"}}`)
+		case "GetAsset":
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"k23-target-asset","GroupId":"k23-target-group","Status":"Active","URL":"https://assets.example.com/k23-target.png"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useK23MaterialTestClient(t, server)
+	insertUnifiedK23Channel(t, targetChannelID, server.URL, "default")
+	insertUnifiedK23Channel(t, sourceChannelID, "https://old-k23.example.com", "default")
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", sourceChannelID).Update("status", common.ChannelStatusManuallyDisabled).Error)
+	group := &model.VideoAssetGroup{
+		PublicGroupID: "group-k23-migration", UserID: 7, TokenID: tokenID, ChannelID: sourceChannelID,
+		Provider: model.VideoAssetProviderK23Seedance, UpstreamGroupID: "k23-old-group",
+		Name: "k23-migration", Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	asset := &model.VideoAsset{
+		PublicAssetID: "asset-k23-public", UserID: 7, TokenID: tokenID, GroupID: group.ID,
+		Model: "doubao-seedance-2-0", ChannelID: sourceChannelID, Provider: model.VideoAssetProviderK23Seedance,
+		AssetType: "Image", Status: model.VideoAssetStatusCompleted, DisplayName: "reference",
+		SourceURL: "https://cdn.example.com/k23-reference.png", UpstreamAssetID: "k23-old-asset",
+		UpstreamAssetURL: "asset://k23-old-asset",
+	}
+	require.NoError(t, model.InsertVideoAssetForActiveGroup(group, asset))
+	ctx := newUnifiedVideoMaterialTestContext(t, tokenID, "default")
+
+	migrated, materialErr := MigrateUnifiedVideoAssetsToChannel(
+		context.Background(), ctx, targetChannelID, model.VideoAssetProviderK23Seedance, []*model.VideoAsset{asset}, "request-k23-migration",
+	)
+
+	require.Nil(t, materialErr)
+	require.True(t, migrated)
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, asset.PublicAssetID, stored.PublicAssetID)
+	require.Equal(t, targetChannelID, stored.ChannelID)
+	require.Equal(t, model.VideoAssetProviderK23Seedance, stored.Provider)
+	require.Equal(t, "k23-target-asset", stored.UpstreamAssetID)
+	require.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
+	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(tokenID, group.PublicGroupID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, targetChannelID, storedGroup.ChannelID)
+	require.Equal(t, "k23-target-group", storedGroup.UpstreamGroupID)
 }

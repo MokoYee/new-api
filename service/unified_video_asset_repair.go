@@ -184,7 +184,8 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 		if asset.Status == model.VideoAssetStatusRepairFailed || asset.Status == model.VideoAssetStatusRepairUnknown {
 			return false, newUnifiedVideoMaterialError("asset_reupload_required", "The asset could not be restored. Please upload it again.", http.StatusConflict, nil)
 		}
-		if asset.Status != model.VideoAssetStatusRepairing && targetProvider == model.VideoAssetProviderTurboVideo {
+		if asset.Status != model.VideoAssetStatusRepairing && targetProvider == model.VideoAssetProviderTurboVideo &&
+			asset.ChannelID == targetChannelID && asset.Provider == targetProvider {
 			binding, adapterErr := targetAdapter.RefreshAsset(ctx, targetChannel, asset)
 			if adapterErr != nil && !adapterErr.NotFound {
 				return false, newUnifiedVideoMaterialError("asset_repair_check_failed", "The asset state could not be confirmed. Please try again later.", http.StatusBadGateway, adapterErr)

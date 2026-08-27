@@ -57,7 +57,9 @@ func RefreshPendingUnifiedVideoAssetsForTask(ctx context.Context, assets []*mode
 		channelBinding, exists := channels[channelKey]
 		if !exists {
 			channel, err := model.GetChannelById(asset.ChannelID, true)
-			if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled || channel.ChannelInfo.IsMultiKey {
+			// 渠道被禁用只代表停止接收新请求；这里是已登记素材的只读状态查询，
+			// 仍需使用原渠道确认 pending 素材，之后再由任务迁移到新渠道。
+			if err != nil || channel == nil || channel.ChannelInfo.IsMultiKey {
 				return newUnifiedVideoMaterialError(
 					"asset_channel_unavailable",
 					"The asset channel is temporarily unavailable.",

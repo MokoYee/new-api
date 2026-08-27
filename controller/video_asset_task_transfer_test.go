@@ -19,8 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 package controller
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -28,6 +32,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -124,4 +129,102 @@ func TestResolveVideoAssetsForTaskTransfersCrossTokenAssetBeforeSubmission(t *te
 	require.NoError(t, model.DB.Where("public_asset_id = ?", "asset-source-for-task").First(&source).Error)
 	assert.Equal(t, 2409, source.TokenID)
 	assert.Equal(t, 2411, source.ChannelID)
+}
+
+func TestResolveVideoAssetsForTaskMigratesOnlyReferencedAssetsFromChannelRemovedFromCurrentRoute(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	const modelName = "doubao-seedance-2-0"
+	var groupCalls atomic.Int32
+	var assetCalls atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/assets/"):
+			http.NotFound(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
+			groupCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":"target-rebound-group"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.Contains(t, string(body), `"group_id":"target-rebound-group"`)
+			assetID := fmt.Sprintf("target-asset-%d", assetCalls.Add(1))
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"id":%q,"status":"Active"}`, assetID)))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer target.Close()
+	channelSetting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: target.URL})
+	require.NoError(t, err)
+	insertVideoAssetResolveChannel(t, 2420, "default", modelName)
+	insertVideoAssetResolveChannel(t, 2421, "legacy", modelName)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 2420).Updates(map[string]any{
+		"type": constant.ChannelTypeTurboVideo, "setting": string(channelSetting), "key": "target-key",
+	}).Error)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 2421).Updates(map[string]any{
+		"type": constant.ChannelTypeTurboVideo, "setting": string(channelSetting), "key": "source-key",
+	}).Error)
+	oldGroup := &model.VideoAssetGroup{
+		PublicGroupID: "group-old-channel", UserID: 7, TokenID: 8, ChannelID: 2421,
+		Provider: model.VideoAssetProviderTurboVideo, UpstreamGroupID: "old-upstream-group",
+		Name: "old-channel", Status: model.VideoAssetGroupStatusActive,
+	}
+	targetGroup := &model.VideoAssetGroup{
+		PublicGroupID: "group-target-channel", UserID: 7, TokenID: 8, ChannelID: 2420,
+		Provider: model.VideoAssetProviderTurboVideo, UpstreamGroupID: "target-existing-group",
+		Name: "target-channel", Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(oldGroup))
+	require.NoError(t, model.InsertVideoAssetGroup(targetGroup))
+	content := make([]string, 0, 8)
+	for index := 0; index < 4; index++ {
+		publicID := fmt.Sprintf("asset-old-%d", index)
+		require.NoError(t, model.InsertVideoAssetForActiveGroup(oldGroup, &model.VideoAsset{
+			PublicAssetID: publicID, UserID: 7, TokenID: 8, GroupID: oldGroup.ID,
+			Model: modelName, ChannelID: 2421, Provider: model.VideoAssetProviderTurboVideo,
+			AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+			DisplayName: publicID, SourceURL: fmt.Sprintf("https://cdn.example.com/%s.png", publicID),
+			UpstreamAssetID: fmt.Sprintf("upstream-old-%d", index), UpstreamAssetURL: fmt.Sprintf("asset://upstream-old-%d", index),
+		}))
+		content = append(content, fmt.Sprintf(`{"type":"image_url","image_url":{"url":"asset://%s"}}`, publicID))
+	}
+	for index := 0; index < 4; index++ {
+		publicID := fmt.Sprintf("asset-target-%d", index)
+		require.NoError(t, model.InsertVideoAssetForActiveGroup(targetGroup, &model.VideoAsset{
+			PublicAssetID: publicID, UserID: 7, TokenID: 8, GroupID: targetGroup.ID,
+			Model: modelName, ChannelID: 2420, Provider: model.VideoAssetProviderTurboVideo,
+			AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+			DisplayName: publicID, SourceURL: fmt.Sprintf("https://cdn.example.com/%s.png", publicID),
+			UpstreamAssetID: fmt.Sprintf("upstream-target-%d", index), UpstreamAssetURL: fmt.Sprintf("asset://upstream-target-%d", index),
+		}))
+		content = append(content, fmt.Sprintf(`{"type":"image_url","image_url":{"url":"asset://%s"}}`, publicID))
+	}
+	ctx := newVideoAssetResolveContext(t, `{"model":"`+modelName+`","content":[`+strings.Join(content, ",")+`]}`)
+	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+	info := &relaycommon.RelayInfo{OriginModelName: modelName}
+
+	taskErr := resolveVideoAssetsForTask(ctx, info)
+
+	require.Nil(t, taskErr)
+	assert.Equal(t, int32(1), groupCalls.Load(), "只应为旧素材组创建一次目标组")
+	assert.Equal(t, int32(4), assetCalls.Load(), "只应重传本次引用中仍绑定旧渠道的四个素材")
+	body := readVideoAssetResolveBody(t, ctx)
+	for index := 0; index < 4; index++ {
+		assert.Contains(t, body, fmt.Sprintf(`asset://target-asset-%d`, index+1))
+		assert.NotContains(t, body, fmt.Sprintf(`asset://upstream-old-%d`, index))
+		stored, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(8, fmt.Sprintf("asset-old-%d", index))
+		require.NoError(t, lookupErr)
+		require.True(t, found)
+		assert.Equal(t, 2420, stored.ChannelID)
+		assert.Equal(t, fmt.Sprintf("target-asset-%d", index+1), stored.UpstreamAssetID)
+	}
+	for index := 0; index < 4; index++ {
+		assert.Contains(t, body, fmt.Sprintf(`asset://upstream-target-%d`, index))
+	}
+	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(8, oldGroup.PublicGroupID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, 2420, storedGroup.ChannelID)
+	assert.Equal(t, "target-rebound-group", storedGroup.UpstreamGroupID)
 }
