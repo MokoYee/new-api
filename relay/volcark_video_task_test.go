@@ -43,6 +43,7 @@ func TestTaskModel2VolcArkVideoTaskMatchesRunningContract(t *testing.T) {
 		"service_tier":"default",
 		"execution_expires_after":172800,
 		"generate_audio":true,
+		"output_format":"mp4",
 		"draft":false,
 		"priority":0
 	}`, string(body))
@@ -103,12 +104,13 @@ func TestTaskModel2VolcArkVideoTaskMatchesSucceededContract(t *testing.T) {
 	assert.Equal(t, 4, *response.Duration)
 	require.NotNil(t, response.FramesPerSecond)
 	assert.Equal(t, 24, *response.FramesPerSecond)
+	assert.Equal(t, "mp4", response.OutputFormat)
 
 	fields := gjson.ParseBytes(body).Map()
-	assert.Len(t, fields, 18)
+	assert.Len(t, fields, 19)
 	assert.Contains(t, fields, "error")
 	assert.Nil(t, fields["error"].Value())
-	for _, forbidden := range []string{"code", "message", "data", "task_id", "object", "progress", "metadata", "request_id", "output_format"} {
+	for _, forbidden := range []string{"code", "message", "data", "task_id", "object", "progress", "metadata", "request_id"} {
 		assert.NotContains(t, fields, forbidden)
 	}
 	assert.NotContains(t, string(body), "internal-task-must-not-leak")

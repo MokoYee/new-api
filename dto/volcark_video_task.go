@@ -40,6 +40,7 @@ type VolcArkVideoTaskResponse struct {
 	ServiceTier           string                        `json:"service_tier"`
 	ExecutionExpiresAfter int                           `json:"execution_expires_after"`
 	GenerateAudio         bool                          `json:"generate_audio"`
+	OutputFormat          string                        `json:"output_format,omitempty"`
 	Draft                 bool                          `json:"draft"`
 	Priority              int                           `json:"priority"`
 }

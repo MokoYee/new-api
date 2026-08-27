@@ -122,6 +122,7 @@ func applyVolcArkTaskContext(response *dto.VolcArkVideoTaskResponse, context *mo
 		response.ExecutionExpiresAfter = context.ExecutionExpiresAfter
 	}
 	response.GenerateAudio = context.GenerateAudio
+	response.OutputFormat = context.OutputFormat
 	response.Draft = context.Draft
 	response.Priority = context.Priority
 	response.SafetyIdentifier = context.SafetyIdentifier
@@ -140,6 +141,9 @@ func applyVolcArkTaskData(response *dto.VolcArkVideoTaskResponse, data []byte) {
 	}
 	if value, ok := firstVolcArkTaskDataBool(data, "generate_audio"); ok {
 		response.GenerateAudio = value
+	}
+	if value := firstVolcArkTaskDataString(data, "output_format"); value != "" {
+		response.OutputFormat = value
 	}
 	if value, ok := firstVolcArkTaskDataBool(data, "draft"); ok {
 		response.Draft = value
