@@ -450,6 +450,20 @@ func applyUnifiedVideoMaterialChannelContext(c *gin.Context, channel *model.Chan
 	common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
 }
 
+// applyUnifiedVideoMaterialBindingContext 先写入资源持久化的渠道绑定。
+// 即使渠道已被删除或配置失效，素材操作日志仍能保留原渠道 ID 和 Provider 供管理员排查。
+func applyUnifiedVideoMaterialBindingContext(c *gin.Context, channelID int, provider string) {
+	if c == nil {
+		return
+	}
+	if channelID > 0 {
+		c.Set("channel_id", channelID)
+	}
+	if provider = strings.TrimSpace(provider); provider != "" {
+		c.Set("video_material_provider", provider)
+	}
+}
+
 func logUnifiedVideoMaterialChannelSelectionFailure(c *gin.Context, selectionErr *UnifiedVideoMaterialError, ids []int) {
 	if c == nil || c.Request == nil || selectionErr == nil {
 		return
@@ -670,6 +684,7 @@ func GetUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, requestedProjectNa
 	if !found || group.ProjectName != projectName {
 		return nil, unifiedVideoMaterialGroupNotFound("The asset group does not exist or is not accessible.")
 	}
+	applyUnifiedVideoMaterialBindingContext(c, group.ChannelID, group.Provider)
 	return group, nil
 }
 
@@ -699,13 +714,18 @@ func UpdateUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkUpdateAssetGrou
 		}
 	}
 	if _, supportsUpstreamUpdate := videoMaterialAdapterForProvider(group.Provider).(videoMaterialGroupUpdater); supportsUpstreamUpdate && strings.TrimSpace(group.UpstreamGroupID) != "" {
-		channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, false)
+		channel, adapter, channelErr := loadBoundUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider)
 		if channelErr != nil {
 			return nil, channelErr
 		}
 		updater, ok := adapter.(videoMaterialGroupUpdater)
 		if !ok {
-			return nil, newUnifiedVideoMaterialError("asset_adapter_invalid", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, nil)
+			return nil, newUnifiedVideoMaterialError(
+				"asset_channel_binding_unavailable",
+				"The channel bound to this material resource is unavailable. Please contact the administrator.",
+				http.StatusServiceUnavailable,
+				fmt.Errorf("bound video material group update capability changed"),
+			)
 		}
 		if adapterErr := updater.UpdateGroup(c.Request.Context(), channel, group.UpstreamGroupID, videoMaterialGroupInput{
 			Name: name, Description: description, GroupType: group.GroupType,
@@ -745,7 +765,7 @@ func DeleteUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, projectName str
 	var adapter videoMaterialAdapter
 	if strings.TrimSpace(group.UpstreamGroupID) != "" {
 		var channelErr *UnifiedVideoMaterialError
-		channel, adapter, channelErr = loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, false)
+		channel, adapter, channelErr = loadBoundUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider)
 		if channelErr != nil {
 			return channelErr
 		}
@@ -800,6 +820,17 @@ func RequestUnifiedVideoAssetGroupCascadeDeletion(c *gin.Context, publicGroupID,
 			return nil
 		}
 		return groupErr
+	}
+	if group.Status == model.VideoAssetGroupStatusDeleting && group.CascadeDeleteAt > 0 {
+		return nil
+	}
+	if group.Status != model.VideoAssetGroupStatusActive {
+		return newUnifiedVideoMaterialError("asset_group_not_active", "The asset group cannot be deleted in its current state.", http.StatusConflict, nil)
+	}
+	if strings.TrimSpace(group.UpstreamGroupID) != "" {
+		if _, _, channelErr := loadBoundUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider); channelErr != nil {
+			return channelErr
+		}
 	}
 	claimedGroup, claimed, err := model.ClaimVideoAssetGroupCascadeDeletion(
 		group.TokenID,
@@ -1187,6 +1218,7 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		}
 		return nil, unifiedVideoMaterialAssetNotFound("The asset does not exist or is not accessible.")
 	}
+	applyUnifiedVideoMaterialBindingContext(c, asset.ChannelID, asset.Provider)
 	var group *model.VideoAssetGroup
 	if asset.GroupID > 0 {
 		group, found, err = model.GetVideoAssetGroupByTokenAndID(asset.TokenID, asset.GroupID)
@@ -1201,43 +1233,50 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		}
 	}
 
-	channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider, false)
 	status := strings.ToLower(strings.TrimSpace(asset.Status))
 	refreshAllowed := status != model.VideoAssetStatusDeleting && status != model.VideoAssetStatusRepairing && status != model.VideoAssetStatusRepairFailed && status != model.VideoAssetStatusRepairUnknown
-	if channelErr == nil && refreshAllowed {
-		binding, adapterErr := adapter.RefreshAsset(c.Request.Context(), channel, asset)
-		if adapterErr != nil && adapterErr.NotFound {
-			updated, updateErr := model.UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, model.VideoAssetUpdate{
-				Status:        common.GetPointer("stale"),
-				Error:         common.GetPointer("upstream asset is not available"),
-				RequireStatus: common.GetPointer(asset.Status),
-			})
-			if updateErr != nil {
-				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", updateErr)
-			}
-			if updated {
-				asset.Status = "stale"
-				asset.Error = "upstream asset is not available"
-			}
-			if strictUpstreamNotFound {
-				return nil, unifiedVideoMaterialAssetNotFound("The asset does not exist or is not accessible.")
-			}
-		} else if adapterErr != nil && strings.TrimSpace(adapterErr.UpstreamCode) != "" && strings.TrimSpace(adapterErr.UpstreamMessage) != "" {
-			if !strictUpstreamNotFound {
-				logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed trace_id=%s token_id=%d asset_id=%s err=%v", c.GetString(common.RequestIdKey), asset.TokenID, asset.PublicAssetID, adapterErr))
-				return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
-			}
-			return nil, unifiedVideoMaterialUpstreamError("asset_get_failed", "The asset could not be queried. Please try again later.", adapterErr)
-		} else if adapterErr != nil {
-			if !strictUpstreamNotFound {
-				logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed trace_id=%s token_id=%d asset_id=%s err=%v", c.GetString(common.RequestIdKey), asset.TokenID, asset.PublicAssetID, adapterErr))
-				return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
-			}
-			return nil, unifiedVideoMaterialUpstreamError("asset_get_failed", "The asset could not be queried. Please try again later.", adapterErr)
-		} else if binding != nil {
-			if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding, ""); applyErr != nil {
-				return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", applyErr)
-			}
+	if !refreshAllowed || strings.TrimSpace(asset.UpstreamAssetID) == "" {
+		return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
+	}
+	channel, adapter, channelErr := loadBoundUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider)
+	if channelErr != nil {
+		if strictUpstreamNotFound {
+			return nil, channelErr
+		}
+		return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
+	}
+	binding, adapterErr := adapter.RefreshAsset(c.Request.Context(), channel, asset)
+	if adapterErr != nil && adapterErr.NotFound {
+		updated, updateErr := model.UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, model.VideoAssetUpdate{
+			Status:        common.GetPointer("stale"),
+			Error:         common.GetPointer("upstream asset is not available"),
+			RequireStatus: common.GetPointer(asset.Status),
+		})
+		if updateErr != nil {
+			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", updateErr)
+		}
+		if updated {
+			asset.Status = "stale"
+			asset.Error = "upstream asset is not available"
+		}
+		if strictUpstreamNotFound {
+			return nil, unifiedVideoMaterialAssetNotFound("The asset does not exist or is not accessible.")
+		}
+	} else if adapterErr != nil && strings.TrimSpace(adapterErr.UpstreamCode) != "" && strings.TrimSpace(adapterErr.UpstreamMessage) != "" {
+		if !strictUpstreamNotFound {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed trace_id=%s token_id=%d asset_id=%s err=%v", c.GetString(common.RequestIdKey), asset.TokenID, asset.PublicAssetID, adapterErr))
+			return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
+		}
+		return nil, unifiedVideoMaterialUpstreamError("asset_get_failed", "The asset could not be queried. Please try again later.", adapterErr)
+	} else if adapterErr != nil {
+		if !strictUpstreamNotFound {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed trace_id=%s token_id=%d asset_id=%s err=%v", c.GetString(common.RequestIdKey), asset.TokenID, asset.PublicAssetID, adapterErr))
+			return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
+		}
+		return nil, unifiedVideoMaterialUpstreamError("asset_get_failed", "The asset could not be queried. Please try again later.", adapterErr)
+	} else if binding != nil {
+		if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding, ""); applyErr != nil {
+			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", applyErr)
 		}
 	}
 	return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
@@ -1247,6 +1286,10 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 	if req.Name == nil {
 		return nil, invalidUnifiedVideoMaterialRequest(fmt.Errorf("Name is required"))
 	}
+	name := strings.TrimSpace(*req.Name)
+	if err := validateUnifiedVideoMaterialName(name); err != nil {
+		return nil, invalidUnifiedVideoMaterialRequest(err)
+	}
 	record, assetErr := GetUnifiedVideoAssetForUnifiedAPI(c, req.ID, req.ProjectName)
 	if assetErr != nil {
 		return nil, assetErr
@@ -1254,18 +1297,19 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 	if record.Asset.Status == model.VideoAssetStatusRepairing {
 		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored and cannot be updated at this time.", http.StatusConflict, nil)
 	}
-	name := strings.TrimSpace(*req.Name)
-	if err := validateUnifiedVideoMaterialName(name); err != nil {
-		return nil, invalidUnifiedVideoMaterialRequest(err)
-	}
 	if _, supportsUpstreamUpdate := videoMaterialAdapterForProvider(record.Asset.Provider).(videoMaterialAssetUpdater); supportsUpstreamUpdate && strings.TrimSpace(record.Asset.UpstreamAssetID) != "" {
-		channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, record.Asset.ChannelID, record.Asset.Provider, false)
+		channel, adapter, channelErr := loadBoundUnifiedVideoMaterialChannel(c, record.Asset.ChannelID, record.Asset.Provider)
 		if channelErr != nil {
 			return nil, channelErr
 		}
 		updater, ok := adapter.(videoMaterialAssetUpdater)
 		if !ok {
-			return nil, newUnifiedVideoMaterialError("asset_adapter_invalid", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, nil)
+			return nil, newUnifiedVideoMaterialError(
+				"asset_channel_binding_unavailable",
+				"The channel bound to this material resource is unavailable. Please contact the administrator.",
+				http.StatusServiceUnavailable,
+				fmt.Errorf("bound video material asset update capability changed"),
+			)
 		}
 		if adapterErr := updater.UpdateAsset(c.Request.Context(), channel, record.Asset.UpstreamAssetID, name); adapterErr != nil {
 			return nil, unifiedVideoMaterialUpstreamError("asset_update_failed", "The asset could not be updated. Please try again later.", adapterErr)
@@ -1286,6 +1330,12 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 }
 
 func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) *UnifiedVideoMaterialError {
+	if strings.TrimSpace(publicAssetID) == "" {
+		return invalidUnifiedVideoMaterialRequestWithArkCode(
+			fmt.Errorf("Id is required"),
+			"MissingParameter.AssetID",
+		)
+	}
 	record, assetErr := GetUnifiedVideoAssetForUnifiedAPI(c, publicAssetID, projectName)
 	if assetErr != nil {
 		if assetErr.StatusCode == http.StatusNotFound {
@@ -1305,7 +1355,7 @@ func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) 
 	var adapter videoMaterialAdapter
 	if strings.TrimSpace(asset.UpstreamAssetID) != "" {
 		var channelErr *UnifiedVideoMaterialError
-		channel, adapter, channelErr = loadUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider, false)
+		channel, adapter, channelErr = loadBoundUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider)
 		if channelErr != nil {
 			return channelErr
 		}
@@ -1586,14 +1636,55 @@ func discardUnboundVideoMaterialGroup(c *gin.Context, channel *model.Channel, ad
 	}
 }
 
-func loadUnifiedVideoMaterialChannel(c *gin.Context, channelID int, provider string, requireCurrentGroup bool) (*model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {
+func loadVideoMaterialChannelBinding(channelID int, provider string) (*model.Channel, videoMaterialAdapter, error) {
+	provider = strings.TrimSpace(provider)
+	if channelID <= 0 || provider == "" {
+		return nil, nil, fmt.Errorf("video material channel binding is invalid")
+	}
 	channel, err := model.GetChannelById(channelID, true)
-	if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled || channel.ChannelInfo.IsMultiKey {
-		return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, err)
+	if err != nil {
+		return nil, nil, fmt.Errorf("load video material channel binding: %w", err)
+	}
+	if channel == nil {
+		return nil, nil, fmt.Errorf("video material channel binding does not exist")
+	}
+	if channel.ChannelInfo.IsMultiKey {
+		return channel, nil, fmt.Errorf("bound video material channel uses an indeterminate credential")
 	}
 	adapter := videoMaterialAdapterForChannel(channel)
-	if adapter == nil || adapter.Provider() != provider || adapter.ValidateChannel(channel) != nil {
-		return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, nil)
+	if adapter == nil || adapter.Provider() != provider {
+		return channel, nil, fmt.Errorf("bound video material adapter is unavailable")
+	}
+	if err := adapter.ValidateChannel(channel); err != nil {
+		return channel, nil, fmt.Errorf("validate bound video material channel: %w", err)
+	}
+	return channel, adapter, nil
+}
+
+func loadBoundUnifiedVideoMaterialChannel(c *gin.Context, channelID int, provider string) (*model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {
+	applyUnifiedVideoMaterialBindingContext(c, channelID, provider)
+	channel, adapter, err := loadVideoMaterialChannelBinding(channelID, provider)
+	if channel != nil && c != nil {
+		c.Set("channel_name", channel.Name)
+		common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
+	}
+	if err != nil {
+		return nil, nil, newUnifiedVideoMaterialError(
+			"asset_channel_binding_unavailable",
+			"The channel bound to this material resource is unavailable. Please contact the administrator.",
+			http.StatusServiceUnavailable,
+			err,
+		)
+	}
+	applyUnifiedVideoMaterialChannelContext(c, channel, adapter)
+	return channel, adapter, nil
+}
+
+func loadUnifiedVideoMaterialChannel(c *gin.Context, channelID int, provider string, requireCurrentGroup bool) (*model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {
+	applyUnifiedVideoMaterialBindingContext(c, channelID, provider)
+	channel, adapter, err := loadVideoMaterialChannelBinding(channelID, provider)
+	if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled {
+		return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, err)
 	}
 	if requireCurrentGroup {
 		specificChannelID, specificChannelErr := unifiedVideoMaterialSpecificChannelID(c)
@@ -1602,10 +1693,7 @@ func loadUnifiedVideoMaterialChannel(c *gin.Context, channelID int, provider str
 			return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The channel bound to the asset group has changed. Please create the asset group and assets again.", http.StatusConflict, specificChannelErr)
 		}
 	}
-	c.Set("channel_id", channel.Id)
-	c.Set("channel_name", channel.Name)
-	c.Set("video_material_provider", adapter.Provider())
-	common.SetContextKey(c, constant.ContextKeyChannelStatusCodeMapping, channel.GetStatusCodeMapping())
+	applyUnifiedVideoMaterialChannelContext(c, channel, adapter)
 	return channel, adapter, nil
 }
 

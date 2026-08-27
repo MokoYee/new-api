@@ -28,6 +28,7 @@ func TestUnifiedVideoAssetGroupCascadeDeletionReturnsBeforeUpstreamCleanup(t *te
 	}))
 	t.Cleanup(server.Close)
 	insertUnifiedTurboChannel(t, 2101, server.URL, "default", false)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 2101).Update("status", common.ChannelStatusManuallyDisabled).Error)
 
 	group := &model.VideoAssetGroup{
 		PublicGroupID: "group-async-delete", UserID: 7, TokenID: 8101, ChannelID: 2101,

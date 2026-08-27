@@ -212,20 +212,9 @@ func deleteVideoAssetGroupChildBindings(ctx context.Context, asset *model.VideoA
 }
 
 func loadVideoAssetCleanupAdapter(channelID int, provider string) (*model.Channel, videoMaterialAdapter, error) {
-	provider = strings.TrimSpace(provider)
-	if channelID <= 0 || provider == "" {
-		return nil, nil, fmt.Errorf("video asset cleanup channel binding is invalid")
-	}
-	channel, err := model.GetChannelById(channelID, true)
+	channel, adapter, err := loadVideoMaterialChannelBinding(channelID, provider)
 	if err != nil {
-		return nil, nil, fmt.Errorf("load video asset cleanup channel: %w", err)
-	}
-	adapter := videoMaterialAdapterForChannel(channel)
-	if adapter == nil || adapter.Provider() != provider {
-		return nil, nil, fmt.Errorf("video asset cleanup adapter is unavailable")
-	}
-	if err := adapter.ValidateChannel(channel); err != nil {
-		return nil, nil, fmt.Errorf("validate video asset cleanup channel: %w", err)
+		return nil, nil, fmt.Errorf("load video asset cleanup binding: %w", err)
 	}
 	return channel, adapter, nil
 }

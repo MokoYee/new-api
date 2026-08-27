@@ -1077,6 +1077,11 @@ func TestUnifiedTurboVideoMaterialLifecycleUsesLocalPublicIDs(t *testing.T) {
 			_, _ = w.Write([]byte(`{"items":[]}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/upstream-asset":
 			_, _ = w.Write([]byte(`{"id":"upstream-asset","name":"reference","status":"completed"}`))
+		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/groups/upstream-group":
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.JSONEq(t, `{"name":"campaign-renamed","description":"demo"}`, string(body))
+			_, _ = w.Write([]byte(`{"id":"upstream-group","name":"campaign-renamed"}`))
 		case r.Method == http.MethodPut && r.URL.Path == "/api/v1/assets/upstream-asset":
 			body, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
@@ -1128,9 +1133,28 @@ func TestUnifiedTurboVideoMaterialLifecycleUsesLocalPublicIDs(t *testing.T) {
 	require.NotNil(t, materialErr)
 	assert.Equal(t, "asset_not_found", materialErr.Code)
 
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("status", common.ChannelStatusManuallyDisabled).Error)
+	newResourceContext := newUnifiedVideoMaterialTestContext(t, 8, "default")
+	newResourceChannel, _, newResourceErr := SelectUnifiedVideoMaterialChannel(newResourceContext)
+	require.Nil(t, newResourceChannel)
+	require.NotNil(t, newResourceErr)
+	assert.Equal(t, "asset_channel_unavailable", newResourceErr.Code, "禁用渠道不能承接新资源")
+
+	require.Nil(t, RefreshPendingUnifiedVideoAssetsForTask(context.Background(), []*model.VideoAsset{record.Asset}))
+	assert.Equal(t, model.VideoAssetStatusCompleted, record.Asset.Status)
 	refreshed, materialErr := GetUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, "")
 	require.Nil(t, materialErr)
 	assert.Equal(t, "completed", refreshed.Asset.Status)
+	assert.Equal(t, 1, ctx.GetInt("channel_id"))
+	assert.Equal(t, "turbo-material", ctx.GetString("channel_name"))
+	assert.Equal(t, model.VideoAssetProviderTurboVideo, ctx.GetString("video_material_provider"))
+
+	groupName := "campaign-renamed"
+	updatedGroup, materialErr := UpdateUnifiedVideoAssetGroup(ctx, dto.VolcArkUpdateAssetGroupRequest{
+		ID: group.PublicGroupID, Name: &groupName,
+	})
+	require.Nil(t, materialErr)
+	assert.Equal(t, groupName, updatedGroup.Name)
 
 	newName := "renamed"
 	updated, materialErr := UpdateUnifiedVideoAsset(ctx, dto.VolcArkUpdateAssetRequest{ID: record.Asset.PublicAssetID, Name: &newName})
@@ -1145,6 +1169,47 @@ func TestUnifiedTurboVideoMaterialLifecycleUsesLocalPublicIDs(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, found)
 	assert.Zero(t, collectionListCalls)
+}
+
+func TestUnifiedVideoMaterialBindingFailureKeepsPersistedLogContext(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	require.NoError(t, model.DB.Create(&model.Channel{
+		Id: 2001, Type: 0, Key: "unused", Status: common.ChannelStatusManuallyDisabled,
+		Name: "retired-material-channel", Group: "default",
+	}).Error)
+	asset := &model.VideoAsset{
+		PublicAssetID: "asset-retired-binding", UserID: 7, TokenID: 2001,
+		ChannelID: 2001, Provider: model.VideoAssetProviderTurboVideo,
+		Status: model.VideoAssetStatusCompleted, UpstreamAssetID: "upstream-retired-binding",
+	}
+	require.NoError(t, model.InsertVideoAsset(asset))
+	ctx := newUnifiedVideoMaterialTestContext(t, asset.TokenID, "default")
+
+	record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
+
+	require.Nil(t, record)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_channel_binding_unavailable", materialErr.Code)
+	assert.Equal(t, http.StatusServiceUnavailable, materialErr.StatusCode)
+	assert.Equal(t, asset.ChannelID, ctx.GetInt("channel_id"))
+	assert.Equal(t, "retired-material-channel", ctx.GetString("channel_name"))
+	assert.Equal(t, asset.Provider, ctx.GetString("video_material_provider"))
+
+	missingAsset := &model.VideoAsset{
+		PublicAssetID: "asset-missing-binding", UserID: 7, TokenID: 2002,
+		ChannelID: 2999, Provider: model.VideoAssetProviderTurboVideo,
+		Status: model.VideoAssetStatusCompleted, UpstreamAssetID: "upstream-missing-binding",
+	}
+	require.NoError(t, model.InsertVideoAsset(missingAsset))
+	missingContext := newUnifiedVideoMaterialTestContext(t, missingAsset.TokenID, "default")
+
+	missingRecord, missingErr := GetUnifiedVideoAssetForUnifiedAPI(missingContext, missingAsset.PublicAssetID, "")
+
+	require.Nil(t, missingRecord)
+	require.NotNil(t, missingErr)
+	assert.Equal(t, "asset_channel_binding_unavailable", missingErr.Code)
+	assert.Equal(t, missingAsset.ChannelID, missingContext.GetInt("channel_id"))
+	assert.Equal(t, missingAsset.Provider, missingContext.GetString("video_material_provider"))
 }
 
 func TestUnifiedVideoMaterialGetTurboAssetPersistsStructuredUpstreamFailure(t *testing.T) {

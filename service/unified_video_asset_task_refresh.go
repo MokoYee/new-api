@@ -56,30 +56,12 @@ func RefreshPendingUnifiedVideoAssetsForTask(ctx context.Context, assets []*mode
 		channelKey := fmt.Sprintf("%d:%s", asset.ChannelID, asset.Provider)
 		channelBinding, exists := channels[channelKey]
 		if !exists {
-			channel, err := model.GetChannelById(asset.ChannelID, true)
-			// 渠道被禁用只代表停止接收新请求；这里是已登记素材的只读状态查询，
-			// 仍需使用原渠道确认 pending 素材，之后再由任务迁移到新渠道。
-			if err != nil || channel == nil || channel.ChannelInfo.IsMultiKey {
+			// 渠道被禁用只代表停止接收新资源；已登记素材必须继续按原绑定查询状态。
+			channel, channelAdapter, err := loadVideoMaterialChannelBinding(asset.ChannelID, asset.Provider)
+			if err != nil {
 				return newUnifiedVideoMaterialError(
-					"asset_channel_unavailable",
-					"The asset channel is temporarily unavailable.",
-					http.StatusConflict,
-					err,
-				)
-			}
-			channelAdapter := videoMaterialAdapterForChannel(channel)
-			if channelAdapter == nil || channelAdapter.Provider() != asset.Provider {
-				return newUnifiedVideoMaterialError(
-					"asset_channel_unavailable",
-					"The asset channel is temporarily unavailable.",
-					http.StatusConflict,
-					nil,
-				)
-			}
-			if err := channelAdapter.ValidateChannel(channel); err != nil {
-				return newUnifiedVideoMaterialError(
-					"asset_channel_unavailable",
-					"The asset channel is temporarily unavailable.",
+					"asset_channel_binding_unavailable",
+					"The channel bound to this material resource is unavailable. Please contact the administrator.",
 					http.StatusConflict,
 					err,
 				)

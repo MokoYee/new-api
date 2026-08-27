@@ -382,7 +382,7 @@ func updateTurboVideoCompatibleAsset(c *gin.Context, asset *model.VideoAsset, na
 	_, supportsUpstreamUpdate := videoMaterialAdapterForProvider(asset.Provider).(videoMaterialAssetUpdater)
 	updateUpstream := supportsUpstreamUpdate && strings.TrimSpace(asset.UpstreamAssetID) != ""
 	if updateUpstream {
-		channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider, true)
+		channel, adapter, channelErr := loadBoundUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider)
 		if channelErr == nil {
 			updater, ok := adapter.(videoMaterialAssetUpdater)
 			if !ok {
@@ -417,11 +417,12 @@ func deleteTurboVideoCompatibleAsset(c *gin.Context, asset *model.VideoAsset) *U
 	if asset == nil || !isTurboVideoCompatibleMaterialProvider(asset.Provider) {
 		return nil
 	}
+	applyUnifiedVideoMaterialBindingContext(c, asset.ChannelID, asset.Provider)
 	if strings.TrimSpace(asset.UpstreamAssetID) == "" {
-		return DeleteUnifiedVideoAsset(c, asset.PublicAssetID, "")
+		return DeleteUnifiedVideoAsset(c, asset.PublicAssetID, asset.ProjectName)
 	}
-	if _, _, channelErr := loadUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider, true); channelErr == nil {
-		return DeleteUnifiedVideoAsset(c, asset.PublicAssetID, "")
+	if _, _, channelErr := loadBoundUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider); channelErr == nil {
+		return DeleteUnifiedVideoAsset(c, asset.PublicAssetID, asset.ProjectName)
 	}
 	return deleteTurboVideoCompatibleAssetLocally(asset)
 }
@@ -454,11 +455,12 @@ func deleteTurboVideoCompatibleGroup(c *gin.Context, group *model.VideoAssetGrou
 	if group == nil || !isTurboVideoCompatibleMaterialProvider(group.Provider) {
 		return nil
 	}
-	if group.Provider != model.VideoAssetProviderTurboVideo || strings.TrimSpace(group.UpstreamGroupID) == "" {
-		return DeleteUnifiedVideoAssetGroup(c, group.PublicGroupID, "")
+	applyUnifiedVideoMaterialBindingContext(c, group.ChannelID, group.Provider)
+	if strings.TrimSpace(group.UpstreamGroupID) == "" {
+		return DeleteUnifiedVideoAssetGroup(c, group.PublicGroupID, group.ProjectName)
 	}
-	if _, _, channelErr := loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true); channelErr == nil {
-		return DeleteUnifiedVideoAssetGroup(c, group.PublicGroupID, "")
+	if _, _, channelErr := loadBoundUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider); channelErr == nil {
+		return DeleteUnifiedVideoAssetGroup(c, group.PublicGroupID, group.ProjectName)
 	}
 
 	claimedGroup, claimed, err := model.ClaimVideoAssetGroupDeletion(group.TokenID, group.PublicGroupID)
@@ -492,6 +494,7 @@ func getTurboVideoCompatibleGroup(c *gin.Context, publicGroupID string) (*model.
 	if !found || !isTurboVideoCompatibleMaterialProvider(group.Provider) {
 		return nil, unifiedVideoMaterialNotFound("素材组不存在或无权访问。")
 	}
+	applyUnifiedVideoMaterialBindingContext(c, group.ChannelID, group.Provider)
 	return group, nil
 }
 
@@ -503,18 +506,7 @@ func getTurboVideoCompatibleAsset(c *gin.Context, publicAssetID string) (*Unifie
 	if !found || !isTurboVideoCompatibleMaterialProvider(asset.Provider) {
 		return nil, unifiedVideoMaterialNotFound("素材不存在或无权访问。")
 	}
-	if _, _, channelErr := loadUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider, true); channelErr != nil {
-		// 运营切换路由表示旧上游已不再可靠。详情直接返回本地快照，
-		// 真正提交任务时再由统一修复链路按 SourceURL 重传到当前渠道。
-		var group *model.VideoAssetGroup
-		if asset.GroupID > 0 {
-			group, _, err = model.GetVideoAssetGroupByTokenAndID(asset.TokenID, asset.GroupID)
-			if err != nil {
-				return nil, unifiedVideoMaterialStorageError("asset_get_failed", "素材查询失败，请稍后重试。", err)
-			}
-		}
-		return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
-	}
+	applyUnifiedVideoMaterialBindingContext(c, asset.ChannelID, asset.Provider)
 	return GetUnifiedVideoAsset(c, asset.PublicAssetID, asset.ProjectName)
 }
 

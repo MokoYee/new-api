@@ -62,6 +62,7 @@ func TestUnifiedVideoVisualValidationCreatesAndRegistersK23Group(t *testing.T) {
 	require.Nil(t, materialErr)
 	require.NotNil(t, created)
 	assert.Equal(t, "vvs-unified-session", created.BytedToken)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 190).Update("status", common.ChannelStatusManuallyDisabled).Error)
 
 	resultContext := newUnifiedVideoMaterialTestContext(t, 1900, "default")
 	result, materialErr := GetUnifiedVideoVisualValidationResult(resultContext, dto.VolcArkGetVisualValidateResultRequest{
@@ -70,6 +71,8 @@ func TestUnifiedVideoVisualValidationCreatesAndRegistersK23Group(t *testing.T) {
 	require.Nil(t, materialErr)
 	require.NotNil(t, result)
 	assert.Equal(t, "group-unified-liveness", result.GroupID)
+	assert.Equal(t, 190, resultContext.GetInt("channel_id"))
+	assert.Equal(t, "k23-material", resultContext.GetString("channel_name"))
 
 	replayed, materialErr := GetUnifiedVideoVisualValidationResult(resultContext, dto.VolcArkGetVisualValidateResultRequest{
 		BytedToken: created.BytedToken, ProjectName: "default",

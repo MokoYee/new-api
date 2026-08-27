@@ -345,12 +345,14 @@ func TestProxyVideoMaterialLocallyUpdatesAndDeletesWithoutReplacementChannel(t *
 	assert.False(t, found)
 }
 
-func TestProxyVideoMaterialReadsLocalAssetAfterLegacyChannelLeavesRoute(t *testing.T) {
+func TestProxyVideoMaterialReadsBoundAssetAfterLegacyChannelLeavesRoute(t *testing.T) {
 	setupVideoAssetServiceTestDB(t)
 	legacyCalls := 0
 	legacyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		legacyCalls++
-		http.Error(w, "legacy channel must not be queried", http.StatusServiceUnavailable)
+		require.Equal(t, http.MethodGet, r.Method)
+		require.Equal(t, "/api/v1/assets/upstream-old", r.URL.Path)
+		_, _ = w.Write([]byte(`{"id":"upstream-old","status":"Active"}`))
 	}))
 	t.Cleanup(legacyServer.Close)
 	insertUnifiedTurboChannel(t, 1901, legacyServer.URL, "legacy", false)
@@ -377,7 +379,7 @@ func TestProxyVideoMaterialReadsLocalAssetAfterLegacyChannelLeavesRoute(t *testi
 	require.Equal(t, http.StatusOK, response.StatusCode)
 	assert.Equal(t, "asset-local-after-switch", gjson.GetBytes(response.Body, "asset_id").String())
 	assert.Equal(t, "asset://asset-local-after-switch", gjson.GetBytes(response.Body, "asset_url").String())
-	assert.Zero(t, legacyCalls)
+	assert.Equal(t, 1, legacyCalls)
 	assert.Zero(t, currentCalls)
 }
 

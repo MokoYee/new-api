@@ -194,13 +194,14 @@ func GetUnifiedVideoVisualValidationResult(c *gin.Context, req dto.VolcArkGetVis
 	if !found || session == nil || session.ProjectName != projectName {
 		return nil, newUnifiedVideoMaterialError("visual_validation_session_not_found", "The visual validation session does not exist or is not accessible.", http.StatusNotFound, nil)
 	}
+	applyUnifiedVideoMaterialBindingContext(c, session.ChannelID, session.Provider)
 	if strings.TrimSpace(session.GroupID) != "" {
 		return &dto.VolcArkGetVisualValidateResultResult{GroupID: session.GroupID}, nil
 	}
 	if session.ExpiresAt <= common.GetTimestamp() {
 		return nil, newUnifiedVideoMaterialError("visual_validation_session_expired", "The visual validation session has expired.", http.StatusGone, nil)
 	}
-	channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, session.ChannelID, session.Provider, false)
+	channel, adapter, channelErr := loadBoundUnifiedVideoMaterialChannel(c, session.ChannelID, session.Provider)
 	if channelErr != nil {
 		return nil, channelErr
 	}

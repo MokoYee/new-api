@@ -395,7 +395,7 @@ func unifiedVideoMaterialPlatformExtension(code string) bool {
 	switch code {
 	case "insufficient_user_quota", "QuotaWriteQPMExceeded",
 		"idempotency_key_conflict", "idempotency_request_in_progress", "idempotency_request_failed",
-		"asset_channel_not_configured", "asset_channel_unavailable", "asset_channel_ambiguous",
+		"asset_channel_not_configured", "asset_channel_unavailable", "asset_channel_binding_unavailable", "asset_channel_ambiguous",
 		"asset_capacity_unavailable",
 		"asset_group_not_active", "asset_group_not_empty", "asset_group_binding_changed",
 		"asset_group_delete_in_progress", "asset_group_create_result_unknown", "asset_group_delete_result_unknown",

@@ -488,12 +488,12 @@ func TestRunVVDanceAssetPollingOncePersistsArkFailure(t *testing.T) {
 	}, time.Second, 10*time.Millisecond)
 }
 
-func TestRunVVDanceAssetPollingOnceDefersDisabledChannel(t *testing.T) {
+func TestRunVVDanceAssetPollingOnceContinuesOnDisabledBoundChannel(t *testing.T) {
 	setupVVDanceAssetTestDB(t)
 	var calls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
-		writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
+		writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"upstream-1","Status":"Active","URL":"https://ark-media.example.com/reference.png"}}`)
 	}))
 	defer server.Close()
 	insertVVDanceAssetTestChannel(t, 1, server.URL, "default", common.ChannelStatusManuallyDisabled)
@@ -506,7 +506,11 @@ func TestRunVVDanceAssetPollingOnceDefersDisabledChannel(t *testing.T) {
 	summary, err := RunVVDanceAssetPollingOnce(context.Background(), "test-owner")
 
 	require.NoError(t, err)
-	assert.Equal(t, 1, summary.Errors)
-	assert.Equal(t, 1, summary.Deferred)
-	assert.Zero(t, calls.Load())
+	assert.Equal(t, 1, summary.Updated)
+	assert.Zero(t, summary.Errors)
+	assert.EqualValues(t, 1, calls.Load())
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, "asset-public")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
 }

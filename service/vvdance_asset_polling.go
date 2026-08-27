@@ -91,9 +91,6 @@ func RunVVDanceAssetPollingOnce(ctx context.Context, owner string) (VVDanceAsset
 
 		channel, channelErr := model.GetChannelById(channelID, true)
 		var client *vvdanceMaterialClient
-		if channelErr == nil && channel.Status != common.ChannelStatusEnabled {
-			channelErr = fmt.Errorf("asset channel is disabled")
-		}
 		if channelErr == nil {
 			client, channelErr = newVVDanceMaterialClient(channel)
 		}
