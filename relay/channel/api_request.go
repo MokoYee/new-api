@@ -578,10 +578,16 @@ func DoTaskApiRequest(a TaskAdaptor, c *gin.Context, info *common.RelayInfo, req
 			logVideoUpstreamRequest(c, info, a.GetChannelName(), attempt, fullRequestURL, nil, 0, true, nil, filterFlag)
 		} else {
 			req.Body = &videoUpstreamCapturedBody{
-				ReadCloser: req.Body,
-				limit:      videoUpstreamLogBodyLimit,
-				expected:   req.ContentLength,
-				finish: func(preview []byte, total int64, complete bool, readErr error) {
+				ReadCloser:       req.Body,
+				limit:            videoUpstreamLogBodyLimit,
+				expected:         req.ContentLength,
+				structuredTooBig: req.ContentLength > common2.StructuredJSONLogInputLimit,
+				finish: func(preview, structuredBody []byte, total int64, complete, structuredComplete bool, readErr error) {
+					if structuredComplete {
+						preview = structuredBody
+						total = int64(len(structuredBody))
+						complete = true
+					}
 					logVideoUpstreamRequest(c, info, a.GetChannelName(), attempt, fullRequestURL, preview, total, complete, readErr, filterFlag)
 				},
 			}
@@ -604,10 +610,16 @@ func DoTaskApiRequest(a TaskAdaptor, c *gin.Context, info *common.RelayInfo, req
 			logVideoUpstreamResponse(c, info, a.GetChannelName(), attempt, fullRequestURL, startedAt, resp.StatusCode, nil, 0, true, nil)
 		} else {
 			resp.Body = &videoUpstreamCapturedBody{
-				ReadCloser: resp.Body,
-				limit:      videoUpstreamLogBodyLimit,
-				expected:   resp.ContentLength,
-				finish: func(preview []byte, total int64, complete bool, readErr error) {
+				ReadCloser:       resp.Body,
+				limit:            videoUpstreamLogBodyLimit,
+				expected:         resp.ContentLength,
+				structuredTooBig: resp.ContentLength > common2.StructuredJSONLogInputLimit,
+				finish: func(preview, structuredBody []byte, total int64, complete, structuredComplete bool, readErr error) {
+					if structuredComplete {
+						preview = structuredBody
+						total = int64(len(structuredBody))
+						complete = true
+					}
 					logVideoUpstreamResponse(c, info, a.GetChannelName(), attempt, fullRequestURL, startedAt, resp.StatusCode, preview, total, complete, readErr)
 				},
 			}

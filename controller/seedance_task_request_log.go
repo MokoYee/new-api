@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 package controller
 
 import (
-	"bytes"
 	"fmt"
 	"net/url"
 	"sort"
@@ -196,12 +195,5 @@ func seedanceTaskSnapshotSourceURL(value string) string {
 }
 
 func seedanceTaskRequestSnapshotPreview(body []byte) string {
-	total := len(body)
-	if total <= seedanceTaskRequestSnapshotLimit {
-		return string(bytes.ToValidUTF8(body, []byte("?")))
-	}
-	return fmt.Sprintf(
-		"%s... [truncated, original_length=%d, limit=%d]",
-		bytes.ToValidUTF8(body[:seedanceTaskRequestSnapshotLimit], []byte("?")), total, seedanceTaskRequestSnapshotLimit,
-	)
+	return string(common.TruncateJSONTextFieldsForLog(body, seedanceTaskRequestSnapshotLimit))
 }

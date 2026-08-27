@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -23,14 +24,16 @@ const (
 
 type videoUpstreamCapturedBody struct {
 	io.ReadCloser
-	limit    int
-	mu       sync.Mutex
-	preview  []byte
-	total    int64
-	expected int64
-	complete bool
-	once     sync.Once
-	finish   func(preview []byte, total int64, complete bool, readErr error)
+	limit            int
+	mu               sync.Mutex
+	preview          []byte
+	structuredBody   []byte
+	structuredTooBig bool
+	total            int64
+	expected         int64
+	complete         bool
+	once             sync.Once
+	finish           func(preview, structuredBody []byte, total int64, complete, structuredComplete bool, readErr error)
 }
 
 // TaskUpstreamCall 为需要自定义传输的任务适配器记录明文协议阶段。
@@ -109,6 +112,15 @@ func (b *videoUpstreamCapturedBody) Read(data []byte) (int, error) {
 		}
 		b.preview = append(b.preview, data[:remaining]...)
 	}
+	if n > 0 && !b.structuredTooBig {
+		remaining := common.StructuredJSONLogInputLimit - len(b.structuredBody)
+		if n > remaining {
+			b.structuredBody = append(b.structuredBody, data[:remaining]...)
+			b.structuredTooBig = true
+		} else {
+			b.structuredBody = append(b.structuredBody, data[:n]...)
+		}
+	}
 	if b.expected > 0 && b.total >= b.expected {
 		b.complete = true
 	}
@@ -139,11 +151,14 @@ func (b *videoUpstreamCapturedBody) finishOnce(readErr error) {
 	b.once.Do(func() {
 		b.mu.Lock()
 		preview := append([]byte(nil), b.preview...)
+		structuredBody := append([]byte(nil), b.structuredBody...)
 		total := b.total
 		complete := b.complete
+		structuredComplete := complete && !b.structuredTooBig && int64(len(structuredBody)) == total &&
+			(readErr == nil || errors.Is(readErr, io.EOF))
 		b.mu.Unlock()
 		if b.finish != nil {
-			b.finish(preview, total, complete, readErr)
+			b.finish(preview, structuredBody, total, complete, structuredComplete, readErr)
 		}
 	})
 }
@@ -182,6 +197,9 @@ func logVideoUpstreamResponse(c *gin.Context, info *relaycommon.RelayInfo, provi
 }
 
 func videoUpstreamBodyPreview(preview []byte, total int64, complete bool) string {
+	if complete && total == int64(len(preview)) && total > int64(videoUpstreamLogBodyLimit) {
+		return string(common.TruncateJSONTextFieldsForLog(preview, videoUpstreamLogBodyLimit))
+	}
 	body := string(bytes.ToValidUTF8(preview, []byte("?")))
 	if complete && total <= int64(videoUpstreamLogBodyLimit) {
 		return body

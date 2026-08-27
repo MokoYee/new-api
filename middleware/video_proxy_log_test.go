@@ -51,6 +51,45 @@ func TestVideoProxyLogRecordsGetPathAndResponseWithoutRequestBody(t *testing.T) 
 	assertVideoProxyLogOrder(t, logOutput)
 }
 
+func TestVideoProxyLogPreservesTrailingAssetWhenTextIsTruncated(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	logBuffer := captureVideoProxyLogs(t)
+
+	router := gin.New()
+	router.Use(VideoProxyLog("task"))
+	var handlerBody string
+	router.POST("/api/v3/contents/generations/tasks", func(c *gin.Context) {
+		body, err := io.ReadAll(c.Request.Body)
+		require.NoError(t, err)
+		handlerBody = string(body)
+		c.JSON(http.StatusOK, gin.H{"id": "task-public-3"})
+	})
+
+	text := strings.Repeat("长提示词 ", 4000)
+	requestBody := `{"model":"doubao-seedance-2-0","content":[{"type":"text","text":` + commonJSONString(t, text) + `},{"type":"image_url","image_url":{"url":"asset://asset-after-text"}}]}`
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(requestBody))
+	request.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(recorder, request)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.JSONEq(t, requestBody, handlerBody)
+	requestLine := videoProxyLogLine(t, logBuffer.String(), "video_client_request")
+	loggedBody := strings.TrimPrefix(requestLine[strings.Index(requestLine, "body=")+len("body="):], "")
+	var decoded map[string]any
+	require.NoError(t, common.Unmarshal([]byte(loggedBody), &decoded))
+	content := decoded["content"].([]any)
+	assert.Contains(t, content[0].(map[string]any)["text"], "text truncated")
+	assert.Equal(t, "asset://asset-after-text", content[1].(map[string]any)["image_url"].(map[string]any)["url"])
+}
+
+func commonJSONString(t *testing.T, value string) string {
+	t.Helper()
+	encoded, err := common.Marshal(value)
+	require.NoError(t, err)
+	return string(encoded)
+}
+
 func TestVideoProxyLogPreservesAndRecordsJSONRequestBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	logBuffer := captureVideoProxyLogs(t)

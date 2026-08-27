@@ -18,8 +18,10 @@ const videoProxyLogBodyLimit = 16 * 1024
 
 type videoProxyLogResponseWriter struct {
 	gin.ResponseWriter
-	body      bytes.Buffer
-	totalSize int
+	body             bytes.Buffer
+	structuredBody   bytes.Buffer
+	structuredTooBig bool
+	totalSize        int
 }
 
 func (w *videoProxyLogResponseWriter) Write(data []byte) (int, error) {
@@ -30,6 +32,15 @@ func (w *videoProxyLogResponseWriter) Write(data []byte) (int, error) {
 			_, _ = w.body.Write(data[:remaining])
 		} else {
 			_, _ = w.body.Write(data)
+		}
+	}
+	if !w.structuredTooBig && w.structuredBody.Len() < common.StructuredJSONLogInputLimit {
+		remaining := common.StructuredJSONLogInputLimit - w.structuredBody.Len()
+		if len(data) > remaining {
+			_, _ = w.structuredBody.Write(data[:remaining])
+			w.structuredTooBig = true
+		} else {
+			_, _ = w.structuredBody.Write(data)
 		}
 	}
 	return w.ResponseWriter.Write(data)
@@ -103,6 +114,20 @@ func readVideoProxyJSONRequestBody(c *gin.Context) (string, string) {
 	if _, err = storage.Seek(0, io.SeekStart); err != nil {
 		return "", err.Error()
 	}
+	if storage.Size() <= common.StructuredJSONLogInputLimit {
+		body, bytesErr := storage.Bytes()
+		if bytesErr != nil {
+			return "", bytesErr.Error()
+		}
+		if _, seekErr := storage.Seek(0, io.SeekStart); seekErr == nil {
+			c.Request.Body = io.NopCloser(storage)
+		}
+		if len(body) <= videoProxyLogBodyLimit {
+			return string(body), ""
+		}
+		return string(common.TruncateJSONTextFieldsForLog(body, videoProxyLogBodyLimit)), ""
+	}
+
 	body, err := io.ReadAll(io.LimitReader(storage, videoProxyLogBodyLimit+1))
 	if _, seekErr := storage.Seek(0, io.SeekStart); seekErr == nil {
 		c.Request.Body = io.NopCloser(storage)
@@ -115,7 +140,7 @@ func readVideoProxyJSONRequestBody(c *gin.Context) (string, string) {
 	if storage.Size() <= videoProxyLogBodyLimit {
 		return string(body), ""
 	}
-	return fmt.Sprintf("%s... [truncated, original_length=%d, limit=%d]", body[:videoProxyLogBodyLimit], storage.Size(), videoProxyLogBodyLimit), ""
+	return fmt.Sprintf("%s... [truncated, original_length=%d, limit=%d]", bytes.ToValidUTF8(body[:videoProxyLogBodyLimit], []byte("?")), storage.Size(), videoProxyLogBodyLimit), ""
 }
 
 func videoProxyResponseLogBody(writer *videoProxyLogResponseWriter) string {
@@ -125,6 +150,9 @@ func videoProxyResponseLogBody(writer *videoProxyLogResponseWriter) string {
 	body := writer.body.String()
 	if writer.totalSize <= videoProxyLogBodyLimit {
 		return body
+	}
+	if !writer.structuredTooBig && writer.structuredBody.Len() == writer.totalSize {
+		return string(common.TruncateJSONTextFieldsForLog(writer.structuredBody.Bytes(), videoProxyLogBodyLimit))
 	}
 	return fmt.Sprintf("%s... [truncated, original_length=%d, limit=%d]", body, writer.totalSize, videoProxyLogBodyLimit)
 }
