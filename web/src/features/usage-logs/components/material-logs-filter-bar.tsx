@@ -42,6 +42,7 @@ import { buildSearchParams } from '../lib/filter'
 import { getDefaultTimeRange } from '../lib/utils'
 import type { MaterialLogFilters, MaterialLogOutcome } from '../types'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
+import { LogUsernameFilterCombobox } from './log-username-filter-combobox'
 import {
   LogsFilterField,
   LogsFilterInput,
@@ -224,11 +225,10 @@ export function MaterialLogsFilterBar<TData>(
   )
   const usernameFilter = (
     <LogsFilterField>
-      <LogsFilterInput
-        placeholder={t('Username')}
+      <LogUsernameFilterCombobox
+        dataScope='all'
         value={filters.username || ''}
-        onChange={(event) => handleChange('username', event.target.value)}
-        onKeyDown={handleKeyDown}
+        onValueChange={(value) => handleChange('username', value)}
       />
     </LogsFilterField>
   )
