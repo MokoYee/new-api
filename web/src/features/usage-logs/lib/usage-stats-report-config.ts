@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import type { UsageStatsGroupBy, UsageStatsReportType } from '../types'
+import type { UsageStatsReportType } from '../types'
 
 export interface UsageStatsReportConfig {
   reportType: UsageStatsReportType
@@ -37,7 +37,6 @@ export interface UsageStatsReportConfig {
 export function getUsageStatsReportConfig(
   reportType: UsageStatsReportType,
   canViewAll: boolean,
-  groupBy: UsageStatsGroupBy,
   isManaged = false
 ): UsageStatsReportConfig {
   switch (reportType) {
@@ -73,25 +72,6 @@ export function getUsageStatsReportConfig(
         includeUserRemarkParam: canViewAll,
         includeTokenNameParam: true,
       }
-    case 'profit': {
-      const isDetail = groupBy === 'detail'
-      const isChannel = groupBy === 'channel'
-      return {
-        reportType,
-        showModelFilter: canViewAll && (isDetail || isChannel),
-        showPrimaryChannelFilter: canViewAll && (isDetail || isChannel),
-        showAdvancedChannelFilter: false,
-        showUsernameFilter: canViewAll && !isChannel,
-        showUserRemarkFilter: canViewAll && !isChannel,
-        showTokenNameFilter: false,
-        showVolumeTotals: false,
-        includeModelParam: canViewAll && (isDetail || isChannel),
-        includeChannelParam: canViewAll && (isDetail || isChannel),
-        includeUsernameParam: canViewAll && !isChannel,
-        includeUserRemarkParam: canViewAll && !isChannel,
-        includeTokenNameParam: false,
-      }
-    }
     default:
       return {
         reportType,

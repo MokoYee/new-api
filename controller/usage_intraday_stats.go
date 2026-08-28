@@ -41,7 +41,7 @@ func parseUsageIntradayUserQuery(c *gin.Context) (model.UsageStatsQuery, error) 
 		GroupName:     c.Query("group_name"),
 		BillingSource: c.Query("billing_source"),
 		GroupBy:       model.UsageStatsGroupByUser,
-		SortBy:        normalizeUsageStatsSortBy(c.Query("sort_by"), false),
+		SortBy:        c.Query("sort_by"),
 		SortOrder:     c.Query("sort_order"),
 	}
 	channelId, err := parseOptionalPositiveInt(c, "channel_id")

@@ -149,10 +149,6 @@ func StartUsageStatsRebuildForDates(dates []time.Time, owner string) error {
 	return startUsageStatsMaintenanceForDates(dates, owner, "rebuild", rebuildUsageStatsDatesWithLock)
 }
 
-func StartUsageStatsRepriceForDates(dates []time.Time, owner string) error {
-	return startUsageStatsMaintenanceForDates(dates, owner, "cost refresh", repriceUsageStatsDatesWithLock)
-}
-
 func startUsageStatsMaintenanceForDates(
 	dates []time.Time,
 	owner string,
@@ -196,10 +192,6 @@ func rebuildUsageStatsDatesWithLock(ctx context.Context, dates []time.Time, owne
 	return processUsageStatsDatesWithLock(ctx, dates, owner, usageStatsDateInterval(), func(ctx context.Context, date time.Time) error {
 		return model.RebuildUsageDailyStatsForDateWithContext(ctx, date, owner)
 	})
-}
-
-func repriceUsageStatsDatesWithLock(ctx context.Context, dates []time.Time, owner string) error {
-	return processUsageStatsDatesWithLock(ctx, dates, owner, 0, model.RepriceUsageDailyStatsForDateWithContext)
 }
 
 func processUsageStatsDatesWithLock(

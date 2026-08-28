@@ -25,15 +25,7 @@ import {
   getCoreRowModel,
   useReactTable,
 } from '@tanstack/react-table'
-import type { TFunction } from 'i18next'
-import {
-  ChevronDown,
-  Download,
-  Eye,
-  EyeOff,
-  HelpCircle,
-  KeyRound,
-} from 'lucide-react'
+import { ChevronDown, Download, Eye, EyeOff, KeyRound } from 'lucide-react'
 import {
   useEffect,
   useMemo,
@@ -76,12 +68,7 @@ import { ROLE } from '@/lib/roles'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
-import {
-  downloadUsageStatsCsv,
-  getUsageStats,
-  rebuildUsageStats,
-  repriceUsageStats,
-} from '../api'
+import { downloadUsageStatsCsv, getUsageStats, rebuildUsageStats } from '../api'
 import {
   getUsageStatsReportConfig,
   type UsageStatsReportConfig,
@@ -91,13 +78,11 @@ import type {
   UsageStatsBaseRow,
   UsageStatsDataScope,
   UsageStatsParams,
-  UsageProfitStatsRow,
   UsageStatsReportType,
   UsageStatsRow,
   UsageStatsSortBy,
   UsageStatsSortOrder,
   UsageStatsTotals,
-  UsageProfitTotals,
 } from '../types'
 import { IntradayUsageStatisticsTable } from './intraday-usage-statistics-table'
 import { LogUsernameFilterCombobox } from './log-username-filter-combobox'
@@ -117,14 +102,12 @@ const reportTypes: UsageStatsViewType[] = [
   'summary',
   'user',
   'channel',
-  'profit',
 ]
 const usageStatsGroupByDetail: UsageStatsGroupBy = 'detail'
 const emptyUsageStatsRows: UsageStatsRow[] = []
 const defaultUsageStatsPagination = { pageIndex: 0, pageSize: 20 }
 const defaultUsageStatsColumnVisibility: VisibilityState = {
   billing_source: false,
-  cost_base_quota: false,
 }
 const usageStatsSortableColumnMap: Record<string, UsageStatsSortBy> = {
   stat_date: 'date',
@@ -132,9 +115,6 @@ const usageStatsSortableColumnMap: Record<string, UsageStatsSortBy> = {
   tokens: 'total_tokens',
   cache_tokens: 'cache_tokens',
   net_quota: 'net_quota',
-  cost_quota: 'cost_quota',
-  gross_profit_quota: 'gross_profit_quota',
-  profit_rate: 'profit_rate',
 }
 
 interface UsageStatsFilters {
@@ -235,8 +215,6 @@ export function UsageStatisticsTable() {
     )
   )
   const [exporting, setExporting] = useState(false)
-  const [repriceOpen, setRepriceOpen] = useState(false)
-  const [repricing, setRepricing] = useState(false)
   const [rebuildOpen, setRebuildOpen] = useState(false)
   const [rebuilding, setRebuilding] = useState(false)
 
@@ -263,16 +241,13 @@ export function UsageStatisticsTable() {
       getUsageStatsReportConfig(
         effectiveReportType,
         canViewAllUsageStatistics,
-        effectiveGroupBy,
         isAgent
       ),
-    [canViewAllUsageStatistics, effectiveGroupBy, effectiveReportType, isAgent]
+    [canViewAllUsageStatistics, effectiveReportType, isAgent]
   )
   const canUseGroupBy =
     canViewAllUsageStatistics &&
-    (effectiveReportType === 'user' ||
-      effectiveReportType === 'channel' ||
-      effectiveReportType === 'profit')
+    (effectiveReportType === 'user' || effectiveReportType === 'channel')
 
   const baseParams = useMemo(
     () =>
@@ -491,31 +466,6 @@ export function UsageStatisticsTable() {
       setExporting(false)
     }
   }
-  const handleReprice = async () => {
-    const { start_date, end_date } = rebuildDateRange
-    if (!start_date || !end_date) {
-      toast.error(t('Please select a date range'))
-      return
-    }
-    setRepricing(true)
-    try {
-      const result = await repriceUsageStats({ start_date, end_date })
-      if (!result.success) {
-        toast.error(result.message || t('Failed to refresh costs and profit'))
-        return
-      }
-      toast.success(t('Cost and profit refresh started'))
-      setRepriceOpen(false)
-    } catch (error) {
-      toast.error(
-        error instanceof Error && error.message
-          ? error.message
-          : t('Failed to refresh costs and profit')
-      )
-    } finally {
-      setRepricing(false)
-    }
-  }
   const handleRebuild = async () => {
     const { start_date, end_date } = rebuildDateRange
     if (!start_date || !end_date) {
@@ -596,7 +546,7 @@ export function UsageStatisticsTable() {
           (type) =>
             isAgent ||
             canViewAllUsageStatistics ||
-            (type !== 'intraday' && type !== 'channel' && type !== 'profit')
+            (type !== 'intraday' && type !== 'channel')
         )
         .map((type) => ({
           value: type,
@@ -786,37 +736,10 @@ export function UsageStatisticsTable() {
       />
     </LogsFilterField>
   ) : null
-  const inlineProfitUserRemark =
-    effectiveReportType === 'profit' && effectiveGroupBy === 'user'
-  const advancedFilters = inlineProfitUserRemark ? null : userRemarkFilter
+  const advancedFilters = userRemarkFilter
   const primaryChannelFilter = showChannelFilter ? channelFilter : null
   let reportFilters: ReactNode
-  if (effectiveReportType === 'profit' && effectiveGroupBy === 'user') {
-    reportFilters = (
-      <>
-        {usernameFilter}
-        {userRemarkFilter}
-      </>
-    )
-  } else if (
-    effectiveReportType === 'profit' &&
-    effectiveGroupBy === 'channel'
-  ) {
-    reportFilters = (
-      <>
-        {primaryChannelFilter}
-        {visibleModelFilter}
-      </>
-    )
-  } else if (effectiveReportType === 'profit') {
-    reportFilters = (
-      <>
-        {usernameFilter}
-        {primaryChannelFilter}
-        {visibleModelFilter}
-      </>
-    )
-  } else if (effectiveReportType === 'summary') {
+  if (effectiveReportType === 'summary') {
     reportFilters = (
       <>
         {visibleModelFilter}
@@ -849,9 +772,7 @@ export function UsageStatisticsTable() {
     )
   )
   const advancedFilterCount = Number(
-    !inlineProfitUserRemark &&
-      reportConfig.showUserRemarkFilter &&
-      filters.userRemark !== ''
+    reportConfig.showUserRemarkFilter && filters.userRemark !== ''
   )
   const canReset =
     hasActiveFilters ||
@@ -896,9 +817,8 @@ export function UsageStatisticsTable() {
         loading={isFetching}
         showExtra={reportConfig.showVolumeTotals}
         visible={sensitiveVisible}
-        showProfit={effectiveReportType === 'profit'}
       />
-      {isAdmin && effectiveReportType === 'profit' && (
+      {isAdmin && !isIntraday && (
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger
             render={
@@ -906,7 +826,7 @@ export function UsageStatisticsTable() {
                 size='sm'
                 variant='outline'
                 className='min-w-28 justify-between'
-                disabled={isFetching || repricing || rebuilding}
+                disabled={isFetching || rebuilding}
               />
             }
           >
@@ -914,9 +834,6 @@ export function UsageStatisticsTable() {
             <ChevronDown className='size-4' />
           </DropdownMenuTrigger>
           <DropdownMenuContent align='end' className='w-56'>
-            <DropdownMenuItem onClick={() => setRepriceOpen(true)}>
-              {t('Refresh Costs and Profit')}
-            </DropdownMenuItem>
             <DropdownMenuItem onClick={() => setRebuildOpen(true)}>
               {t('Rebuild Statistics from Logs')}
             </DropdownMenuItem>
@@ -980,11 +897,6 @@ export function UsageStatisticsTable() {
           Number(reportConfig.showModelFilter && filters.modelName !== '') +
           Number(reportConfig.showUsernameFilter && filters.username !== '') +
           advancedFilterCount +
-          Number(
-            inlineProfitUserRemark &&
-              reportConfig.showUserRemarkFilter &&
-              filters.userRemark !== ''
-          ) +
           Number(showChannelFilter && filters.channelId !== '') +
           Number(reportConfig.showTokenNameFilter && filters.tokenName !== '')
         }
@@ -1018,61 +930,33 @@ export function UsageStatisticsTable() {
         className='min-h-0 flex-1'
         applyHeaderSize
       />
-      {isAdmin && effectiveReportType === 'profit' && (
-        <>
-          <ConfirmDialog
-            open={repriceOpen}
-            onOpenChange={setRepriceOpen}
-            title={t('Refresh Costs and Profit?')}
-            desc={
-              <div className='space-y-2 text-sm'>
-                <p>
-                  {t(
-                    'This will refresh channel costs and profit for {{start}} to {{end}} using current channel cost rules.',
-                    {
-                      start: rebuildDateRange.start_date || '-',
-                      end: rebuildDateRange.end_date || '-',
-                    }
-                  )}
-                </p>
-                <p>
-                  {t(
-                    'Usage, request counts, and token statistics will not change.'
-                  )}
-                </p>
-              </div>
-            }
-            confirmText={t('Start Refresh')}
-            isLoading={repricing}
-            handleConfirm={handleReprice}
-          />
-          <ConfirmDialog
-            open={rebuildOpen}
-            onOpenChange={setRebuildOpen}
-            title={t('Rebuild Usage Statistics from Logs?')}
-            desc={
-              <div className='space-y-2 text-sm'>
-                <p>
-                  {t(
-                    'This will rescan consumption and refund logs from {{start}} to {{end}} and overwrite all usage statistics in this date range.',
-                    {
-                      start: rebuildDateRange.start_date || '-',
-                      end: rebuildDateRange.end_date || '-',
-                    }
-                  )}
-                </p>
-                <p>
-                  {t(
-                    'This operation may cause high database load. Run it during off-peak hours.'
-                  )}
-                </p>
-              </div>
-            }
-            confirmText={t('Start Rebuild')}
-            isLoading={rebuilding}
-            handleConfirm={handleRebuild}
-          />
-        </>
+      {isAdmin && !isIntraday && (
+        <ConfirmDialog
+          open={rebuildOpen}
+          onOpenChange={setRebuildOpen}
+          title={t('Rebuild Usage Statistics from Logs?')}
+          desc={
+            <div className='space-y-2 text-sm'>
+              <p>
+                {t(
+                  'This will rescan consumption and refund logs from {{start}} to {{end}} and overwrite all usage statistics in this date range.',
+                  {
+                    start: rebuildDateRange.start_date || '-',
+                    end: rebuildDateRange.end_date || '-',
+                  }
+                )}
+              </p>
+              <p>
+                {t(
+                  'This operation may cause high database load. Run it during off-peak hours.'
+                )}
+              </p>
+            </div>
+          }
+          confirmText={t('Start Rebuild')}
+          isLoading={rebuilding}
+          handleConfirm={handleRebuild}
+        />
       )}
     </div>
   )
@@ -1109,19 +993,15 @@ function usageStatsSortingEqual(left: SortingState, right: SortingState) {
 }
 
 function UsageStatsTotalsBadges(props: {
-  totals?: UsageStatsTotals | UsageProfitTotals
+  totals?: UsageStatsTotals
   loading: boolean
   showExtra: boolean
   visible: boolean
-  showProfit: boolean
 }) {
   const { t } = useTranslation()
   const totals = props.totals
   const volumeTotals = props.showExtra
     ? (totals as UsageStatsTotals | undefined)
-    : undefined
-  const profitTotals = props.showProfit
-    ? (totals as UsageProfitTotals | undefined)
     : undefined
   const cacheWrite5m = volumeTotals?.cache_write_5m_tokens || 0
   const cacheWrite1h = volumeTotals?.cache_write_1h_tokens || 0
@@ -1142,32 +1022,6 @@ function UsageStatsTotalsBadges(props: {
         )}
         accent='bg-sky-500/70'
       />
-      {props.showProfit && (
-        <>
-          <UsageStatsTotalBadge
-            label={t('Channel Cost')}
-            value={formatStatsBadgeValue(
-              props.loading,
-              props.visible,
-              formatCostQuotaValue(profitTotals, t)
-            )}
-            accent='bg-amber-500/70'
-          />
-          <UsageStatsTotalBadge
-            label={t('Gross Profit')}
-            value={formatStatsBadgeValue(
-              props.loading,
-              props.visible,
-              formatProfitQuotaValue(profitTotals, t)
-            )}
-            accent={
-              (profitTotals?.gross_profit_quota || 0) < 0
-                ? 'bg-rose-500/70'
-                : 'bg-emerald-500/70'
-            }
-          />
-        </>
-      )}
       {props.showExtra && (
         <>
           <UsageStatsTotalBadge
@@ -1245,36 +1099,6 @@ function formatUsageStatsTokenTotal(value: number | null | undefined) {
   return `${sign}${scaled.toFixed(2)}${units[unitIndex]}`
 }
 
-function hasUnconfiguredCost(row?: { cost_unconfigured_count?: number }) {
-  return (row?.cost_unconfigured_count || 0) > 0
-}
-
-function hasExcludedCost(row?: { excluded_cost_count?: number }) {
-  return (row?.excluded_cost_count || 0) > 0
-}
-
-function getUsageProfitRow(
-  row: UsageStatsRow
-): UsageProfitStatsRow | undefined {
-  return 'gross_profit_quota' in row ? row : undefined
-}
-
-function formatCostQuotaValue(
-  totals: UsageProfitTotals | undefined,
-  t: (key: string) => string
-) {
-  if (hasUnconfiguredCost(totals)) return t('Unconfigured')
-  return formatLogQuota(totals?.cost_quota || 0)
-}
-
-function formatProfitQuotaValue(
-  totals: UsageProfitTotals | undefined,
-  t: (key: string) => string
-) {
-  if (hasUnconfiguredCost(totals)) return t('Unconfigured')
-  return formatLogQuota(totals?.gross_profit_quota || 0)
-}
-
 function useUsageStatisticsColumns(
   reportType: UsageStatsReportType,
   groupBy: UsageStatsGroupBy,
@@ -1312,50 +1136,18 @@ function useUsageStatisticsColumns(
           billingSourceColumn(t)
         )
       }
-    } else if (reportType === 'profit') {
-      if (canViewAll) {
-        if (groupBy === 'user' || groupBy === 'detail') {
-          baseColumns.push(profitUserColumn(t, canOpenUserDialog))
-        }
-        if (groupBy === 'channel' || groupBy === 'detail') {
-          baseColumns.push(channelColumn(t('Channel')))
-        }
-        if (groupBy === 'detail') {
-          baseColumns.push(modelColumn(t('Model')))
-        }
-      }
     }
 
-    if (reportType === 'profit') {
-      baseColumns.push(
-        numberColumn('request_count', t('Requests'), 96),
-        quotaColumn('gross_quota', t('Consumption'), 'positive', 112),
-        quotaColumn('refund_quota', t('Refund'), 'negative', 96),
-        quotaColumn('net_quota', t('Net Consumption'), (value) =>
-          value < 0 ? 'negative' : 'neutral'
-        ),
-        costBaseQuotaColumn(t),
-        costQuotaColumn('cost_quota', t('Channel Cost'), 'cost', t),
-        costQuotaColumn(
-          'gross_profit_quota',
-          t('Gross Profit'),
-          (value) => (value < 0 ? 'negative' : 'positive'),
-          t
-        ),
-        profitRateColumn(t)
+    baseColumns.push(
+      numberColumn('request_count', t('Requests'), 96),
+      tokenUsageColumn(t),
+      cacheColumn(t),
+      quotaColumn('gross_quota', t('Consumption'), 'positive', 112),
+      quotaColumn('refund_quota', t('Refund'), 'negative', 96),
+      quotaColumn('net_quota', t('Net Consumption'), (value) =>
+        value < 0 ? 'negative' : 'neutral'
       )
-    } else {
-      baseColumns.push(
-        numberColumn('request_count', t('Requests'), 96),
-        tokenUsageColumn(t),
-        cacheColumn(t),
-        quotaColumn('gross_quota', t('Consumption'), 'positive', 112),
-        quotaColumn('refund_quota', t('Refund'), 'negative', 96),
-        quotaColumn('net_quota', t('Net Consumption'), (value) =>
-          value < 0 ? 'negative' : 'neutral'
-        )
-      )
-    }
+    )
 
     if (reportType === 'summary') {
       if (canViewAll) {
@@ -1379,7 +1171,6 @@ function shouldShowUsageStatsDateColumn(
   canViewAll: boolean,
   isManaged = false
 ) {
-  if (reportType === 'profit') return groupBy === 'date'
   if (reportType === 'summary') return true
   if (isManaged && reportType === 'user' && groupBy === 'user') return false
   if (!canViewAll) return true
@@ -1483,132 +1274,6 @@ function userColumn(
     },
     meta: { label: t('User') },
     size: 170,
-  }
-}
-
-function profitUserColumn(
-  t: TFunction,
-  canOpenUserDialog: boolean
-): ColumnDef<UsageStatsRow> {
-  return {
-    id: 'user',
-    accessorFn: (row) => ('username' in row ? row.username : ''),
-    header: ({ column }) => (
-      <DataTableColumnHeader column={column} title={t('User')} />
-    ),
-    cell: function UsageProfitUserCell({ row }) {
-      const { sensitiveVisible, setSelectedUserId, setUserInfoDialogOpen } =
-        useUsageLogsContext()
-      const original = row.original
-      const username = 'username' in original ? original.username : ''
-      const userRemark =
-        'user_remark' in original ? original.user_remark?.trim() || '' : ''
-      const userId = 'user_id' in original ? original.user_id : 0
-      const profitRow = getUsageProfitRow(original)
-      const excludedCostCount =
-        (profitRow?.channel_id || 0) === 0
-          ? profitRow?.excluded_cost_count || 0
-          : 0
-      const excludedNetQuota = profitRow?.excluded_net_quota || 0
-      const displayName = username || (userId > 0 ? `#${userId}` : '-')
-      const maskedName = sensitiveVisible ? displayName : '••••'
-      const maskedRemark = sensitiveVisible ? userRemark : '••••'
-      const content = (
-        <>
-          <Avatar className='ring-border/60 size-6 ring-1 max-sm:hidden'>
-            <AvatarFallback
-              className={cn(
-                'text-[11px] font-semibold',
-                !sensitiveVisible && 'bg-muted text-muted-foreground'
-              )}
-              style={
-                sensitiveVisible ? getUserAvatarStyle(displayName) : undefined
-              }
-            >
-              {sensitiveVisible ? getUserAvatarFallback(displayName) : '•'}
-            </AvatarFallback>
-          </Avatar>
-          <span className='flex min-w-0 flex-col gap-0.5'>
-            <span className='flex min-w-0 items-center gap-1'>
-              <TooltipProvider delay={300}>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span className='text-muted-foreground block max-w-[150px] truncate text-sm hover:underline' />
-                    }
-                  >
-                    {maskedName}
-                  </TooltipTrigger>
-                  {sensitiveVisible && displayName.length > 12 && (
-                    <TooltipContent side='top'>{displayName}</TooltipContent>
-                  )}
-                </Tooltip>
-              </TooltipProvider>
-              {sensitiveVisible && excludedCostCount > 0 && (
-                <TooltipProvider delay={200}>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <span className='inline-flex shrink-0 cursor-help items-center text-amber-600 dark:text-amber-300' />
-                      }
-                    >
-                      <HelpCircle className='size-3.5' aria-hidden='true' />
-                    </TooltipTrigger>
-                    <TooltipContent side='top' className='max-w-xs'>
-                      {t(
-                        'Historical deleted-channel usage was excluded from profit calculation: {{count}} rows, {{amount}} consumption.',
-                        {
-                          count: formatStatNumber(excludedCostCount),
-                          amount: formatLogQuota(excludedNetQuota),
-                        }
-                      )}
-                    </TooltipContent>
-                  </Tooltip>
-                </TooltipProvider>
-              )}
-            </span>
-            {userRemark && (
-              <TooltipProvider delay={300}>
-                <Tooltip>
-                  <TooltipTrigger
-                    render={
-                      <span className='text-muted-foreground/65 block max-w-[150px] truncate text-xs leading-snug' />
-                    }
-                  >
-                    {maskedRemark}
-                  </TooltipTrigger>
-                  {sensitiveVisible && userRemark.length > 14 && (
-                    <TooltipContent side='top' className='max-w-xs break-all'>
-                      {userRemark}
-                    </TooltipContent>
-                  )}
-                </Tooltip>
-              </TooltipProvider>
-            )}
-          </span>
-        </>
-      )
-
-      if (canOpenUserDialog && userId > 0) {
-        return (
-          <button
-            type='button'
-            className='flex min-w-0 items-center gap-1.5 text-left'
-            onClick={(e) => {
-              e.stopPropagation()
-              setSelectedUserId(userId)
-              setUserInfoDialogOpen(true)
-            }}
-          >
-            {content}
-          </button>
-        )
-      }
-
-      return <div className='flex min-w-0 items-center gap-1.5'>{content}</div>
-    },
-    meta: { label: t('User') },
-    size: 180,
   }
 }
 
@@ -1968,153 +1633,6 @@ function quotaColumn(
   }
 }
 
-type CostTone = 'cost' | 'positive' | 'negative' | 'neutral'
-type CostToneResolver = CostTone | ((value: number) => CostTone)
-
-function costBaseQuotaColumn(
-  t: (key: string) => string
-): ColumnDef<UsageStatsRow> {
-  return {
-    accessorKey: 'cost_base_quota',
-    enableSorting: false,
-    header: ({ column }) => (
-      <DataTableColumnHeader column={column} title={t('Cost Base')} />
-    ),
-    cell: ({ row }) => {
-      const profitRow = getUsageProfitRow(row.original)
-      const excluded =
-        hasExcludedCost(profitRow) && (profitRow?.channel_id || 0) > 0
-      if (excluded) {
-        return (
-          <span className='border-border/70 bg-muted/40 text-muted-foreground inline-flex h-6 w-fit items-center rounded-md border px-2 text-xs'>
-            {t('Excluded')}
-          </span>
-        )
-      }
-      const value = Number(row.getValue('cost_base_quota') || 0)
-      const quotaDisplay = splitQuotaDisplay(formatLogQuota(value))
-      return (
-        <span className='border-border/80 bg-muted/60 text-foreground inline-flex h-6 w-fit items-center rounded-md border px-2 [font-family:var(--font-body)] text-sm leading-none font-semibold tabular-nums'>
-          {quotaDisplay.prefix && (
-            <span className='mr-1 opacity-75'>{quotaDisplay.prefix}</span>
-          )}
-          <span>{quotaDisplay.amount}</span>
-        </span>
-      )
-    },
-    meta: { label: t('Cost Base') },
-    size: 112,
-  }
-}
-
-function costQuotaColumn(
-  key: 'cost_quota' | 'gross_profit_quota',
-  title: string,
-  tone: CostToneResolver,
-  t: (key: string) => string,
-  size = 120
-): ColumnDef<UsageStatsRow> {
-  return {
-    accessorKey: key,
-    enableSorting: true,
-    header: ({ column }) => (
-      <DataTableColumnHeader column={column} title={title} />
-    ),
-    cell: ({ row }) => {
-      const profitRow = getUsageProfitRow(row.original)
-      const unconfigured = (profitRow?.cost_unconfigured_count || 0) > 0
-      const excluded =
-        hasExcludedCost(profitRow) && (profitRow?.channel_id || 0) > 0
-      const value = Number(row.getValue(key) || 0)
-      const resolvedTone = typeof tone === 'function' ? tone(value) : tone
-      const quotaDisplay = splitQuotaDisplay(formatLogQuota(value))
-      if (unconfigured) {
-        return (
-          <span className='border-border/70 bg-muted/40 text-muted-foreground inline-flex h-6 w-fit items-center rounded-md border px-2 text-xs'>
-            {t('Unconfigured')}
-          </span>
-        )
-      }
-      if (excluded) {
-        return (
-          <span className='border-border/70 bg-muted/40 text-muted-foreground inline-flex h-6 w-fit items-center rounded-md border px-2 text-xs'>
-            {t('Excluded')}
-          </span>
-        )
-      }
-      return (
-        <span
-          className={cn(
-            'border-border/80 bg-muted/60 inline-flex h-6 w-fit items-center rounded-md border px-2 text-sm leading-none [font-family:var(--font-body)] font-semibold tabular-nums',
-            resolvedTone === 'cost' &&
-              'border-amber-200/50 bg-amber-50/35 text-amber-700 dark:border-amber-900/40 dark:bg-amber-950/15 dark:text-amber-300',
-            resolvedTone === 'positive' &&
-              'border-emerald-200/50 bg-emerald-50/35 text-emerald-700 dark:border-emerald-900/40 dark:bg-emerald-950/15 dark:text-emerald-300',
-            resolvedTone === 'negative' &&
-              'border-rose-200/50 bg-rose-50/35 text-rose-600 dark:border-rose-900/40 dark:bg-rose-950/15 dark:text-rose-300',
-            resolvedTone === 'neutral' && 'text-foreground'
-          )}
-        >
-          {quotaDisplay.prefix && (
-            <span className='mr-1 opacity-75'>{quotaDisplay.prefix}</span>
-          )}
-          <span>{quotaDisplay.amount}</span>
-        </span>
-      )
-    },
-    meta: { label: title },
-    size,
-  }
-}
-
-function profitRateColumn(
-  t: (key: string) => string
-): ColumnDef<UsageStatsRow> {
-  return {
-    id: 'profit_rate',
-    accessorFn: (row) => getUsageProfitRate(getUsageProfitRow(row)),
-    enableSorting: true,
-    header: ({ column }) => (
-      <DataTableColumnHeader column={column} title={t('Gross Margin')} />
-    ),
-    cell: ({ row }) => {
-      const rate = getUsageProfitRate(getUsageProfitRow(row.original))
-      if (rate === undefined) {
-        return <span className='text-muted-foreground/60 text-xs'>-</span>
-      }
-      return (
-        <span
-          className={cn(
-            'font-mono text-xs font-semibold tabular-nums',
-            rate < 0
-              ? 'text-rose-600 dark:text-rose-300'
-              : 'text-emerald-700 dark:text-emerald-300'
-          )}
-        >
-          {(rate * 100).toFixed(2)}%
-        </span>
-      )
-    },
-    meta: { label: t('Gross Margin') },
-    size: 104,
-  }
-}
-
-function getUsageProfitRate(
-  row: UsageProfitStatsRow | undefined
-): number | undefined {
-  if (
-    !row ||
-    (row.cost_unconfigured_count || 0) > 0 ||
-    (hasExcludedCost(row) && (row.channel_id || 0) > 0)
-  ) {
-    return undefined
-  }
-  const effectiveNetQuota = row.net_quota - (row.excluded_net_quota || 0)
-  if (effectiveNetQuota === 0) return undefined
-  return (row.gross_profit_quota || 0) / effectiveNetQuota
-}
-
 function splitQuotaDisplay(value: string): { prefix: string; amount: string } {
   const trimmed = value.trim()
   const match = trimmed.match(/^([^0-9+-]*)([+-]?\d[\d.,]*(?:\.\d+)?)(.*)$/)
@@ -2200,20 +1718,15 @@ function getDefaultUsageStatsSorting(
   groupBy: UsageStatsGroupBy,
   canViewAll: boolean
 ): SortingState {
-  if (canViewAll && reportType === 'profit' && groupBy !== 'date') {
-    return [{ id: 'gross_profit_quota', desc: true }]
-  }
   if (
     canViewAll &&
-    (reportType === 'user' ||
-      reportType === 'channel' ||
-      reportType === 'profit') &&
+    (reportType === 'user' || reportType === 'channel') &&
     groupBy !== usageStatsGroupByDetail &&
     groupBy !== 'date'
   ) {
     return [
       {
-        id: reportType === 'profit' ? 'gross_profit_quota' : 'net_quota',
+        id: 'net_quota',
         desc: true,
       },
     ]
@@ -2232,11 +1745,6 @@ function getUsageStatsSortableColumns(
     'cache_tokens',
     'net_quota',
   ])
-  if (canViewAll && reportType === 'profit') {
-    columns.add('cost_quota')
-    columns.add('gross_profit_quota')
-    columns.add('profit_rate')
-  }
   if (shouldShowUsageStatsDateColumn(reportType, groupBy, canViewAll)) {
     columns.add('stat_date')
   }
@@ -2261,11 +1769,7 @@ function getDefaultUsageStatsGroupBy(
   canViewAll: boolean
 ): UsageStatsGroupBy {
   if (!canViewAll) return usageStatsGroupByDetail
-  if (
-    reportType === 'user' ||
-    reportType === 'channel' ||
-    reportType === 'profit'
-  ) {
+  if (reportType === 'user' || reportType === 'channel') {
     return 'date'
   }
   return usageStatsGroupByDetail
@@ -2286,14 +1790,6 @@ function getUsageStatsGroupByItems(
   if (reportType === 'channel') {
     return [
       { value: 'date', label: 'Date' },
-      { value: 'channel', label: 'Channel' },
-      { value: 'detail', label: 'Detail' },
-    ]
-  }
-  if (reportType === 'profit') {
-    return [
-      { value: 'date', label: 'Date' },
-      { value: 'user', label: 'User' },
       { value: 'channel', label: 'Channel' },
       { value: 'detail', label: 'Detail' },
     ]
@@ -2333,8 +1829,6 @@ function getReportTypeLabel(
       return 'Today Usage'
     case 'channel':
       return 'Channel Usage'
-    case 'profit':
-      return 'Profit Analysis'
     case 'user':
       if (isAgent) return 'Detail'
       return canViewAll ? 'User Usage' : 'Usage'
@@ -2348,7 +1842,7 @@ function getEffectiveUsageStatsReportType(
   canViewAll: boolean
 ): UsageStatsReportType {
   if (type === 'intraday') return 'summary'
-  if (!canViewAll && (type === 'channel' || type === 'profit')) {
+  if (!canViewAll && type === 'channel') {
     return 'summary'
   }
   return type

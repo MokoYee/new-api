@@ -539,11 +539,9 @@ export const STATIC_I18N_KEYS = [
   'Additional charge difference',
   'Refunded difference',
   'Exported channel usage statistics ({{startDate}} to {{endDate}})',
-  'Exported profit analysis ({{startDate}} to {{endDate}})',
   'Exported summary usage statistics ({{startDate}} to {{endDate}})',
   'Exported user usage statistics ({{startDate}} to {{endDate}})',
   'Started usage statistics rebuild ({{startDate}} to {{endDate}})',
-  'Started cost and profit refresh ({{startDate}} to {{endDate}})',
 
   // Advanced Custom model discovery
   'Only one OpenAI Models route is allowed',

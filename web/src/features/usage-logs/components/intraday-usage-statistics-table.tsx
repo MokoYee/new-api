@@ -67,7 +67,6 @@ const defaultSorting: SortingState = [{ id: 'net_quota', desc: true }]
 const defaultColumnVisibility: VisibilityState = {
   stat_date: false,
   billing_source: false,
-  cost_base_quota: false,
 }
 const sortableColumnMap: Record<string, UsageStatsSortBy> = {
   request_count: 'request_count',

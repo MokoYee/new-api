@@ -512,47 +512,6 @@ func ExportSelfUsageSummaryStats(c *gin.Context) {
 	writeSummaryStatsCSV(c, rows, false)
 }
 
-func GetUsageProfitStats(c *gin.Context) {
-	query, err := parseUsageStatsQuery(c, false)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	query.GroupBy = parseUsageProfitStatsGroupBy(c)
-	query = usageProfitStatsQuery(query)
-	pageInfo := common.GetPageQuery(c)
-	rows, total, err := model.GetUsageProfitStatsPage(query, pageInfo.GetStartIdx(), pageInfo.GetPageSize())
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	totals, err := model.GetUsageProfitStatsTotals(query)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	writeUsageStatsResponse(c, rows, totals, query, total, pageInfo.GetPage(), pageInfo.GetPageSize())
-}
-
-func ExportUsageProfitStats(c *gin.Context) {
-	query, err := parseUsageStatsQuery(c, false)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	query.GroupBy = parseUsageProfitStatsGroupBy(c)
-	query = usageProfitStatsQuery(query)
-	rows, err := model.GetUsageProfitStats(query)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	recordUsageStatsAudit(c, "usage_stats.export.profit", query, map[string]interface{}{
-		"scope": "all",
-	})
-	writeProfitStatsCSV(c, rows, query.GroupBy)
-}
-
 func RebuildUsageStats(c *gin.Context) {
 	query, dates, dateStrings, err := parseUsageStatsMaintenanceRequest(c)
 	if err != nil {
@@ -564,28 +523,6 @@ func RebuildUsageStats(c *gin.Context) {
 		return
 	}
 	recordUsageStatsAudit(c, "usage_stats.rebuild", query, map[string]interface{}{
-		"count": len(dateStrings),
-	})
-	common.ApiSuccess(c, usageStatsRebuildResponse{
-		Count:     len(dateStrings),
-		StartDate: query.StartDate,
-		EndDate:   query.EndDate,
-		Dates:     dateStrings,
-		Status:    model.UsageSummaryStatusRunning,
-	})
-}
-
-func RepriceUsageStats(c *gin.Context) {
-	query, dates, dateStrings, err := parseUsageStatsMaintenanceRequest(c)
-	if err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	if err := service.StartUsageStatsRepriceForDates(dates, fmt.Sprintf("manual-reprice:%d:%d", c.GetInt("id"), time.Now().UnixNano())); err != nil {
-		common.ApiError(c, err)
-		return
-	}
-	recordUsageStatsAudit(c, "usage_stats.reprice", query, map[string]interface{}{
 		"count": len(dateStrings),
 	})
 	common.ApiSuccess(c, usageStatsRebuildResponse{
@@ -685,59 +622,6 @@ func writeSummaryStatsCSV(c *gin.Context, rows []model.UsageSummaryStats, includ
 	})
 }
 
-func writeProfitStatsCSV(c *gin.Context, rows []model.UsageProfitStats, groupBy string) {
-	header := []string{}
-	switch groupBy {
-	case model.UsageStatsGroupByDate:
-		header = append(header, "日期")
-	case model.UsageStatsGroupByChannel:
-		header = append(header, "渠道名称")
-	case model.UsageStatsGroupByDetail:
-		header = append(header, "用户名", "用户备注")
-		header = append(header, "渠道名称", "模型", "上游模型")
-	default:
-		header = append(header, "用户名", "用户备注")
-	}
-	header = append(header,
-		"请求次数", "用户消费金额", "退款金额", "净消费金额",
-		"成本基准金额", "渠道成本金额", "毛利润金额", "毛利率", "成本未配置条目数",
-		"已排除历史渠道条目数", "已排除历史渠道消费金额",
-	)
-	writeCSV(c, "usage-profit-stats", header, func(w *csv.Writer) error {
-		for _, row := range rows {
-			record := []string{}
-			switch groupBy {
-			case model.UsageStatsGroupByDate:
-				record = append(record, row.StatDate)
-			case model.UsageStatsGroupByChannel:
-				record = append(record, displayNameOrId(row.ChannelName, row.ChannelId))
-			case model.UsageStatsGroupByDetail:
-				record = append(record, displayNameOrId(row.Username, row.UserId), row.UserRemark)
-				record = append(record, displayNameOrId(row.ChannelName, row.ChannelId), row.ModelName, row.UpstreamModelName)
-			default:
-				record = append(record, displayNameOrId(row.Username, row.UserId), row.UserRemark)
-			}
-			record = append(record,
-				formatInt64(row.RequestCount),
-				formatQuotaAmount(row.GrossQuota),
-				formatQuotaAmount(row.RefundQuota),
-				formatQuotaAmount(row.NetQuota),
-				formatQuotaAmount(row.CostBaseQuota),
-				formatUsageStatsCostAmount(row.CostQuota, row.CostUnconfiguredCount),
-				formatUsageStatsCostAmount(row.GrossProfitQuota, row.CostUnconfiguredCount),
-				formatUsageStatsProfitRate(row.NetQuota-row.ExcludedNetQuota, row.GrossProfitQuota, row.CostUnconfiguredCount),
-				formatInt64(row.CostUnconfiguredCount),
-				formatInt64(row.ExcludedCostCount),
-				formatQuotaAmount(row.ExcludedNetQuota),
-			)
-			if err := w.Write(record); err != nil {
-				return err
-			}
-		}
-		return nil
-	})
-}
-
 func parseUsageStatsQuery(c *gin.Context, self bool) (model.UsageStatsQuery, error) {
 	preset := c.DefaultQuery("date_preset", "yesterday")
 	startDate := strings.TrimSpace(c.Query("start_date"))
@@ -802,30 +686,15 @@ func parseUsageStatsGroupBy(c *gin.Context, scopedGroupBy string) string {
 	return model.UsageStatsGroupByDetail
 }
 
-func parseUsageProfitStatsGroupBy(c *gin.Context) string {
-	switch strings.TrimSpace(c.Query("group_by")) {
-	case model.UsageStatsGroupByDetail:
-		return model.UsageStatsGroupByDetail
-	case model.UsageStatsGroupByDate:
-		return model.UsageStatsGroupByDate
-	case model.UsageStatsGroupByChannel:
-		return model.UsageStatsGroupByChannel
-	default:
-		return model.UsageStatsGroupByUser
-	}
-}
-
 func usageChannelStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.UserId = 0
 	query.Username = ""
 	query.UserRemark = ""
 	query.TokenName = ""
-	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, false)
 	return query
 }
 
 func usageUserStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
-	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, false)
 	return query
 }
 
@@ -838,32 +707,7 @@ func managedUsageUserStatsQuery(query model.UsageStatsQuery) model.UsageStatsQue
 func usageSummaryStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.TokenName = ""
 	query.UserRemark = ""
-	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, false)
 	return query
-}
-
-func usageProfitStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
-	query.TokenName = ""
-	query.BillingSource = ""
-	if query.GroupBy == model.UsageStatsGroupByChannel {
-		query.UserId = 0
-		query.Username = ""
-		query.UserRemark = ""
-	}
-	query.SortBy = normalizeUsageStatsSortBy(query.SortBy, true)
-	return query
-}
-
-func normalizeUsageStatsSortBy(sortBy string, allowCostSort bool) string {
-	if allowCostSort {
-		return sortBy
-	}
-	switch strings.TrimSpace(sortBy) {
-	case model.UsageStatsSortByCost, model.UsageStatsSortByProfit, model.UsageStatsSortByProfitRate:
-		return ""
-	default:
-		return sortBy
-	}
 }
 
 func clearUsageUserStatsRemarks(rows []model.UsageUserStats) {
@@ -1018,20 +862,6 @@ func formatAverageQuotaAmount(quota int64, count int64) string {
 		return "0.000000"
 	}
 	return fmt.Sprintf("%.6f", float64(quota)/float64(count)/common.QuotaPerUnit)
-}
-
-func formatUsageStatsCostAmount(quota int64, unconfiguredCount int64) string {
-	if unconfiguredCount > 0 {
-		return "未配置"
-	}
-	return formatQuotaAmount(quota)
-}
-
-func formatUsageStatsProfitRate(netQuota int64, profitQuota int64, unconfiguredCount int64) string {
-	if unconfiguredCount > 0 || netQuota == 0 {
-		return ""
-	}
-	return fmt.Sprintf("%.2f%%", float64(profitQuota)/float64(netQuota)*100)
 }
 
 func formatBillingSource(source string) string {

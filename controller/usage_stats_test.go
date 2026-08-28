@@ -1,7 +1,6 @@
 package controller
 
 import (
-	"encoding/csv"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -39,56 +38,6 @@ func TestBuildSelfUsageSummaryStatsRowsHidesSystemScopeCounts(t *testing.T) {
 	assert.NotContains(t, body, "active_channel_count")
 	assert.True(t, strings.Contains(body, "active_model_count"))
 	assert.True(t, strings.Contains(body, "request_count"))
-}
-
-func TestBuildSelfUsageStatsResponsesHideCostFields(t *testing.T) {
-	userRows := []model.UsageUserStats{
-		{
-			StatDate:     "2026-06-01",
-			UserId:       1,
-			Username:     "alice",
-			TokenName:    "main",
-			ModelName:    "gpt-4.1",
-			RequestCount: 1,
-			NetQuota:     1000,
-		},
-	}
-	totals := &model.UsageStatsTotals{
-		RequestCount: 1,
-		NetQuota:     1000,
-	}
-
-	userPayload, err := common.Marshal(buildSelfUsageUserStatsRows(userRows))
-	require.NoError(t, err)
-	assert.NotContains(t, string(userPayload), "cost_quota")
-	assert.NotContains(t, string(userPayload), "gross_profit_quota")
-	assert.NotContains(t, string(userPayload), "cost_unconfigured_count")
-
-	totalsPayload, err := common.Marshal(buildSelfUsageStatsTotals(totals))
-	require.NoError(t, err)
-	assert.NotContains(t, string(totalsPayload), "cost_quota")
-	assert.NotContains(t, string(totalsPayload), "gross_profit_quota")
-	assert.NotContains(t, string(totalsPayload), "cost_unconfigured_count")
-}
-
-func TestUsageProfitTotalsExposeCostFields(t *testing.T) {
-	totals := &model.UsageProfitTotals{
-		RequestCount:          1,
-		NetQuota:              1000,
-		CostBaseQuota:         2000,
-		CostQuota:             400,
-		GrossProfitQuota:      600,
-		CostUnconfiguredCount: 0,
-	}
-
-	payload, err := common.Marshal(totals)
-
-	require.NoError(t, err)
-	body := string(payload)
-	assert.Contains(t, body, "cost_quota")
-	assert.Contains(t, body, "gross_profit_quota")
-	assert.Contains(t, body, "cost_unconfigured_count")
-	assert.Contains(t, body, "cost_base_quota")
 }
 
 func TestParseUsageStatsQueryKeepsSortParams(t *testing.T) {
@@ -180,46 +129,6 @@ func TestParseUsageStatsGroupByKeepsDetailDefault(t *testing.T) {
 	}
 }
 
-func TestParseUsageProfitStatsGroupByAllowsUserChannelDateOrDetail(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-
-	tests := []struct {
-		name     string
-		rawQuery string
-		want     string
-	}{
-		{name: "empty defaults to user", want: model.UsageStatsGroupByUser},
-		{name: "detail is accepted", rawQuery: "group_by=detail", want: model.UsageStatsGroupByDetail},
-		{name: "date is accepted", rawQuery: "group_by=date", want: model.UsageStatsGroupByDate},
-		{name: "channel is accepted", rawQuery: "group_by=channel", want: model.UsageStatsGroupByChannel},
-		{name: "user stays user", rawQuery: "group_by=user", want: model.UsageStatsGroupByUser},
-		{name: "invalid falls back to user", rawQuery: "group_by=invalid", want: model.UsageStatsGroupByUser},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			ctx := &gin.Context{}
-			target := "/api/usage-stats/profit"
-			if tt.rawQuery != "" {
-				target += "?" + tt.rawQuery
-			}
-			ctx.Request = httptest.NewRequest(http.MethodGet, target, nil)
-
-			assert.Equal(t, tt.want, parseUsageProfitStatsGroupBy(ctx))
-		})
-	}
-}
-
-func TestUsageProfitStatsSerializesDateOnlyForDateDimension(t *testing.T) {
-	withoutDate, err := common.Marshal(model.UsageProfitStats{UserId: 1})
-	require.NoError(t, err)
-	assert.NotContains(t, string(withoutDate), `"stat_date"`)
-
-	withDate, err := common.Marshal(model.UsageProfitStats{StatDate: "2026-06-02"})
-	require.NoError(t, err)
-	assert.Contains(t, string(withDate), `"stat_date":"2026-06-02"`)
-}
-
 func TestRecordUsageStatsAuditCreatesManageLogWithDateRange(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.Log{}))
@@ -275,23 +184,6 @@ func TestRecordUsageStatsAuditCreatesManageLogWithDateRange(t *testing.T) {
 	assert.True(t, common.GetContextKeyBool(ctx, constant.ContextKeyAuditLogged))
 }
 
-func TestWriteProfitStatsCSVDateGroupUsesDateDimension(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	recorder := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(recorder)
-
-	writeProfitStatsCSV(ctx, []model.UsageProfitStats{
-		{StatDate: "2026-06-02", RequestCount: 3, GrossProfitQuota: 120},
-	}, model.UsageStatsGroupByDate)
-
-	records, err := csv.NewReader(strings.NewReader(strings.TrimPrefix(recorder.Body.String(), "\ufeff"))).ReadAll()
-	require.NoError(t, err)
-	require.Len(t, records, 2)
-	assert.Equal(t, "日期", records[0][0])
-	assert.Equal(t, "2026-06-02", records[1][0])
-	assert.Len(t, records[1], len(records[0]))
-}
-
 func TestUsageStatsCSVDateGroupIncludesScopedEntity(t *testing.T) {
 	assert.Equal(t,
 		[]string{"日期", "用户名", "用户备注"},
@@ -320,15 +212,6 @@ func TestUsageStatsCSVDateGroupIncludesScopedEntity(t *testing.T) {
 	)
 }
 
-func TestNormalizeUsageStatsSortByKeepsCostSortOnlyForProfit(t *testing.T) {
-	assert.Equal(t, "", normalizeUsageStatsSortBy(model.UsageStatsSortByCost, false))
-	assert.Equal(t, "", normalizeUsageStatsSortBy(model.UsageStatsSortByProfit, false))
-	assert.Equal(t, "", normalizeUsageStatsSortBy(model.UsageStatsSortByProfitRate, false))
-	assert.Equal(t, model.UsageStatsSortByCost, normalizeUsageStatsSortBy(model.UsageStatsSortByCost, true))
-	assert.Equal(t, model.UsageStatsSortByProfitRate, normalizeUsageStatsSortBy(model.UsageStatsSortByProfitRate, true))
-	assert.Equal(t, model.UsageStatsSortByNetQuota, normalizeUsageStatsSortBy(model.UsageStatsSortByNetQuota, false))
-}
-
 func TestUsageUserStatsQueryKeepsChannelFilter(t *testing.T) {
 	query := usageUserStatsQuery(model.UsageStatsQuery{
 		ChannelId: 34,
@@ -337,26 +220,4 @@ func TestUsageUserStatsQueryKeepsChannelFilter(t *testing.T) {
 
 	assert.Equal(t, 34, query.ChannelId)
 	assert.Equal(t, model.UsageStatsSortByNetQuota, query.SortBy)
-}
-
-func TestUsageProfitStatsQueryClearsUserFiltersForChannelGroup(t *testing.T) {
-	query := usageProfitStatsQuery(model.UsageStatsQuery{
-		GroupBy:       model.UsageStatsGroupByChannel,
-		UserId:        12,
-		Username:      "alice",
-		UserRemark:    "finance",
-		TokenName:     "token-a",
-		BillingSource: "wallet",
-		ChannelId:     34,
-		ModelName:     "gpt-4.1",
-	})
-
-	assert.Equal(t, model.UsageStatsGroupByChannel, query.GroupBy)
-	assert.EqualValues(t, 0, query.UserId)
-	assert.Empty(t, query.Username)
-	assert.Empty(t, query.UserRemark)
-	assert.Empty(t, query.TokenName)
-	assert.Empty(t, query.BillingSource)
-	assert.EqualValues(t, 34, query.ChannelId)
-	assert.Equal(t, "gpt-4.1", query.ModelName)
 }

@@ -601,16 +601,12 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   // Usage statistics
   'usage_stats.export.channel':
     'Exported channel usage statistics ({{startDate}} to {{endDate}})',
-  'usage_stats.export.profit':
-    'Exported profit analysis ({{startDate}} to {{endDate}})',
   'usage_stats.export.summary':
     'Exported summary usage statistics ({{startDate}} to {{endDate}})',
   'usage_stats.export.user':
     'Exported user usage statistics ({{startDate}} to {{endDate}})',
   'usage_stats.rebuild':
     'Started usage statistics rebuild ({{startDate}} to {{endDate}})',
-  'usage_stats.reprice':
-    'Started cost and profit refresh ({{startDate}} to {{endDate}})',
   // Custom OAuth
   'custom_oauth.create': 'Created a custom OAuth provider',
   'custom_oauth.update': 'Updated a custom OAuth provider',

@@ -23,23 +23,21 @@ import { getUsageStatsReportConfig } from '../../lib/usage-stats-report-config'
 
 describe('usage statistics report filters', () => {
   test('exposes channel filtering for every administrator user usage grouping', () => {
-    for (const groupBy of ['date', 'user', 'detail'] as const) {
-      const config = getUsageStatsReportConfig('user', true, groupBy)
+    const config = getUsageStatsReportConfig('user', true)
 
-      assert.equal(config.showPrimaryChannelFilter, true)
-      assert.equal(config.includeChannelParam, true)
-    }
+    assert.equal(config.showPrimaryChannelFilter, true)
+    assert.equal(config.includeChannelParam, true)
   })
 
   test('keeps channel filtering unavailable to self-scoped user reports', () => {
-    const config = getUsageStatsReportConfig('user', false, 'detail')
+    const config = getUsageStatsReportConfig('user', false)
 
     assert.equal(config.showPrimaryChannelFilter, false)
     assert.equal(config.includeChannelParam, false)
   })
 
   test('does not change summary report channel filter behavior', () => {
-    const config = getUsageStatsReportConfig('summary', true, 'detail')
+    const config = getUsageStatsReportConfig('summary', true)
 
     assert.equal(config.showPrimaryChannelFilter, false)
     assert.equal(config.showAdvancedChannelFilter, true)
@@ -47,7 +45,7 @@ describe('usage statistics report filters', () => {
   })
 
   test('exposes only username filtering for managed user reports', () => {
-    const config = getUsageStatsReportConfig('user', false, 'detail', true)
+    const config = getUsageStatsReportConfig('user', false, true)
 
     assert.equal(config.showUsernameFilter, true)
     assert.equal(config.includeUsernameParam, true)

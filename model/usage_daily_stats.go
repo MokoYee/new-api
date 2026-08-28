@@ -11,9 +11,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -29,15 +27,9 @@ const (
 	UsageStatsSortByRequests   = "request_count"
 	UsageStatsSortByTokens     = "total_tokens"
 	UsageStatsSortByCache      = "cache_tokens"
-	UsageStatsSortByCost       = "cost_quota"
-	UsageStatsSortByProfit     = "gross_profit_quota"
-	UsageStatsSortByProfitRate = "profit_rate"
 	UsageStatsSortOrderAsc     = "asc"
 	UsageStatsSortOrderDesc    = "desc"
 	usageStatsMaxRangeDays     = 120
-	usageCostUnknownRatio      = -1
-	usageCostDeletedChannel    = -2
-	usageCostRatioScale        = 1000000
 	usageSummaryFailureTimeout = 5 * time.Second
 )
 
@@ -71,11 +63,6 @@ type UsageDailyStats struct {
 	GrossQuota           int64  `json:"gross_quota" gorm:"not null;default:0"`
 	RefundQuota          int64  `json:"refund_quota" gorm:"not null;default:0"`
 	NetQuota             int64  `json:"net_quota" gorm:"not null;default:0"`
-	CostBaseQuota        int64  `json:"cost_base_quota" gorm:"not null;default:0"`
-	CostRatioSnapshot    int64  `json:"cost_ratio_snapshot" gorm:"not null;default:-1"`
-	CostQuota            int64  `json:"cost_quota" gorm:"not null;default:0"`
-	GrossProfitQuota     int64  `json:"gross_profit_quota" gorm:"not null;default:0"`
-	CostRuleSnapshot     string `json:"cost_rule_snapshot" gorm:"type:varchar(191);not null;default:''"`
 	UseTimeSum           int64  `json:"use_time_sum" gorm:"not null;default:0"`
 	FirstResponseTimeSum int64  `json:"first_response_time_sum" gorm:"not null;default:0"`
 	CreatedAt            int64  `json:"created_at" gorm:"bigint"`
@@ -168,28 +155,6 @@ type UsageUserStats struct {
 	FirstResponseTimeSum int64  `json:"first_response_time_sum"`
 }
 
-type UsageProfitStats struct {
-	StatDate              string `json:"stat_date,omitempty"`
-	UserId                int    `json:"user_id"`
-	Username              string `json:"username"`
-	UserRemark            string `json:"user_remark"`
-	ChannelId             int    `json:"channel_id"`
-	ChannelName           string `json:"channel_name"`
-	ModelName             string `json:"model_name"`
-	UpstreamModelName     string `json:"upstream_model_name"`
-	RequestCount          int64  `json:"request_count"`
-	GrossQuota            int64  `json:"gross_quota"`
-	RefundQuota           int64  `json:"refund_quota"`
-	NetQuota              int64  `json:"net_quota"`
-	CostBaseQuota         int64  `json:"cost_base_quota"`
-	CostRatioSnapshot     int64  `json:"cost_ratio_snapshot"`
-	CostQuota             int64  `json:"cost_quota"`
-	GrossProfitQuota      int64  `json:"gross_profit_quota"`
-	CostUnconfiguredCount int64  `json:"cost_unconfigured_count"`
-	ExcludedCostCount     int64  `json:"excluded_cost_count"`
-	ExcludedNetQuota      int64  `json:"excluded_net_quota"`
-}
-
 type UsageSummaryStats struct {
 	StatDate             string `json:"stat_date"`
 	RequestCount         int64  `json:"request_count"`
@@ -236,20 +201,6 @@ type UsageStatsTotals struct {
 	FirstResponseTimeSum int64 `json:"first_response_time_sum"`
 }
 
-type UsageProfitTotals struct {
-	RequestCount          int64 `json:"request_count"`
-	GrossQuota            int64 `json:"gross_quota"`
-	RefundQuota           int64 `json:"refund_quota"`
-	NetQuota              int64 `json:"net_quota"`
-	CostBaseQuota         int64 `json:"cost_base_quota"`
-	CostRatioSnapshot     int64 `json:"cost_ratio_snapshot"`
-	CostQuota             int64 `json:"cost_quota"`
-	GrossProfitQuota      int64 `json:"gross_profit_quota"`
-	CostUnconfiguredCount int64 `json:"cost_unconfigured_count"`
-	ExcludedCostCount     int64 `json:"excluded_cost_count"`
-	ExcludedNetQuota      int64 `json:"excluded_net_quota"`
-}
-
 type usageLogOtherStats struct {
 	UpstreamModelName    string          `json:"upstream_model_name"`
 	BillingSource        string          `json:"billing_source"`
@@ -262,8 +213,6 @@ type usageLogOtherStats struct {
 	ImageInputTokens     int64           `json:"image_input"`
 	ImageOutputTokens    int64           `json:"image_output"`
 	FirstResponseTimeRaw float64         `json:"frt"`
-	GroupRatio           float64         `json:"group_ratio"`
-	UserGroupRatio       float64         `json:"user_group_ratio"`
 	IsTask               bool            `json:"is_task"`
 	TaskID               json.RawMessage `json:"task_id"`
 	PreConsumedQuota     json.RawMessage `json:"pre_consumed_quota"`
@@ -589,192 +538,6 @@ func GetUsageUserStatsTotals(query UsageStatsQuery) (*UsageStatsTotals, error) {
 	return scanUsageStatsTotals(tx)
 }
 
-func GetUsageProfitStatsTotals(query UsageStatsQuery) (*UsageProfitTotals, error) {
-	tx := buildUsageProfitStatsTotalsQuery()
-	tx, err := applyUsageUserStatsQuery(tx, query)
-	if err != nil {
-		return nil, err
-	}
-	var totals UsageProfitTotals
-	if err := tx.Scan(&totals).Error; err != nil {
-		return nil, err
-	}
-	return &totals, nil
-}
-
-func GetUsageProfitStats(query UsageStatsQuery) ([]UsageProfitStats, error) {
-	var rows []UsageProfitStats
-	tx, err := buildUsageProfitStatsQuery(query)
-	if err != nil {
-		return nil, err
-	}
-	if err = tx.Find(&rows).Error; err != nil {
-		return nil, err
-	}
-	if err = fillUsageProfitStatsRemarks(rows); err != nil {
-		return nil, err
-	}
-	return rows, nil
-}
-
-func GetUsageProfitStatsPage(query UsageStatsQuery, startIdx int, num int) ([]UsageProfitStats, int64, error) {
-	var rows []UsageProfitStats
-	groupSelect, groupBy := usageProfitStatsGroupFields(query.GroupBy)
-	total, err := countUsageUserStatsGroups(query, groupSelect, groupBy)
-	if err != nil || total == 0 {
-		return rows, total, err
-	}
-	tx, err := buildUsageProfitStatsQuery(query)
-	if err != nil {
-		return nil, total, err
-	}
-	if err = tx.Offset(startIdx).Limit(num).Find(&rows).Error; err != nil {
-		return nil, total, err
-	}
-	if err = fillUsageProfitStatsRemarks(rows); err != nil {
-		return nil, total, err
-	}
-	return rows, total, nil
-}
-
-func buildUsageProfitStatsQuery(query UsageStatsQuery) (*gorm.DB, error) {
-	dimensionSelect, groupBy := usageProfitStatsSelectFields(query.GroupBy)
-	tx := DB.Model(&UsageDailyStats{}).
-		Select(dimensionSelect + usageProfitStatsAggregateSelect())
-	tx, err := applyUsageUserStatsQuery(tx, query)
-	if err != nil {
-		return nil, err
-	}
-	defaultOrderBy := usageProfitStatsDefaultOrderBy(query.GroupBy)
-	orderBy := usageStatsOrderBy(query, defaultOrderBy)
-	if strings.TrimSpace(query.SortBy) == UsageStatsSortByProfitRate {
-		orderBy = usageProfitRateOrderBy(query.GroupBy, query.SortOrder, defaultOrderBy)
-	}
-	return tx.Group(groupBy).Order(orderBy), nil
-}
-
-func buildUsageProfitStatsTotalsQuery() *gorm.DB {
-	return DB.Model(&UsageDailyStats{}).
-		Select(fmt.Sprintf(`coalesce(sum(request_count), 0) as request_count,
-coalesce(sum(gross_quota), 0) as gross_quota,
-coalesce(sum(refund_quota), 0) as refund_quota,
-coalesce(sum(net_quota), 0) as net_quota,
-coalesce(sum(case when cost_ratio_snapshot = %[1]d then 0 else cost_base_quota end), 0) as cost_base_quota,
-case when count(*) > 0 and min(cost_ratio_snapshot) = max(cost_ratio_snapshot) then min(cost_ratio_snapshot) else -1 end as cost_ratio_snapshot,
-coalesce(sum(case when cost_ratio_snapshot = %[1]d then 0 else cost_quota end), 0) as cost_quota,
-coalesce(sum(case when cost_ratio_snapshot = %[1]d then 0 else gross_profit_quota end), 0) as gross_profit_quota,
-coalesce(sum(case when cost_ratio_snapshot = %[2]d then 1 else 0 end), 0) as cost_unconfigured_count,
-coalesce(sum(case when cost_ratio_snapshot = %[1]d then 1 else 0 end), 0) as excluded_cost_count,
-coalesce(sum(case when cost_ratio_snapshot = %[1]d then net_quota else 0 end), 0) as excluded_net_quota`, usageCostDeletedChannel, usageCostUnknownRatio))
-}
-
-func usageProfitStatsGroupFields(groupBy string) (string, string) {
-	switch groupBy {
-	case UsageStatsGroupByDate:
-		return "stat_date", "stat_date"
-	case UsageStatsGroupByDetail:
-		return "user_id, channel_id, model_name, upstream_model_name",
-			"user_id, channel_id, model_name, upstream_model_name"
-	case UsageStatsGroupByChannel:
-		return "channel_id", "channel_id"
-	default:
-		return "user_id", "user_id"
-	}
-}
-
-func usageProfitStatsSelectFields(groupBy string) (string, string) {
-	switch groupBy {
-	case UsageStatsGroupByDate:
-		return "stat_date, 0 as user_id, '' as username, 0 as channel_id, '' as channel_name, '' as model_name, '' as upstream_model_name,",
-			"stat_date"
-	case UsageStatsGroupByDetail:
-		return "user_id, max(username_snapshot) as username, channel_id, max(channel_name_snapshot) as channel_name, model_name, upstream_model_name,",
-			"user_id, channel_id, model_name, upstream_model_name"
-	case UsageStatsGroupByChannel:
-		return "0 as user_id, '' as username, channel_id, max(channel_name_snapshot) as channel_name, '' as model_name, '' as upstream_model_name,",
-			"channel_id"
-	default:
-		return "user_id, max(username_snapshot) as username, 0 as channel_id, '' as channel_name, '' as model_name, '' as upstream_model_name,",
-			"user_id"
-	}
-}
-
-func usageProfitStatsAggregateSelect() string {
-	return fmt.Sprintf(`sum(request_count) as request_count,
-sum(gross_quota) as gross_quota, sum(refund_quota) as refund_quota, sum(net_quota) as net_quota,
-sum(case when cost_ratio_snapshot = %[1]d then 0 else cost_base_quota end) as cost_base_quota,
-case when count(*) > 0 and min(cost_ratio_snapshot) = max(cost_ratio_snapshot) then min(cost_ratio_snapshot) else -1 end as cost_ratio_snapshot,
-sum(case when cost_ratio_snapshot = %[1]d then 0 else cost_quota end) as cost_quota,
-sum(case when cost_ratio_snapshot = %[1]d then 0 else gross_profit_quota end) as gross_profit_quota,
-sum(case when cost_ratio_snapshot = %[2]d then 1 else 0 end) as cost_unconfigured_count,
-sum(case when cost_ratio_snapshot = %[1]d then 1 else 0 end) as excluded_cost_count,
-sum(case when cost_ratio_snapshot = %[1]d then net_quota else 0 end) as excluded_net_quota`, usageCostDeletedChannel, usageCostUnknownRatio)
-}
-
-func usageProfitStatsDefaultOrderBy(groupBy string) string {
-	switch groupBy {
-	case UsageStatsGroupByDate:
-		return "stat_date desc"
-	case UsageStatsGroupByDetail:
-		return "gross_profit_quota desc, user_id asc, channel_id asc, model_name asc"
-	case UsageStatsGroupByChannel:
-		return "gross_profit_quota desc, channel_id asc"
-	default:
-		return "gross_profit_quota desc, user_id asc"
-	}
-}
-
-// usageProfitRateOrderBy 按前端展示口径计算毛利率，并将无法计算的记录稳定放到末尾。
-// 使用聚合表达式而不是 SELECT 别名，保证 PostgreSQL、MySQL 和 SQLite 行为一致。
-func usageProfitRateOrderBy(groupBy, sortOrder, defaultOrderBy string) string {
-	unconfiguredCount := fmt.Sprintf("sum(case when cost_ratio_snapshot = %d then 1 else 0 end)", usageCostUnknownRatio)
-	excludedCount := fmt.Sprintf("sum(case when cost_ratio_snapshot = %d then 1 else 0 end)", usageCostDeletedChannel)
-	excludedNetQuota := fmt.Sprintf("sum(case when cost_ratio_snapshot = %d then net_quota else 0 end)", usageCostDeletedChannel)
-	effectiveNetQuota := fmt.Sprintf("(sum(net_quota) - %s)", excludedNetQuota)
-	grossProfitQuota := fmt.Sprintf("sum(case when cost_ratio_snapshot = %d then 0 else gross_profit_quota end)", usageCostDeletedChannel)
-
-	invalidConditions := []string{unconfiguredCount + " > 0", effectiveNetQuota + " = 0"}
-	if groupBy == UsageStatsGroupByChannel || groupBy == UsageStatsGroupByDetail {
-		invalidConditions = append(invalidConditions, excludedCount+" > 0")
-	}
-	invalidRank := "case when " + strings.Join(invalidConditions, " or ") + " then 1 else 0 end"
-	rate := fmt.Sprintf("(1.0 * %s / case when %s = 0 then 1 else %s end)", grossProfitQuota, effectiveNetQuota, effectiveNetQuota)
-	return fmt.Sprintf("%s asc, %s %s, %s", invalidRank, rate, usageStatsSortOrder(sortOrder), defaultOrderBy)
-}
-
-func fillUsageProfitStatsRemarks(rows []UsageProfitStats) error {
-	userIds := make([]int, 0)
-	seen := make(map[int]struct{})
-	for _, row := range rows {
-		if row.UserId <= 0 {
-			continue
-		}
-		if _, ok := seen[row.UserId]; ok {
-			continue
-		}
-		seen[row.UserId] = struct{}{}
-		userIds = append(userIds, row.UserId)
-	}
-	if len(userIds) == 0 {
-		return nil
-	}
-	var users []struct {
-		Id     int    `gorm:"column:id"`
-		Remark string `gorm:"column:remark"`
-	}
-	if err := DB.Model(&User{}).Select("id, remark").Where("id IN ?", userIds).Find(&users).Error; err != nil {
-		return err
-	}
-	remarks := make(map[int]string, len(users))
-	for _, user := range users {
-		remarks[user.Id] = user.Remark
-	}
-	for i := range rows {
-		rows[i].UserRemark = remarks[rows[i].UserId]
-	}
-	return nil
-}
-
 func GetUsageSummaryStats(query UsageStatsQuery) ([]UsageSummaryStats, error) {
 	var rows []UsageSummaryStats
 	tx, err := buildUsageSummaryStatsQuery(query)
@@ -845,10 +608,6 @@ func usageStatsSortExpression(sortBy string, groupBy string) string {
 		return "total_tokens"
 	case UsageStatsSortByCache:
 		return "sum(cache_read_tokens) + case when sum(cache_write_5m_tokens) + sum(cache_write_1h_tokens) > 0 then sum(cache_write_5m_tokens) + sum(cache_write_1h_tokens) else sum(cache_write_tokens) end"
-	case UsageStatsSortByCost:
-		return "cost_quota"
-	case UsageStatsSortByProfit:
-		return "gross_profit_quota"
 	}
 	return ""
 }
@@ -961,61 +720,6 @@ func RebuildUsageDailyStatsForDates(dates []time.Time, instanceId string) error 
 
 func RebuildUsageDailyStatsForDate(date time.Time, instanceId string) error {
 	return RebuildUsageDailyStatsForDateWithContext(context.Background(), date, instanceId)
-}
-
-// RepriceUsageDailyStatsForDateWithContext 使用当前渠道成本规则刷新指定日期的成本与毛利快照。
-// 该操作只读取汇总表，不回扫日志，也不会改变请求、Token 或用量字段。
-func RepriceUsageDailyStatsForDateWithContext(ctx context.Context, date time.Time) error {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	statDate := date.Format("2006-01-02")
-	var channelIdValues []int
-	if err := DB.WithContext(ctx).Model(&UsageDailyStats{}).
-		Distinct("channel_id").
-		Where("stat_date = ?", statDate).
-		Pluck("channel_id", &channelIdValues).Error; err != nil {
-		return err
-	}
-	channelIds := make(map[int]struct{}, len(channelIdValues))
-	for _, channelId := range channelIdValues {
-		if channelId > 0 {
-			channelIds[channelId] = struct{}{}
-		}
-	}
-	channelSnapshots, err := getUsageDailyStatsChannelSnapshotsWithContext(ctx, channelIds)
-	if err != nil {
-		return err
-	}
-
-	return DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		rows := make([]UsageDailyStats, 0, 500)
-		return tx.Model(&UsageDailyStats{}).
-			Where("stat_date = ?", statDate).
-			Order("id asc").
-			FindInBatches(&rows, 500, func(_ *gorm.DB, _ int) error {
-				now := common.GetTimestamp()
-				for i := range rows {
-					channelSnapshot, ok := channelSnapshots[rows[i].ChannelId]
-					if !ok && rows[i].ChannelId > 0 {
-						markUsageDailyStatsDeletedChannelCost(&rows[i])
-					} else {
-						applyUsageDailyStatsCost(&rows[i], channelSnapshot.CostRules)
-					}
-					rows[i].UpdatedAt = now
-				}
-				return tx.Clauses(clause.OnConflict{
-					Columns: []clause.Column{{Name: "id"}},
-					DoUpdates: clause.AssignmentColumns([]string{
-						"cost_ratio_snapshot",
-						"cost_quota",
-						"gross_profit_quota",
-						"cost_rule_snapshot",
-						"updated_at",
-					}),
-				}).CreateInBatches(&rows, 500).Error
-			}).Error
-	})
 }
 
 // RebuildUsageDailyStatsForDateWithContext 在调用方上下文有效期间重建指定日期的用量汇总。
@@ -1188,7 +892,6 @@ func (accumulator *usageDailyStatsAccumulator) add(log Log) {
 			GroupName:         groupName,
 			BillingSource:     billingSource,
 			IsStream:          log.IsStream,
-			CostRatioSnapshot: usageCostUnknownRatio,
 		}
 		accumulator.stats[key] = row
 	}
@@ -1232,23 +935,14 @@ func (accumulator *usageDailyStatsAccumulator) add(log Log) {
 		row.GrossQuota += int64(log.Quota)
 		row.NetQuota += int64(log.Quota)
 	}
-	costBaseQuota := usageLogCostBaseQuota(quota, other)
-	if log.Type == LogTypeRefund {
-		row.CostBaseQuota -= costBaseQuota
-	} else {
-		row.CostBaseQuota += costBaseQuota
-	}
 }
 
 func (accumulator *usageDailyStatsAccumulator) finalize(channelSnapshots map[int]usageStatsChannelSnapshot) []UsageDailyStats {
 	rows := make([]UsageDailyStats, 0, len(accumulator.stats))
 	for _, row := range accumulator.stats {
 		channelSnapshot, ok := channelSnapshots[row.ChannelId]
-		row.ChannelNameSnapshot = channelSnapshot.Name
-		if !ok && row.ChannelId > 0 {
-			markUsageDailyStatsDeletedChannelCost(row)
-		} else {
-			applyUsageDailyStatsCost(row, channelSnapshot.CostRules)
+		if ok {
+			row.ChannelNameSnapshot = channelSnapshot.Name
 		}
 		rows = append(rows, *row)
 	}
@@ -1276,102 +970,7 @@ func aggregateUsageDailyStats(statDate string, logs []Log, channelSnapshots map[
 }
 
 type usageStatsChannelSnapshot struct {
-	Name      string
-	CostRules dto.ChannelCostRules
-}
-
-func applyUsageDailyStatsCost(row *UsageDailyStats, rules dto.ChannelCostRules) {
-	ratio, ruleName, ok := matchUsageDailyStatsCostRatio(rules, row.ModelName, row.UpstreamModelName)
-	if !ok {
-		row.CostRatioSnapshot = usageCostUnknownRatio
-		row.CostQuota = 0
-		row.GrossProfitQuota = 0
-		row.CostRuleSnapshot = ""
-		return
-	}
-	ratioSnapshot := int64(math.Round(ratio * usageCostRatioScale))
-	costBaseQuota := row.CostBaseQuota
-	if costBaseQuota == 0 && row.NetQuota != 0 {
-		costBaseQuota = row.NetQuota
-	}
-	row.CostRatioSnapshot = ratioSnapshot
-	row.CostQuota = int64(math.Round(float64(costBaseQuota) * ratio))
-	row.GrossProfitQuota = row.NetQuota - row.CostQuota
-	row.CostRuleSnapshot = truncateUsageCostRuleSnapshot(ruleName)
-}
-
-func usageLogCostBaseQuota(quota int64, other usageLogOtherStats) int64 {
-	if quota == 0 {
-		return 0
-	}
-	groupRatio := usageLogEffectiveGroupRatio(other)
-	return int64(math.Round(float64(quota) / groupRatio))
-}
-
-func usageLogEffectiveGroupRatio(other usageLogOtherStats) float64 {
-	if other.UserGroupRatio > 0 {
-		return other.UserGroupRatio
-	}
-	if other.GroupRatio > 0 {
-		return other.GroupRatio
-	}
-	return 1
-}
-
-func markUsageDailyStatsDeletedChannelCost(row *UsageDailyStats) {
-	row.CostRatioSnapshot = usageCostDeletedChannel
-	row.CostQuota = 0
-	row.GrossProfitQuota = 0
-	row.CostRuleSnapshot = "deleted_channel"
-}
-
-func matchUsageDailyStatsCostRatio(rules dto.ChannelCostRules, modelName, upstreamModelName string) (float64, string, bool) {
-	modelName = strings.TrimSpace(modelName)
-	upstreamModelName = strings.TrimSpace(upstreamModelName)
-	for _, rule := range rules.ModelRatios {
-		ruleModel := strings.TrimSpace(rule.Model)
-		ruleUpstreamModel := strings.TrimSpace(rule.UpstreamModel)
-		if ruleModel == "" || ruleUpstreamModel == "" {
-			continue
-		}
-		if ruleModel == modelName && ruleUpstreamModel == upstreamModelName {
-			return rule.Ratio, "model_upstream:" + ruleModel + ":" + ruleUpstreamModel, true
-		}
-	}
-	if upstreamModelName != "" {
-		for _, rule := range rules.ModelRatios {
-			ruleModel := strings.TrimSpace(rule.Model)
-			ruleUpstreamModel := strings.TrimSpace(rule.UpstreamModel)
-			if ruleModel != "" || ruleUpstreamModel == "" {
-				continue
-			}
-			if ruleUpstreamModel == upstreamModelName {
-				return rule.Ratio, "upstream_model:" + ruleUpstreamModel, true
-			}
-		}
-	}
-	for _, rule := range rules.ModelRatios {
-		ruleModel := strings.TrimSpace(rule.Model)
-		ruleUpstreamModel := strings.TrimSpace(rule.UpstreamModel)
-		if ruleModel == "" || ruleUpstreamModel != "" {
-			continue
-		}
-		if ruleModel == modelName {
-			return rule.Ratio, "model:" + ruleModel, true
-		}
-	}
-	if rules.DefaultRatio != nil {
-		return *rules.DefaultRatio, "channel_default", true
-	}
-	return 0, "", false
-}
-
-func truncateUsageCostRuleSnapshot(value string) string {
-	runes := []rune(strings.TrimSpace(value))
-	if len(runes) <= 191 {
-		return string(runes)
-	}
-	return string(runes[:191])
+	Name string
 }
 
 func parseUsageLogOtherStats(other string) usageLogOtherStats {
@@ -1407,25 +1006,15 @@ func getUsageDailyStatsChannelSnapshotsWithContext(ctx context.Context, channelI
 			end = len(ids)
 		}
 		var channels []struct {
-			Id       int    `gorm:"column:id"`
-			Name     string `gorm:"column:name"`
-			Settings string `gorm:"column:settings"`
+			Id   int    `gorm:"column:id"`
+			Name string `gorm:"column:name"`
 		}
-		if err := DB.WithContext(ctx).Table("channels").Select([]string{"id", "name", "settings"}).Where("id IN ?", ids[start:end]).Find(&channels).Error; err != nil {
+		if err := DB.WithContext(ctx).Table("channels").Select([]string{"id", "name"}).Where("id IN ?", ids[start:end]).Find(&channels).Error; err != nil {
 			return nil, err
 		}
 		for _, channel := range channels {
-			settings := dto.ChannelOtherSettings{}
-			if strings.TrimSpace(channel.Settings) != "" {
-				_ = common.UnmarshalJsonStr(channel.Settings, &settings)
-			}
-			costRules := dto.ChannelCostRules{}
-			if settings.CostRules != nil {
-				costRules = *settings.CostRules
-			}
 			result[channel.Id] = usageStatsChannelSnapshot{
-				Name:      channel.Name,
-				CostRules: costRules,
+				Name: channel.Name,
 			}
 		}
 	}

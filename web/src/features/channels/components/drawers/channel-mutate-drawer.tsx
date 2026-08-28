@@ -171,10 +171,7 @@ import {
   collectNewDisallowedStatusCodeRedirects,
 } from '../../lib/status-code-risk-guard'
 import type { Channel } from '../../types'
-import {
-  CostModelRatiosEditor,
-  StatusCodeMappingEditor,
-} from '../channel-rules-editors'
+import { StatusCodeMappingEditor } from '../channel-rules-editors'
 import { useChannels } from '../channels-provider'
 import { AdvancedCustomEditorDialog } from '../dialogs/advanced-custom-editor-dialog'
 import { FetchModelsDialog } from '../dialogs/fetch-models-dialog'
@@ -313,8 +310,6 @@ const SENSITIVE_FORM_FIELDS = [
   'claude_beta_query',
   'disable_task_polling_sleep',
   'disable_data_inspection',
-  'cost_default_ratio',
-  'cost_model_ratios',
   'upstream_model_update_check_enabled',
   'upstream_model_update_auto_sync_enabled',
   'upstream_model_update_ignored_models',
@@ -363,8 +358,6 @@ function hasAdvancedSettingsValues(values: ChannelFormValues): boolean {
     (values.http2_connection_shards != null &&
       values.http2_connection_shards > 1) ||
     values.claude_beta_query ||
-    values.cost_default_ratio?.trim() ||
-    values.cost_model_ratios?.trim() ||
     values.upstream_model_update_check_enabled ||
     values.upstream_model_update_auto_sync_enabled ||
     values.upstream_model_update_ignored_models?.trim()
@@ -789,8 +782,6 @@ export function ChannelMutateDrawer({
   const currentAllowInferenceGeo = form.watch('allow_inference_geo')
   const currentAllowSpeed = form.watch('allow_speed')
   const currentClaudeBetaQuery = form.watch('claude_beta_query')
-  const currentCostDefaultRatio = form.watch('cost_default_ratio')
-  const currentCostModelRatios = form.watch('cost_model_ratios')
   const currentUpstreamModelUpdateAutoSyncEnabled = form.watch(
     'upstream_model_update_auto_sync_enabled'
   )
@@ -1092,8 +1083,6 @@ export function ChannelMutateDrawer({
     currentProxy?.trim() ||
     currentSystemPrompt?.trim() ||
     currentSystemPromptOverride ||
-    currentCostDefaultRatio?.trim() ||
-    currentCostModelRatios?.trim() ||
     (currentHttpProtocol && currentHttpProtocol !== 'auto') ||
     (currentHttp2ConnectionShards != null && currentHttp2ConnectionShards > 1)
   )
@@ -4295,73 +4284,6 @@ export function ChannelMutateDrawer({
                             disabled={sensitiveLocked}
                             className='space-y-4 disabled:opacity-60'
                           >
-                            <div className='border-border/60 flex flex-col gap-4 border-y py-4'>
-                              <SubHeading
-                                title={t('Statistics Cost Rules')}
-                                icon={
-                                  <SlidersHorizontal className='h-3.5 w-3.5' />
-                                }
-                                iconTone='chart-2'
-                              />
-                              <div className='grid gap-4 sm:grid-cols-2'>
-                                <FormField
-                                  control={form.control}
-                                  name='cost_default_ratio'
-                                  render={({ field }) => (
-                                    <FormItem>
-                                      <FormLabel>
-                                        {t('Default cost ratio')}
-                                      </FormLabel>
-                                      <FormControl>
-                                        <Input
-                                          type='number'
-                                          min='0'
-                                          max='10'
-                                          step='0.000001'
-                                          placeholder={t('e.g., 0.4')}
-                                          {...field}
-                                        />
-                                      </FormControl>
-                                      <FormDescription>
-                                        {t(
-                                          'Used by usage statistics only. New channels default to 1 when left empty.'
-                                        )}
-                                      </FormDescription>
-                                      <FormMessage />
-                                    </FormItem>
-                                  )}
-                                />
-                              </div>
-                              <FormField
-                                control={form.control}
-                                name='cost_model_ratios'
-                                render={({ field }) => (
-                                  <FormItem className='space-y-3'>
-                                    <div className='space-y-1'>
-                                      <FormLabel>
-                                        {t('Model cost ratios')}
-                                      </FormLabel>
-                                      <FormDescription>
-                                        {t(
-                                          'Optional JSON array for model-specific cost ratios. Rebuild usage statistics after changing historical costs.'
-                                        )}
-                                      </FormDescription>
-                                    </div>
-                                    <FormControl>
-                                      <CostModelRatiosEditor
-                                        value={field.value || ''}
-                                        onChange={field.onChange}
-                                        disabled={
-                                          sensitiveLocked || isSubmitting
-                                        }
-                                      />
-                                    </FormControl>
-                                    <FormMessage />
-                                  </FormItem>
-                                )}
-                              />
-                            </div>
-
                             <div className='divide-border space-y-0 divide-y border-y'>
                               {currentType === 1 && (
                                 <FormField

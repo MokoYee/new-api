@@ -35,11 +35,9 @@ var auditContentTemplates = map[string]string{
 	"user.reset_passkey":         "Reset the user passkey",
 	"option.update":              "Updated system setting ${key}",
 	"usage_stats.export.channel": "Exported channel usage statistics (${startDate} to ${endDate})",
-	"usage_stats.export.profit":  "Exported profit analysis (${startDate} to ${endDate})",
 	"usage_stats.export.summary": "Exported summary usage statistics (${startDate} to ${endDate})",
 	"usage_stats.export.user":    "Exported user usage statistics (${startDate} to ${endDate})",
 	"usage_stats.rebuild":        "Started usage statistics rebuild (${startDate} to ${endDate})",
-	"usage_stats.reprice":        "Started cost and profit refresh (${startDate} to ${endDate})",
 
 	"channel.create":             "Created channel ${name} (type ${type}, count ${count})",
 	"channel.update":             "Updated channel ${name} (ID: ${id})",

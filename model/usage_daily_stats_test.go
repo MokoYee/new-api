@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -77,7 +76,6 @@ func TestUsageDailyStatsColumnsUseUnderscoreDurationNames(t *testing.T) {
 
 	assert.True(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write_5m_tokens"))
 	assert.True(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write_1h_tokens"))
-	assert.True(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cost_base_quota"))
 	assert.False(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write5m_tokens"))
 	assert.False(t, DB.Migrator().HasColumn(&UsageDailyStats{}, "cache_write1h_tokens"))
 }
@@ -369,95 +367,6 @@ func TestUsageStatsOrderByRejectsDateSortForNonDateGroup(t *testing.T) {
 	assert.Equal(t, "net_quota desc, user_id asc", orderBy)
 }
 
-func TestApplyUsageDailyStatsCostUsesModelRulesAndKeepsUnknownDistinct(t *testing.T) {
-	defaultRatio := 0.4
-	rules := dto.ChannelCostRules{
-		DefaultRatio: &defaultRatio,
-		ModelRatios: []dto.ChannelModelCostRatio{
-			{Model: "claude-sonnet-4", Ratio: 0.5},
-			{UpstreamModel: "gpt-4.1-2025-04-14", Ratio: 0.6},
-			{Model: "gpt-4.1", UpstreamModel: "gpt-4.1-2025-04-14", Ratio: 0.7},
-		},
-	}
-
-	row := UsageDailyStats{
-		ModelName:         "gpt-4.1",
-		UpstreamModelName: "gpt-4.1-2025-04-14",
-		NetQuota:          10000,
-	}
-	applyUsageDailyStatsCost(&row, rules)
-
-	assert.EqualValues(t, 700000, row.CostRatioSnapshot)
-	assert.EqualValues(t, 7000, row.CostQuota)
-	assert.EqualValues(t, 3000, row.GrossProfitQuota)
-	assert.Equal(t, "model_upstream:gpt-4.1:gpt-4.1-2025-04-14", row.CostRuleSnapshot)
-
-	freeRatio := 0.0
-	row = UsageDailyStats{ModelName: "free-model", NetQuota: 10000}
-	applyUsageDailyStatsCost(&row, dto.ChannelCostRules{DefaultRatio: &freeRatio})
-	assert.EqualValues(t, 0, row.CostRatioSnapshot)
-	assert.EqualValues(t, 0, row.CostQuota)
-	assert.EqualValues(t, 10000, row.GrossProfitQuota)
-
-	row = UsageDailyStats{ModelName: "unknown-model", NetQuota: 10000}
-	applyUsageDailyStatsCost(&row, dto.ChannelCostRules{})
-	assert.EqualValues(t, usageCostUnknownRatio, row.CostRatioSnapshot)
-	assert.EqualValues(t, 0, row.CostQuota)
-	assert.EqualValues(t, 0, row.GrossProfitQuota)
-	assert.Empty(t, row.CostRuleSnapshot)
-}
-
-func TestAggregateUsageDailyStatsRestoresCostBaseFromHistoricalGroupRatio(t *testing.T) {
-	defaultCostRatio := 0.2
-	rows := aggregateUsageDailyStats("2026-06-01", []Log{
-		{
-			UserId:    1,
-			Username:  "alice",
-			TokenId:   10,
-			ChannelId: 20,
-			ModelName: "claude-sonnet-4",
-			Type:      LogTypeConsume,
-			Quota:     800,
-			Other:     `{"group_ratio":0.5,"user_group_ratio":0.4}`,
-		},
-		{
-			UserId:    1,
-			Username:  "alice",
-			TokenId:   10,
-			ChannelId: 20,
-			ModelName: "claude-sonnet-4",
-			Type:      LogTypeRefund,
-			Quota:     -200,
-			Other:     `{"group_ratio":0.5}`,
-		},
-		{
-			UserId:    1,
-			Username:  "alice",
-			TokenId:   10,
-			ChannelId: 20,
-			ModelName: "claude-sonnet-4",
-			Type:      LogTypeConsume,
-			Quota:     300,
-			Other:     `{}`,
-		},
-	}, map[int]usageStatsChannelSnapshot{
-		20: {
-			Name: "upstream-a",
-			CostRules: dto.ChannelCostRules{
-				DefaultRatio: &defaultCostRatio,
-			},
-		},
-	})
-
-	require.Len(t, rows, 1)
-	assert.EqualValues(t, 1100, rows[0].GrossQuota)
-	assert.EqualValues(t, 200, rows[0].RefundQuota)
-	assert.EqualValues(t, 900, rows[0].NetQuota)
-	assert.EqualValues(t, 1900, rows[0].CostBaseQuota)
-	assert.EqualValues(t, 380, rows[0].CostQuota)
-	assert.EqualValues(t, 520, rows[0].GrossProfitQuota)
-}
-
 func TestAggregateUsageDailyStatsCountsTaskSettlementAsAmountOnly(t *testing.T) {
 	rows := aggregateUsageDailyStats("2026-06-01", []Log{
 		{
@@ -501,16 +410,10 @@ func TestRebuildUsageDailyStatsForDateStreamsLogsBeforeWritingSameSQLiteDatabase
 		_ = DB.Where("id = ?", channelId).Delete(&Channel{}).Error
 	})
 
-	costRatio := 0.25
-	settings, err := common.Marshal(dto.ChannelOtherSettings{
-		CostRules: &dto.ChannelCostRules{DefaultRatio: &costRatio},
-	})
-	require.NoError(t, err)
 	require.NoError(t, DB.Create(&Channel{
-		Id:            channelId,
-		Name:          "streamed-channel",
-		Key:           "test-key",
-		OtherSettings: string(settings),
+		Id:   channelId,
+		Name: "streamed-channel",
+		Key:  "test-key",
 	}).Error)
 
 	logs := []Log{
@@ -585,133 +488,8 @@ func TestRebuildUsageDailyStatsForDateStreamsLogsBeforeWritingSameSQLiteDatabase
 	assert.EqualValues(t, 1000, row.GrossQuota)
 	assert.EqualValues(t, 200, row.RefundQuota)
 	assert.EqualValues(t, 800, row.NetQuota)
-	assert.EqualValues(t, 1600, row.CostBaseQuota)
-	assert.EqualValues(t, 250000, row.CostRatioSnapshot)
-	assert.EqualValues(t, 400, row.CostQuota)
-	assert.EqualValues(t, 400, row.GrossProfitQuota)
 	assert.EqualValues(t, 2, row.UseTimeSum)
 	assert.EqualValues(t, 125, row.FirstResponseTimeSum)
-	assert.Equal(t, "channel_default", row.CostRuleSnapshot)
-}
-
-func TestRepriceUsageDailyStatsForDateOnlyUpdatesCostSnapshots(t *testing.T) {
-	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
-	date := time.Date(2026, time.January, 18, 0, 0, 0, 0, time.Local)
-	statDate := date.Format("2006-01-02")
-	channelId := 910018
-	deletedChannelId := 910019
-
-	require.NoError(t, DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error)
-	require.NoError(t, DB.Where("id IN ?", []int{channelId, deletedChannelId}).Delete(&Channel{}).Error)
-	t.Cleanup(func() {
-		_ = DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error
-		_ = DB.Where("id IN ?", []int{channelId, deletedChannelId}).Delete(&Channel{}).Error
-	})
-
-	costRatio := 0.25
-	settings, err := common.Marshal(dto.ChannelOtherSettings{
-		CostRules: &dto.ChannelCostRules{DefaultRatio: &costRatio},
-	})
-	require.NoError(t, err)
-	require.NoError(t, DB.Create(&Channel{
-		Id:            channelId,
-		Name:          "active-channel",
-		Key:           "test-key",
-		OtherSettings: string(settings),
-	}).Error)
-
-	original := []UsageDailyStats{
-		{
-			StatDate:             statDate,
-			UserId:               101,
-			UsernameSnapshot:     "alice",
-			TokenId:              201,
-			TokenNameSnapshot:    "main",
-			ChannelId:            channelId,
-			ChannelNameSnapshot:  "historical-name",
-			ModelName:            "gpt-4.1",
-			UpstreamModelName:    "gpt-4.1-2025-04-14",
-			GroupName:            "vip",
-			BillingSource:        "wallet",
-			IsStream:             true,
-			RequestCount:         3,
-			StreamCount:          2,
-			PromptTokens:         100,
-			CompletionTokens:     50,
-			TotalTokens:          150,
-			GrossQuota:           1200,
-			RefundQuota:          200,
-			NetQuota:             1000,
-			CostBaseQuota:        1600,
-			CostRatioSnapshot:    900000,
-			CostQuota:            1440,
-			GrossProfitQuota:     -440,
-			CostRuleSnapshot:     "old-rule",
-			UseTimeSum:           9,
-			FirstResponseTimeSum: 300,
-			CreatedAt:            100,
-			UpdatedAt:            100,
-		},
-		{
-			StatDate:          statDate,
-			UserId:            102,
-			TokenId:           202,
-			ChannelId:         deletedChannelId,
-			ModelName:         "legacy-model",
-			RequestCount:      1,
-			NetQuota:          500,
-			CostBaseQuota:     500,
-			CostRatioSnapshot: 500000,
-			CostQuota:         250,
-			GrossProfitQuota:  250,
-			CostRuleSnapshot:  "old-rule",
-			CreatedAt:         100,
-			UpdatedAt:         100,
-		},
-	}
-	require.NoError(t, DB.Create(&original).Error)
-
-	require.NoError(t, RepriceUsageDailyStatsForDateWithContext(context.Background(), date))
-
-	var active UsageDailyStats
-	require.NoError(t, DB.Where("stat_date = ? AND channel_id = ?", statDate, channelId).Take(&active).Error)
-	assert.Equal(t, "alice", active.UsernameSnapshot)
-	assert.Equal(t, "historical-name", active.ChannelNameSnapshot)
-	assert.Equal(t, "vip", active.GroupName)
-	assert.Equal(t, "wallet", active.BillingSource)
-	assert.True(t, active.IsStream)
-	assert.EqualValues(t, 3, active.RequestCount)
-	assert.EqualValues(t, 2, active.StreamCount)
-	assert.EqualValues(t, 100, active.PromptTokens)
-	assert.EqualValues(t, 50, active.CompletionTokens)
-	assert.EqualValues(t, 150, active.TotalTokens)
-	assert.EqualValues(t, 1200, active.GrossQuota)
-	assert.EqualValues(t, 200, active.RefundQuota)
-	assert.EqualValues(t, 1000, active.NetQuota)
-	assert.EqualValues(t, 1600, active.CostBaseQuota)
-	assert.EqualValues(t, 250000, active.CostRatioSnapshot)
-	assert.EqualValues(t, 400, active.CostQuota)
-	assert.EqualValues(t, 600, active.GrossProfitQuota)
-	assert.Equal(t, "channel_default", active.CostRuleSnapshot)
-	assert.EqualValues(t, 9, active.UseTimeSum)
-	assert.EqualValues(t, 300, active.FirstResponseTimeSum)
-	assert.EqualValues(t, 100, active.CreatedAt)
-	assert.Greater(t, active.UpdatedAt, int64(100))
-
-	var deleted UsageDailyStats
-	require.NoError(t, DB.Where("stat_date = ? AND channel_id = ?", statDate, deletedChannelId).Take(&deleted).Error)
-	assert.EqualValues(t, usageCostDeletedChannel, deleted.CostRatioSnapshot)
-	assert.Zero(t, deleted.CostQuota)
-	assert.Zero(t, deleted.GrossProfitQuota)
-	assert.Equal(t, "deleted_channel", deleted.CostRuleSnapshot)
-}
-
-func TestRepriceUsageDailyStatsForDateAllowsEmptyDate(t *testing.T) {
-	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
-	require.NoError(t, RepriceUsageDailyStatsForDateWithContext(
-		context.Background(),
-		time.Date(2040, time.January, 1, 0, 0, 0, 0, time.Local),
-	))
 }
 
 func TestRebuildUsageDailyStatsForDateKeepsPreviousSnapshotWhenStreamingFails(t *testing.T) {
@@ -723,10 +501,9 @@ func TestRebuildUsageDailyStatsForDateKeepsPreviousSnapshotWhenStreamingFails(t 
 		_ = DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error
 	})
 	require.NoError(t, DB.Create(&UsageDailyStats{
-		StatDate:          statDate,
-		ModelName:         "existing-snapshot",
-		RequestCount:      99,
-		CostRatioSnapshot: usageCostUnknownRatio,
+		StatDate:     statDate,
+		ModelName:    "existing-snapshot",
+		RequestCount: 99,
 	}).Error)
 
 	brokenLogDB, err := gorm.Open(sqlite.Open("file:usage-stats-stream-error?mode=memory&cache=shared"), &gorm.Config{})
@@ -772,10 +549,9 @@ func TestRebuildUsageDailyStatsForDateWithContextKeepsPreviousSnapshotWhenStream
 		_ = DB.Where("stat_date = ?", statDate).Delete(&UsageSummaryRun{}).Error
 	})
 	require.NoError(t, DB.Create(&UsageDailyStats{
-		StatDate:          statDate,
-		ModelName:         "snapshot-before-cancel",
-		RequestCount:      77,
-		CostRatioSnapshot: usageCostUnknownRatio,
+		StatDate:     statDate,
+		ModelName:    "snapshot-before-cancel",
+		RequestCount: 77,
 	}).Error)
 
 	cancelLogDB, err := gorm.Open(sqlite.Open("file:usage-stats-stream-cancel?mode=memory&cache=shared"), &gorm.Config{})
@@ -863,8 +639,8 @@ func TestUsageStatsMainTableFilterDoesNotUseClickHouseLogDialect(t *testing.T) {
 	})
 
 	require.NoError(t, DB.Create(&[]UsageDailyStats{
-		{StatDate: statDate, UserId: 9901, ModelName: "gpt_4-mini", RequestCount: 1, CostRatioSnapshot: usageCostUnknownRatio},
-		{StatDate: statDate, UserId: 9902, ModelName: "gptX4-mini", RequestCount: 10, CostRatioSnapshot: usageCostUnknownRatio},
+		{StatDate: statDate, UserId: 9901, ModelName: "gpt_4-mini", RequestCount: 1},
+		{StatDate: statDate, UserId: 9902, ModelName: "gptX4-mini", RequestCount: 10},
 	}).Error)
 
 	totals, err := GetUsageStatsTotals(UsageStatsQuery{
@@ -911,188 +687,6 @@ func TestGetUsageDailyStatsChannelSnapshotsLoadsMultipleBatches(t *testing.T) {
 	assert.Equal(t, "batch-channel", snapshots[firstChannelId].Name)
 	assert.Equal(t, "batch-channel", snapshots[firstChannelId+channelCount-1].Name)
 	assert.NotContains(t, snapshots, firstChannelId+channelCount+1)
-}
-
-func TestUsageProfitStatsExcludesDeletedChannelRowsFromProfitCompleteness(t *testing.T) {
-	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
-	truncateUsageDailyStatsForTest(t)
-
-	rows := []UsageDailyStats{
-		{
-			StatDate:            "2026-06-01",
-			UserId:              1,
-			UsernameSnapshot:    "alice",
-			ChannelId:           10,
-			ChannelNameSnapshot: "active",
-			ModelName:           "gpt-4.1",
-			RequestCount:        1,
-			NetQuota:            1000,
-			CostRatioSnapshot:   400000,
-			CostQuota:           400,
-			GrossProfitQuota:    600,
-		},
-		{
-			StatDate:          "2026-06-01",
-			UserId:            1,
-			UsernameSnapshot:  "alice",
-			ChannelId:         99,
-			ModelName:         "legacy-model",
-			RequestCount:      1,
-			NetQuota:          500,
-			CostRatioSnapshot: usageCostDeletedChannel,
-		},
-	}
-	require.NoError(t, DB.Create(&rows).Error)
-
-	query := UsageStatsQuery{
-		StartDate: "2026-06-01",
-		EndDate:   "2026-06-01",
-		GroupBy:   UsageStatsGroupByUser,
-	}
-	stats, total, err := GetUsageProfitStatsPage(query, 0, 10)
-
-	require.NoError(t, err)
-	assert.EqualValues(t, 1, total)
-	require.Len(t, stats, 1)
-	assert.EqualValues(t, 1500, stats[0].NetQuota)
-	assert.EqualValues(t, 400, stats[0].CostQuota)
-	assert.EqualValues(t, 600, stats[0].GrossProfitQuota)
-	assert.EqualValues(t, 0, stats[0].CostUnconfiguredCount)
-	assert.EqualValues(t, 1, stats[0].ExcludedCostCount)
-	assert.EqualValues(t, 500, stats[0].ExcludedNetQuota)
-
-	query.GroupBy = UsageStatsGroupByChannel
-	stats, total, err = GetUsageProfitStatsPage(query, 0, 10)
-
-	require.NoError(t, err)
-	assert.EqualValues(t, 2, total)
-	require.Len(t, stats, 2)
-	assert.EqualValues(t, 0, stats[0].UserId)
-	assert.Equal(t, 10, stats[0].ChannelId)
-	assert.Equal(t, "active", stats[0].ChannelName)
-	assert.EqualValues(t, 1000, stats[0].NetQuota)
-	assert.EqualValues(t, 400, stats[0].CostQuota)
-	assert.EqualValues(t, 600, stats[0].GrossProfitQuota)
-	assert.Equal(t, 99, stats[1].ChannelId)
-	assert.EqualValues(t, 1, stats[1].ExcludedCostCount)
-	assert.EqualValues(t, 500, stats[1].ExcludedNetQuota)
-
-	query.GroupBy = UsageStatsGroupByDetail
-	stats, total, err = GetUsageProfitStatsPage(query, 0, 10)
-
-	require.NoError(t, err)
-	assert.EqualValues(t, 2, total)
-	require.Len(t, stats, 2)
-	assert.Equal(t, 99, stats[1].ChannelId)
-	assert.EqualValues(t, 0, stats[1].CostUnconfiguredCount)
-	assert.EqualValues(t, 1, stats[1].ExcludedCostCount)
-	assert.EqualValues(t, 500, stats[1].ExcludedNetQuota)
-}
-
-func TestUsageProfitStatsGroupsByDateAndOrdersNewestFirst(t *testing.T) {
-	truncateUsageDailyStatsForTest(t)
-	require.NoError(t, DB.Create(&[]UsageDailyStats{
-		{
-			StatDate:          "2026-06-01",
-			UserId:            1,
-			ChannelId:         10,
-			ModelName:         "gpt-a",
-			RequestCount:      2,
-			NetQuota:          1000,
-			CostRatioSnapshot: 400000,
-			CostQuota:         400,
-			GrossProfitQuota:  600,
-		},
-		{
-			StatDate:          "2026-06-01",
-			UserId:            2,
-			ChannelId:         20,
-			ModelName:         "gpt-b",
-			RequestCount:      1,
-			NetQuota:          300,
-			CostRatioSnapshot: 500000,
-			CostQuota:         150,
-			GrossProfitQuota:  150,
-		},
-		{
-			StatDate:          "2026-06-02",
-			UserId:            1,
-			ChannelId:         10,
-			ModelName:         "gpt-a",
-			RequestCount:      1,
-			NetQuota:          100,
-			CostRatioSnapshot: 400000,
-			CostQuota:         40,
-			GrossProfitQuota:  60,
-		},
-	}).Error)
-
-	stats, total, err := GetUsageProfitStatsPage(UsageStatsQuery{
-		StartDate: "2026-06-01",
-		EndDate:   "2026-06-02",
-		GroupBy:   UsageStatsGroupByDate,
-	}, 0, 10)
-
-	require.NoError(t, err)
-	assert.EqualValues(t, 2, total)
-	require.Len(t, stats, 2)
-	assert.Equal(t, "2026-06-02", stats[0].StatDate)
-	assert.EqualValues(t, 60, stats[0].GrossProfitQuota)
-	assert.Equal(t, "2026-06-01", stats[1].StatDate)
-	assert.EqualValues(t, 3, stats[1].RequestCount)
-	assert.EqualValues(t, 750, stats[1].GrossProfitQuota)
-	assert.Zero(t, stats[1].UserId)
-	assert.Zero(t, stats[1].ChannelId)
-}
-
-func TestUsageProfitStatsOrdersByGrossMarginAndKeepsUnavailableRowsLast(t *testing.T) {
-	truncateUsageDailyStatsForTest(t)
-	require.NoError(t, DB.Create(&[]UsageDailyStats{
-		{
-			StatDate:          "2026-06-01",
-			UserId:            1,
-			UsernameSnapshot:  "high-margin",
-			NetQuota:          1000,
-			CostRatioSnapshot: 500000,
-			GrossProfitQuota:  500,
-		},
-		{
-			StatDate:          "2026-06-01",
-			UserId:            2,
-			UsernameSnapshot:  "low-margin",
-			NetQuota:          1000,
-			CostRatioSnapshot: 800000,
-			GrossProfitQuota:  200,
-		},
-		{
-			StatDate:          "2026-06-01",
-			UserId:            3,
-			UsernameSnapshot:  "unconfigured",
-			NetQuota:          1000,
-			CostRatioSnapshot: usageCostUnknownRatio,
-			GrossProfitQuota:  900,
-		},
-	}).Error)
-
-	query := UsageStatsQuery{
-		StartDate: "2026-06-01",
-		EndDate:   "2026-06-01",
-		GroupBy:   UsageStatsGroupByUser,
-		SortBy:    UsageStatsSortByProfitRate,
-		SortOrder: UsageStatsSortOrderDesc,
-	}
-	stats, total, err := GetUsageProfitStatsPage(query, 0, 10)
-	require.NoError(t, err)
-	assert.EqualValues(t, 3, total)
-	require.Len(t, stats, 3)
-	assert.Equal(t, []int{1, 2, 3}, []int{stats[0].UserId, stats[1].UserId, stats[2].UserId})
-
-	query.SortOrder = UsageStatsSortOrderAsc
-	stats, total, err = GetUsageProfitStatsPage(query, 0, 10)
-	require.NoError(t, err)
-	assert.EqualValues(t, 3, total)
-	require.Len(t, stats, 3)
-	assert.Equal(t, []int{2, 1, 3}, []int{stats[0].UserId, stats[1].UserId, stats[2].UserId})
 }
 
 func truncateUsageDailyStatsForTest(t *testing.T) {
