@@ -83,6 +83,9 @@ type GroupRatioVisualEditorProps = {
   userUsableGroups: string
   groupGroupRatio: string
   autoGroups: string
+  pricingGroupsId: string
+  specialRatioRulesId: string
+  autoAssignmentId: string
   maxTokenAutoGroupsField: ReactNode
   groupSpecialUsableGroup: string
   onChange: (field: string, value: string) => void
@@ -265,6 +268,9 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
   userUsableGroups,
   groupGroupRatio,
   autoGroups,
+  pricingGroupsId,
+  specialRatioRulesId,
+  autoAssignmentId,
   maxTokenAutoGroupsField,
   groupSpecialUsableGroup,
   onChange,
@@ -338,6 +344,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
         groupRatio={groupRatio}
         userUsableGroups={userUsableGroups}
         topupGroupRatio={topupGroupRatio}
+        sectionId={pricingGroupsId}
         onChange={onChange}
         onShowDetail={setDetailGroup}
       />
@@ -345,11 +352,15 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
       <GroupOverrideRules
         registry={registry}
         groupGroupRatio={groupGroupRatio}
+        sectionId={specialRatioRulesId}
         onChange={onChange}
       />
 
       {/* Auto Groups */}
-      <Card className={sectionCardClassName}>
+      <Card
+        id={autoAssignmentId}
+        className={`${sectionCardClassName} scroll-mt-6`}
+      >
         <CardHeader className={sectionHeaderClassName}>
           <CardTitle>{t('Auto assignment order')}</CardTitle>
           <CardDescription>
@@ -430,6 +441,7 @@ type GroupPricingTableProps = {
   groupRatio: string
   userUsableGroups: string
   topupGroupRatio: string
+  sectionId: string
   onChange: (field: string, value: string) => void
   onShowDetail: (name: string) => void
 }
@@ -438,6 +450,7 @@ function GroupPricingTable({
   groupRatio,
   userUsableGroups,
   topupGroupRatio,
+  sectionId,
   onChange,
   onShowDetail,
 }: GroupPricingTableProps) {
@@ -497,7 +510,6 @@ function GroupPricingTable({
       name = `group_${index}`
     }
     emitRows([
-      ...rows,
       {
         _id: createGroupPricingId(),
         name,
@@ -506,6 +518,7 @@ function GroupPricingTable({
         selectable: true,
         description: '',
       },
+      ...rows,
     ])
   }, [emitRows, rows])
 
@@ -529,7 +542,7 @@ function GroupPricingTable({
   }, [rows])
 
   return (
-    <Card className={sectionCardClassName}>
+    <Card id={sectionId} className={`${sectionCardClassName} scroll-mt-6`}>
       <CardHeader className={sectionHeaderClassName}>
         <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
           <div>
@@ -687,12 +700,14 @@ type GroupOverride = {
 type GroupOverrideRulesProps = {
   registry: RegistryEntry[]
   groupGroupRatio: string
+  sectionId: string
   onChange: (field: string, value: string) => void
 }
 
 function GroupOverrideRules({
   registry,
   groupGroupRatio,
+  sectionId,
   onChange,
 }: GroupOverrideRulesProps) {
   const { t } = useTranslation()
@@ -801,7 +816,7 @@ function GroupOverrideRules({
   )
 
   return (
-    <Card className={sectionCardClassName}>
+    <Card id={sectionId} className={`${sectionCardClassName} scroll-mt-6`}>
       <CardHeader className={sectionHeaderClassName}>
         <CardTitle>{t('Special ratio rules')}</CardTitle>
         <CardDescription>

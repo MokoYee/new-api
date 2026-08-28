@@ -3353,6 +3353,7 @@
     "Old format: Direct override. New format: Supports conditional judgment and custom JSON operations.": "旧形式: 直接上書き。新形式: 条件判定とカスタムJSON操作をサポートします。",
     "Ollama": "Ollama",
     "Ollama Models": "Ollamaモデル",
+    "On this page": "このページ",
     "One API": "1つのAPI",
     "One domain per line": "1行に1つのドメイン",
     "One domain per line (only used when domain restriction is enabled)": "1行に1つのドメイン (ドメイン制限が有効な場合のみ使用されます)",

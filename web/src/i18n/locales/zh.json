@@ -3353,6 +3353,7 @@
     "Old format: Direct override. New format: Supports conditional judgment and custom JSON operations.": "旧格式：直接覆盖。新格式：支持条件判断和自定义 JSON 操作。",
     "Ollama": "Ollama",
     "Ollama Models": "Ollama 模型",
+    "On this page": "本页目录",
     "One API": "One API",
     "One domain per line": "每行一个域名",
     "One domain per line (only used when domain restriction is enabled)": "每行一个域名 (仅在启用域名限制时使用)",

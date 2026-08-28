@@ -3353,6 +3353,7 @@
     "Old format: Direct override. New format: Supports conditional judgment and custom JSON operations.": "Ancien format : Remplacement direct. Nouveau format : Prend en charge le jugement conditionnel et les opérations JSON personnalisées.",
     "Ollama": "Ollama",
     "Ollama Models": "Modèles Ollama",
+    "On this page": "Sur cette page",
     "One API": "One API",
     "One domain per line": "Un domaine par ligne",
     "One domain per line (only used when domain restriction is enabled)": "Un domaine par ligne (utilisé uniquement lorsque la restriction de domaine est activée)",
