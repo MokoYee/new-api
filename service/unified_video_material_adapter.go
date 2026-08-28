@@ -12,7 +12,6 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
-	"github.com/gin-gonic/gin"
 )
 
 type videoMaterialGroupInput struct {
@@ -118,13 +117,6 @@ type videoMaterialTaskSubmitRefresher interface {
 	refreshPendingAssetOnTaskSubmit()
 }
 
-// videoMaterialArkUpstreamPublicIDProvider 声明适配器在 Ark Action 素材协议下
-// 使用首次创建得到的上游 ID 作为稳定公开 ID。认证方式不影响 ID 契约；后续素材修复
-// 只替换内部上游绑定，不改变已经返回给客户的公开 ID。
-type videoMaterialArkUpstreamPublicIDProvider interface {
-	useUpstreamPublicIDsForArk()
-}
-
 // videoMaterialAssetPublicURLResolver 从适配器私有响应中提取官方素材访问地址。
 // 返回值仍会经过统一层 HTTP(S) 校验，禁止借此暴露上游素材 ID。
 type videoMaterialAssetPublicURLResolver interface {
@@ -179,14 +171,6 @@ func UnifiedVideoMaterialProviderForChannel(channel *model.Channel) (string, boo
 	}
 	provider := strings.TrimSpace(adapter.Provider())
 	return provider, provider != ""
-}
-
-func useUpstreamVideoMaterialPublicIDsForArk(c *gin.Context, adapter videoMaterialAdapter) bool {
-	if c == nil || !common.GetContextKeyBool(c, constant.ContextKeyUnifiedVideoMaterial) || adapter == nil {
-		return false
-	}
-	_, supported := adapter.(videoMaterialArkUpstreamPublicIDProvider)
-	return supported
 }
 
 // UnifiedVideoMaterialAssetPublicURL 返回官方素材详情中的可访问 URL。

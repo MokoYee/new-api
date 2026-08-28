@@ -146,16 +146,16 @@ func TestTaskModel2VolcArkVideoTaskMatchesFailedContract(t *testing.T) {
 	assert.False(t, gjson.GetBytes(body, "duration").Exists())
 }
 
-func TestVolcArkVideoTaskStatusCollapsesNonTerminalStatesToRunning(t *testing.T) {
+func TestVolcArkVideoTaskStatusMapsQueuedAndRunningStates(t *testing.T) {
 	tests := []struct {
 		name   string
 		status model.TaskStatus
 		data   string
 		want   string
 	}{
-		{name: "not started", status: model.TaskStatusNotStart, data: `{"status":"provider_created"}`, want: "running"},
-		{name: "submitted", status: model.TaskStatusSubmitted, data: `{"status":"provider_submitted"}`, want: "running"},
-		{name: "queued", status: model.TaskStatusQueued, data: `{"status":"provider_pending"}`, want: "running"},
+		{name: "not started", status: model.TaskStatusNotStart, data: `{"status":"provider_created"}`, want: "queued"},
+		{name: "submitted", status: model.TaskStatusSubmitted, data: `{"status":"provider_submitted"}`, want: "queued"},
+		{name: "queued", status: model.TaskStatusQueued, data: `{"status":"provider_pending"}`, want: "queued"},
 		{name: "running", status: model.TaskStatusInProgress, data: `{"status":"provider_processing"}`, want: "running"},
 		{name: "cancelled", status: model.TaskStatusFailure, data: `{"data":{"task":{"status":"cancelled"}}}`, want: "cancelled"},
 		{name: "american spelling normalized", status: model.TaskStatusFailure, data: `{"status":"canceled"}`, want: "cancelled"},
@@ -225,4 +225,22 @@ func TestTaskModel2VolcArkVideoTaskIncludesOfficialOptionalFields(t *testing.T) 
 	assert.Equal(t, int64(2), gjson.GetBytes(body, "usage.tool_usage.web_search").Int())
 	assert.Equal(t, "user-ark-1", gjson.GetBytes(body, "safety_identifier").String())
 	assert.Equal(t, "cgt-draft-1", gjson.GetBytes(body, "draft_task_id").String())
+}
+
+func TestBuildVolcArkTaskCallbackPayloadUsesPlatformTaskIDAndUpstreamModel(t *testing.T) {
+	task := &model.Task{
+		TaskID: "cgt-platform-task",
+		Status: model.TaskStatusSuccess,
+		Properties: model.Properties{
+			OriginModelName:   "customer-seedance-model",
+			UpstreamModelName: "doubao-seedance-2-0-260128",
+		},
+		PrivateData: model.TaskPrivateData{ResultURL: "https://example.com/video.mp4"},
+	}
+
+	status, body, err := BuildVolcArkTaskCallbackPayload(task)
+	require.NoError(t, err)
+	assert.Equal(t, "succeeded", status)
+	assert.Equal(t, task.TaskID, gjson.GetBytes(body, "id").String())
+	assert.Equal(t, task.Properties.UpstreamModelName, gjson.GetBytes(body, "model").String())
 }

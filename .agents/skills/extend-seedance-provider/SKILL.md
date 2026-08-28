@@ -71,13 +71,15 @@ the unified public protocol.
   deterministic adapter test.
 - Use `token_id` as the material ownership boundary. Do not authorize unified
   materials by `user_id`, including materials without a group.
-- Return platform group, material, and task IDs by default. The K23 Ark
-  compatibility contract is the only exception: its successful create calls
-  persist the initial upstream group, material, and task IDs as the stable
-  public IDs. For Ark Action material requests, this contract applies to both
-  Bearer API key and AK/SK authentication. Later material repair may replace
-  the private upstream binding but MUST NOT change that public ID. Credentials
+- Return platform group, material, and task IDs for every provider and every
+  authentication mode. Upstream IDs are private bindings used only for
+  polling, detail lookup, repair, and migration. Historical K23 Ark records
+  that already exposed upstream IDs remain readable through compatibility
+  lookup, but new records MUST use platform-generated public IDs. Credentials
   remain internal.
+- Ark task `callback_url` is owned by the unified Ark endpoint. The platform
+  stores it, removes it before invoking any upstream task adapter, and sends
+  status callbacks with the platform task ID after persisted state changes.
 - Persist the selected stateful material channel and reuse it for later material
   operations and tasks referencing those materials.
 - Let adapters derive a secret-free physical material-library identity from

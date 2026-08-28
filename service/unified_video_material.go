@@ -591,9 +591,6 @@ func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 		Error:           common.GetPointer(""),
 		RequireStatus:   common.GetPointer(model.VideoAssetGroupStatusCreating),
 	}
-	if useUpstreamVideoMaterialPublicIDsForArk(c, adapter) {
-		groupUpdate.PublicGroupID = common.GetPointer(strings.TrimSpace(upstreamGroupID))
-	}
 	updated, err := model.UpdateVideoAssetGroup(group.TokenID, group.PublicGroupID, groupUpdate)
 	if err != nil || !updated {
 		if err == nil {
@@ -1069,12 +1066,12 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 	if groupErr := syncUnifiedVideoMaterialGroupBinding(group, binding); groupErr != nil {
 		// 上游素材已经创建成功，先保存素材映射，保证同一幂等键可以恢复成功结果，
 		// 再向调用方报告组绑定持久化异常，避免重复调用上游 CreateAsset。
-		if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding, arkUpstreamVideoMaterialAssetID(c, adapter, binding)); applyErr != nil {
+		if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding, ""); applyErr != nil {
 			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", fmt.Errorf("save asset binding after group binding failure: %w", applyErr))
 		}
 		return nil, unifiedVideoMaterialStorageError("asset_group_state_save_failed", "The asset group state could not be saved. Please try again later.", groupErr)
 	}
-	if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding, arkUpstreamVideoMaterialAssetID(c, adapter, binding)); applyErr != nil {
+	if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding, ""); applyErr != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", applyErr)
 	}
 	return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
@@ -1711,13 +1708,6 @@ func unifiedVideoMaterialChannelInCurrentGroup(c *gin.Context, channel *model.Ch
 		}
 	}
 	return false
-}
-
-func arkUpstreamVideoMaterialAssetID(c *gin.Context, adapter videoMaterialAdapter, binding *videoMaterialAssetBinding) string {
-	if !useUpstreamVideoMaterialPublicIDsForArk(c, adapter) || binding == nil {
-		return ""
-	}
-	return model.NormalizeVideoAssetID(binding.UpstreamAssetID)
 }
 
 func applyUnifiedVideoMaterialBinding(ctx context.Context, asset *model.VideoAsset, binding *videoMaterialAssetBinding, replacementPublicAssetID string) error {

@@ -77,10 +77,6 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	if len(request.Content) == 0 {
 		return service.TaskErrorWrapperLocal(fmt.Errorf("content is required"), "invalid_request", http.StatusBadRequest)
 	}
-	if request.CallbackURL != nil && strings.TrimSpace(*request.CallbackURL) != "" {
-		// 平台尚未代理上游回调；直传客户地址会在回调中暴露上游任务 ID。
-		return service.TaskErrorWrapperLocal(fmt.Errorf("callback_url is not supported for this channel"), "invalid_request", http.StatusBadRequest)
-	}
 	if request.Duration != nil && (*request.Duration < -1 || *request.Duration > relaycommon.MaxTaskDurationSeconds) {
 		return service.TaskErrorWrapperLocal(
 			fmt.Errorf("duration must be between -1 and %d", relaycommon.MaxTaskDurationSeconds),

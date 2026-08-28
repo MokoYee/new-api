@@ -82,33 +82,48 @@ func TaskModel2VolcArkVideoTask(task *model.Task) *dto.VolcArkVideoTaskResponse 
 	return response
 }
 
-// VolcArkVideoTaskStatus 禁止透传供应商私有状态，并将所有非终态统一对外表达为 running。
+// VolcArkVideoTaskStatus 禁止透传供应商私有状态，并将内部状态映射到 Ark 公共状态。
 func VolcArkVideoTaskStatus(task *model.Task) string {
 	if task == nil {
 		return "running"
-	}
-
-	if task.Status != model.TaskStatusSuccess {
-		// 内部四态无法区分取消与超时，只读取这两个明确的火山终态。
-		for _, path := range volcArkTaskDataPaths("status") {
-			status := strings.ToLower(strings.TrimSpace(gjson.GetBytes(task.Data, path).String()))
-			switch status {
-			case "cancelled", "expired":
-				return status
-			case "canceled":
-				return "cancelled"
-			}
-		}
 	}
 
 	switch task.Status {
 	case model.TaskStatusSuccess:
 		return "succeeded"
 	case model.TaskStatusFailure:
+		// 内部失败态无法区分取消与超时，只读取上游明确的 Ark 终态。
+		for _, path := range volcArkTaskDataPaths("status") {
+			status := strings.ToLower(strings.TrimSpace(gjson.GetBytes(task.Data, path).String()))
+			switch status {
+			case "expired":
+				return "expired"
+			case "cancelled", "canceled":
+				return "cancelled"
+			}
+		}
 		return "failed"
+	case model.TaskStatusNotStart, model.TaskStatusSubmitted, model.TaskStatusQueued:
+		return "queued"
+	case model.TaskStatusInProgress:
+		return "running"
 	default:
 		return "running"
 	}
+}
+
+// BuildVolcArkTaskCallbackPayload 构造与 Ark 任务详情一致的回调报文。
+// 客户端使用的平台模型名只用于计费和路由，回调详情沿用任务实际映射到的上游模型名。
+func BuildVolcArkTaskCallbackPayload(task *model.Task) (string, []byte, error) {
+	response := TaskModel2VolcArkVideoTask(task)
+	if task != nil && strings.TrimSpace(task.Properties.UpstreamModelName) != "" {
+		response.Model = strings.TrimSpace(task.Properties.UpstreamModelName)
+	}
+	payload, err := common.Marshal(response)
+	if err != nil {
+		return "", nil, err
+	}
+	return response.Status, payload, nil
 }
 
 func applyVolcArkTaskContext(response *dto.VolcArkVideoTaskResponse, context *model.VolcArkTaskContext) {

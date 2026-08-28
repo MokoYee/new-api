@@ -118,9 +118,6 @@ func (k23SeedanceVideoMaterialAdapter) publicAssetURL(asset *model.VideoAsset) s
 // K23 创建素材后会经历异步处理，提交任务前需刷新 pending 状态。
 func (k23SeedanceVideoMaterialAdapter) refreshPendingAssetOnTaskSubmit() {}
 
-// K23 的 Ark 兼容入口对外沿用上游素材身份；普通统一协议仍使用平台 ID。
-func (k23SeedanceVideoMaterialAdapter) useUpstreamPublicIDsForArk() {}
-
 func (k23SeedanceVideoMaterialAdapter) ValidateChannel(channel *model.Channel) error {
 	if channel == nil || channel.Type != constant.ChannelTypeK23Seedance || channel.ChannelInfo.IsMultiKey {
 		return fmt.Errorf("invalid stateful material channel")

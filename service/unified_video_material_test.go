@@ -197,30 +197,6 @@ func newUnifiedVideoMaterialTestContext(t *testing.T, tokenID int, group string)
 	return ctx
 }
 
-func TestArkUpstreamVideoMaterialPublicIDCapabilitySupportsBothAuthModesForK23Only(t *testing.T) {
-	for _, testCase := range []struct {
-		name string
-		hmac bool
-	}{
-		{name: "bearer api key"},
-		{name: "ark ak sk", hmac: true},
-	} {
-		t.Run(testCase.name, func(t *testing.T) {
-			ctx := newUnifiedVideoMaterialTestContext(t, 106, "default")
-			common.SetContextKey(ctx, constant.ContextKeyUnifiedVideoMaterial, true)
-			if testCase.hmac {
-				common.SetContextKey(ctx, constant.ContextKeyVolcArkVideoMaterial, true)
-			}
-
-			assert.True(t, useUpstreamVideoMaterialPublicIDsForArk(ctx, k23SeedanceVideoMaterialAdapter{}))
-			assert.False(t, useUpstreamVideoMaterialPublicIDsForArk(ctx, turboVideoMaterialAdapter{}))
-		})
-	}
-
-	nonArkContext := newUnifiedVideoMaterialTestContext(t, 107, "default")
-	assert.False(t, useUpstreamVideoMaterialPublicIDsForArk(nonArkContext, k23SeedanceVideoMaterialAdapter{}))
-}
-
 func TestUnifiedVideoMaterialCreateRateLimitIsSharedByUser(t *testing.T) {
 	previousRedisEnabled := common.RedisEnabled
 	previousRedisClient := common.RDB
@@ -528,7 +504,7 @@ func TestUnifiedVideoMaterialCreatesK23VideoAndAudioAssets(t *testing.T) {
 	assert.Equal(t, int64(2), assetCount)
 }
 
-func TestUnifiedVideoMaterialArkK23BearerPersistsUpstreamPublicIDs(t *testing.T) {
+func TestUnifiedVideoMaterialArkK23UsesPlatformPublicIDs(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("Action") {
@@ -552,32 +528,34 @@ func TestUnifiedVideoMaterialArkK23BearerPersistsUpstreamPublicIDs(t *testing.T)
 	group, materialErr := CreateUnifiedVideoAssetGroup(ctx, dto.VolcArkCreateAssetGroupRequest{Name: "campaign"})
 	require.Nil(t, materialErr)
 	require.NotNil(t, group)
-	assert.Equal(t, "group-k23-upstream", group.PublicGroupID)
-	assert.Equal(t, group.PublicGroupID, group.UpstreamGroupID)
+	assert.True(t, strings.HasPrefix(group.PublicGroupID, "group-"))
+	assert.NotEqual(t, "group-k23-upstream", group.PublicGroupID)
+	assert.Equal(t, "group-k23-upstream", group.UpstreamGroupID)
 
-	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(805, "group-k23-upstream")
+	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(805, group.PublicGroupID)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, group.ID, storedGroup.ID)
-	assert.Equal(t, "group-k23-upstream", storedGroup.PublicGroupID)
+	assert.Equal(t, group.PublicGroupID, storedGroup.PublicGroupID)
 
 	assetCtx := newUnifiedVideoMaterialTestContext(t, 805, "default")
 	common.SetContextKey(assetCtx, constant.ContextKeyUnifiedVideoMaterial, true)
 	record, materialErr := CreateUnifiedVideoAsset(assetCtx, dto.VolcArkCreateAssetRequest{
-		GroupID: "group-k23-upstream",
+		GroupID: group.PublicGroupID,
 		Name:    "reference",
 		URL:     "https://cdn.example.com/reference.png",
 	})
 	require.Nil(t, materialErr)
 	require.NotNil(t, record)
-	assert.Equal(t, "asset-k23-upstream", record.Asset.PublicAssetID)
-	assert.Equal(t, record.Asset.PublicAssetID, record.Asset.UpstreamAssetID)
+	assert.True(t, strings.HasPrefix(record.Asset.PublicAssetID, "asset-"))
+	assert.NotEqual(t, "asset-k23-upstream", record.Asset.PublicAssetID)
+	assert.Equal(t, "asset-k23-upstream", record.Asset.UpstreamAssetID)
 
-	storedAsset, found, err := model.GetVideoAssetByTokenAndPublicID(805, "asset-k23-upstream")
+	storedAsset, found, err := model.GetVideoAssetByTokenAndPublicID(805, record.Asset.PublicAssetID)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, record.Asset.ID, storedAsset.ID)
-	assert.Equal(t, "asset-k23-upstream", storedAsset.PublicAssetID)
+	assert.Equal(t, record.Asset.PublicAssetID, storedAsset.PublicAssetID)
 	assert.Equal(t, "asset-k23-upstream", storedAsset.UpstreamAssetID)
 }
 

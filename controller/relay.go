@@ -858,6 +858,21 @@ func RelayTask(c *gin.Context) {
 	}
 	relaycommon.SetRelayInfo(c, relayInfo)
 
+	isOfficialVideoTask := relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
+	isVolcArkVideoTask := relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path)
+	var volcArkContext *model.VolcArkTaskContext
+	if isVolcArkVideoTask {
+		volcArkContext = buildVolcArkTaskContext(c)
+		callbackURL, callbackErr := service.NormalizeVideoTaskCallbackURL(volcArkContext.CallbackURL)
+		if callbackErr != nil {
+			taskErr := service.TaskErrorWrapperLocal(callbackErr, "invalid_callback_url", http.StatusBadRequest)
+			logSeedanceTaskRequestSnapshot(c, nil, relayInfo, taskErr)
+			respondTaskError(c, taskErr)
+			return
+		}
+		relayInfo.TaskRelayInfo.CallbackURL = callbackURL
+	}
+
 	if taskErr := relay.ResolveOriginTask(c, relayInfo); taskErr != nil {
 		respondTaskError(c, taskErr)
 		return
@@ -872,12 +887,6 @@ func RelayTask(c *gin.Context) {
 
 	var result *relay.TaskSubmitResult
 	var taskErr *taskdto.TaskError
-	isOfficialVideoTask := relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
-	isVolcArkVideoTask := relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path)
-	var volcArkContext *model.VolcArkTaskContext
-	if isVolcArkVideoTask {
-		volcArkContext = buildVolcArkTaskContext(c)
-	}
 	defer func() {
 		if taskErr != nil && relayInfo.Billing != nil {
 			relayInfo.Billing.Refund(c)
@@ -1055,6 +1064,10 @@ func RelayTask(c *gin.Context) {
 		task.PrivateData.TokenId = relayInfo.TokenId
 		task.PrivateData.NodeName = common.NodeName
 		task.PrivateData.VolcArkContext = volcArkContext
+		if isVolcArkVideoTask && relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.CallbackURL != "" {
+			task.CallbackURL = relayInfo.TaskRelayInfo.CallbackURL
+			task.CallbackPendingStatus = "queued"
+		}
 		billingContext := &model.TaskBillingContext{
 			ModelPrice:            relayInfo.PriceData.ModelPrice,
 			GroupRatio:            relayInfo.PriceData.GroupRatioInfo.GroupRatio,
@@ -1103,6 +1116,7 @@ func RelayTask(c *gin.Context) {
 				common.SysError("settle task billing error: " + settleErr.Error())
 			}
 			service.LogTaskConsumption(c, relayInfo)
+			service.DispatchTaskCallback(c.Request.Context(), task)
 			if isOfficialVideoTask {
 				if isVolcArkVideoTask {
 					c.JSON(http.StatusOK, taskdto.VolcArkVideoTaskCreatedResponse{ID: task.TaskID})
@@ -1170,7 +1184,7 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 }
 
 // officialVideoTaskCreatedResponse 返回已经持久化的公开任务 ID。
-// 默认使用平台 ID；K23 Ark 兼容入口的 TaskID 是首次创建得到的上游任务 ID。
+// 默认使用平台 ID；Ark 兼容入口也统一使用平台生成的 TaskID。
 func officialVideoTaskCreatedResponse(task *model.Task) *dto.OpenAIVideo {
 	response := dto.NewOpenAIVideo()
 	if task == nil {

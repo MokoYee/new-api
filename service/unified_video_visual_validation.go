@@ -220,9 +220,6 @@ func GetUnifiedVideoVisualValidationResult(c *gin.Context, req dto.VolcArkGetVis
 		return &dto.VolcArkGetVisualValidateResultResult{GroupID: ""}, nil
 	}
 	publicGroupID := model.NewVideoAssetGroupID()
-	if _, useUpstreamID := adapter.(videoMaterialArkUpstreamPublicIDProvider); useUpstreamID {
-		publicGroupID = upstreamGroupID
-	}
 	groupID, err := model.CompleteVideoVisualValidationSession(session.TokenID, bytedToken, publicGroupID, upstreamGroupID)
 	if err != nil {
 		return nil, unifiedVideoMaterialStorageError("visual_validation_result_save_failed", "The visual validation result could not be saved. Please try again later.", err)
@@ -232,17 +229,14 @@ func GetUnifiedVideoVisualValidationResult(c *gin.Context, req dto.VolcArkGetVis
 
 func normalizeVideoVisualValidationCallbackURL(value string) (string, error) {
 	value = strings.TrimSpace(value)
-	if value == "" || len(value) > 2048 {
+	if value == "" {
 		return "", fmt.Errorf("CallbackURL is required and cannot exceed 2048 bytes")
 	}
-	parsed, err := url.Parse(value)
-	if err != nil || !strings.EqualFold(parsed.Scheme, "https") || parsed.Hostname() == "" || parsed.User != nil || parsed.Fragment != "" {
-		return "", fmt.Errorf("CallbackURL must be a public HTTPS URL without user info or fragment")
+	normalized, err := NormalizeVideoTaskCallbackURL(value)
+	if err != nil {
+		return "", err
 	}
-	if err := ValidateSSRFProtectedFetchURL(value); err != nil {
-		return "", fmt.Errorf("CallbackURL must be publicly accessible: %w", err)
-	}
-	return parsed.String(), nil
+	return normalized, nil
 }
 
 func visualValidationUnsupported() *UnifiedVideoMaterialError {

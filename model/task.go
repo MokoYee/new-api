@@ -52,25 +52,30 @@ const (
 const TaskRefundLegacyCutoff int64 = 1771718400 // 2026-02-22 00:00:00 UTC
 
 type Task struct {
-	ID         int64                 `json:"id" gorm:"primary_key;AUTO_INCREMENT"`
-	CreatedAt  int64                 `json:"created_at" gorm:"index"`
-	UpdatedAt  int64                 `json:"updated_at"`
-	TaskID     string                `json:"task_id" gorm:"type:varchar(191);index"` // 第三方id，不一定有/ song id\ Task id
-	RequestId  string                `json:"-" gorm:"type:varchar(64);index"`        // 创建请求 ID，用于任务日志精确检索
-	Platform   constant.TaskPlatform `json:"platform" gorm:"type:varchar(30);index"` // 平台
-	UserId     int                   `json:"user_id" gorm:"index"`
-	Group      string                `json:"group" gorm:"type:varchar(50)"` // 修正计费用
-	ChannelId  int                   `json:"channel_id" gorm:"index"`
-	Quota      int                   `json:"quota"`
-	Action     string                `json:"action" gorm:"type:varchar(40);index"` // 任务类型, song, lyrics, description-mode
-	Status     TaskStatus            `json:"status" gorm:"type:varchar(20);index"` // 任务状态
-	FailReason string                `json:"fail_reason"`
-	SubmitTime int64                 `json:"submit_time" gorm:"index"`
-	StartTime  int64                 `json:"start_time" gorm:"index"`
-	FinishTime int64                 `json:"finish_time" gorm:"index"`
-	Progress   string                `json:"progress" gorm:"type:varchar(20);index"`
-	Properties Properties            `json:"properties" gorm:"type:json"`
-	Username   string                `json:"username,omitempty" gorm:"-"`
+	ID                    int64                 `json:"id" gorm:"primary_key;AUTO_INCREMENT"`
+	CreatedAt             int64                 `json:"created_at" gorm:"index"`
+	UpdatedAt             int64                 `json:"updated_at"`
+	TaskID                string                `json:"task_id" gorm:"type:varchar(191);index"` // 对外任务 ID；旧任务可能是第三方 ID
+	RequestId             string                `json:"-" gorm:"type:varchar(64);index"`        // 创建请求 ID，用于任务日志精确检索
+	Platform              constant.TaskPlatform `json:"platform" gorm:"type:varchar(30);index"` // 平台
+	UserId                int                   `json:"user_id" gorm:"index"`
+	Group                 string                `json:"group" gorm:"type:varchar(50)"` // 修正计费用
+	ChannelId             int                   `json:"channel_id" gorm:"index"`
+	Quota                 int                   `json:"quota"`
+	Action                string                `json:"action" gorm:"type:varchar(40);index"` // 任务类型, song, lyrics, description-mode
+	Status                TaskStatus            `json:"status" gorm:"type:varchar(20);index"` // 任务状态
+	FailReason            string                `json:"fail_reason"`
+	SubmitTime            int64                 `json:"submit_time" gorm:"index"`
+	StartTime             int64                 `json:"start_time" gorm:"index"`
+	FinishTime            int64                 `json:"finish_time" gorm:"index"`
+	Progress              string                `json:"progress" gorm:"type:varchar(20);index"`
+	CallbackURL           string                `json:"-" gorm:"type:text"`                                                          // Ark 请求指定的客户端回调地址
+	CallbackLastStatus    string                `json:"-" gorm:"type:varchar(16)"`                                                   // 已成功送达的 Ark 状态
+	CallbackPendingStatus string                `json:"-" gorm:"type:varchar(16);index:idx_task_callback_retry,priority:1"`          // 当前正在投递的 Ark 状态
+	CallbackAttempts      int                   `json:"-" gorm:"not null;default:0;index:idx_task_callback_retry,priority:2"`        // 当前状态已尝试次数
+	CallbackNextAttemptAt int64                 `json:"-" gorm:"bigint;not null;default:0;index:idx_task_callback_retry,priority:3"` // 在途请求租约截止时间
+	Properties            Properties            `json:"properties" gorm:"type:json"`
+	Username              string                `json:"username,omitempty" gorm:"-"`
 	// 禁止返回给用户，内部可能包含key等隐私信息
 	PrivateData TaskPrivateData `json:"-" gorm:"column:private_data;type:json"`
 	Data        json.RawMessage `json:"data" gorm:"type:json"`
@@ -135,6 +140,7 @@ type VolcArkTaskContext struct {
 	Frames                int    `json:"frames,omitempty"`
 	SafetyIdentifier      string `json:"safety_identifier,omitempty"`
 	DraftTaskID           string `json:"draft_task_id,omitempty"`
+	CallbackURL           string `json:"-"`
 }
 
 // TaskBillingContext 记录任务提交时的计费参数，以便轮询阶段可以重新计算额度。
@@ -242,7 +248,7 @@ func InitTask(platform constant.TaskPlatform, relayInfo *commonRelay.RelayInfo) 
 		}
 	}
 
-	// 使用预生成的公开 ID（如果有），否则新生成
+	// 使用预生成的平台公开 ID（如果有），否则新生成
 	taskID := ""
 	if relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.PublicTaskID != "" {
 		taskID = relayInfo.TaskRelayInfo.PublicTaskID
@@ -413,7 +419,7 @@ func GetByTaskId(userId int, taskId string) (*Task, bool, error) {
 }
 
 // GetByTaskIdCandidates 返回同一用户下匹配公开任务 ID 的全部候选。
-// K23 Ark 任务使用上游 ID，查询方需要继续按 Token 和协议上下文收紧可见性。
+// 历史 K23 Ark 记录可能把上游 ID作为公开 ID，查询方仍需按 Token 和协议上下文收紧可见性。
 func GetByTaskIdCandidates(userID int, taskID string) ([]*Task, error) {
 	taskID = strings.TrimSpace(taskID)
 	if userID <= 0 || taskID == "" {
@@ -548,7 +554,11 @@ func RefundTaskUsedQuota(userID int, channelID int, refundQuota int) error {
 // falls back to INSERT ON CONFLICT when the WHERE-guarded UPDATE matches
 // zero rows, which silently bypasses the CAS guard.
 func (t *Task) UpdateWithStatus(fromStatus TaskStatus) (bool, error) {
-	result := DB.Model(t).Where("status = ?", fromStatus).Select("*").Updates(t)
+	// 回调投递器独立维护其状态；轮询任务的整行 CAS 不能把在途租约覆盖掉。
+	result := DB.Model(t).Where("status = ?", fromStatus).
+		Select("*").
+		Omit("callback_url", "callback_last_status", "callback_pending_status", "callback_attempts", "callback_next_attempt_at").
+		Updates(t)
 	if result.Error != nil {
 		return false, result.Error
 	}

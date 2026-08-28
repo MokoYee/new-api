@@ -32,6 +32,7 @@ type volcArkTaskRequestContext struct {
 	Duration              *int   `json:"duration"`
 	Frames                *int   `json:"frames"`
 	SafetyIdentifier      string `json:"safety_identifier"`
+	CallbackURL           string `json:"callback_url"`
 }
 
 func buildVolcArkTaskContext(c *gin.Context) *model.VolcArkTaskContext {
@@ -72,6 +73,7 @@ func buildVolcArkTaskContext(c *gin.Context) *model.VolcArkTaskContext {
 		context.Frames = *request.Frames
 	}
 	context.SafetyIdentifier = request.SafetyIdentifier
+	context.CallbackURL = request.CallbackURL
 	for _, item := range request.Content {
 		if item.Type == "draft_task" && item.DraftTask != nil {
 			context.DraftTaskID = strings.TrimSpace(item.DraftTask.ID)

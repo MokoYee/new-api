@@ -97,7 +97,7 @@ func TestHCAtomTaskDurationUsesOnlyPlatformSafetyBoundary(t *testing.T) {
 	}
 }
 
-func TestHCAtomTaskRejectsDirectUpstreamCallback(t *testing.T) {
+func TestHCAtomTaskAcceptsCallbackForUnifiedRelayHandling(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(
@@ -110,9 +110,7 @@ func TestHCAtomTaskRejectsDirectUpstreamCallback(t *testing.T) {
 	}})
 
 	taskErr := adaptor.ValidateRequestAndSetAction(ctx, &relaycommon.RelayInfo{})
-	require.NotNil(t, taskErr)
-	assert.Equal(t, "invalid_request", taskErr.Code)
-	assert.Contains(t, taskErr.Message, "callback_url")
+	require.Nil(t, taskErr)
 }
 
 func TestHCAtomTaskResponseAndPollingContract(t *testing.T) {

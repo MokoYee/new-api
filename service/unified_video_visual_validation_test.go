@@ -70,7 +70,8 @@ func TestUnifiedVideoVisualValidationCreatesAndRegistersK23Group(t *testing.T) {
 	})
 	require.Nil(t, materialErr)
 	require.NotNil(t, result)
-	assert.Equal(t, "group-unified-liveness", result.GroupID)
+	assert.NotEqual(t, "group-unified-liveness", result.GroupID)
+	assert.True(t, strings.HasPrefix(result.GroupID, "group-"))
 	assert.Equal(t, 190, resultContext.GetInt("channel_id"))
 	assert.Equal(t, "k23-material", resultContext.GetString("channel_name"))
 
@@ -86,6 +87,7 @@ func TestUnifiedVideoVisualValidationCreatesAndRegistersK23Group(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, model.VideoAssetGroupTypeLivenessFace, group.GroupType)
 	assert.Equal(t, 190, group.ChannelID)
+	assert.Equal(t, "group-unified-liveness", group.UpstreamGroupID)
 }
 
 func TestUnifiedVideoVisualValidationSupportsVVDanceWithPlatformPublicGroupID(t *testing.T) {

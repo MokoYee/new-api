@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -47,6 +48,112 @@ type taskAwarePollingResultParser interface {
 // GetTaskAdaptorFunc 由 main 包注入，用于获取指定平台的任务适配器。
 // 打破 service -> relay -> relay/channel -> service 的循环依赖。
 var GetTaskAdaptorFunc func(platform constant.TaskPlatform) TaskPollingAdaptor
+
+// TaskCallbackPayloadBuilder 将内部任务转换为 Ark 公共回调报文。
+// 由 main 注入 relay 层实现，避免 service 与 relay 形成循环依赖。
+type TaskCallbackPayloadBuilder func(task *model.Task) (status string, payload []byte, err error)
+
+// BuildTaskCallbackPayloadFunc 在服务启动时由 main 注入。
+var BuildTaskCallbackPayloadFunc TaskCallbackPayloadBuilder
+
+const taskCallbackTimeout = 5 * time.Second
+
+// DispatchTaskCallback 异步投递一个任务当前状态的 Ark 回调。
+// 任务状态已经由调用方持久化后才应调用本函数；投递失败最多重试三次，
+// 不阻塞客户端请求或主轮询循环。
+func DispatchTaskCallback(ctx context.Context, task *model.Task) {
+	if task == nil || task.ID <= 0 || strings.TrimSpace(task.CallbackURL) == "" || BuildTaskCallbackPayloadFunc == nil {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	callbackContext := context.WithoutCancel(ctx)
+	taskSnapshot := *task
+	taskSnapshot.Data = append([]byte(nil), task.Data...)
+	gopool.Go(func() {
+		deliverTaskCallback(callbackContext, &taskSnapshot)
+	})
+}
+
+func deliverTaskCallback(ctx context.Context, task *model.Task) {
+	status, payload, err := BuildTaskCallbackPayloadFunc(task)
+	if err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("task callback payload build failed task_id=%q error=%q", task.TaskID, err.Error()))
+		return
+	}
+	status = strings.TrimSpace(status)
+	if status == "" || len(payload) == 0 {
+		logger.LogWarn(ctx, fmt.Sprintf("task callback payload invalid task_id=%q status=%q", task.TaskID, status))
+		return
+	}
+
+	attempt, claimed, err := model.StartTaskCallbackAttempt(task.ID, status, time.Now().Unix())
+	if err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("task callback claim failed task_id=%q status=%q error=%q", task.TaskID, status, err.Error()))
+		return
+	}
+	for claimed {
+		deliverErr := postTaskCallback(attempt.CallbackURL, payload)
+		if completeErr := model.CompleteTaskCallbackAttempt(task.ID, status, attempt.Attempt, deliverErr == nil); completeErr != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("task callback state update failed task_id=%q status=%q attempt=%d error=%q", task.TaskID, status, attempt.Attempt, completeErr.Error()))
+		}
+		if deliverErr == nil {
+			logger.LogInfo(ctx, fmt.Sprintf("task callback delivered task_id=%q status=%q attempt=%d", task.TaskID, status, attempt.Attempt))
+			return
+		}
+		logger.LogWarn(ctx, fmt.Sprintf("task callback delivery failed task_id=%q status=%q attempt=%d error=%q", task.TaskID, status, attempt.Attempt, deliverErr.Error()))
+		if attempt.Attempt >= model.TaskCallbackMaxAttempts {
+			return
+		}
+		attempt, claimed, err = model.RetryTaskCallbackAttempt(task.ID, status, time.Now().Unix())
+		if err != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("task callback retry claim failed task_id=%q status=%q error=%q", task.TaskID, status, err.Error()))
+			return
+		}
+	}
+}
+
+func postTaskCallback(callbackURL string, payload []byte) error {
+	parsedURL, err := url.Parse(strings.TrimSpace(callbackURL))
+	if err != nil || !strings.EqualFold(parsedURL.Scheme, "https") || parsedURL.Hostname() == "" {
+		return fmt.Errorf("invalid callback target")
+	}
+	if err := ValidateSSRFProtectedFetchURL(callbackURL); err != nil {
+		return fmt.Errorf("callback target rejected: %w", err)
+	}
+	requestContext, cancel := context.WithTimeout(context.Background(), taskCallbackTimeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(requestContext, http.MethodPost, callbackURL, bytes.NewReader(payload))
+	if err != nil {
+		return fmt.Errorf("create callback request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	client := GetSSRFProtectedHTTPClient()
+	if client == nil {
+		return fmt.Errorf("callback HTTP client is unavailable")
+	}
+	response, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	if response == nil {
+		return fmt.Errorf("callback returned an empty response")
+	}
+	defer response.Body.Close()
+	_, _ = io.Copy(io.Discard, response.Body)
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return fmt.Errorf("callback returned HTTP %d", response.StatusCode)
+	}
+	return nil
+}
+
+func retryPendingTaskCallbacks(ctx context.Context) {
+	for _, task := range model.GetPendingTaskCallbacks(time.Now().Unix(), 100) {
+		DispatchTaskCallback(ctx, task)
+	}
+}
 
 // sweepTimedOutTasks 在主轮询之前独立清理超时任务。
 // 每次最多处理 100 条，剩余的下个周期继续处理。
@@ -97,6 +204,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 		} else if err := model.UpsertSeedanceTaskLog(task); err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after timeout for %s failed: %v", task.TaskID, err))
 		}
+		DispatchTaskCallback(ctx, task)
 	}
 
 	if timedOutCount > 0 {
@@ -128,6 +236,7 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 
 	common.SysLog("任务进度轮询开始")
 	sweepTimedOutTasks(ctx)
+	retryPendingTaskCallbacks(ctx)
 	allTasks := model.GetAllUnFinishSyncTasks(constant.TaskQueryLimit)
 	summary.UnfinishedTasks = len(allTasks)
 	platformTask := make(map[constant.TaskPlatform][]*model.Task)
@@ -672,6 +781,9 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 	if shouldRefund {
 		RefundTaskQuota(ctx, task, task.FailReason)
+	}
+	if pollTrace.persisted {
+		DispatchTaskCallback(ctx, task)
 	}
 
 	return nil

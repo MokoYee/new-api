@@ -139,7 +139,7 @@ type asyncTaskPollHandler struct{}
 func (asyncTaskPollHandler) Type() string { return model.SystemTaskTypeAsyncTaskPoll }
 
 func (asyncTaskPollHandler) Enabled() bool {
-	return constant.UpdateTask && model.HasUnfinishedSyncTasks()
+	return constant.UpdateTask && (model.HasUnfinishedSyncTasks() || model.HasPendingTaskCallbacks(common.GetTimestamp()))
 }
 
 func (asyncTaskPollHandler) Interval() time.Duration { return 10 * time.Second }

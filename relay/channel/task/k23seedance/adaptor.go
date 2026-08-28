@@ -19,7 +19,6 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
-	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -51,7 +50,6 @@ type contentItem struct {
 type submitRequest struct {
 	Model                 string        `json:"model"`
 	Content               []contentItem `json:"content"`
-	CallbackURL           *string       `json:"callback_url,omitempty"`
 	Duration              *int          `json:"duration,omitempty"`
 	Resolution            *string       `json:"resolution,omitempty"`
 	Ratio                 *string       `json:"ratio,omitempty"`
@@ -219,10 +217,6 @@ func (a *TaskAdaptor) DoResponse(c *gin.Context, resp *http.Response, info *rela
 		info.TaskRelayInfo.UpstreamRequestID = firstNonEmptyHeader(resp.Header, "X-Request-Id", "X-Request-ID", "Request-Id")
 	}
 	publicTaskID := info.PublicTaskID
-	if c != nil && c.Request != nil && relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path) {
-		publicTaskID = upstreamTaskID
-		info.PublicTaskID = upstreamTaskID
-	}
 	video := dto.NewOpenAIVideo()
 	video.ID = publicTaskID
 	video.TaskID = publicTaskID

@@ -24,6 +24,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
+	"github.com/tidwall/sjson"
 )
 
 type TaskSubmitResult struct {
@@ -241,6 +242,12 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	if err != nil {
 		return nil, service.TaskErrorWrapper(err, "build_request_failed", http.StatusInternalServerError)
 	}
+	if relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path) {
+		requestBody, err = stripVolcArkCallbackURL(requestBody)
+		if err != nil {
+			return nil, service.TaskErrorWrapper(err, "build_request_failed", http.StatusInternalServerError)
+		}
+	}
 
 	// 9. 发送请求
 	resp, err := adaptor.DoRequest(c, info, requestBody)
@@ -286,6 +293,27 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		Platform:       platform,
 		Quota:          finalQuota,
 	}, nil
+}
+
+// stripVolcArkCallbackURL 在统一任务层移除 Ark 客户端回调字段。
+// callback_url 只由平台异步回调使用，不能进入任何上游适配器请求，避免上游
+// 绕过平台直接访问客户地址，也避免第三方回调暴露平台内部任务映射。
+func stripVolcArkCallbackURL(body io.Reader) (io.Reader, error) {
+	if body == nil {
+		return nil, nil
+	}
+	payload, err := io.ReadAll(body)
+	if err != nil {
+		return nil, fmt.Errorf("read Ark task request body: %w", err)
+	}
+	if len(payload) == 0 {
+		return bytes.NewReader(payload), nil
+	}
+	stripped, err := sjson.DeleteBytes(payload, "callback_url")
+	if err != nil {
+		return nil, fmt.Errorf("strip Ark callback_url: %w", err)
+	}
+	return bytes.NewReader(stripped), nil
 }
 
 // recalcQuotaFromRatios 根据 adjustedRatios 重新计算 quota。

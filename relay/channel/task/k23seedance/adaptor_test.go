@@ -205,7 +205,7 @@ func TestK23TaskResponseAndPollingContract(t *testing.T) {
 	assert.ErrorContains(t, err, "usage.completion_tokens")
 }
 
-func TestK23ArkTaskUsesUpstreamIDForResponseAndLocalPersistence(t *testing.T) {
+func TestK23ArkTaskUsesPlatformIDAndPersistsUpstreamBinding(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
@@ -225,14 +225,14 @@ func TestK23ArkTaskUsesUpstreamIDForResponseAndLocalPersistence(t *testing.T) {
 	upstreamTaskID, taskData, taskErr := (&TaskAdaptor{}).DoResponse(ctx, response, info)
 	require.Nil(t, taskErr)
 	assert.Equal(t, "cgt-k23-upstream", upstreamTaskID)
-	assert.Equal(t, "cgt-k23-upstream", info.PublicTaskID)
-	assert.Contains(t, recorder.Body.String(), `"id":"cgt-k23-upstream"`)
+	assert.Equal(t, "cgt-platform-placeholder", info.PublicTaskID)
+	assert.Contains(t, recorder.Body.String(), `"id":"cgt-platform-placeholder"`)
 	assert.JSONEq(t, recorder.Body.String(), string(taskData))
 
 	task := model.InitTask(constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeK23Seedance)), info)
 	task.PrivateData.UpstreamTaskID = upstreamTaskID
-	assert.Equal(t, "cgt-k23-upstream", task.TaskID)
-	assert.Equal(t, task.TaskID, task.PrivateData.UpstreamTaskID)
+	assert.Equal(t, "cgt-platform-placeholder", task.TaskID)
+	assert.Equal(t, "cgt-k23-upstream", task.PrivateData.UpstreamTaskID)
 }
 
 func TestK23ConvertToOpenAIVideoPreservesPublicIdentityAndFailure(t *testing.T) {

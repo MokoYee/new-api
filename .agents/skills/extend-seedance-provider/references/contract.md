@@ -113,11 +113,10 @@ The adapter MUST implement:
 - normalized usage or completion facts needed by shared billing adjustment;
 - supported model metadata.
 
-Public responses use the platform task ID by default. K23 through the Ark
-compatibility route is the sole exception: after a successful create, persist
-and return the initial upstream task ID as the task's public ID. Also retain the
-upstream binding needed by polling, which MUST continue through the task's
-persisted channel.
+Public responses use the platform task ID for every adapter, including K23,
+through the Ark compatibility route. Persist the upstream task ID separately
+as a private binding used by polling. Historical K23 records that already
+exposed upstream IDs remain readable only through compatibility lookup.
 
 Every upstream terminal failure MUST map to the internal failure state so the
 shared asynchronous refund path executes.
@@ -187,15 +186,24 @@ All unified material reads and writes MUST query by `token_id` and public ID.
 also applies when `group_id` is absent or zero.
 
 Public responses MUST NOT expose upstream IDs, channel metadata, credentials,
-or raw upstream responses. The sole exception is K23 through the Ark
-compatibility contract: the upstream ID returned by the initial successful
-create becomes the persisted public ID for that group, material, or task. Ark
-Action material requests follow this rule with either Bearer API key or AK/SK
-authentication. Material repair keeps this initial public ID while replacing
-only the private upstream binding. `GetAsset` may return an HTTP(S) material URL that
+or raw upstream responses. Historical K23 records that previously exposed an
+upstream ID remain readable through compatibility lookup, but all new group,
+material, task, and visual-validation records use platform-generated public IDs.
+Material repair keeps the platform public ID while replacing only the private
+upstream binding. `GetAsset` may return an HTTP(S) material URL that
 the adapter has confirmed from the upstream detail response. It MUST NOT use
 the client's original upload URL as a substitute when the upstream URL is
 missing or invalid.
+
+### Ark task callbacks
+
+The Ark task endpoint owns `callback_url` for all task adapters. The unified
+layer validates and stores the URL, removes the field before calling the
+adapter, and posts the same Ark task-detail shape to the client URL after
+persisted `queued`, `running`, `succeeded`, `failed`, or `expired` state
+changes. A callback is best-effort and is retried at most three times with a
+five-second request timeout. Non-Ark task routes retain their existing
+provider-specific behavior.
 
 ## 7. Stateful Channel Selection
 

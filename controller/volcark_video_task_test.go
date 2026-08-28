@@ -33,6 +33,7 @@ func TestBuildVolcArkTaskContextKeepsOnlyQueryFields(t *testing.T) {
 		"ratio":"16:9",
 		"frames":121,
 		"safety_identifier":"user-ark-1",
+		"callback_url":"https://client.example.com/callback",
 		"watermark":false
 	}`))
 	c.Request.Header.Set("Content-Type", "application/json")
@@ -47,6 +48,7 @@ func TestBuildVolcArkTaskContextKeepsOnlyQueryFields(t *testing.T) {
 	assert.Equal(t, 121, context.Frames)
 	assert.Equal(t, "user-ark-1", context.SafetyIdentifier)
 	assert.Equal(t, "cgt-draft-1", context.DraftTaskID)
+	assert.Equal(t, "https://client.example.com/callback", context.CallbackURL)
 	serialized, err := common.Marshal(context)
 	require.NoError(t, err)
 	assert.NotContains(t, string(serialized), "private prompt")

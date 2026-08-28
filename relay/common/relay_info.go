@@ -893,8 +893,7 @@ func (info *RelayInfo) HasSendResponse() bool {
 type TaskRelayInfo struct {
 	Action       string
 	OriginTaskID string
-	// PublicTaskID 默认是提交时预生成的平台公开 ID。
-	// K23 Ark 兼容入口在上游创建成功后将其替换为首次上游任务 ID，并按该值持久化。
+	// PublicTaskID 是提交时预生成的平台公开 ID，所有渠道统一使用该 ID。
 	PublicTaskID string
 	// PollingKey 是异步轮询实际使用的凭证。它允许适配器从组合渠道凭证中只保存必要部分。
 	PollingKey string
@@ -904,6 +903,8 @@ type TaskRelayInfo struct {
 	BillingResolution    string
 	BillingDuration      int
 	BillingInputHasVideo *bool
+	// CallbackURL 仅由 Ark 统一端点填充，不会发往任何上游适配器。
+	CallbackURL string
 
 	// VideoAssetRepair* 服务于统一视频任务和兼容任务入口中的逻辑素材修复。
 	// 渠道适配器明确点名本次请求使用的已登记素材 ID 不存在时，统一层最多修复并重放一次。
@@ -915,7 +916,7 @@ type TaskRelayInfo struct {
 	VideoAssetRepairRetried        bool
 
 	UpstreamRequestID string
-	// UpstreamTaskID 用于轮询和管理员排障。除 K23 Ark 兼容入口外不得写入公开响应。
+	// UpstreamTaskID 仅用于轮询和管理员排障，不得写入公开响应。
 	UpstreamTaskID string
 
 	ConsumeQuota bool
