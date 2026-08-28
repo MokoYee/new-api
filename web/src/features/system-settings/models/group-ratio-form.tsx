@@ -131,11 +131,6 @@ function GroupPricingSectionNavigation(props: { mobile?: boolean }) {
           : 'sticky top-4 hidden self-start lg:block'
       }
     >
-      {!props.mobile && (
-        <div className='mb-2 px-2 text-xs font-semibold'>
-          {t('On this page')}
-        </div>
-      )}
       <div
         className={
           props.mobile
@@ -246,7 +241,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           </Button>
         </SettingsPageActionsPortal>
         {editMode === 'visual' ? (
-          <div className='relative lg:grid lg:grid-cols-[minmax(0,1fr)_12rem] lg:items-start lg:gap-6'>
+          <div className='relative lg:grid lg:grid-cols-[minmax(0,1fr)_10rem] lg:items-start lg:gap-6'>
             <div className='min-w-0 space-y-6'>
               <div className='lg:hidden'>
                 <GroupPricingSectionNavigation mobile />
@@ -295,10 +290,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
                 }
               />
 
-              <div
-                id={groupPricingSectionIds.specialUsableGroups}
-                className='scroll-mt-6'
-              >
+              <div id={groupPricingSectionIds.specialUsableGroups}>
                 <GroupSpecialUsableRulesEditor
                   value={form.watch('GroupSpecialUsableGroup')}
                   groupOptions={groupNames}
@@ -308,10 +300,7 @@ export const GroupRatioForm = memo(function GroupRatioForm({
                 />
               </div>
 
-              <div
-                id={groupPricingSectionIds.defaultAutoGroup}
-                className='scroll-mt-6'
-              >
+              <div id={groupPricingSectionIds.defaultAutoGroup}>
                 <FormField
                   control={form.control}
                   name='DefaultUseAutoGroup'

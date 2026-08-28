@@ -357,10 +357,7 @@ export const GroupRatioVisualEditor = memo(function GroupRatioVisualEditor({
       />
 
       {/* Auto Groups */}
-      <Card
-        id={autoAssignmentId}
-        className={`${sectionCardClassName} scroll-mt-6`}
-      >
+      <Card id={autoAssignmentId} className={sectionCardClassName}>
         <CardHeader className={sectionHeaderClassName}>
           <CardTitle>{t('Auto assignment order')}</CardTitle>
           <CardDescription>
@@ -542,7 +539,7 @@ function GroupPricingTable({
   }, [rows])
 
   return (
-    <Card id={sectionId} className={`${sectionCardClassName} scroll-mt-6`}>
+    <Card id={sectionId} className={sectionCardClassName}>
       <CardHeader className={sectionHeaderClassName}>
         <div className='flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between'>
           <div>
@@ -816,7 +813,7 @@ function GroupOverrideRules({
   )
 
   return (
-    <Card id={sectionId} className={`${sectionCardClassName} scroll-mt-6`}>
+    <Card id={sectionId} className={sectionCardClassName}>
       <CardHeader className={sectionHeaderClassName}>
         <CardTitle>{t('Special ratio rules')}</CardTitle>
         <CardDescription>
