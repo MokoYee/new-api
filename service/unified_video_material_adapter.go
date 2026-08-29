@@ -22,6 +22,7 @@ type videoMaterialGroupInput struct {
 
 type videoMaterialAssetInput struct {
 	UpstreamGroupID string
+	FallbackGroup   bool
 	Name            string
 	URL             string
 	AssetType       string
@@ -115,6 +116,32 @@ type videoMaterialCapacityReclaimer interface {
 // 统一层只消费能力，不识别具体 Provider，避免新增渠道时修改公共任务编排。
 type videoMaterialTaskSubmitRefresher interface {
 	refreshPendingAssetOnTaskSubmit()
+}
+
+// videoMaterialFallbackGroupProvider 为上游要求 GroupId 的适配器提供可复用的
+// 内部兜底组。统一编排负责调用，适配器负责其上游协议与素材库身份。
+type videoMaterialFallbackGroupProvider interface {
+	EnsureFallbackAssetGroup(ctx context.Context, channel *model.Channel, tokenID int) (string, *videoMaterialAdapterError)
+}
+
+func ensureVideoMaterialFallbackAssetGroup(ctx context.Context, adapter videoMaterialAdapter, channel *model.Channel, tokenID int, input videoMaterialAssetInput) (videoMaterialAssetInput, *UnifiedVideoMaterialError) {
+	if strings.TrimSpace(input.UpstreamGroupID) != "" {
+		return input, nil
+	}
+	provider, ok := adapter.(videoMaterialFallbackGroupProvider)
+	if !ok {
+		return input, nil
+	}
+	groupID, adapterErr := provider.EnsureFallbackAssetGroup(ctx, channel, tokenID)
+	if adapterErr != nil {
+		return input, unifiedVideoMaterialUpstreamError("asset_group_create_failed", "The asset group could not be created. Please try again later.", adapterErr)
+	}
+	if strings.TrimSpace(groupID) == "" {
+		return input, newUnifiedVideoMaterialError("asset_group_create_failed", "The asset group could not be created. Please try again later.", http.StatusBadGateway, fmt.Errorf("fallback asset group ID is empty"))
+	}
+	input.UpstreamGroupID = strings.TrimSpace(groupID)
+	input.FallbackGroup = true
+	return input, nil
 }
 
 // videoMaterialAssetPublicURLResolver 从适配器私有响应中提取官方素材访问地址。

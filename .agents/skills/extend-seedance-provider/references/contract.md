@@ -307,6 +307,13 @@ The resolver MUST:
 - rewrite only the internal upstream request with upstream material identities;
 - lock task dispatch and retries to the persisted material channel.
 
+When the selected upstream requires `GroupId` but the public request omits a
+group, the adapter may declare a fallback-group capability. Shared orchestration
+must reuse one durable hidden upstream group per `token_id` and physical
+material-library identity. The mapping is internal, lease-protected, and never
+returned by `ListAssetGroups`; deleting one asset must not delete a shared
+fallback group.
+
 Repairable material lookup MUST accept the registered provider set from the
 material adapter registry. Do not hardcode provider names in the query. Only a
 platform material ID owned by the calling token may enter automatic repair;

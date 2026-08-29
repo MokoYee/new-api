@@ -923,6 +923,26 @@ func UpdateVideoAssetByTokenAndPublicID(tokenID int, publicAssetID string, updat
 	return asset.Status == *update.RequireStatus, nil
 }
 
+// HasOtherVideoAssetsUsingUpstreamRecordID 检查同一上游兜底组是否仍被其它素材引用。
+// 这是历史单素材兜底组清理的保护条件；当前共享兜底组由独立映射表标识，永不随单个素材删除。
+func HasOtherVideoAssetsUsingUpstreamRecordID(tokenID int, provider, upstreamRecordID string, assetID int) (bool, error) {
+	provider = strings.TrimSpace(provider)
+	upstreamRecordID = strings.TrimSpace(upstreamRecordID)
+	if tokenID <= 0 || provider == "" || upstreamRecordID == "" {
+		return false, nil
+	}
+	query := DB.Model(&VideoAsset{}).
+		Where("token_id = ? and provider = ? and upstream_record_id = ? and deleted_at = ?", tokenID, provider, upstreamRecordID, 0)
+	if assetID > 0 {
+		query = query.Where("id <> ?", assetID)
+	}
+	var count int64
+	if err := query.Count(&count).Error; err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 // ClaimVideoAssetDeletion 在上游删除前原子声明删除，避免并发请求重复调用上游。
 // claimed=true 时返回记录中的 Status 是声明前状态，供明确失败时恢复。
 func ClaimVideoAssetDeletion(tokenID int, publicAssetID string) (*VideoAsset, bool, error) {

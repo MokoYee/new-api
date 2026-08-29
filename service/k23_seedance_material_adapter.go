@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -16,7 +17,13 @@ import (
 	k23pkg "github.com/QuantumNous/new-api/pkg/k23seedance"
 )
 
-const k23MaterialVersion = "2024-01-01"
+const (
+	k23MaterialVersion            = "2024-01-01"
+	k23FallbackAssetGroupName     = "material"
+	k23FallbackGroupLeaseDuration = 30 * time.Second
+	k23FallbackGroupWaitTimeout   = 15 * time.Second
+	k23FallbackGroupPollInterval  = 100 * time.Millisecond
+)
 
 type k23SeedanceVideoMaterialAdapter struct{}
 
@@ -117,6 +124,123 @@ func (k23SeedanceVideoMaterialAdapter) publicAssetURL(asset *model.VideoAsset) s
 
 // K23 创建素材后会经历异步处理，提交任务前需刷新 pending 状态。
 func (k23SeedanceVideoMaterialAdapter) refreshPendingAssetOnTaskSubmit() {}
+
+// EnsureFallbackAssetGroup 为 K23 无组素材获取同一 Token、同一物理素材库下
+// 可复用的隐藏上游素材组。组名固定，避免随机后缀命中上游内容安全关键词。
+func (a k23SeedanceVideoMaterialAdapter) EnsureFallbackAssetGroup(ctx context.Context, channel *model.Channel, tokenID int) (string, *videoMaterialAdapterError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if tokenID <= 0 {
+		return "", &videoMaterialAdapterError{Cause: fmt.Errorf("token identity is required"), StatusCode: http.StatusBadRequest}
+	}
+	libraryKey, err := a.MaterialLibraryIdentity(channel)
+	if err != nil {
+		return "", &videoMaterialAdapterError{Cause: err}
+	}
+	fallback, found, err := model.GetVideoAssetFallbackGroup(tokenID, a.Provider(), libraryKey)
+	if err != nil {
+		return "", &videoMaterialAdapterError{Cause: err}
+	}
+	if !found {
+		fallback = &model.VideoAssetFallbackGroup{
+			TokenID:    tokenID,
+			Provider:   a.Provider(),
+			LibraryKey: libraryKey,
+			ChannelID:  channel.Id,
+			Status:     model.VideoAssetFallbackGroupStatusCreating,
+		}
+		if insertErr := model.InsertVideoAssetFallbackGroup(fallback); insertErr != nil {
+			// 唯一作用域冲突表示其它节点刚插入了同一个占位，重新读取即可。
+			fallback, found, err = model.GetVideoAssetFallbackGroup(tokenID, a.Provider(), libraryKey)
+			if err != nil {
+				return "", &videoMaterialAdapterError{Cause: err}
+			}
+			if !found || fallback == nil {
+				return "", &videoMaterialAdapterError{Cause: fmt.Errorf("fallback asset group placeholder insert failed: %w", insertErr), OutcomeUnknown: true}
+			}
+		}
+	}
+	if fallback == nil {
+		return "", &videoMaterialAdapterError{Cause: fmt.Errorf("fallback asset group mapping is missing"), OutcomeUnknown: true}
+	}
+
+	owner := requestIDFromContext(ctx)
+	if owner == "" {
+		owner = "fallback-group"
+	}
+	owner += ":" + strings.ToLower(common.GetRandomString(12))
+	if len(owner) > 128 {
+		owner = owner[len(owner)-128:]
+	}
+	deadline := time.Now().Add(k23FallbackGroupWaitTimeout)
+	for {
+		if fallback.Status == model.VideoAssetFallbackGroupStatusActive && strings.TrimSpace(fallback.UpstreamGroupID) != "" {
+			return strings.TrimSpace(fallback.UpstreamGroupID), nil
+		}
+		if fallback.Status == model.VideoAssetFallbackGroupStatusUnknown {
+			return "", &videoMaterialAdapterError{
+				Cause:           fmt.Errorf("fallback asset group creation result is unknown"),
+				StatusCode:      http.StatusBadGateway,
+				UpstreamMessage: strings.TrimSpace(fallback.Error),
+				OutcomeUnknown:  true,
+			}
+		}
+		claimedGroup, claimed, claimErr := model.ClaimVideoAssetFallbackGroupCreation(
+			fallback.ID, owner, common.GetTimestamp()+int64(k23FallbackGroupLeaseDuration/time.Second),
+		)
+		if claimErr != nil {
+			return "", &videoMaterialAdapterError{Cause: claimErr}
+		} else if claimed {
+			if claimedGroup == nil {
+				return "", &videoMaterialAdapterError{Cause: fmt.Errorf("fallback asset group lease is missing"), OutcomeUnknown: true}
+			}
+			upstreamGroupID, adapterErr := a.CreateGroup(ctx, channel, videoMaterialGroupInput{
+				Name:      k23FallbackAssetGroupName,
+				GroupType: model.VideoAssetGroupTypeAIGC,
+			})
+			if adapterErr != nil {
+				status := model.VideoAssetFallbackGroupStatusFailed
+				if adapterErr.OutcomeUnknown {
+					status = model.VideoAssetFallbackGroupStatusUnknown
+				}
+				if _, saveErr := model.FailVideoAssetFallbackGroupCreation(claimedGroup.ID, owner, status, adapterErr.Error()); saveErr != nil {
+					return "", &videoMaterialAdapterError{Cause: fmt.Errorf("save fallback asset group failure: %w", saveErr), OutcomeUnknown: true}
+				}
+				return "", adapterErr
+			}
+			completed, completeErr := model.CompleteVideoAssetFallbackGroupCreation(claimedGroup.ID, owner, channel.Id, upstreamGroupID)
+			if completeErr != nil || !completed {
+				if completeErr == nil {
+					completeErr = fmt.Errorf("fallback asset group binding was not saved")
+				}
+				return "", &videoMaterialAdapterError{Cause: completeErr, OutcomeUnknown: true}
+			}
+			return strings.TrimSpace(upstreamGroupID), nil
+		}
+
+		if !time.Now().Before(deadline) {
+			return "", &videoMaterialAdapterError{
+				Cause:      fmt.Errorf("fallback asset group is still being created"),
+				StatusCode: http.StatusConflict,
+			}
+		}
+		timer := time.NewTimer(k23FallbackGroupPollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", &videoMaterialAdapterError{Cause: ctx.Err(), StatusCode: http.StatusConflict}
+		case <-timer.C:
+		}
+		fallback, found, err = model.GetVideoAssetFallbackGroup(tokenID, a.Provider(), libraryKey)
+		if err != nil {
+			return "", &videoMaterialAdapterError{Cause: err}
+		}
+		if !found || fallback == nil {
+			return "", &videoMaterialAdapterError{Cause: fmt.Errorf("fallback asset group mapping disappeared"), OutcomeUnknown: true}
+		}
+	}
+}
 
 func (k23SeedanceVideoMaterialAdapter) ValidateChannel(channel *model.Channel) error {
 	if channel == nil || channel.Type != constant.ChannelTypeK23Seedance || channel.ChannelInfo.IsMultiKey {
@@ -309,17 +433,11 @@ func (a k23SeedanceVideoMaterialAdapter) CreateAsset(ctx context.Context, channe
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
 	upstreamGroupID := strings.TrimSpace(input.UpstreamGroupID)
-	fallbackGroupCreated := false
 	if upstreamGroupID == "" {
-		fallbackGroupID, groupErr := a.CreateGroup(ctx, channel, videoMaterialGroupInput{
-			Name:      "material-" + strings.ToLower(common.GetRandomString(12)),
-			GroupType: model.VideoAssetGroupTypeAIGC,
-		})
-		if groupErr != nil {
-			return nil, groupErr
+		return nil, &videoMaterialAdapterError{
+			Cause:      fmt.Errorf("upstream material group binding is required"),
+			StatusCode: http.StatusBadRequest,
 		}
-		upstreamGroupID = fallbackGroupID
-		fallbackGroupCreated = true
 	}
 	body, err := common.Marshal(k23CreateAssetRequest{
 		GroupID: upstreamGroupID, Name: input.Name, URL: input.URL, AssetType: assetType, ProjectName: projectName,
@@ -329,14 +447,6 @@ func (a k23SeedanceVideoMaterialAdapter) CreateAsset(ctx context.Context, channe
 	}
 	response, requestErr := a.do(ctx, channel, "CreateAsset", body)
 	if requestErr != nil {
-		if fallbackGroupCreated && !requestErr.OutcomeUnknown {
-			if cleanupErr := a.DeleteGroup(ctx, channel, upstreamGroupID); cleanupErr != nil {
-				logger.LogWarn(ctx, fmt.Sprintf(
-					"failed to clean up K23 fallback material group channel_id=%d error=%q",
-					channel.Id, cleanupErr.Error(),
-				))
-			}
-		}
 		return nil, requestErr
 	}
 	var result k23MaterialIDResult
@@ -355,7 +465,7 @@ func (a k23SeedanceVideoMaterialAdapter) CreateAsset(ctx context.Context, channe
 		RawResponse:      string(response.RawBody),
 		NextPollAt:       common.GetTimestamp() + 5,
 	}
-	if fallbackGroupCreated {
+	if input.FallbackGroup {
 		binding.UpstreamRecordID = upstreamGroupID
 	}
 	return binding, nil
@@ -456,6 +566,21 @@ func (a k23SeedanceVideoMaterialAdapter) DeleteAsset(ctx context.Context, channe
 	if fallbackGroupID == "" {
 		return nil
 	}
+	internal, lookupErr := model.IsVideoAssetFallbackGroup(asset.TokenID, a.Provider(), fallbackGroupID)
+	if lookupErr != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("skip K23 fallback group cleanup because mapping lookup failed channel_id=%d error=%q", channel.Id, lookupErr.Error()))
+		return nil
+	}
+	if internal {
+		return nil
+	}
+	otherAssets, lookupErr := model.HasOtherVideoAssetsUsingUpstreamRecordID(asset.TokenID, a.Provider(), fallbackGroupID, asset.ID)
+	if lookupErr != nil || otherAssets {
+		if lookupErr != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("skip K23 fallback group cleanup because asset reference lookup failed channel_id=%d error=%q", channel.Id, lookupErr.Error()))
+		}
+		return nil
+	}
 	return a.DeleteGroup(ctx, channel, fallbackGroupID)
 }
 
@@ -490,13 +615,17 @@ func (a k23SeedanceVideoMaterialAdapter) do(ctx context.Context, channel *model.
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
-	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(ctx, channel, a.Provider(), http.MethodPost, target.String(), RedactVideoVisualValidationPayload(action, body))
+	logCtx := ctx
+	if _, ok := ctx.Value(unifiedVideoMaterialLogContextKey{}).(*unifiedVideoMaterialLogState); ok {
+		logCtx = withUnifiedVideoMaterialUpstreamStage(ctx, action)
+	}
+	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(logCtx, channel, a.Provider(), http.MethodPost, target.String(), RedactVideoVisualValidationPayload(action, body))
 	response, err := executeVideoMaterialRequest(client, req)
 	if err != nil {
-		upstreamCall.finish(ctx, 0, nil, err)
+		upstreamCall.finish(logCtx, 0, nil, err)
 		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
 	}
-	upstreamCall.finish(ctx, response.StatusCode, RedactVideoVisualValidationPayload(action, response.Body), nil)
+	upstreamCall.finish(logCtx, response.StatusCode, RedactVideoVisualValidationPayload(action, response.Body), nil)
 
 	var envelope k23MaterialEnvelope
 	decodeErr := common.Unmarshal(response.Body, &envelope)

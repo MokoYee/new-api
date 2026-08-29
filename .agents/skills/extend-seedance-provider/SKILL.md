@@ -82,6 +82,12 @@ the unified public protocol.
   status callbacks with the platform task ID after persisted state changes.
 - Persist the selected stateful material channel and reuse it for later material
   operations and tasks referencing those materials.
+- If an upstream requires `GroupId` for `CreateAsset`, expose that requirement as
+  an adapter capability and let shared orchestration reuse one hidden fallback
+  group per `token_id` and physical material-library identity. The fallback
+  group must be durable and lease-protected for multi-node creation, use a
+  fixed safe name rather than random user-visible text, and stay out of public
+  group listings. Never delete a shared fallback group when deleting one asset.
 - Let adapters derive a secret-free physical material-library identity from
   their endpoint, material credentials, region, project, pool, or equivalent
   namespace. New material resources may collapse duplicate channels only when

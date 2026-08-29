@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func k23MaterialTestChannel(baseURL string) *model.Channel {
@@ -150,13 +151,26 @@ func TestK23VisualValidationUsesOfficialActionContract(t *testing.T) {
 	assert.NotContains(t, logBuffer.String(), "vvs-k23-session")
 }
 
-func TestK23UngroupedAssetUsesAndCleansInternalFallbackGroup(t *testing.T) {
+func TestK23UngroupedAssetReusesInternalFallbackGroup(t *testing.T) {
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetFallbackGroup{}, &model.VideoAsset{}))
+	t.Cleanup(func() {
+		model.DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.VideoAssetFallbackGroup{})
+		model.DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&model.VideoAsset{})
+	})
 	var deleteGroupHits atomic.Int32
+	var createGroupHits atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("Action") {
 		case "CreateAssetGroup":
+			createGroupHits.Add(1)
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"Name":"material","GroupType":"AIGC","ProjectName":"default"}`, string(body))
 			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-fallback"}}`)
 		case "CreateAsset":
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"GroupId":"group-fallback","Name":"reference","URL":"https://source.example.com/reference.png","AssetType":"Image","ProjectName":"default"}`, string(body))
 			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-upstream"}}`)
 		case "DeleteAsset":
 			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
@@ -172,7 +186,16 @@ func TestK23UngroupedAssetUsesAndCleansInternalFallbackGroup(t *testing.T) {
 	adapter := k23SeedanceVideoMaterialAdapter{}
 	channel := k23MaterialTestChannel(server.URL)
 
+	groupID, adapterErr := adapter.EnsureFallbackAssetGroup(context.Background(), channel, 805)
+	require.Nil(t, adapterErr)
+	assert.Equal(t, "group-fallback", groupID)
+	reusedGroupID, adapterErr := adapter.EnsureFallbackAssetGroup(context.Background(), channel, 805)
+	require.Nil(t, adapterErr)
+	assert.Equal(t, groupID, reusedGroupID)
+	assert.EqualValues(t, 1, createGroupHits.Load())
+
 	binding, adapterErr := adapter.CreateAsset(context.Background(), channel, videoMaterialAssetInput{
+		UpstreamGroupID: groupID, FallbackGroup: true,
 		Name: "reference", URL: "https://source.example.com/reference.png", AssetType: "Image",
 	})
 	require.Nil(t, adapterErr)
@@ -180,9 +203,10 @@ func TestK23UngroupedAssetUsesAndCleansInternalFallbackGroup(t *testing.T) {
 	assert.Equal(t, "group-fallback", binding.UpstreamRecordID)
 
 	require.Nil(t, adapter.DeleteAsset(context.Background(), channel, &model.VideoAsset{
+		ID: 1, TokenID: 805, Provider: model.VideoAssetProviderK23Seedance,
 		UpstreamAssetID: binding.UpstreamAssetID, UpstreamRecordID: binding.UpstreamRecordID,
 	}))
-	assert.EqualValues(t, 1, deleteGroupHits.Load())
+	assert.Zero(t, deleteGroupHits.Load(), "共享兜底组不能随单个素材删除")
 }
 
 func TestK23SupportsOfficialAssetTypes(t *testing.T) {

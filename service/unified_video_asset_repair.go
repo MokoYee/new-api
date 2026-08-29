@@ -369,14 +369,18 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 		if group != nil {
 			upstreamGroupID = group.UpstreamGroupID
 		}
-		// CreateAsset 不是天然幂等操作，调用上限必须短于修复租约，避免请求仍在执行时被其他实例接管。
-		createCtx, cancelCreate := context.WithTimeout(ctx, unifiedVideoAssetRepairCreateTimeout)
-		binding, adapterErr = createVideoMaterialAssetWithRetry(createCtx, adapter, channel, videoMaterialAssetInput{
+		assetInput, fallbackGroupErr := ensureVideoMaterialFallbackAssetGroup(ctx, adapter, channel, asset.TokenID, videoMaterialAssetInput{
 			UpstreamGroupID: upstreamGroupID,
 			Name:            asset.DisplayName,
 			URL:             sourceURL,
 			AssetType:       asset.AssetType,
 		})
+		if fallbackGroupErr != nil {
+			return nil, fallbackGroupErr
+		}
+		// CreateAsset 不是天然幂等操作，调用上限必须短于修复租约，避免请求仍在执行时被其他实例接管。
+		createCtx, cancelCreate := context.WithTimeout(ctx, unifiedVideoAssetRepairCreateTimeout)
+		binding, adapterErr = createVideoMaterialAssetWithRetry(createCtx, adapter, channel, assetInput)
 		cancelCreate()
 		if adapterErr != nil {
 			status := model.VideoAssetStatusStale

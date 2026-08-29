@@ -181,7 +181,7 @@ func TestUnifiedVideoMaterialAssetPublicURLUsesRegisteredAdapterResponse(t *test
 func setupUnifiedVideoMaterialTestDB(t *testing.T) {
 	t.Helper()
 	setupVVDanceAssetTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}, &model.VideoAssetFallbackGroup{}))
 }
 
 func newUnifiedVideoMaterialTestContext(t *testing.T, tokenID int, group string) *gin.Context {

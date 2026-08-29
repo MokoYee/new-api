@@ -153,6 +153,11 @@ func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Cha
 		URL:       sourceURL,
 		AssetType: source.AssetType,
 	}
+	var fallbackGroupErr *UnifiedVideoMaterialError
+	input, fallbackGroupErr = ensureVideoMaterialFallbackAssetGroup(ctx, adapter, channel, targetTokenID, input)
+	if fallbackGroupErr != nil {
+		return nil, nil, fallbackGroupErr
+	}
 	binding, adapterErr := createVideoMaterialAssetWithRetry(ctx, adapter, channel, input)
 	if adapterErr != nil && isTaskVideoAssetTransferRateLimit(adapterErr) {
 		logTaskVideoAssetTransfer(ctx, requestID, source, targetTokenID, channel, "retry", adapterErr.UpstreamCode, "rate_limited")

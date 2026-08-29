@@ -964,6 +964,10 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 	if group != nil {
 		assetInput.UpstreamGroupID = group.UpstreamGroupID
 	}
+	assetInput, fallbackGroupErr := ensureVideoMaterialFallbackAssetGroup(c.Request.Context(), adapter, channel, c.GetInt("token_id"), assetInput)
+	if fallbackGroupErr != nil {
+		return nil, fallbackGroupErr
+	}
 	if validator, ok := adapter.(videoMaterialAssetInputValidator); ok {
 		if err := validator.ValidateAssetInput(assetInput); err != nil {
 			return nil, invalidUnifiedVideoMaterialRequest(err)
