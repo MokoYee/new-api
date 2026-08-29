@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -203,6 +204,25 @@ func TestK23TaskResponseAndPollingContract(t *testing.T) {
 		"status":"succeeded","content":{"video_url":"https://video.example.com/missing-usage.mp4"}
 	}`))
 	assert.ErrorContains(t, err, "usage.completion_tokens")
+}
+
+func TestConfirmedMissingVideoAssetBindingsUsesK23ArkContract(t *testing.T) {
+	bindings := map[string]string{
+		"asset-public-a": "asset-20260828160330-7xgbv",
+		"asset-public-b": "asset-upstream-b",
+	}
+	taskErr := &taskdto.TaskError{
+		Code:       "fail_to_fetch_task",
+		StatusCode: http.StatusBadRequest,
+		Message:    `{"error":{"code":"InvalidParameter","message":"The parameter content[0].image_url.url specified in the request is not valid: The specified asset asset-20260828160330-7xgbv is not found. Request id: 021788017509748370bb23d252740693083f3a4ebee927fcd79b2"}}`,
+	}
+
+	assert.Equal(t, map[string]string{"asset-public-a": "asset-20260828160330-7xgbv"}, confirmedMissingVideoAssetBindings(taskErr, bindings))
+	assert.Nil(t, confirmedMissingVideoAssetBindings(&taskdto.TaskError{
+		Code:       "fail_to_fetch_task",
+		StatusCode: http.StatusBadRequest,
+		Message:    `{"error":{"code":"InvalidParameter","message":"resource download failed"}}`,
+	}, bindings))
 }
 
 func TestK23ArkTaskUsesPlatformIDAndPersistsUpstreamBinding(t *testing.T) {
