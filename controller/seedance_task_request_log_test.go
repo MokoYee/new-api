@@ -36,7 +36,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLogSeedanceTaskRequestSnapshotWritesOnlyOneAdditionalRecord(t *testing.T) {
+func TestLogSeedanceTaskRequestSnapshotWritesBodyAndAssetsRecords(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	var output bytes.Buffer
 	common.LogWriterMu.Lock()
@@ -78,11 +78,16 @@ func TestLogSeedanceTaskRequestSnapshotWritesOnlyOneAdditionalRecord(t *testing.
 	logSeedanceTaskRequestSnapshot(c, task, info, &taskdto.TaskError{Code: "ignored", StatusCode: 400})
 
 	logOutput := output.String()
-	assert.Equal(t, 1, bytes.Count(output.Bytes(), []byte("seedance_task_request_snapshot")))
+	assert.Equal(t, 1, bytes.Count(output.Bytes(), []byte("seedance_request_snapshot public_task_id")))
+	assert.Equal(t, 1, bytes.Count(output.Bytes(), []byte("seedance_request_assets public_task_id")))
 	assert.Contains(t, logOutput, `public_task_id="task-public-snapshot"`)
 	assert.Contains(t, logOutput, `upstream_task_id="task-upstream-snapshot"`)
 	assert.Contains(t, logOutput, `request_id="request-snapshot"`)
+	assert.Contains(t, logOutput, `seedance_request_snapshot public_task_id="task-public-snapshot"`)
+	assert.Contains(t, logOutput, `seedance_request_assets public_task_id="task-public-snapshot"`)
+	assert.Contains(t, logOutput, `body={"model":"doubao-seedance-2-0"`)
 	assert.Contains(t, logOutput, `"source_url":"https://source.example.com/reference.png"`)
+	assert.NotContains(t, logOutput, "seedance_task_request_snapshot public_task_id")
 	assert.NotContains(t, logOutput, "submit_error_code")
 }
 

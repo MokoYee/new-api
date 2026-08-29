@@ -33,10 +33,12 @@ import (
 )
 
 const (
-	seedanceTaskRequestSnapshotLimit = 16 * 1024
-	seedanceTaskRequestSnapshotKey   = "seedance_task_request_snapshot"
-	seedanceTaskRequestAssetsKey     = "seedance_task_request_assets"
-	seedanceTaskRequestLogWrittenKey = "seedance_task_request_log_written"
+	seedanceTaskRequestSnapshotLimit   = 16 * 1024
+	seedanceTaskRequestSnapshotKey     = "seedance_task_request_snapshot"
+	seedanceTaskRequestAssetsKey       = "seedance_task_request_assets"
+	seedanceTaskRequestSnapshotLogName = "seedance_request_snapshot"
+	seedanceTaskRequestAssetsLogName   = "seedance_request_assets"
+	seedanceTaskRequestLogWrittenKey   = "seedance_task_request_log_written"
 )
 
 type seedanceTaskAssetSnapshot struct {
@@ -118,18 +120,27 @@ func logSeedanceTaskRequestSnapshot(c *gin.Context, task *model.Task, info *rela
 		assetsJSON = []byte("[]")
 	}
 	message := fmt.Sprintf(
-		"seedance_task_request_snapshot public_task_id=%q upstream_task_id=%q request_id=%q platform=%q body=%s assets=%s",
+		"%s public_task_id=%q upstream_task_id=%q request_id=%q platform=%q body=%s",
+		seedanceTaskRequestSnapshotLogName,
 		publicTaskID,
 		upstreamTaskID,
 		info.RequestId,
 		platform,
 		logger.FormatPayloadForLog(snapshot),
-		logger.FormatPayloadForLog(string(assetsJSON)),
 	)
 	if submitErr != nil {
 		message += fmt.Sprintf(" submit_error_code=%q submit_status_code=%d", submitErr.Code, submitErr.StatusCode)
 	}
 	logger.LogInfo(c, message)
+	logger.LogInfo(c, fmt.Sprintf(
+		"%s public_task_id=%q upstream_task_id=%q request_id=%q platform=%q assets=%s",
+		seedanceTaskRequestAssetsLogName,
+		publicTaskID,
+		upstreamTaskID,
+		info.RequestId,
+		platform,
+		logger.FormatPayloadForLog(string(assetsJSON)),
+	))
 	c.Set(seedanceTaskRequestLogWrittenKey, true)
 }
 

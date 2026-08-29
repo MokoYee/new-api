@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -675,7 +676,8 @@ func TestNewVideoAssetGroupIDUsesPublicContract(t *testing.T) {
 	first := NewVideoAssetGroupID()
 	second := NewVideoAssetGroupID()
 
-	assert.True(t, strings.HasPrefix(first, "group-"))
-	assert.True(t, strings.HasPrefix(second, "group-"))
+	pattern := regexp.MustCompile(`^group-[0-9]{14}-[a-z0-9]{5}$`)
+	assert.Regexp(t, pattern, first)
+	assert.Regexp(t, pattern, second)
 	assert.NotEqual(t, first, second)
 }

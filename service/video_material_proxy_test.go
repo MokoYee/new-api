@@ -46,7 +46,7 @@ func TestProxyVideoMaterialCreatesPlatformGroupAndAssetMappings(t *testing.T) {
 	require.Nil(t, proxyErr)
 	require.Equal(t, http.StatusOK, groupResp.StatusCode)
 	publicGroupID := gjson.GetBytes(groupResp.Body, "id").String()
-	require.Regexp(t, `^group-[0-9]{23}-[a-z0-9]{5}$`, publicGroupID)
+	require.Regexp(t, `^group-[0-9]{14}-[a-z0-9]{5}$`, publicGroupID)
 	assert.Equal(t, publicGroupID, gjson.GetBytes(groupResp.Body, "group_id").String())
 	assert.Equal(t, "campaign", gjson.GetBytes(groupResp.Body, "name").String())
 	require.JSONEq(t, `{"name":"campaign","description":"demo"}`, groupBody)

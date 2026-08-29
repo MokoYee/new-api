@@ -3,6 +3,7 @@ package model
 import (
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"gorm.io/gorm"
@@ -55,7 +56,7 @@ type VideoAssetGroup struct {
 
 // NewVideoAssetGroupID 生成不暴露数据库主键的平台素材组 ID。
 func NewVideoAssetGroupID() string {
-	return "group-" + common.GetTimeString() + "-" + strings.ToLower(common.GetRandomString(5))
+	return "group-" + time.Now().UTC().Format("20060102150405") + "-" + strings.ToLower(common.GetRandomString(5))
 }
 
 func NormalizeVideoAssetGroupID(value string) string {
