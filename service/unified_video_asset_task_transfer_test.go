@@ -20,6 +20,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -38,6 +39,11 @@ func TestReuploadUnifiedVideoAssetsForTaskUsesTargetChannelWithoutMutatingSource
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets" {
 			createCalls.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"target-asset","status":"Active"}`))
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/target-asset" {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"id":"target-asset","status":"Active"}`))
 			return
@@ -68,6 +74,50 @@ func TestReuploadUnifiedVideoAssetsForTaskUsesTargetChannelWithoutMutatingSource
 	assert.Equal(t, model.VideoAssetProviderK23Seedance, source.Provider)
 	assert.Equal(t, "source-upstream", source.UpstreamAssetID)
 	assert.Equal(t, 2303, source.ChannelID)
+
+	reused, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2304, 2301, []*model.VideoAsset{source}, "request-cross-token-reuse")
+	require.Nil(t, materialErr)
+	assert.Equal(t, map[string]string{"asset-source-cross-token": "asset://target-asset"}, reused)
+	assert.EqualValues(t, 1, createCalls.Load(), "目标绑定已缓存，后续任务不应重复上传")
+}
+
+func TestReuploadUnifiedVideoAssetsForTaskRecreatesMissingCachedBinding(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var createCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets" {
+			assetID := fmt.Sprintf("target-asset-%d", createCalls.Add(1))
+			_, _ = w.Write([]byte(fmt.Sprintf(`{"id":%q,"status":"Active"}`, assetID)))
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/target-asset-1" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/target-asset-2" {
+			_, _ = w.Write([]byte(`{"id":"target-asset-2","status":"Active"}`))
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 2305, server.URL, "default", false)
+	source := &model.VideoAsset{
+		PublicAssetID: "asset-source-repair-cache", UserID: 7, TokenID: 2306,
+		ChannelID: 2307, Provider: model.VideoAssetProviderK23Seedance, AssetType: "Image",
+		Status: model.VideoAssetStatusCompleted, DisplayName: "reference",
+		SourceURL: "https://cdn.example.com/reference.png", UpstreamAssetID: "source-upstream",
+	}
+
+	first, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2308, 2305, []*model.VideoAsset{source}, "request-cache-create")
+	require.Nil(t, materialErr)
+	assert.Equal(t, map[string]string{"asset-source-repair-cache": "asset://target-asset-1"}, first)
+
+	second, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2308, 2305, []*model.VideoAsset{source}, "request-cache-repair")
+	require.Nil(t, materialErr)
+	assert.Equal(t, map[string]string{"asset-source-repair-cache": "asset://target-asset-2"}, second)
+	assert.EqualValues(t, 2, createCalls.Load(), "缓存绑定确认 404 后应只重新上传一次")
 }
 
 func TestReuploadUnifiedVideoAssetsForTaskRetriesRateLimitOnceAndPollsK23(t *testing.T) {
@@ -170,5 +220,15 @@ func TestReuploadUnifiedVideoAssetsForTaskDoesNotReturnAfterOneAssetFails(t *tes
 	assert.Nil(t, replacements)
 	require.NotNil(t, materialErr)
 	assert.Equal(t, "InvalidParameter", materialErr.Code)
-	assert.EqualValues(t, 1, deleteCalls.Load(), "已创建的目标素材必须在任务未提交时尽力清理")
+	assert.Zero(t, deleteCalls.Load(), "目标绑定已持久化，任务失败后保留以供后续任务复用")
+	targetChannel, err := model.GetChannelById(2331, true)
+	require.NoError(t, err)
+	targetAdapter := videoMaterialAdapterForChannel(targetChannel)
+	require.NotNil(t, targetAdapter)
+	libraryKey, err := targetAdapter.MaterialLibraryIdentity(targetChannel)
+	require.NoError(t, err)
+	binding, found, err := model.GetVideoAssetBinding("asset-transfer-ok", 2334, libraryKey)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, model.VideoAssetBindingStatusActive, binding.Status)
 }

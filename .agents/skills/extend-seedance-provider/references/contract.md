@@ -319,6 +319,14 @@ material adapter registry. Do not hardcode provider names in the query. Only a
 platform material ID owned by the calling token may enter automatic repair;
 arbitrary or unknown IDs must retain the normal invalid-material response.
 
+The unified video task endpoints, including the Ark-compatible endpoint, may
+additionally resolve a platform material owned by a different Token when its
+`user_id` matches the caller. This is task-time transfer only: ordinary
+material reads and writes remain Token-scoped. The transfer must reuse a
+private binding cache keyed by source public asset ID, target Token, and
+physical material-library identity, and must not mutate the source material
+binding or expose the cached upstream identity.
+
 Never return the rewritten upstream identity to the client. Do not move a
 stateful material to another channel implicitly.
 

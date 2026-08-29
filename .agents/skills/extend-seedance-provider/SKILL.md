@@ -71,6 +71,12 @@ the unified public protocol.
   deterministic adapter test.
 - Use `token_id` as the material ownership boundary. Do not authorize unified
   materials by `user_id`, including materials without a group.
+- Unified video task references, including the Ark-compatible endpoint, may
+  resolve a material from another Token only when the source and caller belong
+  to the same user. Keep normal material reads and writes Token-scoped;
+  persist target upstream bindings in a private cache keyed by source public
+  asset, target Token, and physical material-library identity so later tasks do
+  not reupload the same material.
 - Return platform group, material, and task IDs for every provider and every
   authentication mode. Upstream IDs are private bindings used only for
   polling, detail lookup, repair, and migration. Historical K23 Ark records
