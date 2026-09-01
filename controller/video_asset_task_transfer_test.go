@@ -124,14 +124,16 @@ func TestResolveVideoAssetsForTaskTransfersCrossTokenAssetBeforeSubmission(t *te
 
 	require.Nil(t, taskErr)
 	assert.JSONEq(t, `{"model":"`+modelName+`","content":[{"type":"image_url","image_url":{"url":"asset://target-upstream-asset"}}]}`, readVideoAssetResolveBody(t, ctx))
-	assert.Nil(t, info.TaskRelayInfo.VideoAssetRepairOriginalBody)
+	assert.JSONEq(t, `{"model":"`+modelName+`","content":[{"type":"image_url","image_url":{"url":"asset://asset-source-for-task"}}]}`, string(info.TaskRelayInfo.VideoAssetRepairOriginalBody))
+	assert.Equal(t, map[string]string{"asset-source-for-task": "target-upstream-asset"}, info.TaskRelayInfo.VideoAssetRepairBindings)
+	assert.True(t, info.TaskRelayInfo.VideoAssetRepairCachedBindings["asset-source-for-task"])
 	var source model.VideoAsset
 	require.NoError(t, model.DB.Where("public_asset_id = ?", "asset-source-for-task").First(&source).Error)
 	assert.Equal(t, 2409, source.TokenID)
 	assert.Equal(t, 2411, source.ChannelID)
 }
 
-func TestResolveVideoAssetsForTaskMigratesOnlyReferencedAssetsFromChannelRemovedFromCurrentRoute(t *testing.T) {
+func TestResolveVideoAssetsForTaskCreatesOnlyReferencedTargetBindingsWithoutReplacingPrimary(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	const modelName = "doubao-seedance-2-0"
 	var groupCalls atomic.Int32
@@ -216,8 +218,14 @@ func TestResolveVideoAssetsForTaskMigratesOnlyReferencedAssetsFromChannelRemoved
 		stored, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(8, fmt.Sprintf("asset-old-%d", index))
 		require.NoError(t, lookupErr)
 		require.True(t, found)
-		assert.Equal(t, 2420, stored.ChannelID)
-		assert.Equal(t, fmt.Sprintf("target-asset-%d", index+1), stored.UpstreamAssetID)
+		assert.Equal(t, 2421, stored.ChannelID)
+		assert.Equal(t, fmt.Sprintf("upstream-old-%d", index), stored.UpstreamAssetID)
+		var binding model.VideoAssetBinding
+		require.NoError(t, model.DB.Where(
+			"source_asset_id = ? and target_token_id = ? and target_channel_id = ? and status = ?",
+			fmt.Sprintf("asset-old-%d", index), 8, 2420, model.VideoAssetBindingStatusActive,
+		).First(&binding).Error)
+		assert.Contains(t, binding.UpstreamAssetID, "target-asset-")
 	}
 	for index := 0; index < 4; index++ {
 		assert.Contains(t, body, fmt.Sprintf(`asset://upstream-target-%d`, index))
@@ -225,6 +233,11 @@ func TestResolveVideoAssetsForTaskMigratesOnlyReferencedAssetsFromChannelRemoved
 	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(8, oldGroup.PublicGroupID)
 	require.NoError(t, err)
 	require.True(t, found)
-	assert.Equal(t, 2420, storedGroup.ChannelID)
-	assert.Equal(t, "target-rebound-group", storedGroup.UpstreamGroupID)
+	assert.Equal(t, 2421, storedGroup.ChannelID)
+	assert.Equal(t, "old-upstream-group", storedGroup.UpstreamGroupID)
+	var targetGroupBinding model.VideoAssetGroupMaterialBinding
+	require.NoError(t, model.DB.Where(
+		"group_id = ? and channel_id = ? and status = ?", oldGroup.ID, 2420, model.VideoAssetGroupBindingStatusActive,
+	).First(&targetGroupBinding).Error)
+	assert.Equal(t, "target-rebound-group", targetGroupBinding.UpstreamGroupID)
 }

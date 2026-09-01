@@ -1158,17 +1158,36 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 
 	// 在任何上游修复写操作前锁定请求级重试次数，避免失败路径再次创建素材。
 	taskInfo.VideoAssetRepairTried = true
-	repaired, repairErr := service.RepairUnifiedVideoAssets(
-		c.Request.Context(),
-		c.GetInt("token_id"),
-		taskInfo.VideoAssetRepairTargetChannel,
-		taskInfo.VideoAssetRepairTargetProvider,
-		taskInfo.VideoAssetRepairBindings,
-		missingBindings,
-		c.GetString(common.RequestIdKey),
-	)
-	if repairErr != nil {
-		return false, service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
+	primaryMissing := make(map[string]string)
+	cachedMissing := make(map[string]string)
+	for publicAssetID, upstreamAssetID := range missingBindings {
+		if taskInfo.VideoAssetRepairCachedBindings[publicAssetID] {
+			cachedMissing[publicAssetID] = upstreamAssetID
+		} else {
+			primaryMissing[publicAssetID] = upstreamAssetID
+		}
+	}
+	repaired := false
+	if len(primaryMissing) > 0 {
+		primaryRepaired, repairErr := service.RepairUnifiedVideoAssets(
+			c.Request.Context(), c.GetInt("token_id"), taskInfo.VideoAssetRepairTargetChannel,
+			taskInfo.VideoAssetRepairTargetProvider, primaryMissing, primaryMissing,
+			c.GetString(common.RequestIdKey),
+		)
+		if repairErr != nil {
+			return false, service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
+		}
+		repaired = repaired || primaryRepaired
+	}
+	if len(cachedMissing) > 0 {
+		cachedRepaired, repairErr := service.RepairUnifiedVideoAssetBindingsForTask(
+			c.Request.Context(), c.GetInt("id"), c.GetInt("token_id"),
+			taskInfo.VideoAssetRepairTargetChannel, cachedMissing, c.GetString(common.RequestIdKey),
+		)
+		if repairErr != nil {
+			return false, service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
+		}
+		repaired = repaired || cachedRepaired
 	}
 	if !repaired {
 		return false, nil

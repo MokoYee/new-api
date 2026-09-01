@@ -863,7 +863,7 @@ func TestConcurrentRepairUnifiedTurboVideoAssetCreatesOnce(t *testing.T) {
 	require.Equal(t, int64(1), stored.BindingVersion)
 }
 
-func TestMigrateUnifiedVideoAssetToK23ChannelPreservesPublicIDAndWaitsForActive(t *testing.T) {
+func TestReuploadUnifiedVideoAssetToK23ChannelPreservesPrimaryAndWaitsForActive(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	const (
 		targetChannelID = 2451
@@ -904,23 +904,29 @@ func TestMigrateUnifiedVideoAssetToK23ChannelPreservesPublicIDAndWaitsForActive(
 	require.NoError(t, model.InsertVideoAssetForActiveGroup(group, asset))
 	ctx := newUnifiedVideoMaterialTestContext(t, tokenID, "default")
 
-	migrated, materialErr := MigrateUnifiedVideoAssetsToChannel(
-		context.Background(), ctx, targetChannelID, model.VideoAssetProviderK23Seedance, []*model.VideoAsset{asset}, "request-k23-migration",
+	bindings, materialErr := ReuploadUnifiedVideoAssetsForTask(
+		context.Background(), ctx.GetInt("id"), tokenID, targetChannelID, []*model.VideoAsset{asset}, "request-k23-migration",
 	)
 
 	require.Nil(t, materialErr)
-	require.True(t, migrated)
+	require.Equal(t, "asset://k23-target-asset", bindings[asset.PublicAssetID])
 	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, asset.PublicAssetID, stored.PublicAssetID)
-	require.Equal(t, targetChannelID, stored.ChannelID)
+	require.Equal(t, sourceChannelID, stored.ChannelID)
 	require.Equal(t, model.VideoAssetProviderK23Seedance, stored.Provider)
-	require.Equal(t, "k23-target-asset", stored.UpstreamAssetID)
+	require.Equal(t, "k23-old-asset", stored.UpstreamAssetID)
 	require.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
 	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(tokenID, group.PublicGroupID)
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, targetChannelID, storedGroup.ChannelID)
-	require.Equal(t, "k23-target-group", storedGroup.UpstreamGroupID)
+	require.Equal(t, sourceChannelID, storedGroup.ChannelID)
+	require.Equal(t, "k23-old-group", storedGroup.UpstreamGroupID)
+	var targetAssetBinding model.VideoAssetBinding
+	require.NoError(t, model.DB.Where("source_asset_id = ? and target_channel_id = ?", asset.PublicAssetID, targetChannelID).First(&targetAssetBinding).Error)
+	require.Equal(t, "k23-target-asset", targetAssetBinding.UpstreamAssetID)
+	var targetGroupBinding model.VideoAssetGroupMaterialBinding
+	require.NoError(t, model.DB.Where("group_id = ? and channel_id = ?", group.ID, targetChannelID).First(&targetGroupBinding).Error)
+	require.Equal(t, "k23-target-group", targetGroupBinding.UpstreamGroupID)
 }

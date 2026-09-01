@@ -281,6 +281,7 @@ func TestBytePlusMaterialCapacityCleanupDeletesOldestSafeAssetAndReplaysOnce(t *
 	setupVVDanceAssetTestDB(t)
 	var createCalls atomic.Int32
 	var deleteCalls atomic.Int32
+	var deleteGroupCalls atomic.Int32
 	var deletedAssetID string
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
@@ -301,6 +302,9 @@ func TestBytePlusMaterialCapacityCleanupDeletesOldestSafeAssetAndReplaysOnce(t *
 			}
 			require.NoError(t, common.Unmarshal(body, &request))
 			deletedAssetID = request.ID
+			writeBytePlusMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
+		case "DeleteAssetGroup":
+			deleteGroupCalls.Add(1)
 			writeBytePlusMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
 		default:
 			http.NotFound(w, r)
@@ -349,6 +353,9 @@ func TestBytePlusMaterialCapacityCleanupDeletesOldestSafeAssetAndReplaysOnce(t *
 		},
 	}
 	for i := range fixtures {
+		if fixtures[i].LastUsedAt == 0 {
+			fixtures[i].LastUsedAt = 1
+		}
 		require.NoError(t, model.DB.Create(&fixtures[i]).Error)
 	}
 	ctx := context.WithValue(context.Background(), common.RequestIdKey, "req-ark-capacity")
@@ -366,6 +373,7 @@ func TestBytePlusMaterialCapacityCleanupDeletesOldestSafeAssetAndReplaysOnce(t *
 	assert.Equal(t, "asset-oldest-safe", deletedAssetID)
 	assert.EqualValues(t, 2, createCalls.Load())
 	assert.EqualValues(t, 1, deleteCalls.Load())
+	assert.Zero(t, deleteGroupCalls.Load(), "容量回收不能删除素材所属组")
 	var evicted model.VideoAsset
 	require.NoError(t, model.DB.Where("public_asset_id = ?", "asset-oldest-safe").First(&evicted).Error)
 	assert.Equal(t, model.VideoAssetStatusStale, evicted.Status)
@@ -402,7 +410,9 @@ func TestBytePlusMaterialCapacityCleanupHonorsChannelLease(t *testing.T) {
 		Provider: model.VideoAssetProviderBytePlusDance, Status: model.VideoAssetStatusCompleted,
 		UpstreamAssetID: "asset-lease-protected", UpstreamAssetURL: "asset://asset-lease-protected", CreatedAt: 1,
 	}).Error)
-	leaseName := fmt.Sprintf("asset-capacity-channel-%d", channel.Id)
+	library, err := resolveVideoMaterialLibrary(channel, bytePlusDanceVideoMaterialAdapter{})
+	require.NoError(t, err)
+	leaseName := "asset-capacity:" + library.key[:48]
 	locked, err := model.AcquireNamedLease(context.Background(), leaseName, "other-instance", time.Minute)
 	require.NoError(t, err)
 	require.True(t, locked)
@@ -512,7 +522,7 @@ func TestBytePlusMaterialCapacityCleanupStopsWhenUpstreamDeleteFails(t *testing.
 	require.NoError(t, model.DB.Create(&model.VideoAsset{
 		PublicAssetID: "asset-delete-fails", UserID: 1, TokenID: 1, ChannelID: channel.Id,
 		Provider: model.VideoAssetProviderBytePlusDance, Status: model.VideoAssetStatusCompleted,
-		UpstreamAssetID: "asset-delete-fails", UpstreamAssetURL: "asset://asset-delete-fails", CreatedAt: 1,
+		UpstreamAssetID: "asset-delete-fails", UpstreamAssetURL: "asset://asset-delete-fails", CreatedAt: 1, LastUsedAt: 1,
 	}).Error)
 
 	binding, adapterErr := createVideoMaterialAssetWithRetry(
@@ -557,7 +567,7 @@ func TestBytePlusMaterialCapacityCleanupRestoresCandidateAfterDefinitiveDeleteRe
 	require.NoError(t, model.DB.Create(&model.VideoAsset{
 		PublicAssetID: "asset-delete-rejected", UserID: 1, TokenID: 1, ChannelID: channel.Id,
 		Provider: model.VideoAssetProviderBytePlusDance, Status: model.VideoAssetStatusCompleted,
-		UpstreamAssetID: "asset-delete-rejected", UpstreamAssetURL: "asset://asset-delete-rejected", CreatedAt: 1,
+		UpstreamAssetID: "asset-delete-rejected", UpstreamAssetURL: "asset://asset-delete-rejected", CreatedAt: 1, LastUsedAt: 1,
 	}).Error)
 
 	binding, adapterErr := createVideoMaterialAssetWithRetry(

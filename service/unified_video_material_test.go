@@ -181,7 +181,10 @@ func TestUnifiedVideoMaterialAssetPublicURLUsesRegisteredAdapterResponse(t *test
 func setupUnifiedVideoMaterialTestDB(t *testing.T) {
 	t.Helper()
 	setupVVDanceAssetTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}, &model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{}))
+	require.NoError(t, model.DB.AutoMigrate(
+		&model.MaterialLibrary{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
+		&model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{},
+	))
 }
 
 func newUnifiedVideoMaterialTestContext(t *testing.T, tokenID int, group string) *gin.Context {
@@ -1330,65 +1333,6 @@ func TestSelectUnifiedVideoMaterialChannelRejectsAmbiguousAndMultiKey(t *testing
 	assert.Equal(t, "asset_channel_unavailable", materialErr.Code)
 }
 
-func TestUnifiedVideoMaterialCreateCandidatesUseDeterministicPriority(t *testing.T) {
-	setupUnifiedVideoMaterialTestDB(t)
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer server.Close()
-	insertUnifiedTurboChannel(t, 61, server.URL, "default", false)
-	insertUnifiedTurboChannel(t, 62, server.URL, "default", false)
-	insertUnifiedTurboChannel(t, 63, server.URL, "default", false)
-	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 61).Update("priority", 30).Error)
-	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 62).Update("priority", 20).Error)
-	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 63).Update("priority", 10).Error)
-	ctx := newUnifiedVideoMaterialTestContext(t, 904, "default")
-
-	candidates, materialErr := selectUnifiedVideoMaterialCreateCandidates(ctx, "")
-
-	require.Nil(t, materialErr)
-	require.Len(t, candidates, 1)
-	assert.Equal(t, 61, candidates[0].channel.Id)
-}
-
-func TestUnifiedVideoMaterialCreateCollapsesArkChannelsSharingMaterialLibrary(t *testing.T) {
-	setupUnifiedVideoMaterialTestDB(t)
-	channelSetting, err := common.Marshal(relaydto.ChannelSettings{
-		AssetBaseURL:     "https://ark.cn-beijing.volces.com",
-		AssetRegion:      "cn-beijing",
-		AssetProjectName: "default",
-	})
-	require.NoError(t, err)
-	highPriority := int64(100)
-	lowPriority := int64(10)
-	channels := []*model.Channel{
-		{
-			Id: 81, Type: constant.ChannelTypeBytePlusDance,
-			Name: "seedance-2.0", Models: "doubao-seedance-2-0",
-			Key:   "video-key-2.0|shared-material-ak|shared-material-sk",
-			Group: "default", Status: common.ChannelStatusEnabled,
-			Priority: &lowPriority, Setting: common.GetPointer(string(channelSetting)),
-		},
-		{
-			Id: 82, Type: constant.ChannelTypeBytePlusDance,
-			Name: "seedance-2.5", Models: "doubao-seedance-2-5",
-			Key:   "video-key-2.5|shared-material-ak|shared-material-sk",
-			Group: "default", Status: common.ChannelStatusEnabled,
-			Priority: &highPriority, Setting: common.GetPointer(string(channelSetting)),
-		},
-	}
-	for _, channel := range channels {
-		require.NoError(t, model.DB.Create(channel).Error)
-	}
-	ctx := newUnifiedVideoMaterialTestContext(t, 907, "default")
-
-	candidates, materialErr := selectUnifiedVideoMaterialCreateCandidates(ctx, "")
-
-	require.Nil(t, materialErr)
-	require.Len(t, candidates, 1)
-	assert.Equal(t, 82, candidates[0].channel.Id)
-}
-
 func TestUnifiedVideoMaterialCreateRejectsDifferentPhysicalLibraries(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -1586,30 +1530,6 @@ func TestUnifiedVideoMaterialCreateCandidatesDoNotCrossAutoGroupOrder(t *testing
 	require.Len(t, candidates, 1)
 	assert.Equal(t, 71, candidates[0].channel.Id)
 	assert.Equal(t, "vip", candidates[0].group)
-}
-
-func TestUnifiedVideoMaterialCreateDoesNotFailOverWithinSameLibrary(t *testing.T) {
-	setupUnifiedVideoMaterialTestDB(t)
-	var primaryCalls atomic.Int32
-	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		primaryCalls.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`{"error":{"code":"UpstreamUnavailable","message":"temporary failure"}}`))
-	}))
-	defer primary.Close()
-	insertUnifiedTurboChannel(t, 51, primary.URL, "default", false)
-	insertUnifiedTurboChannel(t, 52, primary.URL, "default", false)
-	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 51).Update("priority", 100).Error)
-	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 52).Update("priority", 1).Error)
-	ctx := newUnifiedVideoMaterialTestContext(t, 903, "default")
-
-	group, materialErr := CreateUnifiedVideoAssetGroup(ctx, dto.VolcArkCreateAssetGroupRequest{Name: "unknown"})
-
-	require.Nil(t, group)
-	require.NotNil(t, materialErr)
-	assert.Equal(t, "UpstreamUnavailable", materialErr.Code)
-	assert.Equal(t, int32(1), primaryCalls.Load())
 }
 
 func TestSelectUnifiedVideoMaterialChannelUsesTokenAutoGroups(t *testing.T) {

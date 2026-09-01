@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 const (
@@ -14,19 +16,25 @@ const (
 	VideoAssetBindingStatusFailed   = "failed"
 	VideoAssetBindingStatusUnknown  = "unknown"
 	VideoAssetBindingStatusStale    = "stale"
+	VideoAssetBindingStatusDeleting = "deleting"
 )
 
-var ErrVideoAssetBindingInvalid = errors.New("invalid video asset binding")
+var (
+	ErrVideoAssetBindingInvalid  = errors.New("invalid video asset binding")
+	ErrVideoAssetBindingConflict = errors.New("video asset binding conflict")
+)
 
-// VideoAssetBinding 保存同一平台素材在目标 Token/素材库中的内部上游绑定。
-// 它是跨 Token 任务重传的缓存，不属于客户可见的素材记录，也不改变源素材的所有权。
+// VideoAssetBinding 保存同一平台素材在目标 Token 和渠道级素材库中的内部上游绑定。
+// 它是跨 Token 或跨渠道任务重传的缓存，不属于客户可见素材，也不改变源素材所有权。
 type VideoAssetBinding struct {
 	ID                int    `json:"-" gorm:"primaryKey"`
 	SourceAssetID     string `json:"-" gorm:"type:varchar(64);not null;uniqueIndex:idx_video_asset_bindings_scope,priority:1;index"`
 	TargetTokenID     int    `json:"-" gorm:"not null;uniqueIndex:idx_video_asset_bindings_scope,priority:2;index"`
 	LibraryKey        string `json:"-" gorm:"type:varchar(128);not null;uniqueIndex:idx_video_asset_bindings_scope,priority:3;index"`
+	MaterialLibraryID int    `json:"-" gorm:"not null;default:0;index"`
 	TargetChannelID   int    `json:"-" gorm:"not null;index"`
 	Provider          string `json:"-" gorm:"type:varchar(64);not null;index"`
+	IsPrimary         bool   `json:"-" gorm:"not null;default:false;index"`
 	UpstreamRecordID  string `json:"-" gorm:"type:varchar(128);index"`
 	UpstreamAssetID   string `json:"-" gorm:"type:varchar(128);index"`
 	UpstreamAssetURL  string `json:"-" gorm:"type:text"`
@@ -37,6 +45,8 @@ type VideoAssetBinding struct {
 	BindingLeaseOwner string `json:"-" gorm:"type:varchar(128)"`
 	BindingLeaseUntil int64  `json:"-" gorm:"bigint;not null;default:0;index"`
 	CreateStartedAt   int64  `json:"-" gorm:"bigint;not null;default:0"`
+	BindingVersion    int64  `json:"-" gorm:"bigint;not null;default:0"`
+	LastUsedAt        int64  `json:"-" gorm:"bigint;not null;default:0;index"`
 	LastVerifiedAt    int64  `json:"-" gorm:"bigint;not null;default:0;index"`
 	NextPollAt        int64  `json:"-" gorm:"bigint;not null;default:0;index"`
 	CreatedAt         int64  `json:"created_at" gorm:"bigint"`
@@ -59,7 +69,7 @@ func GetVideoAssetBinding(sourceAssetID string, targetTokenID int, libraryKey st
 	return &binding, result.RowsAffected == 1, nil
 }
 
-// InsertVideoAssetBinding 插入跨 Token 绑定占位。
+// InsertVideoAssetBinding 插入目标素材绑定占位。
 func InsertVideoAssetBinding(binding *VideoAssetBinding) error {
 	if binding == nil || NormalizeVideoAssetID(binding.SourceAssetID) == "" || binding.TargetTokenID <= 0 ||
 		strings.TrimSpace(binding.LibraryKey) == "" || binding.TargetChannelID <= 0 || strings.TrimSpace(binding.Provider) == "" {
@@ -73,7 +83,7 @@ func InsertVideoAssetBinding(binding *VideoAssetBinding) error {
 	}
 	switch binding.Status {
 	case VideoAssetBindingStatusCreating, VideoAssetBindingStatusPending, VideoAssetBindingStatusActive,
-		VideoAssetBindingStatusFailed, VideoAssetBindingStatusUnknown, VideoAssetBindingStatusStale:
+		VideoAssetBindingStatusFailed, VideoAssetBindingStatusUnknown, VideoAssetBindingStatusStale, VideoAssetBindingStatusDeleting:
 	default:
 		return ErrVideoAssetBindingInvalid
 	}
@@ -83,6 +93,79 @@ func InsertVideoAssetBinding(binding *VideoAssetBinding) error {
 	}
 	binding.UpdatedAt = now
 	return DB.Create(binding).Error
+}
+
+// EnsureActiveVideoAssetBinding 将旧单绑定惰性登记为多绑定快照。
+// 同一渠道级素材库已经存在不同 active 上游 ID 时拒绝覆盖，避免并发重传覆盖有效绑定。
+func EnsureActiveVideoAssetBinding(asset *VideoAsset, targetTokenID, materialLibraryID int, libraryKey string, targetChannelID int, targetProvider string, isPrimary bool) (*VideoAssetBinding, error) {
+	libraryKey = strings.TrimSpace(libraryKey)
+	targetProvider = strings.TrimSpace(targetProvider)
+	if asset == nil || asset.ID <= 0 || targetTokenID <= 0 || materialLibraryID <= 0 || libraryKey == "" ||
+		targetChannelID <= 0 || targetProvider == "" || NormalizeVideoAssetID(asset.PublicAssetID) == "" ||
+		NormalizeVideoAssetID(asset.UpstreamAssetID) == "" {
+		return nil, ErrVideoAssetBindingInvalid
+	}
+	var binding *VideoAssetBinding
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var current VideoAssetBinding
+		result := lockForUpdate(tx).
+			Where("source_asset_id = ? and target_token_id = ? and library_key = ?", NormalizeVideoAssetID(asset.PublicAssetID), targetTokenID, libraryKey).
+			Limit(1).Find(&current)
+		if result.Error != nil {
+			return result.Error
+		}
+		now := common.GetTimestamp()
+		if result.RowsAffected == 0 {
+			candidate := VideoAssetBinding{
+				SourceAssetID: NormalizeVideoAssetID(asset.PublicAssetID), TargetTokenID: targetTokenID,
+				LibraryKey: libraryKey, MaterialLibraryID: materialLibraryID, TargetChannelID: targetChannelID,
+				Provider: targetProvider, IsPrimary: isPrimary, UpstreamRecordID: strings.TrimSpace(asset.UpstreamRecordID),
+				UpstreamAssetID: NormalizeVideoAssetID(asset.UpstreamAssetID), UpstreamAssetURL: strings.TrimSpace(asset.UpstreamAssetURL),
+				Status: VideoAssetBindingStatusActive, RawResponse: asset.RawResponse, LastVerifiedAt: now,
+				LastUsedAt: now, CreatedAt: now, UpdatedAt: now,
+			}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&candidate).Error; err != nil {
+				return err
+			}
+			if err := lockForUpdate(tx).
+				Where("source_asset_id = ? and target_token_id = ? and library_key = ?", NormalizeVideoAssetID(asset.PublicAssetID), targetTokenID, libraryKey).
+				First(&current).Error; err != nil {
+				return err
+			}
+		}
+		if current.Status == VideoAssetBindingStatusActive && NormalizeVideoAssetID(current.UpstreamAssetID) != NormalizeVideoAssetID(asset.UpstreamAssetID) &&
+			!(current.IsPrimary && isPrimary) {
+			return ErrVideoAssetBindingConflict
+		}
+		if current.BindingLeaseUntil > now && current.BindingLeaseOwner != "" {
+			return ErrVideoAssetBindingConflict
+		}
+		updates := map[string]any{
+			"material_library_id": materialLibraryID, "target_channel_id": targetChannelID,
+			"provider": targetProvider, "is_primary": isPrimary, "upstream_record_id": strings.TrimSpace(asset.UpstreamRecordID),
+			"upstream_asset_id": NormalizeVideoAssetID(asset.UpstreamAssetID), "upstream_asset_url": strings.TrimSpace(asset.UpstreamAssetURL),
+			"status": VideoAssetBindingStatusActive, "raw_response": asset.RawResponse,
+			"error_code": "", "error": "", "binding_lease_owner": "", "binding_lease_until": 0,
+			"create_started_at": 0, "last_verified_at": now, "last_used_at": now,
+			"next_poll_at": 0, "binding_version": gorm.Expr("binding_version + ?", 1), "updated_at": now,
+		}
+		if err := tx.Model(&VideoAssetBinding{}).Where("id = ?", current.ID).Updates(updates).Error; err != nil {
+			return err
+		}
+		current.MaterialLibraryID = materialLibraryID
+		current.TargetChannelID = targetChannelID
+		current.Provider = targetProvider
+		current.IsPrimary = isPrimary
+		current.UpstreamRecordID = strings.TrimSpace(asset.UpstreamRecordID)
+		current.UpstreamAssetID = NormalizeVideoAssetID(asset.UpstreamAssetID)
+		current.UpstreamAssetURL = strings.TrimSpace(asset.UpstreamAssetURL)
+		current.Status = VideoAssetBindingStatusActive
+		current.LastUsedAt = now
+		current.BindingVersion++
+		binding = &current
+		return nil
+	})
+	return binding, err
 }
 
 // ClaimVideoAssetBinding 抢占可创建或可恢复的缓存绑定租约。
@@ -214,7 +297,9 @@ func CompleteVideoAssetBinding(id int, owner, upstreamRecordID, upstreamAssetID,
 			"binding_lease_until": 0,
 			"create_started_at":   0,
 			"last_verified_at":    now,
+			"last_used_at":        now,
 			"next_poll_at":        0,
+			"binding_version":     gorm.Expr("binding_version + ?", 1),
 			"updated_at":          now,
 		})
 	if result.Error != nil || result.RowsAffected == 1 {
@@ -252,10 +337,12 @@ func UpdateVideoAssetBindingVerification(id, targetChannelID int, provider, expe
 		"error":              strings.TrimSpace(errorMessage),
 		"last_verified_at":   now,
 		"next_poll_at":       nextPollAt,
+		"binding_version":    gorm.Expr("binding_version + ?", 1),
 		"updated_at":         now,
 	}
 	if status == VideoAssetBindingStatusActive {
 		updates["next_poll_at"] = 0
+		updates["last_used_at"] = now
 	}
 	result := DB.Model(&VideoAssetBinding{}).
 		Where("id = ? and status IN ? and upstream_asset_id = ? and binding_lease_until <= ?", id,
@@ -287,6 +374,7 @@ func MarkVideoAssetBindingStale(id int, expectedAssetID, errorCode, errorMessage
 			"error":            strings.TrimSpace(errorMessage),
 			"last_verified_at": common.GetTimestamp(),
 			"next_poll_at":     0,
+			"binding_version":  gorm.Expr("binding_version + ?", 1),
 			"updated_at":       common.GetTimestamp(),
 		})
 	return result.RowsAffected == 1, result.Error

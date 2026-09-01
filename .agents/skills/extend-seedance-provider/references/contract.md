@@ -213,23 +213,37 @@ groups and optional fixed-channel restriction.
 ```text
 no configured candidate       -> asset_channel_not_configured
 no usable candidate           -> asset_channel_unavailable
-one physical material library -> priority, then channel ID
-multiple material libraries   -> asset_channel_ambiguous
+one channel-scoped library -> select that channel
+multiple channel libraries -> asset_channel_ambiguous
 ```
 
 This multi-candidate rule applies only while creating a new material group or
-an ungrouped material. An adapter must derive a secret-free physical-library
-identity from every field that determines material visibility, including the
-material endpoint, material credential or tenant, region, project, pool, or
-equivalent namespace. Duplicate channels may be collapsed only when that
-identity is equal. Persist the selected channel before the upstream write and
-never replay that write to another library.
+an ungrouped material. An adapter must derive a secret-free compatibility hash
+from every field that determines material visibility, including the material
+endpoint, material credential or tenant, region, project, pool, or equivalent
+namespace. Combine the hash with the channel ID; it versions that channel's
+library identity but never merges channels. Persist the selected channel before
+the upstream write and never replay that write to another library.
 
-An existing material group or material always keeps its persisted channel.
-Task submission resolves `asset://` through that binding. Task-time repair may
-select another channel only under the repair contract; if more than one repair
-target remains possible, return `asset_channel_ambiguous` instead of applying
-the new-resource selection rules.
+An existing material group or material keeps its legacy primary channel for
+management compatibility. Task submission resolves `asset://` through the
+binding for the selected effective material library. Missing snapshots are
+created in `video_asset_bindings` and `video_asset_group_bindings`; the primary
+binding is not overwritten. Task-time repair may select another channel only
+under the repair contract; if more than one repair target remains possible,
+return `asset_channel_ambiguous` instead of applying the new-resource selection
+rules.
+
+`MaterialLibraryIdentity` is a compatibility hash, not a sharing instruction.
+Effective identity follows this contract:
+
+```text
+provider + channel_id + adapter compatibility hash
+```
+
+Changing channel credentials or namespace settings produces a new target
+library identity. Existing bindings remain historical snapshots; a later task
+creates or reuses a binding in the new identity before upstream submission.
 
 Do not use weighted random selection or cross-request success affinity for
 stateful material creation. Reject a multi-key channel unless the exact

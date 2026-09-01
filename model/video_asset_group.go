@@ -30,28 +30,30 @@ var ErrVideoAssetGroupBindingChanged = errors.New("video asset group binding cha
 // VideoAssetGroup 在一行内保存平台素材组及其创建时固定的上游渠道绑定。
 // TokenID 是客户权限边界；UserID 仅用于审计，不能用于资源访问授权。
 type VideoAssetGroup struct {
-	ID                 int     `json:"-" gorm:"primaryKey"`
-	PublicGroupID      string  `json:"group_id" gorm:"type:varchar(64);uniqueIndex;not null"`
-	UserID             int     `json:"-" gorm:"index;not null"`
-	TokenID            int     `json:"-" gorm:"index;not null;index:idx_video_asset_groups_token_project,priority:1;index:idx_video_asset_groups_token_channel,priority:1;uniqueIndex:idx_video_asset_groups_token_idem,priority:1"`
-	IdempotencyKey     *string `json:"-" gorm:"type:varchar(128);uniqueIndex:idx_video_asset_groups_token_idem,priority:2"`
-	RequestFingerprint string  `json:"-" gorm:"type:varchar(64)"`
-	ChannelID          int     `json:"-" gorm:"index;not null;index:idx_video_asset_groups_token_channel,priority:2"`
-	Provider           string  `json:"-" gorm:"type:varchar(64);index;not null"`
-	UpstreamGroupID    string  `json:"-" gorm:"type:varchar(128);index"`
-	Name               string  `json:"name" gorm:"type:varchar(255)"`
-	Description        string  `json:"description" gorm:"type:text"`
-	GroupType          string  `json:"group_type" gorm:"type:varchar(64)"`
-	ProjectName        string  `json:"project_name" gorm:"type:varchar(255);index:idx_video_asset_groups_token_project,priority:2"`
-	Status             string  `json:"status" gorm:"type:varchar(32);index;not null;index:idx_video_asset_groups_delete_queue,priority:1"`
-	Error              string  `json:"-" gorm:"type:text"`
-	CascadeDeleteAt    int64   `json:"-" gorm:"bigint;not null;default:0;index:idx_video_asset_groups_delete_queue,priority:2"`
-	DeleteRequestID    string  `json:"-" gorm:"type:varchar(64)"`
-	DeleteAttempts     int     `json:"-" gorm:"not null;default:0"`
-	NextDeleteAt       int64   `json:"-" gorm:"bigint;not null;default:0;index:idx_video_asset_groups_delete_queue,priority:3"`
-	DeletedAt          int64   `json:"-" gorm:"bigint;not null;index;index:idx_video_asset_groups_token_project,priority:3;index:idx_video_asset_groups_token_channel,priority:3;index:idx_video_asset_groups_delete_queue,priority:4"`
-	CreatedAt          int64   `json:"created_at" gorm:"bigint"`
-	UpdatedAt          int64   `json:"updated_at" gorm:"bigint"`
+	ID                         int     `json:"-" gorm:"primaryKey"`
+	PublicGroupID              string  `json:"group_id" gorm:"type:varchar(64);uniqueIndex;not null"`
+	UserID                     int     `json:"-" gorm:"index;not null"`
+	TokenID                    int     `json:"-" gorm:"index;not null;index:idx_video_asset_groups_token_project,priority:1;index:idx_video_asset_groups_token_channel,priority:1;uniqueIndex:idx_video_asset_groups_token_idem,priority:1"`
+	IdempotencyKey             *string `json:"-" gorm:"type:varchar(128);uniqueIndex:idx_video_asset_groups_token_idem,priority:2"`
+	RequestFingerprint         string  `json:"-" gorm:"type:varchar(64)"`
+	ChannelID                  int     `json:"-" gorm:"index;not null;index:idx_video_asset_groups_token_channel,priority:2"`
+	Provider                   string  `json:"-" gorm:"type:varchar(64);index;not null"`
+	UpstreamGroupID            string  `json:"-" gorm:"type:varchar(128);index"`
+	Name                       string  `json:"name" gorm:"type:varchar(255)"`
+	Description                string  `json:"description" gorm:"type:text"`
+	GroupType                  string  `json:"group_type" gorm:"type:varchar(64)"`
+	ProjectName                string  `json:"project_name" gorm:"type:varchar(255);index:idx_video_asset_groups_token_project,priority:2"`
+	Status                     string  `json:"status" gorm:"type:varchar(32);index;not null;index:idx_video_asset_groups_delete_queue,priority:1"`
+	Error                      string  `json:"-" gorm:"type:text"`
+	CascadeDeleteAt            int64   `json:"-" gorm:"bigint;not null;default:0;index:idx_video_asset_groups_delete_queue,priority:2"`
+	DeleteRequestID            string  `json:"-" gorm:"type:varchar(64)"`
+	DeleteAttempts             int     `json:"-" gorm:"not null;default:0"`
+	NextDeleteAt               int64   `json:"-" gorm:"bigint;not null;default:0;index:idx_video_asset_groups_delete_queue,priority:3"`
+	DeletedAt                  int64   `json:"-" gorm:"bigint;not null;index;index:idx_video_asset_groups_token_project,priority:3;index:idx_video_asset_groups_token_channel,priority:3;index:idx_video_asset_groups_delete_queue,priority:4"`
+	CreatedAt                  int64   `json:"created_at" gorm:"bigint"`
+	UpdatedAt                  int64   `json:"updated_at" gorm:"bigint"`
+	SelectedMaterialLibraryID  int     `json:"-" gorm:"-"`
+	SelectedMaterialLibraryKey string  `json:"-" gorm:"-"`
 }
 
 // NewVideoAssetGroupID 生成不暴露数据库主键的平台素材组 ID。
@@ -273,7 +275,7 @@ func InsertVideoAssetForActiveGroup(group *VideoAssetGroup, asset *VideoAsset) e
 	if group == nil || asset == nil || group.ID <= 0 || group.TokenID <= 0 {
 		return gorm.ErrInvalidData
 	}
-	if asset.TokenID != group.TokenID || asset.GroupID != group.ID || asset.ChannelID != group.ChannelID || asset.Provider != group.Provider {
+	if asset.TokenID != group.TokenID || asset.GroupID != group.ID {
 		return gorm.ErrInvalidData
 	}
 	normalizedKey, fingerprint, err := normalizeVideoMaterialIdempotency(asset.IdempotencyKey, asset.RequestFingerprint)
@@ -294,7 +296,19 @@ func InsertVideoAssetForActiveGroup(group *VideoAssetGroup, asset *VideoAsset) e
 			return ErrVideoAssetGroupNotActive
 		}
 		if asset.ChannelID != lockedGroup.ChannelID || asset.Provider != lockedGroup.Provider {
-			return ErrVideoAssetGroupBindingChanged
+			if asset.MaterialLibraryID <= 0 || strings.TrimSpace(asset.MaterialLibraryKey) == "" {
+				return ErrVideoAssetGroupBindingChanged
+			}
+			var bindingCount int64
+			if err := tx.Model(&VideoAssetGroupMaterialBinding{}).
+				Where("group_id = ? and material_library_id = ? and library_key = ? and channel_id = ? and provider = ? and status = ?",
+					lockedGroup.ID, asset.MaterialLibraryID, asset.MaterialLibraryKey, asset.ChannelID, asset.Provider, VideoAssetGroupBindingStatusActive).
+				Count(&bindingCount).Error; err != nil {
+				return err
+			}
+			if bindingCount != 1 {
+				return ErrVideoAssetGroupBindingChanged
+			}
 		}
 		asset.ProjectName = lockedGroup.ProjectName
 		now := common.GetTimestamp()

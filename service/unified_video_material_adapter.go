@@ -112,6 +112,10 @@ type videoMaterialCapacityReclaimer interface {
 	reclaimAssetCapacity(ctx context.Context, channel *model.Channel) bool
 }
 
+type videoMaterialCapacityAssetDeleter interface {
+	deleteAssetForCapacity(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError
+}
+
 // videoMaterialTaskSubmitRefresher 标记需要在任务提交前按需确认 pending 状态的适配器。
 // 统一层只消费能力，不识别具体 Provider，避免新增渠道时修改公共任务编排。
 type videoMaterialTaskSubmitRefresher interface {

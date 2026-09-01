@@ -1,0 +1,226 @@
+package model
+
+import (
+	"errors"
+	"strings"
+
+	"github.com/QuantumNous/new-api/common"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+)
+
+const (
+	VideoAssetGroupBindingStatusCreating = "creating"
+	VideoAssetGroupBindingStatusActive   = "active"
+	VideoAssetGroupBindingStatusFailed   = "failed"
+	VideoAssetGroupBindingStatusUnknown  = "unknown"
+	VideoAssetGroupBindingStatusStale    = "stale"
+)
+
+var ErrVideoAssetGroupBindingInvalid = errors.New("invalid video asset group binding")
+var ErrVideoAssetGroupBindingConflict = errors.New("video asset group binding conflict")
+
+// VideoAssetGroupMaterialBinding 保存逻辑素材组在一个物理素材库中的上游快照。
+type VideoAssetGroupMaterialBinding struct {
+	ID                int    `json:"-" gorm:"primaryKey"`
+	GroupID           int    `json:"-" gorm:"not null;uniqueIndex:idx_video_asset_group_bindings_scope,priority:1;index"`
+	LibraryKey        string `json:"-" gorm:"type:varchar(64);not null;uniqueIndex:idx_video_asset_group_bindings_scope,priority:2;index"`
+	MaterialLibraryID int    `json:"-" gorm:"not null;default:0;index"`
+	ChannelID         int    `json:"-" gorm:"not null;index"`
+	Provider          string `json:"-" gorm:"type:varchar(64);not null;index"`
+	UpstreamGroupID   string `json:"-" gorm:"type:varchar(128);index"`
+	Status            string `json:"-" gorm:"type:varchar(16);not null;index"`
+	BindingVersion    int64  `json:"-" gorm:"bigint;not null;default:0"`
+	LeaseOwner        string `json:"-" gorm:"type:varchar(128)"`
+	LeaseUntil        int64  `json:"-" gorm:"bigint;not null;default:0;index"`
+	CreateStartedAt   int64  `json:"-" gorm:"bigint;not null;default:0"`
+	ErrorCode         string `json:"-" gorm:"type:varchar(128)"`
+	Error             string `json:"-" gorm:"type:text"`
+	CreatedAt         int64  `json:"-" gorm:"bigint"`
+	UpdatedAt         int64  `json:"-" gorm:"bigint"`
+}
+
+func (VideoAssetGroupMaterialBinding) TableName() string {
+	return "video_asset_group_bindings"
+}
+
+func GetVideoAssetGroupMaterialBinding(groupID int, libraryKey string) (*VideoAssetGroupMaterialBinding, bool, error) {
+	libraryKey = strings.TrimSpace(libraryKey)
+	if groupID <= 0 || libraryKey == "" {
+		return nil, false, nil
+	}
+	var binding VideoAssetGroupMaterialBinding
+	result := DB.Where("group_id = ? and library_key = ?", groupID, libraryKey).Limit(1).Find(&binding)
+	if result.Error != nil {
+		return nil, false, result.Error
+	}
+	return &binding, result.RowsAffected == 1, nil
+}
+
+func InsertVideoAssetGroupMaterialBinding(binding *VideoAssetGroupMaterialBinding) error {
+	if binding == nil || binding.GroupID <= 0 || strings.TrimSpace(binding.LibraryKey) == "" ||
+		binding.MaterialLibraryID <= 0 || binding.ChannelID <= 0 || strings.TrimSpace(binding.Provider) == "" {
+		return ErrVideoAssetGroupBindingInvalid
+	}
+	binding.LibraryKey = strings.TrimSpace(binding.LibraryKey)
+	binding.Provider = strings.TrimSpace(binding.Provider)
+	if binding.Status == "" {
+		binding.Status = VideoAssetGroupBindingStatusCreating
+	}
+	now := common.GetTimestamp()
+	if binding.CreatedAt == 0 {
+		binding.CreatedAt = now
+	}
+	binding.UpdatedAt = now
+	return DB.Create(binding).Error
+}
+
+func EnsureActiveVideoAssetGroupMaterialBinding(group *VideoAssetGroup, materialLibraryID int, libraryKey string, channelID int, provider, upstreamGroupID string) (*VideoAssetGroupMaterialBinding, error) {
+	libraryKey = strings.TrimSpace(libraryKey)
+	provider = strings.TrimSpace(provider)
+	upstreamGroupID = NormalizeVideoAssetGroupID(upstreamGroupID)
+	if group == nil || group.ID <= 0 || materialLibraryID <= 0 || libraryKey == "" || channelID <= 0 ||
+		provider == "" || upstreamGroupID == "" {
+		return nil, ErrVideoAssetGroupBindingInvalid
+	}
+	var binding *VideoAssetGroupMaterialBinding
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var current VideoAssetGroupMaterialBinding
+		result := lockForUpdate(tx).Where("group_id = ? and library_key = ?", group.ID, libraryKey).Limit(1).Find(&current)
+		if result.Error != nil {
+			return result.Error
+		}
+		now := common.GetTimestamp()
+		if result.RowsAffected == 0 {
+			candidate := VideoAssetGroupMaterialBinding{
+				GroupID: group.ID, LibraryKey: libraryKey, MaterialLibraryID: materialLibraryID,
+				ChannelID: channelID, Provider: provider,
+				UpstreamGroupID: upstreamGroupID, Status: VideoAssetGroupBindingStatusActive,
+				CreatedAt: now, UpdatedAt: now,
+			}
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&candidate).Error; err != nil {
+				return err
+			}
+			if err := lockForUpdate(tx).Where("group_id = ? and library_key = ?", group.ID, libraryKey).First(&current).Error; err != nil {
+				return err
+			}
+		}
+		if current.Status == VideoAssetGroupBindingStatusActive && NormalizeVideoAssetGroupID(current.UpstreamGroupID) != upstreamGroupID {
+			return ErrVideoAssetGroupBindingConflict
+		}
+		if current.LeaseUntil > now && current.LeaseOwner != "" {
+			return ErrVideoAssetGroupBindingConflict
+		}
+		if err := tx.Model(&VideoAssetGroupMaterialBinding{}).Where("id = ?", current.ID).Updates(map[string]any{
+			"material_library_id": materialLibraryID, "channel_id": channelID,
+			"provider": provider, "upstream_group_id": upstreamGroupID,
+			"status": VideoAssetGroupBindingStatusActive, "lease_owner": "", "lease_until": 0,
+			"create_started_at": 0, "error_code": "", "error": "",
+			"binding_version": gorm.Expr("binding_version + ?", 1), "updated_at": now,
+		}).Error; err != nil {
+			return err
+		}
+		current.MaterialLibraryID = materialLibraryID
+		current.ChannelID = channelID
+		current.Provider = provider
+		current.UpstreamGroupID = upstreamGroupID
+		current.Status = VideoAssetGroupBindingStatusActive
+		current.BindingVersion++
+		binding = &current
+		return nil
+	})
+	return binding, err
+}
+
+func ClaimVideoAssetGroupMaterialBinding(id, channelID, materialLibraryID int, provider, owner string, leaseUntil int64) (*VideoAssetGroupMaterialBinding, bool, error) {
+	provider = strings.TrimSpace(provider)
+	owner = strings.TrimSpace(owner)
+	now := common.GetTimestamp()
+	if id <= 0 || channelID <= 0 || materialLibraryID <= 0 || provider == "" || owner == "" || leaseUntil <= now {
+		return nil, false, ErrVideoAssetGroupBindingInvalid
+	}
+	unknown := DB.Model(&VideoAssetGroupMaterialBinding{}).
+		Where("id = ? and status = ? and lease_until <= ? and create_started_at > ?", id, VideoAssetGroupBindingStatusCreating, now, 0).
+		Updates(map[string]any{
+			"status": VideoAssetGroupBindingStatusUnknown, "error": "target group creation result is unknown",
+			"lease_owner": "", "lease_until": 0, "binding_version": gorm.Expr("binding_version + ?", 1), "updated_at": now,
+		})
+	if unknown.Error != nil || unknown.RowsAffected == 1 {
+		return nil, false, unknown.Error
+	}
+	result := DB.Model(&VideoAssetGroupMaterialBinding{}).
+		Where("id = ? and status IN ? and lease_until <= ?", id,
+			[]string{VideoAssetGroupBindingStatusCreating, VideoAssetGroupBindingStatusFailed, VideoAssetGroupBindingStatusStale}, now).
+		Updates(map[string]any{
+			"material_library_id": materialLibraryID, "channel_id": channelID, "provider": provider,
+			"status": VideoAssetGroupBindingStatusCreating, "lease_owner": owner, "lease_until": leaseUntil,
+			"create_started_at": 0, "error_code": "", "error": "", "updated_at": now,
+		})
+	if result.Error != nil || result.RowsAffected != 1 {
+		return nil, false, result.Error
+	}
+	var binding VideoAssetGroupMaterialBinding
+	if err := DB.First(&binding, id).Error; err != nil {
+		return nil, false, err
+	}
+	return &binding, true, nil
+}
+
+func MarkVideoAssetGroupMaterialBindingCreateStarted(id int, owner string) (bool, error) {
+	owner = strings.TrimSpace(owner)
+	if id <= 0 || owner == "" {
+		return false, ErrVideoAssetGroupBindingInvalid
+	}
+	now := common.GetTimestamp()
+	result := DB.Model(&VideoAssetGroupMaterialBinding{}).
+		Where("id = ? and status = ? and lease_owner = ? and lease_until > ?", id, VideoAssetGroupBindingStatusCreating, owner, now).
+		Updates(map[string]any{"create_started_at": now, "updated_at": now})
+	return result.RowsAffected == 1, result.Error
+}
+
+func CompleteVideoAssetGroupMaterialBinding(id int, owner, upstreamGroupID string) (bool, error) {
+	owner = strings.TrimSpace(owner)
+	upstreamGroupID = NormalizeVideoAssetGroupID(upstreamGroupID)
+	if id <= 0 || owner == "" || upstreamGroupID == "" {
+		return false, ErrVideoAssetGroupBindingInvalid
+	}
+	result := DB.Model(&VideoAssetGroupMaterialBinding{}).
+		Where("id = ? and status = ? and lease_owner = ?", id, VideoAssetGroupBindingStatusCreating, owner).
+		Updates(map[string]any{
+			"upstream_group_id": upstreamGroupID, "status": VideoAssetGroupBindingStatusActive,
+			"lease_owner": "", "lease_until": 0, "create_started_at": 0, "error_code": "", "error": "",
+			"binding_version": gorm.Expr("binding_version + ?", 1), "updated_at": common.GetTimestamp(),
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
+func UpdateActiveVideoAssetGroupMaterialBinding(groupID int, libraryKey, expectedGroupID, replacementGroupID string) (bool, error) {
+	libraryKey = strings.TrimSpace(libraryKey)
+	expectedGroupID = NormalizeVideoAssetGroupID(expectedGroupID)
+	replacementGroupID = NormalizeVideoAssetGroupID(replacementGroupID)
+	if groupID <= 0 || libraryKey == "" || expectedGroupID == "" || replacementGroupID == "" {
+		return false, ErrVideoAssetGroupBindingInvalid
+	}
+	result := DB.Model(&VideoAssetGroupMaterialBinding{}).
+		Where("group_id = ? and library_key = ? and upstream_group_id = ? and status = ?", groupID, libraryKey, expectedGroupID, VideoAssetGroupBindingStatusActive).
+		Updates(map[string]any{
+			"upstream_group_id": replacementGroupID, "binding_version": gorm.Expr("binding_version + ?", 1),
+			"updated_at": common.GetTimestamp(),
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
+func FailVideoAssetGroupMaterialBinding(id int, owner, status, code, message string) (bool, error) {
+	owner = strings.TrimSpace(owner)
+	if id <= 0 || owner == "" || (status != VideoAssetGroupBindingStatusFailed && status != VideoAssetGroupBindingStatusUnknown) {
+		return false, ErrVideoAssetGroupBindingInvalid
+	}
+	result := DB.Model(&VideoAssetGroupMaterialBinding{}).
+		Where("id = ? and status = ? and lease_owner = ?", id, VideoAssetGroupBindingStatusCreating, owner).
+		Updates(map[string]any{
+			"status": status, "error_code": strings.TrimSpace(code), "error": strings.TrimSpace(message),
+			"lease_owner": "", "lease_until": 0, "binding_version": gorm.Expr("binding_version + ?", 1),
+			"updated_at": common.GetTimestamp(),
+		})
+	return result.RowsAffected == 1, result.Error
+}

@@ -36,7 +36,11 @@ func setupVVDanceAssetTestDB(t *testing.T) {
 	require.NoError(t, err)
 	model.DB = db
 	model.LOG_DB = db
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.VideoAsset{}, &model.SystemTask{}, &model.SystemTaskLock{}))
+	require.NoError(t, db.AutoMigrate(
+		&model.Channel{}, &model.MaterialLibrary{}, &model.VideoAsset{}, &model.VideoAssetBinding{},
+		&model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetFallbackGroup{},
+		&model.SystemTask{}, &model.SystemTaskLock{},
+	))
 
 	t.Cleanup(func() {
 		model.DB = originalDB
@@ -309,6 +313,7 @@ func TestVVDanceArkCapacityCleanupDeletesOldestActiveAssetAndReplaysOnce(t *test
 	var createCalls atomic.Int32
 	var listCalls atomic.Int32
 	var deleteCalls atomic.Int32
+	var deleteGroupCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("Action") {
 		case "CreateAsset":
@@ -326,6 +331,9 @@ func TestVVDanceArkCapacityCleanupDeletesOldestActiveAssetAndReplaysOnce(t *test
 		case "DeleteAsset":
 			deleteCalls.Add(1)
 			writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
+		case "DeleteAssetGroup":
+			deleteGroupCalls.Add(1)
+			writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
 		default:
 			http.NotFound(w, r)
 		}
@@ -338,6 +346,7 @@ func TestVVDanceArkCapacityCleanupDeletesOldestActiveAssetAndReplaysOnce(t *test
 		Provider: model.VideoAssetProviderVVDance, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
 		DisplayName: "oldest", SourceURL: "https://source.example.com/oldest.png",
 		UpstreamRecordID: "asset-oldest", UpstreamAssetID: "asset-oldest", UpstreamAssetURL: "asset://asset-oldest",
+		LastUsedAt: 1,
 	}).Error)
 	channel, err := model.GetChannelById(channelID, true)
 	require.NoError(t, err)
@@ -352,8 +361,9 @@ func TestVVDanceArkCapacityCleanupDeletesOldestActiveAssetAndReplaysOnce(t *test
 	require.NotNil(t, binding)
 	assert.Equal(t, "asset-created", binding.UpstreamAssetID)
 	assert.EqualValues(t, 2, createCalls.Load())
-	assert.EqualValues(t, 1, listCalls.Load())
+	assert.EqualValues(t, 0, listCalls.Load(), "容量回收应从本地物理库绑定中选择安全候选")
 	assert.EqualValues(t, 1, deleteCalls.Load())
+	assert.Zero(t, deleteGroupCalls.Load(), "容量回收不能删除素材所属组")
 	var evicted model.VideoAsset
 	require.NoError(t, model.DB.Where("public_asset_id = ?", "asset-public-oldest").First(&evicted).Error)
 	assert.Equal(t, model.VideoAssetStatusStale, evicted.Status)

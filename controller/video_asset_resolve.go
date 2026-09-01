@@ -171,37 +171,29 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if !service.TokenCanUseModel(c, info.OriginModelName) {
 		return service.TaskErrorWrapperLocal(fmt.Errorf("token is not allowed to use model %s", info.OriginModelName), "model_forbidden", http.StatusForbidden)
 	}
-	if officialVideoTask {
-		migrationSources := collectTaskChannelMigrationSources(rewrites, c.GetInt("token_id"), channel.Id, provider)
-		if len(migrationSources) > 0 {
-			// 目标渠道已经确定后，只迁移本次任务引用且仍绑定旧渠道的素材。
-			// 不扫描整组，也不改变跨 Token 临时重传的原有语义。
-			if _, migrationErr := service.MigrateUnifiedVideoAssetsToChannel(
-				c.Request.Context(), c, channel.Id, provider, migrationSources, c.GetString(common.RequestIdKey),
-			); migrationErr != nil {
-				return service.TaskErrorWrapperLocal(migrationErr, migrationErr.Code, migrationErr.StatusCode)
-			}
-
-			// 迁移可能更新了素材的上游 ID，但公开 ID必须保持不变；
-			// 从原始请求重新解析，确保提交给目标适配器的是最新绑定。
-			var refreshedPayload any
-			if err := common.Unmarshal(body, &refreshedPayload); err != nil {
-				return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
-			}
-			refreshedRewrites := make([]videoAssetRewrite, 0, len(rewrites))
-			if err := rewriteVideoAssetValueForTask(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, officialVideoTask, &refreshedPayload, &refreshedRewrites); err != nil {
-				return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
-			}
-			if len(refreshedRewrites) != len(rewrites) {
-				return service.TaskErrorWrapperLocal(fmt.Errorf("asset migration mapping changed unexpectedly"), "asset_repair_state_changed", http.StatusConflict)
-			}
-			payload = refreshedPayload
-			rewrites = refreshedRewrites
-			repairBindings = collectVideoAssetRepairBindings(rewrites, officialVideoTask)
+	taskTransferSources := collectTaskTransferSourcesForTarget(rewrites, channel.Id, provider)
+	requiresTaskTransfer = len(taskTransferSources) > 0
+	directAssets := make([]*model.VideoAsset, 0, len(rewrites)-len(taskTransferSources))
+	transferIDs := make(map[int]struct{}, len(taskTransferSources))
+	for _, source := range taskTransferSources {
+		transferIDs[source.ID] = struct{}{}
+	}
+	for _, rewrite := range rewrites {
+		if rewrite.Asset == nil {
+			continue
+		}
+		if _, transferred := transferIDs[rewrite.Asset.ID]; !transferred {
+			directAssets = append(directAssets, rewrite.Asset)
 		}
 	}
-	crossTokenTransferSources = collectTaskTransferSources(rewrites)
-	requiresTaskTransfer = len(crossTokenTransferSources) > 0
+	if touchErr := service.TouchUnifiedVideoAssetsForTask(c.Request.Context(), channel.Id, directAssets); touchErr != nil {
+		return service.TaskErrorWrapperLocal(touchErr, touchErr.Code, touchErr.StatusCode)
+	}
+	if requiresTaskTransfer {
+		for _, source := range taskTransferSources {
+			delete(repairBindings, source.PublicAssetID)
+		}
+	}
 	if len(repairBindings) > 0 {
 		repaired, repairErr := service.RepairUnifiedVideoAssets(
 			c.Request.Context(), c.GetInt("token_id"), channel.Id, provider,
@@ -237,12 +229,13 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		}
 		payload = refreshedPayload
 		rewrites = refreshedRewrites
-		crossTokenTransferSources = collectTaskTransferSources(rewrites)
-		requiresTaskTransfer = len(crossTokenTransferSources) > 0
+		taskTransferSources = collectTaskTransferSourcesForTarget(rewrites, channel.Id, provider)
+		requiresTaskTransfer = len(taskTransferSources) > 0
 	}
+	transferReplacements := make(map[string]string)
 	if requiresTaskTransfer {
-		taskTransferSources := collectTaskTransferSourcesForTarget(rewrites, channel.Id, provider)
-		transferReplacements, transferErr := service.ReuploadUnifiedVideoAssetsForTask(
+		var transferErr *service.UnifiedVideoMaterialError
+		transferReplacements, transferErr = service.ReuploadUnifiedVideoAssetsForTask(
 			c.Request.Context(), c.GetInt("id"), c.GetInt("token_id"), channel.Id,
 			taskTransferSources, c.GetString(common.RequestIdKey),
 		)
@@ -250,11 +243,30 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			return service.TaskErrorWrapperLocal(transferErr, transferErr.Code, transferErr.StatusCode)
 		}
 		rewrittenTransferReplacements := make(map[string]string, len(transferReplacements)*2)
+		transferSourcesByID := make(map[string]*model.VideoAsset, len(taskTransferSources))
+		for _, source := range taskTransferSources {
+			transferSourcesByID[model.NormalizeVideoAssetID(source.PublicAssetID)] = source
+		}
 		for publicAssetID, upstreamURL := range transferReplacements {
 			rewrittenTransferReplacements[publicAssetID] = upstreamURL
 			rewrittenTransferReplacements[model.VideoAssetURLPrefix+publicAssetID] = upstreamURL
+			if source := transferSourcesByID[publicAssetID]; source != nil {
+				if oldURL := strings.TrimSpace(videoAssetUpstreamURL(source)); oldURL != "" {
+					rewrittenTransferReplacements[oldURL] = upstreamURL
+				}
+				if oldID := model.NormalizeVideoAssetID(source.UpstreamAssetID); oldID != "" {
+					rewrittenTransferReplacements[model.VideoAssetURLPrefix+oldID] = upstreamURL
+				}
+			}
 		}
 		rewriteVideoAssetBindingValues(&payload, rewrittenTransferReplacements)
+		if info.TaskRelayInfo == nil {
+			info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
+		}
+		info.TaskRelayInfo.VideoAssetRepairCachedBindings = make(map[string]bool, len(transferReplacements))
+		for publicAssetID := range transferReplacements {
+			info.TaskRelayInfo.VideoAssetRepairCachedBindings[publicAssetID] = true
+		}
 	}
 
 	updated, err := common.Marshal(payload)
@@ -267,9 +279,17 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if info.TaskRelayInfo == nil {
 		info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
 	}
-	repairEnabled := !requiresTaskTransfer && (officialVideoTask || service.IsUnifiedVideoMaterialProvider(provider))
+	repairEnabled := officialVideoTask || service.IsUnifiedVideoMaterialProvider(provider)
 	if repairEnabled {
 		originalBody, bindings := buildVideoAssetRepairContext(body, rewrites)
+		for publicAssetID, cached := range info.TaskRelayInfo.VideoAssetRepairCachedBindings {
+			if !cached {
+				continue
+			}
+			if replacement, ok := transferReplacements[publicAssetID]; ok {
+				bindings[publicAssetID] = model.NormalizeVideoAssetID(replacement)
+			}
+		}
 		info.TaskRelayInfo.VideoAssetRepairOriginalBody = originalBody
 		info.TaskRelayInfo.VideoAssetRepairBindings = bindings
 		info.TaskRelayInfo.VideoAssetRepairTargetChannel = channel.Id
@@ -277,6 +297,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	} else {
 		info.TaskRelayInfo.VideoAssetRepairOriginalBody = nil
 		info.TaskRelayInfo.VideoAssetRepairBindings = nil
+		info.TaskRelayInfo.VideoAssetRepairCachedBindings = nil
 		info.TaskRelayInfo.VideoAssetRepairTargetChannel = 0
 		info.TaskRelayInfo.VideoAssetRepairTargetProvider = ""
 	}
@@ -477,28 +498,6 @@ func collectTaskTransferSourcesForTarget(rewrites []videoAssetRewrite, targetCha
 		}
 		seen[publicAssetID] = struct{}{}
 		sources = append(sources, rewrite.Asset)
-	}
-	return sources
-}
-
-func collectTaskChannelMigrationSources(rewrites []videoAssetRewrite, tokenID, targetChannelID int, targetProvider string) []*model.VideoAsset {
-	sources := make([]*model.VideoAsset, 0, len(rewrites))
-	seen := make(map[string]struct{}, len(rewrites))
-	for _, rewrite := range rewrites {
-		asset := rewrite.Asset
-		if rewrite.TaskTransferNeeded || asset == nil || asset.TokenID != tokenID ||
-			(asset.ChannelID == targetChannelID && asset.Provider == targetProvider) {
-			continue
-		}
-		publicAssetID := model.NormalizeVideoAssetID(asset.PublicAssetID)
-		if publicAssetID == "" {
-			continue
-		}
-		if _, exists := seen[publicAssetID]; exists {
-			continue
-		}
-		seen[publicAssetID] = struct{}{}
-		sources = append(sources, asset)
 	}
 	return sources
 }

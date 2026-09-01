@@ -910,6 +910,7 @@ type TaskRelayInfo struct {
 	// 渠道适配器明确点名本次请求使用的已登记素材 ID 不存在时，统一层最多修复并重放一次。
 	VideoAssetRepairOriginalBody   []byte
 	VideoAssetRepairBindings       map[string]string
+	VideoAssetRepairCachedBindings map[string]bool
 	VideoAssetRepairTargetChannel  int
 	VideoAssetRepairTargetProvider string
 	VideoAssetRepairTried          bool

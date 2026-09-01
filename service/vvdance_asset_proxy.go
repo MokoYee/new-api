@@ -402,12 +402,7 @@ func (a vvdanceVideoMaterialAdapter) DeleteAsset(ctx context.Context, channel *m
 	if count > 1 {
 		return nil
 	}
-	body, err := vvdanceMaterialIDBody(asset.UpstreamAssetID)
-	if err != nil {
-		return &videoMaterialAdapterError{Cause: err}
-	}
-	_, requestErr := a.do(ctx, channel, "DeleteAsset", body)
-	if requestErr != nil && !requestErr.NotFound {
+	if requestErr := a.deleteAssetResource(ctx, channel, asset); requestErr != nil {
 		return requestErr
 	}
 	fallbackGroupID := strings.TrimSpace(asset.UpstreamRecordID)
@@ -417,42 +412,27 @@ func (a vvdanceVideoMaterialAdapter) DeleteAsset(ctx context.Context, channel *m
 	return a.DeleteGroup(ctx, channel, fallbackGroupID)
 }
 
-func (vvdanceVideoMaterialAdapter) reclaimAssetCapacity(ctx context.Context, channel *model.Channel) bool {
-	if channel == nil {
-		return false
+func (a vvdanceVideoMaterialAdapter) deleteAssetResource(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError {
+	if asset == nil || strings.TrimSpace(asset.UpstreamAssetID) == "" {
+		return nil
 	}
-	leaseName := fmt.Sprintf("asset-capacity-channel-%d", channel.Id)
-	leaseOwner := requestIDFromContext(ctx) + ":" + strings.ToLower(common.GetRandomString(12))
-	locked, err := model.AcquireNamedLease(ctx, leaseName, leaseOwner, time.Minute)
+	body, err := vvdanceMaterialIDBody(asset.UpstreamAssetID)
 	if err != nil {
-		logger.LogWarn(ctx, fmt.Sprintf("vvdance asset capacity lease failed channel_id=%d err=%v", channel.Id, err))
-		return false
+		return &videoMaterialAdapterError{Cause: err}
 	}
-	if !locked {
-		return false
+	_, requestErr := a.do(ctx, channel, "DeleteAsset", body)
+	if requestErr != nil && !requestErr.NotFound {
+		return requestErr
 	}
-	defer func() {
-		if releaseErr := model.ReleaseNamedLease(context.WithoutCancel(ctx), leaseName, leaseOwner); releaseErr != nil {
-			logger.LogWarn(ctx, fmt.Sprintf("vvdance asset capacity lease release failed channel_id=%d err=%v", channel.Id, releaseErr))
-		}
-	}()
+	return nil
+}
 
-	client, err := newVVDanceMaterialClient(channel)
-	if err != nil {
-		logger.LogWarn(ctx, fmt.Sprintf("vvdance asset capacity client initialization failed channel_id=%d err=%v", channel.Id, err))
-		return false
-	}
-	cleanupCtx := withUnifiedVideoMaterialUpstreamStage(ctx, "CapacityCleanup")
-	deletedAssetID, cleanupErr := deleteOldestVVDanceMaterialAsset(cleanupCtx, client)
-	if cleanupErr != nil {
-		logger.LogWarn(ctx, fmt.Sprintf("vvdance asset capacity cleanup failed channel_id=%d err=%v", channel.Id, cleanupErr))
-		return false
-	}
-	if err := model.MarkVVDanceAssetMappingsStale(channel.Id, deletedAssetID); err != nil {
-		// 上游资源已删除，本地标记失败不能阻断当前创建；后续查询仍会按不存在进入修复。
-		logger.LogWarn(ctx, fmt.Sprintf("vvdance evicted asset mapping update failed channel_id=%d err=%v", channel.Id, err))
-	}
-	return true
+func (a vvdanceVideoMaterialAdapter) deleteAssetForCapacity(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError {
+	return a.deleteAssetResource(ctx, channel, asset)
+}
+
+func (vvdanceVideoMaterialAdapter) reclaimAssetCapacity(ctx context.Context, channel *model.Channel) bool {
+	return reclaimVideoMaterialLibraryCapacity(ctx, channel, vvdanceVideoMaterialAdapter{})
 }
 
 func newVVDanceMaterialClient(channel *model.Channel) (*vvdanceMaterialClient, error) {

@@ -46,6 +46,8 @@ type VideoAsset struct {
 	ModelFamily            string  `json:"model_family" gorm:"type:varchar(128);index"`
 	ChannelID              int     `json:"channel_id" gorm:"index;not null;index:idx_video_assets_token_channel,priority:2"`
 	Provider               string  `json:"provider" gorm:"type:varchar(64);index"`
+	MaterialLibraryID      int     `json:"-" gorm:"not null;default:0;index"`
+	MaterialLibraryKey     string  `json:"-" gorm:"type:varchar(64);not null;default:'';index"`
 	AssetType              string  `json:"asset_type" gorm:"type:varchar(32)"`
 	Status                 string  `json:"status" gorm:"type:varchar(32);index;index:idx_video_assets_poll,priority:1"`
 	DisplayName            string  `json:"display_name" gorm:"type:varchar(255)"`
@@ -56,6 +58,7 @@ type VideoAsset struct {
 	UpstreamAssetID        string  `json:"upstream_asset_id" gorm:"type:varchar(128);index"`
 	UpstreamAssetURL       string  `json:"upstream_asset_url" gorm:"type:text;not null"`
 	BindingVersion         int64   `json:"-" gorm:"bigint;not null;default:0"`
+	LastUsedAt             int64   `json:"-" gorm:"bigint;not null;default:0;index"`
 	RepairLeaseOwner       string  `json:"-" gorm:"type:varchar(128)"`
 	RepairLeaseUntil       int64   `json:"-" gorm:"bigint;not null;default:0"`
 	RepairCreateStartedAt  int64   `json:"-" gorm:"bigint;not null;default:0"`
@@ -274,29 +277,65 @@ func GetRepairableUnifiedVideoAssetsByTokenAndPublicIDs(tokenID int, publicAsset
 	return assets, err
 }
 
-// FindOldestEvictableVideoAsset 查找当前渠道最旧且可安全回收的已完成素材。
-// 候选必须仍有明确的上游素材 ID，且不能被其他本地记录共享，避免删除仍被引用的上游资源。
-func FindOldestEvictableVideoAsset(ctx context.Context, channelID int, provider string) (*VideoAsset, bool, error) {
+func FindOldestEvictableVideoAssetForChannels(ctx context.Context, libraryKey string, channelIDs []int, provider string, protectedAfter int64) (*VideoAsset, bool, error) {
+	libraryKey = strings.TrimSpace(libraryKey)
 	provider = strings.TrimSpace(provider)
-	if channelID <= 0 || provider == "" {
+	if libraryKey == "" || len(channelIDs) == 0 || provider == "" {
 		return nil, false, gorm.ErrInvalidData
 	}
 
-	sharedBinding := DB.WithContext(ctx).
-		Table("video_assets AS shared_binding").
+	now := common.GetTimestamp()
+	hotPrimary := DB.WithContext(ctx).
+		Table("video_assets AS hot_primary").
 		Select("1").
-		Where("shared_binding.id <> video_assets.id").
-		Where("shared_binding.channel_id = video_assets.channel_id").
-		Where("shared_binding.provider = video_assets.provider").
-		Where("shared_binding.upstream_asset_id = video_assets.upstream_asset_id").
-		Where("shared_binding.deleted_at = ?", 0)
+		Where("hot_primary.channel_id IN ?", channelIDs).
+		Where("(hot_primary.material_library_key = ? OR hot_primary.material_library_key = ?)", libraryKey, "").
+		Where("hot_primary.provider = video_assets.provider").
+		Where("hot_primary.upstream_asset_id = video_assets.upstream_asset_id").
+		Where("hot_primary.status = ? and hot_primary.deleted_at = ?", VideoAssetStatusCompleted, 0).
+		Where("(hot_primary.last_used_at >= ? OR hot_primary.repair_lease_until > ?)", protectedAfter, now)
+	blockedPrimary := DB.WithContext(ctx).
+		Table("video_assets AS blocked_primary").
+		Select("1").
+		Where("blocked_primary.channel_id IN ?", channelIDs).
+		Where("(blocked_primary.material_library_key = ? OR blocked_primary.material_library_key = ?)", libraryKey, "").
+		Where("blocked_primary.provider = video_assets.provider").
+		Where("blocked_primary.upstream_asset_id = video_assets.upstream_asset_id").
+		Where("blocked_primary.deleted_at = ?", 0).
+		Where("blocked_primary.status NOT IN ?", []string{
+			VideoAssetStatusCompleted, "failed", VideoAssetStatusStale,
+			VideoAssetStatusRepairFailed, VideoAssetStatusRepairUnknown, VideoAssetStatusDeleted,
+		})
+	hotBinding := DB.WithContext(ctx).
+		Table("video_asset_bindings AS hot_binding").
+		Select("1").
+		Where("hot_binding.library_key = ?", libraryKey).
+		Where("hot_binding.provider = video_assets.provider").
+		Where("hot_binding.upstream_asset_id = video_assets.upstream_asset_id").
+		Where("hot_binding.status = ?", VideoAssetBindingStatusActive).
+		Where("(hot_binding.last_used_at >= ? OR hot_binding.binding_lease_until > ?)", protectedAfter, now)
+	blockedBinding := DB.WithContext(ctx).
+		Table("video_asset_bindings AS blocked_binding").
+		Select("1").
+		Where("blocked_binding.library_key = ?", libraryKey).
+		Where("blocked_binding.provider = video_assets.provider").
+		Where("blocked_binding.upstream_asset_id = video_assets.upstream_asset_id").
+		Where("blocked_binding.status NOT IN ?", []string{
+			VideoAssetBindingStatusActive, VideoAssetBindingStatusFailed, VideoAssetBindingStatusStale,
+		})
 
 	var asset VideoAsset
-	result := DB.WithContext(ctx).
-		Select("id", "public_asset_id", "token_id", "channel_id", "provider", "upstream_record_id", "upstream_asset_id", "binding_version", "status", "created_at").
-		Where("channel_id = ? and provider = ? and status = ? and deleted_at = ?", channelID, provider, VideoAssetStatusCompleted, 0).
+	query := DB.WithContext(ctx).
+		Select("id", "public_asset_id", "token_id", "channel_id", "provider", "upstream_record_id", "upstream_asset_id", "binding_version", "last_used_at", "status", "created_at").
+		Where("channel_id IN ? and provider = ? and status = ? and deleted_at = ?", channelIDs, provider, VideoAssetStatusCompleted, 0).
+		Where("(material_library_key = ? OR material_library_key = ?)", libraryKey, "").
 		Where("upstream_asset_id <> ?", "").
-		Where("NOT EXISTS (?)", sharedBinding).
+		Where("last_used_at < ?", protectedAfter)
+	result := query.
+		Where("NOT EXISTS (?)", hotPrimary).
+		Where("NOT EXISTS (?)", blockedPrimary).
+		Where("NOT EXISTS (?)", hotBinding).
+		Where("NOT EXISTS (?)", blockedBinding).
 		// 自增主键稳定表达创建先后；渠道租约保证同一渠道每次只选择一个候选。
 		Order("id asc").
 		Limit(1).
@@ -310,59 +349,62 @@ func FindOldestEvictableVideoAsset(ctx context.Context, channelID int, provider 
 	return &asset, true, nil
 }
 
-// ClaimVideoAssetCapacityEviction 使用候选快照原子声明容量淘汰。
-// 渠道、上游绑定或版本在查询后发生变化时必须放弃，禁止拿新绑定去旧渠道执行删除。
-func ClaimVideoAssetCapacityEviction(asset *VideoAsset) (bool, error) {
-	if asset == nil || asset.ID <= 0 || asset.TokenID <= 0 || asset.ChannelID <= 0 ||
-		strings.TrimSpace(asset.PublicAssetID) == "" || strings.TrimSpace(asset.Provider) == "" ||
-		strings.TrimSpace(asset.UpstreamAssetID) == "" || asset.BindingVersion < 0 {
-		return false, gorm.ErrInvalidData
-	}
-	result := DB.Model(&VideoAsset{}).
-		Where(
-			"id = ? and token_id = ? and public_asset_id = ? and channel_id = ? and provider = ? and upstream_asset_id = ? and binding_version = ? and status = ? and deleted_at = ?",
-			asset.ID,
-			asset.TokenID,
-			NormalizeVideoAssetID(asset.PublicAssetID),
-			asset.ChannelID,
-			strings.TrimSpace(asset.Provider),
-			NormalizeVideoAssetID(asset.UpstreamAssetID),
-			asset.BindingVersion,
-			VideoAssetStatusCompleted,
-			0,
-		).
-		Updates(map[string]any{
-			"status":       VideoAssetStatusDeleting,
-			"error":        "",
-			"next_poll_at": 0,
-			"updated_at":   common.GetTimestamp(),
-		})
-	return result.RowsAffected == 1, result.Error
-}
-
-// CompleteVideoAssetCapacityEviction 完成已声明的容量淘汰，将逻辑素材保留为可修复状态。
-// 只有成功进入 deleting 的同一记录可以完成该迁移，避免覆盖人工删除或并发修复结果。
-func CompleteVideoAssetCapacityEviction(tokenID int, publicAssetID string) (bool, error) {
-	publicAssetID = NormalizeVideoAssetID(publicAssetID)
-	if tokenID <= 0 || publicAssetID == "" {
-		return false, gorm.ErrInvalidData
+func TouchVideoAsset(id int) error {
+	if id <= 0 {
+		return gorm.ErrInvalidData
 	}
 	now := common.GetTimestamp()
 	result := DB.Model(&VideoAsset{}).
-		Where(
-			"token_id = ? and public_asset_id = ? and status = ? and deleted_at = ?",
-			tokenID,
-			publicAssetID,
-			VideoAssetStatusDeleting,
-			0,
-		).
+		Where("id = ? and status NOT IN ? and deleted_at = ?", id, []string{VideoAssetStatusDeleting, VideoAssetStatusDeleted}, 0).
+		Updates(map[string]any{"last_used_at": now, "updated_at": now})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrVideoAssetNotReady
+	}
+	return nil
+}
+
+func TouchVideoAssets(ids []int) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	uniqueIDs := make([]int, 0, len(ids))
+	seen := make(map[int]struct{}, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			return gorm.ErrInvalidData
+		}
+		if _, exists := seen[id]; exists {
+			continue
+		}
+		seen[id] = struct{}{}
+		uniqueIDs = append(uniqueIDs, id)
+	}
+	now := common.GetTimestamp()
+	result := DB.Model(&VideoAsset{}).
+		Where("id IN ? and status NOT IN ? and deleted_at = ?", uniqueIDs, []string{VideoAssetStatusDeleting, VideoAssetStatusDeleted}, 0).
+		Updates(map[string]any{"last_used_at": now, "updated_at": now})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(uniqueIDs)) {
+		return ErrVideoAssetNotReady
+	}
+	return nil
+}
+
+func UpdateVideoAssetMaterialLibrary(id, materialLibraryID int, libraryKey string) error {
+	libraryKey = strings.TrimSpace(libraryKey)
+	if id <= 0 || materialLibraryID <= 0 || libraryKey == "" {
+		return gorm.ErrInvalidData
+	}
+	return DB.Model(&VideoAsset{}).Where("id = ? and deleted_at = ?", id, 0).
 		Updates(map[string]any{
-			"status":       VideoAssetStatusStale,
-			"error":        "upstream asset evicted for capacity recovery",
-			"next_poll_at": 0,
-			"updated_at":   now,
-		})
-	return result.RowsAffected == 1, result.Error
+			"material_library_id": materialLibraryID, "material_library_key": libraryKey,
+			"updated_at": common.GetTimestamp(),
+		}).Error
 }
 
 // TurboVideoAssetMappingUpdate 描述一次上游素材状态快照更新。

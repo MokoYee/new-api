@@ -357,74 +357,12 @@ func (a bytePlusDanceVideoMaterialAdapter) deleteAssetResource(ctx context.Conte
 	return nil
 }
 
+func (a bytePlusDanceVideoMaterialAdapter) deleteAssetForCapacity(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError {
+	return a.deleteAssetResource(ctx, channel, asset)
+}
+
 func (a bytePlusDanceVideoMaterialAdapter) reclaimAssetCapacity(ctx context.Context, channel *model.Channel) bool {
-	if channel == nil {
-		return false
-	}
-	leaseName := fmt.Sprintf("asset-capacity-channel-%d", channel.Id)
-	leaseOwner := requestIDFromContext(ctx) + ":" + strings.ToLower(common.GetRandomString(12))
-	locked, err := model.AcquireNamedLease(ctx, leaseName, leaseOwner, time.Minute)
-	if err != nil {
-		logger.LogWarn(ctx, fmt.Sprintf("Ark asset capacity lease failed channel_id=%d err=%v", channel.Id, err))
-		return false
-	}
-	if !locked {
-		return false
-	}
-	defer func() {
-		if releaseErr := model.ReleaseNamedLease(context.WithoutCancel(ctx), leaseName, leaseOwner); releaseErr != nil {
-			logger.LogWarn(ctx, fmt.Sprintf("Ark asset capacity lease release failed channel_id=%d err=%v", channel.Id, releaseErr))
-		}
-	}()
-
-	asset, found, err := model.FindOldestEvictableVideoAsset(ctx, channel.Id, a.Provider())
-	if err != nil {
-		logger.LogWarn(ctx, fmt.Sprintf("Ark asset capacity candidate lookup failed channel_id=%d err=%v", channel.Id, err))
-		return false
-	}
-	if !found {
-		logger.LogWarn(ctx, fmt.Sprintf("Ark asset capacity cleanup found no safe candidate channel_id=%d", channel.Id))
-		return false
-	}
-	claimed, err := model.ClaimVideoAssetCapacityEviction(asset)
-	if err != nil {
-		logger.LogWarn(ctx, fmt.Sprintf("Ark asset capacity candidate claim failed channel_id=%d asset_id=%d err=%v", channel.Id, asset.ID, err))
-		return false
-	}
-	if !claimed {
-		return false
-	}
-
-	cleanupCtx := withUnifiedVideoMaterialUpstreamStage(ctx, "CapacityCleanup")
-	if deleteErr := a.deleteAssetResource(cleanupCtx, channel, asset); deleteErr != nil {
-		logger.LogWarn(ctx, fmt.Sprintf(
-			"Ark asset capacity cleanup failed channel_id=%d asset_id=%d err=%v",
-			channel.Id, asset.ID, deleteErr,
-		))
-		if deleteErr.OutcomeUnknown {
-			if stateErr := model.RecordVideoAssetDeleteUnknown(asset.TokenID, asset.PublicAssetID, deleteErr.Error()); stateErr != nil {
-				logger.LogWarn(ctx, fmt.Sprintf("Ark asset capacity unknown delete state save failed channel_id=%d asset_id=%d err=%v", channel.Id, asset.ID, stateErr))
-			}
-		} else if _, stateErr := model.RestoreVideoAssetAfterDeleteFailure(asset.TokenID, asset.PublicAssetID, asset.Status, deleteErr.Error()); stateErr != nil {
-			logger.LogWarn(ctx, fmt.Sprintf("Ark asset capacity delete rollback failed channel_id=%d asset_id=%d err=%v", channel.Id, asset.ID, stateErr))
-		}
-		return false
-	}
-	if fallbackGroupID := strings.TrimSpace(asset.UpstreamRecordID); fallbackGroupID != "" {
-		if cleanupErr := a.DeleteGroup(cleanupCtx, channel, fallbackGroupID); cleanupErr != nil {
-			// 素材本身已经确认删除，兜底组清理失败不能阻止容量恢复和创建重放。
-			logger.LogWarn(ctx, fmt.Sprintf("Ark capacity fallback group cleanup failed channel_id=%d asset_id=%d err=%v", channel.Id, asset.ID, cleanupErr))
-		}
-	}
-	completed, err := model.CompleteVideoAssetCapacityEviction(asset.TokenID, asset.PublicAssetID)
-	if err != nil || !completed {
-		// 上游资源已经确认删除，标记失败不能重新占回容量；后续查询仍会按不存在进入修复。
-		logger.LogWarn(ctx, fmt.Sprintf(
-			"Ark evicted asset mapping update failed channel_id=%d asset_id=%d err=%v",
-			channel.Id, asset.ID, err,
-		))
-	}
-	return true
+	return reclaimVideoMaterialLibraryCapacity(ctx, channel, a)
 }
 
 func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *model.Channel, action string, body []byte) (*bytePlusMaterialResponse, *videoMaterialAdapterError) {

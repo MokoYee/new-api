@@ -134,10 +134,11 @@ func (a k23SeedanceVideoMaterialAdapter) EnsureFallbackAssetGroup(ctx context.Co
 	if tokenID <= 0 {
 		return "", &videoMaterialAdapterError{Cause: fmt.Errorf("token identity is required"), StatusCode: http.StatusBadRequest}
 	}
-	libraryKey, err := a.MaterialLibraryIdentity(channel)
+	library, err := resolveVideoMaterialLibrary(channel, a)
 	if err != nil {
 		return "", &videoMaterialAdapterError{Cause: err}
 	}
+	libraryKey := library.key
 	fallback, found, err := model.GetVideoAssetFallbackGroup(tokenID, a.Provider(), libraryKey)
 	if err != nil {
 		return "", &videoMaterialAdapterError{Cause: err}

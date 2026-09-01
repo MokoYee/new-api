@@ -94,14 +94,18 @@ the unified public protocol.
   group must be durable and lease-protected for multi-node creation, use a
   fixed safe name rather than random user-visible text, and stay out of public
   group listings. Never delete a shared fallback group when deleting one asset.
-- Let adapters derive a secret-free physical material-library identity from
-  their endpoint, material credentials, region, project, pool, or equivalent
-  namespace. New material resources may collapse duplicate channels only when
-  that identity is equal, then select deterministically by priority and channel
-  ID. Different libraries remain ambiguous. Do not persist a cross-request
-  routing preference or replay a write across libraries. Existing material
-  bindings and task-time repair must still reject ambiguous migration targets
-  with stable, provider-neutral errors.
+- Let adapters derive a secret-free compatibility identity from their material
+  endpoint, material credentials, region, project, pool, or equivalent
+  namespace. Combine this identity with the channel ID so every channel has an
+  isolated effective material library. Never merge channels or reuse an
+  upstream material ID across channels, even when their provider, endpoint, or
+  credentials appear identical. A task that changes channels creates or reuses
+  a target binding before submitting the upstream task.
+- Persist every logical asset and asset-group snapshot by effective material
+  library. Task-time channel changes create or reuse `video_asset_bindings` and
+  `video_asset_group_bindings` without replacing the legacy primary binding.
+  Capacity recovery is leased by effective material library and includes cold
+  non-primary bindings while protecting recently used or shared upstream IDs.
 - Use model-level `tiered_expr` pricing and the frozen billing snapshot for video
   pre-consume, settlement, adjustment, and refunds. Do not add adapter-local
   price tables, hidden ratios, or a fixed-price fallback.
