@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
@@ -756,152 +755,20 @@ type Stat struct {
 }
 
 func SumUsedQuota(ctx context.Context, logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
-	now := time.Now()
-	quotaStartTimestamp := startTimestamp
-	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
-	if startTimestamp == todayStart.Unix() && endTimestamp >= now.Unix() {
-		state, stateErr := GetUsageIntradayUserState(ctx)
-		if stateErr != nil {
-			return stat, stateErr
-		}
-		if state != nil && state.StatDate == todayStart.Format("2006-01-02") && state.AsOf > startTimestamp && state.AsOf <= endTimestamp {
-			stat.Quota, err = sumUsedQuotaFromIntraday(ctx, state.AsOf, modelName, username, tokenName, channel, group)
-			if err != nil {
-				return stat, err
-			}
-			quotaStartTimestamp = state.AsOf
-		}
-	}
-
-	var rawQuota struct {
-		Quota int64 `gorm:"column:quota"`
-	}
-	tx := LOG_DB.WithContext(ctx).Table("logs").Select("COALESCE(sum(quota), 0) quota")
-
-	// 为rpm和tpm创建单独的查询
-	rpmTpmQuery := LOG_DB.WithContext(ctx).Table("logs").Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm")
-
-	if tx, err = applyExplicitLogTextFilter(tx, "username", username); err != nil {
-		return stat, err
-	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "username", username); err != nil {
-		return stat, err
-	}
-	if tokenName != "" {
-		tx = tx.Where("token_name = ?", tokenName)
-		rpmTpmQuery = rpmTpmQuery.Where("token_name = ?", tokenName)
-	}
-	if quotaStartTimestamp != 0 {
-		tx = tx.Where("created_at >= ?", quotaStartTimestamp)
-	}
-	if endTimestamp != 0 {
-		tx = tx.Where("created_at <= ?", endTimestamp)
-	}
-	if tx, err = applyExplicitLogTextFilter(tx, "model_name", modelName); err != nil {
-		return stat, err
-	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "model_name", modelName); err != nil {
-		return stat, err
-	}
-	if channel != 0 {
-		tx = tx.Where("channel_id = ?", channel)
-		rpmTpmQuery = rpmTpmQuery.Where("channel_id = ?", channel)
-	}
-	if group != "" {
-		tx = tx.Where(logGroupCol+" = ?", group)
-		rpmTpmQuery = rpmTpmQuery.Where(logGroupCol+" = ?", group)
-	}
-
-	tx = tx.Where("type = ?", LogTypeConsume)
-	rpmTpmQuery = rpmTpmQuery.Where("type = ?", LogTypeConsume)
-
-	// 只统计最近60秒的rpm和tpm
-	rpmTpmQuery = rpmTpmQuery.Where("created_at >= ?", now.Add(-60*time.Second).Unix())
-
-	// 执行查询
-	if err := tx.Scan(&rawQuota).Error; err != nil {
-		common.SysError("failed to query log stat: " + err.Error())
-		return stat, errors.New("查询统计数据失败")
-	}
-	stat.Quota += rawQuota.Quota
-	if err := rpmTpmQuery.Scan(&stat).Error; err != nil {
-		common.SysError("failed to query rpm/tpm stat: " + err.Error())
-		return stat, errors.New("查询统计数据失败")
-	}
-
-	return stat, nil
+	return SumAllUsedQuota(ctx, logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
 }
 
 func SumManagedUsedQuota(ctx context.Context, userIds []int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, group string) (stat Stat, err error) {
 	if len(userIds) == 0 {
 		return stat, nil
 	}
-	now := time.Now()
-	quotaQuery := LOG_DB.WithContext(ctx).Table("logs").
-		Select("COALESCE(sum(quota), 0) quota").
-		Where("user_id IN ?", userIds)
-	rpmTpmQuery := LOG_DB.WithContext(ctx).Table("logs").
-		Select("count(*) rpm, COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0) tpm").
-		Where("user_id IN ?", userIds)
-
-	if quotaQuery, err = applyExplicitLogTextFilter(quotaQuery, "username", username); err != nil {
-		return stat, err
-	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "username", username); err != nil {
-		return stat, err
-	}
-	if quotaQuery, err = applyExplicitLogTextFilter(quotaQuery, "model_name", modelName); err != nil {
-		return stat, err
-	}
-	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "model_name", modelName); err != nil {
-		return stat, err
-	}
-	if tokenName != "" {
-		quotaQuery = quotaQuery.Where("token_name = ?", tokenName)
-		rpmTpmQuery = rpmTpmQuery.Where("token_name = ?", tokenName)
-	}
-	if startTimestamp != 0 {
-		quotaQuery = quotaQuery.Where("created_at >= ?", startTimestamp)
-	}
-	if endTimestamp != 0 {
-		quotaQuery = quotaQuery.Where("created_at <= ?", endTimestamp)
-	}
-	if group != "" {
-		quotaQuery = quotaQuery.Where(logGroupCol+" = ?", group)
-		rpmTpmQuery = rpmTpmQuery.Where(logGroupCol+" = ?", group)
-	}
-	quotaQuery = quotaQuery.Where("type = ?", LogTypeConsume)
-	rpmTpmQuery = rpmTpmQuery.Where("type = ?", LogTypeConsume).
-		Where("created_at >= ?", now.Add(-60*time.Second).Unix())
-
-	var rawQuota struct {
-		Quota int64 `gorm:"column:quota"`
-	}
-	if err = quotaQuery.Scan(&rawQuota).Error; err != nil {
-		return stat, err
-	}
-	stat.Quota = rawQuota.Quota
-	if err = rpmTpmQuery.Scan(&stat).Error; err != nil {
-		return stat, err
-	}
-	return stat, nil
-}
-
-func sumUsedQuotaFromIntraday(ctx context.Context, asOf int64, modelName string, username string, tokenName string, channel int, group string) (int64, error) {
-	today := time.Unix(asOf, 0).In(time.Local).Format("2006-01-02")
-	quota, err := SumUsageIntradayGrossQuota(ctx, UsageStatsQuery{
-		StartDate: today,
-		EndDate:   today,
-		ChannelId: channel,
-		Username:  username,
-		TokenName: tokenName,
-		ModelName: modelName,
-		GroupName: group,
-	}, asOf)
-	if err != nil {
-		return 0, err
-	}
-	return quota, nil
+	return sumScopedUsedQuota(ctx, LogTypeUnknown, startTimestamp, endTimestamp, usageQuotaFilter{
+		userIds:   userIds,
+		modelName: modelName,
+		username:  username,
+		tokenName: tokenName,
+		group:     group,
+	})
 }
 
 func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string) (token int) {
