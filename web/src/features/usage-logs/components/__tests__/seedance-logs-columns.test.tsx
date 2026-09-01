@@ -46,7 +46,7 @@ Object.defineProperty(globalThis, 'matchMedia', {
 ).IS_REACT_ACT_ENVIRONMENT = true
 
 const { createInstance } = await import('i18next')
-const { act } = await import('react')
+const { act, useEffect } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { flexRender, getCoreRowModel, useReactTable } =
@@ -54,7 +54,8 @@ const { flexRender, getCoreRowModel, useReactTable } =
 const { useSeedanceLogsColumns } =
   await import('../columns/seedance-logs-columns')
 const { SeedanceLogsStats } = await import('../seedance-logs-stats')
-const { UsageLogsProvider } = await import('../usage-logs-provider')
+const { UsageLogsProvider, useUsageLogsContext } =
+  await import('../usage-logs-provider')
 
 const i18n = createInstance()
 await i18n
@@ -226,6 +227,33 @@ test('builds task-level billing columns without a separate upstream task ID colu
   assert.equal(upstreamTaskBadge.classList.contains('!w-full'), false)
   assert.equal(upstreamTaskBadge.classList.contains('bg-amber-500/10'), false)
   assert.equal(upstreamTaskBadge.classList.contains('!text-amber-600'), true)
+
+  function HideSeedanceInternalDetails() {
+    const { setSeedanceInternalDetailsVisible } = useUsageLogsContext()
+    useEffect(
+      () => setSeedanceInternalDetailsVisible(false),
+      [setSeedanceInternalDetailsVisible]
+    )
+    return <AdminPreview />
+  }
+  await act(async () => {
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <UsageLogsProvider>
+          <HideSeedanceInternalDetails />
+        </UsageLogsProvider>
+      </I18nextProvider>
+    )
+  })
+  assert.equal(
+    container.querySelector('[title="Click to copy: system-task"]') != null,
+    true
+  )
+  assert.equal(
+    container.querySelector('[title="Click to copy: upstream-task"]'),
+    null
+  )
+  assert.equal(columnIds.includes('channel_id'), false)
   const videoInputBadge = container.querySelector('[title="Video Input"]')
   assert.ok(videoInputBadge)
   assert.equal(videoInputBadge.classList.contains('border'), true)

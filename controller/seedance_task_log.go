@@ -80,12 +80,7 @@ func getSeedanceTaskLogs(c *gin.Context, scope taskLogScope, userIDs []int) {
 		EndTimestamp:   endTimestamp,
 		UserIDs:        userIDs,
 	}
-	if scope == taskLogScopeSelf {
-		params.Username = ""
-	}
-	if scope != taskLogScopeAdmin {
-		params.ChannelID = ""
-	}
+	applySeedanceTaskLogScope(&params, scope, userIDs)
 	items, err := model.GetSeedanceTaskLogs(pageInfo.GetStartIdx(), pageInfo.GetPageSize(), params)
 	if err != nil {
 		common.ApiError(c, err)
@@ -108,6 +103,20 @@ func getSeedanceTaskLogs(c *gin.Context, scope taskLogScope, userIDs []int) {
 		"page_size": pageInfo.PageSize,
 		"summary":   summary,
 	})
+}
+
+// applySeedanceTaskLogScope 在后端固定查询边界，前端是否展示筛选项不参与授权判断。
+func applySeedanceTaskLogScope(params *model.SeedanceTaskQueryParams, scope taskLogScope, userIDs []int) {
+	if params == nil {
+		return
+	}
+	params.UserIDs = userIDs
+	if scope == taskLogScopeSelf {
+		params.Username = ""
+	}
+	if scope != taskLogScopeAdmin {
+		params.ChannelID = ""
+	}
 }
 
 func seedanceTaskLogsToDto(logs []*model.SeedanceTaskLog, scope taskLogScope) []*dto.SeedanceTaskLogDto {

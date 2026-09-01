@@ -19,9 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { useIsFetching, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
+import { Eye, EyeOff } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { Button } from '@/components/ui/button'
 import {
   Select,
   SelectContent,
@@ -73,7 +75,11 @@ export function SeedanceLogsFilterBar<TData>(props: {
   const routeParams = route.useParams()
   const searchParams = route.useSearch()
   const { dataScope, showUserFields, showAdminFields } = useLogsViewScope()
-  const { sensitiveVisible } = useUsageLogsContext()
+  const {
+    sensitiveVisible,
+    seedanceInternalDetailsVisible,
+    setSeedanceInternalDetailsVisible,
+  } = useUsageLogsContext()
   const fetchingLogs = useIsFetching({ queryKey: ['logs', 'seedance'] })
   const defaultRange = useMemo(() => getDefaultSeedanceTimeRange(), [])
   const [filters, setFilters] = useState<SeedanceFilters>(() => ({
@@ -223,13 +229,21 @@ export function SeedanceLogsFilterBar<TData>(props: {
         />
       </LogsFilterField>
       <LogsFilterField>
-        <LogsFilterInput
-          placeholder={t('Group')}
-          type={inputType}
-          value={filters.group || ''}
-          onChange={(event) => change('group', event.target.value)}
-          onKeyDown={onKeyDown}
-        />
+        {showUserFields ? (
+          <LogUsernameFilterCombobox
+            dataScope={dataScope === 'managed' ? 'managed' : 'all'}
+            value={filters.username || ''}
+            onValueChange={(value) => change('username', value)}
+          />
+        ) : (
+          <LogsFilterInput
+            placeholder={t('Group')}
+            type={inputType}
+            value={filters.group || ''}
+            onChange={(event) => change('group', event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+        )}
       </LogsFilterField>
       <LogsFilterField>
         <LogsFilterInput
@@ -255,10 +269,12 @@ export function SeedanceLogsFilterBar<TData>(props: {
       </LogsFilterField>
       {showUserFields && (
         <LogsFilterField>
-          <LogUsernameFilterCombobox
-            dataScope={dataScope === 'managed' ? 'managed' : 'all'}
-            value={filters.username || ''}
-            onValueChange={(value) => change('username', value)}
+          <LogsFilterInput
+            placeholder={t('Group')}
+            type={inputType}
+            value={filters.group || ''}
+            onChange={(event) => change('group', event.target.value)}
+            onKeyDown={onKeyDown}
           />
         </LogsFilterField>
       )}
@@ -283,6 +299,19 @@ export function SeedanceLogsFilterBar<TData>(props: {
     showUserFields ? filters.username : undefined,
     showAdminFields ? filters.channel : undefined,
   ].filter(Boolean).length
+  const internalDetailsToggle = (
+    <Button
+      variant='ghost'
+      size='icon'
+      onClick={() =>
+        setSeedanceInternalDetailsVisible(!seedanceInternalDetailsVisible)
+      }
+      aria-label={seedanceInternalDetailsVisible ? t('Hide') : t('Show')}
+      className='text-muted-foreground hover:text-foreground size-7'
+    >
+      {seedanceInternalDetailsVisible ? <Eye /> : <EyeOff />}
+    </Button>
+  )
 
   return (
     <LogsFilterToolbar
@@ -302,17 +331,18 @@ export function SeedanceLogsFilterBar<TData>(props: {
         </>
       }
       stats={<SeedanceLogsStats summary={props.summary} />}
+      actionStart={showAdminFields ? internalDetailsToggle : undefined}
       mobileFilterCount={activeFilters}
       advancedFilterCount={
         [
           filters.token,
-          showUserFields ? filters.username : undefined,
+          showUserFields ? filters.group : undefined,
           showAdminFields ? filters.channel : undefined,
         ].filter(Boolean).length
       }
       hasAdvancedActiveFilters={Boolean(
         filters.token ||
-        (showUserFields && filters.username) ||
+        (showUserFields && filters.group) ||
         (showAdminFields && filters.channel)
       )}
       hasActiveFilters={activeFilters > 0}

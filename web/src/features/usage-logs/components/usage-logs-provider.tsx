@@ -43,6 +43,8 @@ interface UsageLogsContextValue {
   setAffinityDialogOpen: (open: boolean) => void
   sensitiveVisible: boolean
   setSensitiveVisible: (visible: boolean) => void
+  seedanceInternalDetailsVisible: boolean
+  setSeedanceInternalDetailsVisible: (visible: boolean) => void
   viewScope: LogsViewScope
   setViewScope: (scope: LogsViewScope) => void
 }
@@ -59,6 +61,8 @@ export function UsageLogsProvider({ children }: { children: ReactNode }) {
     useState<ChannelAffinityInfo | null>(null)
   const [affinityDialogOpen, setAffinityDialogOpen] = useState(false)
   const [sensitiveVisible, setSensitiveVisible] = useState(true)
+  const [seedanceInternalDetailsVisible, setSeedanceInternalDetailsVisible] =
+    useState(true)
   const [viewScope, setViewScope] = useState<LogsViewScope>(() =>
     role === ROLE.AGENT ? 'managed' : 'all'
   )
@@ -90,6 +94,8 @@ export function UsageLogsProvider({ children }: { children: ReactNode }) {
         setAffinityDialogOpen,
         sensitiveVisible,
         setSensitiveVisible,
+        seedanceInternalDetailsVisible,
+        setSeedanceInternalDetailsVisible,
         viewScope,
         setViewScope,
       }}

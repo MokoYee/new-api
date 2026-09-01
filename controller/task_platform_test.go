@@ -150,8 +150,16 @@ func TestTaskLogDTOOnlyExposesAdminFieldsToAdmin(t *testing.T) {
 }
 
 func TestSeedanceTaskLogDTOHidesProviderFieldsOutsideAdmin(t *testing.T) {
+	originalDB := model.DB
+	db, err := gorm.Open(sqlite.Open("file:seedance-task-log-dto?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.Channel{}))
+	model.DB = db
+	t.Cleanup(func() { model.DB = originalDB })
+	require.NoError(t, db.Create(&model.Channel{Id: 9, Name: "seedance-primary", Key: "test-key"}).Error)
+
 	log := &model.SeedanceTaskLog{
-		ID: 1, TaskID: "cgt-public", UserID: 42, ChannelID: 9, ModelName: "doubao-seedance-2-0",
+		ID: 1, TaskID: "cgt-public", UserID: 42, Username: "customer", ChannelID: 9, ModelName: "doubao-seedance-2-0",
 		UpstreamTaskID: "provider-private", Status: model.TaskStatusSuccess, ActualQuota: 80, QuotaDelta: -20,
 	}
 	self := seedanceTaskLogsToDto([]*model.SeedanceTaskLog{log}, taskLogScopeSelf)
@@ -163,10 +171,40 @@ func TestSeedanceTaskLogDTOHidesProviderFieldsOutsideAdmin(t *testing.T) {
 	assert.Equal(t, 80, *self[0].ActualQuota)
 	require.NotNil(t, self[0].QuotaDelta)
 	assert.Equal(t, -20, *self[0].QuotaDelta)
+	managed := seedanceTaskLogsToDto([]*model.SeedanceTaskLog{log}, taskLogScopeManaged)
+	require.Len(t, managed, 1)
+	assert.Equal(t, log.Username, managed[0].Username)
+	assert.Empty(t, managed[0].UpstreamTaskID)
+	assert.Zero(t, managed[0].ChannelID)
 
 	admin := seedanceTaskLogsToDto([]*model.SeedanceTaskLog{log}, taskLogScopeAdmin)
 	require.Len(t, admin, 1)
 	assert.Equal(t, "provider-private", admin[0].UpstreamTaskID)
+	assert.Equal(t, "seedance-primary", admin[0].ChannelName)
+}
+
+func TestApplySeedanceTaskLogScopeIgnoresUnauthorizedFilters(t *testing.T) {
+	tests := []struct {
+		name            string
+		scope           taskLogScope
+		userIDs         []int
+		wantUsername    string
+		wantChannelID   string
+		wantScopedUsers []int
+	}{
+		{name: "self", scope: taskLogScopeSelf, userIDs: []int{42}, wantScopedUsers: []int{42}},
+		{name: "managed", scope: taskLogScopeManaged, userIDs: []int{7, 8}, wantUsername: "customer", wantScopedUsers: []int{7, 8}},
+		{name: "admin", scope: taskLogScopeAdmin, wantUsername: "customer", wantChannelID: "99"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			params := model.SeedanceTaskQueryParams{Username: "customer", ChannelID: "99"}
+			applySeedanceTaskLogScope(&params, testCase.scope, testCase.userIDs)
+			assert.Equal(t, testCase.wantUsername, params.Username)
+			assert.Equal(t, testCase.wantChannelID, params.ChannelID)
+			assert.Equal(t, testCase.wantScopedUsers, params.UserIDs)
+		})
+	}
 }
 
 func TestTaskLogDTOPreservesOnlyPublicSunoPreviewData(t *testing.T) {

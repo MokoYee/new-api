@@ -158,6 +158,7 @@ export function useSeedanceLogsColumns(
   showUserFields: boolean
 ): ColumnDef<SeedanceTaskLog>[] {
   const { t } = useTranslation()
+  const { seedanceInternalDetailsVisible } = useUsageLogsContext()
   const columns: ColumnDef<SeedanceTaskLog>[] = []
 
   if (showAdminFields && showUserFields) {
@@ -168,7 +169,7 @@ export function useSeedanceLogsColumns(
     })
   }
 
-  if (showAdminFields) {
+  if (showAdminFields && seedanceInternalDetailsVisible) {
     columns.push({
       ...createChannelColumn<SeedanceTaskLog>({ headerLabel: t('Channel') }),
       size: 150,
@@ -240,7 +241,7 @@ export function useSeedanceLogsColumns(
     {
       accessorKey: 'task_id',
       header: t('Task ID'),
-      cell: ({ row }) => {
+      cell: function TaskIdCell({ row }) {
         const log = row.original
         return (
           <div className='flex w-full max-w-full min-w-0 flex-col items-start gap-1 overflow-hidden'>
@@ -252,7 +253,9 @@ export function useSeedanceLogsColumns(
               size='sm'
               className='!text-foreground max-w-full min-w-0 overflow-hidden font-mono'
             />
-            {showAdminFields && log.upstream_task_id ? (
+            {showAdminFields &&
+            seedanceInternalDetailsVisible &&
+            log.upstream_task_id ? (
               <StatusBadge
                 label={log.upstream_task_id}
                 copyText={log.upstream_task_id}
