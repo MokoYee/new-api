@@ -191,7 +191,6 @@ var videoMaterialAdapterRegistry = []videoMaterialAdapterRegistration{
 	{ChannelType: constant.ChannelTypeVVDance, Factory: func() videoMaterialAdapter { return vvdanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeECloudDance, Factory: func() videoMaterialAdapter { return ecloudDanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeBytePlusDance, Factory: func() videoMaterialAdapter { return bytePlusDanceVideoMaterialAdapter{} }},
-	{ChannelType: constant.ChannelTypeHCAtom, Factory: func() videoMaterialAdapter { return hcAtomVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeK23Seedance, Factory: func() videoMaterialAdapter { return k23SeedanceVideoMaterialAdapter{} }},
 }
 
