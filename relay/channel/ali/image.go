@@ -12,6 +12,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -283,6 +284,71 @@ func responseAli2OpenAIImage(c *gin.Context, response *AliResponse, originBody [
 	return &imageResponse
 }
 
+// buildAliImageUsage 将阿里图片响应中的实际用量转换为平台统一结算口径。
+// 上游既未返回已知档位也未返回有效尺寸时按高档结算，避免响应字段缺失造成少计费。
+func buildAliImageUsage(info *relaycommon.RelayInfo, aliUsage AliUsage, fallbackOutputCount int) *dto.Usage {
+	usage := &dto.Usage{
+		PromptTokens:     aliUsage.InputTokens,
+		CompletionTokens: aliUsage.OutputTokens,
+		TotalTokens:      aliUsage.TotalTokens,
+	}
+	if info == nil || info.TieredBillingSnapshot == nil {
+		return usage
+	}
+	usedVars := billingexpr.UsedVars(info.TieredBillingSnapshot.ExprString)
+	if !usedVars["in_img"] && !usedVars["out_img"] && !usedVars["out_img_large"] {
+		return usage
+	}
+
+	inputCount := min(max(info.TieredBillingSnapshot.EstimatedInputImages, 0), dto.MaxImageN)
+	if aliUsage.InputImageCount != nil {
+		inputCount = min(max(*aliUsage.InputImageCount, 0), dto.MaxImageN)
+	}
+
+	outputCount := min(max(fallbackOutputCount, 0), dto.MaxImageN)
+	if aliUsage.ImageCount > 0 {
+		outputCount = min(aliUsage.ImageCount, dto.MaxImageN)
+	}
+	if aliUsage.OutputImageCount != nil {
+		// 官方字段是权威口径，明确返回 0 时不能按响应图片或预估数量收费。
+		outputCount = min(max(*aliUsage.OutputImageCount, 0), dto.MaxImageN)
+	}
+
+	details := &dto.ImageBillingUsage{
+		InputCount:       inputCount,
+		OutputCount:      outputCount,
+		LargeOutputCount: outputCount,
+	}
+	if outputCount > 0 {
+		tierKnown := false
+		normalizedType := strings.ToLower(strings.TrimSpace(aliUsage.OutputImageType))
+		switch {
+		case strings.HasSuffix(normalizedType, "_1k"), strings.HasSuffix(normalizedType, "_1.5k"):
+			details.LargeOutputCount = 0
+			tierKnown = true
+		case strings.HasSuffix(normalizedType, "_2k"), strings.HasSuffix(normalizedType, "_3k"), strings.HasSuffix(normalizedType, "_4k"):
+			tierKnown = true
+		}
+
+		if aliUsage.OutputWidth != nil && aliUsage.OutputHeight != nil &&
+			*aliUsage.OutputWidth > 0 && *aliUsage.OutputHeight > 0 {
+			size := fmt.Sprintf("%dx%d", *aliUsage.OutputWidth, *aliUsage.OutputHeight)
+			large, known := dto.IsLargeImageSize(size)
+			if known && large {
+				// 档位和像素冲突时按高档处理，避免异常上游数据造成少计费。
+				details.LargeOutputCount = outputCount
+			} else if known && !tierKnown {
+				details.LargeOutputCount = 0
+			}
+			for range outputCount {
+				details.OutputSizes = append(details.OutputSizes, size)
+			}
+		}
+	}
+	usage.ImageBilling = details
+	return usage
+}
+
 func aliImageHandler(a *Adaptor, c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (*types.NewAPIError, *dto.Usage) {
 	responseFormat := c.GetString("response_format")
 
@@ -344,5 +410,5 @@ func aliImageHandler(a *Adaptor, c *gin.Context, resp *http.Response, info *rela
 	}
 	service.IOCopyBytesGracefully(c, resp, jsonResponse)
 
-	return nil, &dto.Usage{}
+	return nil, buildAliImageUsage(info, aliResponse.Usage, len(imageResponses.Data))
 }
