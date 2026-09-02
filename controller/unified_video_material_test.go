@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -52,6 +53,7 @@ func TestUnifiedVideoMaterialRejectsUnknownActionInVolcArkEnvelope(t *testing.T)
 	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 	assert.Equal(t, "req-action-test", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String())
 	assert.Equal(t, "UnknownAssetAction", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Action").String())
+	assert.Equal(t, "cn-beijing", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Region").String())
 	assert.Equal(t, "InvalidAction", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
 	assert.False(t, gjson.GetBytes(recorder.Body.Bytes(), "Result").Exists())
 }
@@ -290,7 +292,7 @@ func TestUnifiedVideoMaterialPreservesStructuredUpstreamServerError(t *testing.T
 		require.Equal(t, "/api/v1/assets", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`{"error":{"code":"InternalError","message":"upstream asset service unavailable"}}`))
+		_, _ = w.Write([]byte(`{"ResponseMetadata":{"Region":"ap-southeast-1"},"error":{"code":"InternalError","message":"upstream asset service unavailable"}}`))
 	}))
 	t.Cleanup(server.Close)
 	setting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: server.URL})
@@ -324,6 +326,7 @@ func TestUnifiedVideoMaterialPreservesStructuredUpstreamServerError(t *testing.T
 
 	require.Equal(t, http.StatusBadGateway, recorder.Code)
 	assert.Equal(t, "req-structured-upstream-5xx", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String())
+	assert.Equal(t, "ap-southeast-1", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Region").String())
 	assert.Equal(t, "InternalError", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
 	assert.Equal(t, "upstream asset service unavailable", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
 }
@@ -394,7 +397,7 @@ func TestUnifiedVideoMaterialCreateAssetLogsCompleteSAEChain(t *testing.T) {
 		require.Equal(t, http.MethodPost, r.Method)
 		require.Equal(t, "/api/v1/assets", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"upstream-material-1","status":"completed"}`))
+		_, _ = w.Write([]byte(`{"ResponseMetadata":{"Region":"ap-southeast-1"},"id":"upstream-material-1","status":"completed"}`))
 	}))
 	t.Cleanup(server.Close)
 	setting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: server.URL})
@@ -430,6 +433,7 @@ func TestUnifiedVideoMaterialCreateAssetLogsCompleteSAEChain(t *testing.T) {
 	UnifiedVideoMaterialVolcArk(c)
 
 	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "ap-southeast-1", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Region").String())
 	assert.True(t, strings.HasPrefix(gjson.GetBytes(recorder.Body.Bytes(), "Result.Id").String(), "asset-"))
 	assert.NotContains(t, recorder.Body.String(), "upstream-material-1")
 
@@ -693,17 +697,29 @@ func TestUnifiedVideoMaterialUngroupedAssetDTOOmitsGroupID(t *testing.T) {
 
 func TestUnifiedVideoMaterialGroupTitleOnlyAppearsInList(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
+	require.NoError(t, model.DB.AutoMigrate(
+		&model.MaterialLibrary{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
+	))
 	group := &model.VideoAssetGroup{
-		PublicGroupID: "group-title-contract",
-		UserID:        7,
-		TokenID:       8,
-		ChannelID:     10,
-		Provider:      model.VideoAssetProviderTurboVideo,
-		Name:          "campaign",
-		Status:        model.VideoAssetGroupStatusActive,
+		PublicGroupID:   "group-title-contract",
+		UserID:          7,
+		TokenID:         8,
+		ChannelID:       10,
+		Provider:        model.VideoAssetProviderTurboVideo,
+		UpstreamGroupID: "group-title-upstream",
+		Name:            "campaign",
+		Status:          model.VideoAssetGroupStatusActive,
 	}
 	require.NoError(t, model.InsertVideoAssetGroup(group))
+	library, err := model.EnsureMaterialLibrary(
+		strings.Repeat("a", 64), strings.Repeat("b", 64), group.Provider, "ap-southeast-1", group.ChannelID,
+	)
+	require.NoError(t, err)
+	require.NoError(t, model.InsertVideoAssetGroupMaterialBinding(&model.VideoAssetGroupMaterialBinding{
+		GroupID: group.ID, LibraryKey: library.IdentityHash, MaterialLibraryID: library.ID,
+		ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: group.UpstreamGroupID,
+		Status: model.VideoAssetGroupBindingStatusActive,
+	}))
 
 	listRecorder := httptest.NewRecorder()
 	listContext, _ := gin.CreateTestContext(listRecorder)
@@ -714,6 +730,7 @@ func TestUnifiedVideoMaterialGroupTitleOnlyAppearsInList(t *testing.T) {
 	UnifiedVideoMaterialVolcArk(listContext)
 
 	require.Equal(t, http.StatusOK, listRecorder.Code)
+	assert.Equal(t, "ap-southeast-1", gjson.GetBytes(listRecorder.Body.Bytes(), "ResponseMetadata.Region").String())
 	assert.Equal(t, group.Name, gjson.GetBytes(listRecorder.Body.Bytes(), "Result.Items.0.Title").String())
 
 	detailRecorder := httptest.NewRecorder()
@@ -725,8 +742,75 @@ func TestUnifiedVideoMaterialGroupTitleOnlyAppearsInList(t *testing.T) {
 	UnifiedVideoMaterialVolcArk(detailContext)
 
 	require.Equal(t, http.StatusOK, detailRecorder.Code)
+	assert.Equal(t, "ap-southeast-1", gjson.GetBytes(detailRecorder.Body.Bytes(), "ResponseMetadata.Region").String())
 	assert.Equal(t, group.Name, gjson.GetBytes(detailRecorder.Body.Bytes(), "Result.Name").String())
 	assert.False(t, gjson.GetBytes(detailRecorder.Body.Bytes(), "Result.Title").Exists())
+}
+
+func TestUnifiedVideoMaterialListGroupsFallsBackForMixedRegions(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(
+		&model.MaterialLibrary{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
+	))
+	for index, region := range []string{"ap-southeast-1", "eu-west-1"} {
+		channelID := 20 + index
+		group := &model.VideoAssetGroup{
+			PublicGroupID: fmt.Sprintf("group-mixed-region-%d", index), UserID: 7, TokenID: 8,
+			ChannelID: channelID, Provider: model.VideoAssetProviderTurboVideo,
+			UpstreamGroupID: fmt.Sprintf("group-upstream-%d", index), Name: fmt.Sprintf("group-%d", index),
+			Status: model.VideoAssetGroupStatusActive,
+		}
+		require.NoError(t, model.InsertVideoAssetGroup(group))
+		library, err := model.EnsureMaterialLibrary(
+			strings.Repeat(fmt.Sprintf("%d", index+1), 64), strings.Repeat(fmt.Sprintf("%d", index+3), 64),
+			group.Provider, region, channelID,
+		)
+		require.NoError(t, err)
+		require.NoError(t, model.InsertVideoAssetGroupMaterialBinding(&model.VideoAssetGroupMaterialBinding{
+			GroupID: group.ID, LibraryKey: library.IdentityHash, MaterialLibraryID: library.ID,
+			ChannelID: channelID, Provider: group.Provider, UpstreamGroupID: group.UpstreamGroupID,
+			Status: model.VideoAssetGroupBindingStatusActive,
+		}))
+	}
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=ListAssetGroups&Version=2024-01-01", strings.NewReader(`{}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	UnifiedVideoMaterialVolcArk(c)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "cn-beijing", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Region").String())
+	assert.Equal(t, int64(2), gjson.GetBytes(recorder.Body.Bytes(), "Result.TotalCount").Int())
+}
+
+func TestUnifiedVideoMaterialListAssetsUsesLibraryRegionProjection(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.MaterialLibrary{}))
+	library, err := model.EnsureMaterialLibrary(
+		strings.Repeat("5", 64), strings.Repeat("6", 64), model.VideoAssetProviderTurboVideo, "ap-southeast-1", 30,
+	)
+	require.NoError(t, err)
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID: "asset-region-projection", UserID: 7, TokenID: 8,
+		ChannelID: 30, Provider: model.VideoAssetProviderTurboVideo,
+		MaterialLibraryID: library.ID, MaterialLibraryKey: library.IdentityHash,
+		AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+	}))
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=ListAssets&Version=2024-01-01", strings.NewReader(`{}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	UnifiedVideoMaterialVolcArk(c)
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "ap-southeast-1", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Region").String())
+	assert.Equal(t, int64(1), gjson.GetBytes(recorder.Body.Bytes(), "Result.TotalCount").Int())
 }
 
 func TestUnifiedVideoMaterialAssetResponseUsesOfficialURLAndHidesStoredSourceAndUpstreamIDs(t *testing.T) {

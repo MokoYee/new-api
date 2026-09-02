@@ -74,6 +74,12 @@ type videoMaterialAdapter interface {
 	DeleteAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError
 }
 
+// videoMaterialRegionProvider 返回渠道明确配置的素材 Region。
+// 未实现该能力的适配器保持未知，等待真实上游响应惰性补齐。
+type videoMaterialRegionProvider interface {
+	MaterialRegion(channel *model.Channel) string
+}
+
 func materialLibraryIdentity(provider string, parts ...string) (string, error) {
 	provider = strings.TrimSpace(provider)
 	if provider == "" || len(parts) == 0 {

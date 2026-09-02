@@ -547,12 +547,20 @@ func unifiedVideoMaterialMetadata(c *gin.Context, action, version string) dto.Vo
 	if version == "" {
 		version = service.UnifiedVideoMaterialVersion
 	}
+	var requestContext context.Context
+	if c.Request != nil {
+		requestContext = c.Request.Context()
+	}
+	region := service.UnifiedVideoMaterialUpstreamRegion(requestContext)
+	if region == "" {
+		region = "cn-beijing"
+	}
 	return dto.VolcArkResponseMetadata{
 		RequestID: requestID,
 		Action:    action,
 		Version:   version,
 		Service:   "ark",
-		Region:    "cn-beijing",
+		Region:    region,
 	}
 }
 

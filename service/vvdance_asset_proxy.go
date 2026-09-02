@@ -160,6 +160,15 @@ func (a vvdanceVideoMaterialAdapter) MaterialLibraryIdentity(channel *model.Chan
 	)
 }
 
+func (vvdanceVideoMaterialAdapter) MaterialRegion(channel *model.Channel) string {
+	if channel != nil {
+		if region := strings.TrimSpace(channel.GetSetting().AssetRegion); region != "" {
+			return region
+		}
+	}
+	return vvdanceMaterialDefaultRegion
+}
+
 func (a vvdanceVideoMaterialAdapter) ValidateVisualValidation(channel *model.Channel, projectName string) error {
 	if err := a.ValidateChannel(channel); err != nil {
 		return err

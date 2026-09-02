@@ -8,10 +8,12 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 )
 
 var resolvedVideoMaterialLibraryCache sync.Map
+var videoMaterialLibraryRegionCache sync.Map
 
 type resolvedVideoMaterialLibrary struct {
 	record *model.MaterialLibrary
@@ -36,9 +38,16 @@ func resolveVideoMaterialLibrary(channel *model.Channel, adapter videoMaterialAd
 			return library, nil
 		}
 	}
-	record, err := model.EnsureMaterialLibrary(identityKey, compatibilityKey, adapter.Provider(), channel.Id)
+	region := ""
+	if provider, ok := adapter.(videoMaterialRegionProvider); ok {
+		region = strings.TrimSpace(provider.MaterialRegion(channel))
+	}
+	record, err := model.EnsureMaterialLibrary(identityKey, compatibilityKey, adapter.Provider(), region, channel.Id)
 	if err != nil {
 		return nil, err
+	}
+	if record.Region != "" {
+		videoMaterialLibraryRegionCache.Store(identityKey, record.Region)
 	}
 	resolved := &resolvedVideoMaterialLibrary{record: record, key: identityKey}
 	resolvedVideoMaterialLibraryCache.Store(cacheKey, resolved)
@@ -80,6 +89,104 @@ func registerPrimaryVideoAssetBinding(channel *model.Channel, adapter videoMater
 	return model.EnsureActiveVideoAssetBinding(
 		asset, asset.TokenID, library.record.ID, library.key, channel.Id, adapter.Provider(), true,
 	)
+}
+
+func applyUnifiedVideoMaterialGroupRegions(ctx context.Context, groups []*model.VideoAssetGroup) {
+	if ctx == nil || len(groups) == 0 {
+		return
+	}
+	groupIDs := make([]int, 0, len(groups))
+	for _, group := range groups {
+		if group == nil || group.ID <= 0 {
+			return
+		}
+		groupIDs = append(groupIDs, group.ID)
+	}
+	bindings, err := model.ListActiveVideoAssetGroupMaterialBindings(groupIDs)
+	if err != nil {
+		logUnifiedVideoMaterialRegionProjectionError(ctx, err)
+		return
+	}
+	bindingsByGroup := make(map[int][]*model.VideoAssetGroupMaterialBinding, len(groups))
+	for _, binding := range bindings {
+		if binding != nil {
+			bindingsByGroup[binding.GroupID] = append(bindingsByGroup[binding.GroupID], binding)
+		}
+	}
+	libraryIDs := make([]int, 0, len(groups))
+	for _, group := range groups {
+		matched := false
+		for _, binding := range bindingsByGroup[group.ID] {
+			if binding.ChannelID != group.ChannelID || binding.Provider != group.Provider ||
+				strings.TrimSpace(binding.UpstreamGroupID) != strings.TrimSpace(group.UpstreamGroupID) {
+				continue
+			}
+			libraryIDs = append(libraryIDs, binding.MaterialLibraryID)
+			matched = true
+		}
+		if !matched {
+			return
+		}
+	}
+	applyUnifiedVideoMaterialLibraryRegions(ctx, libraryIDs)
+}
+
+func applyUnifiedVideoMaterialAssetRegions(ctx context.Context, assets []*model.VideoAsset) {
+	if ctx == nil || len(assets) == 0 {
+		return
+	}
+	libraryIDs := make([]int, 0, len(assets))
+	for _, asset := range assets {
+		if asset == nil || asset.MaterialLibraryID <= 0 {
+			return
+		}
+		libraryIDs = append(libraryIDs, asset.MaterialLibraryID)
+	}
+	applyUnifiedVideoMaterialLibraryRegions(ctx, libraryIDs)
+}
+
+// applyUnifiedVideoMaterialLibraryRegions 只在当前结果全部属于同一已知 Region 时设置响应投影。
+// 混合区域、空投影或存量缺失均保持未知，由协议层统一回退兼容值。
+func applyUnifiedVideoMaterialLibraryRegions(ctx context.Context, libraryIDs []int) {
+	if len(libraryIDs) == 0 {
+		return
+	}
+	regions, err := model.GetMaterialLibraryRegions(libraryIDs)
+	if err != nil {
+		logUnifiedVideoMaterialRegionProjectionError(ctx, err)
+		return
+	}
+	region := ""
+	seenLibraries := make(map[int]struct{}, len(libraryIDs))
+	for _, libraryID := range libraryIDs {
+		if libraryID <= 0 {
+			return
+		}
+		if _, exists := seenLibraries[libraryID]; exists {
+			continue
+		}
+		seenLibraries[libraryID] = struct{}{}
+		current, exists := regions[libraryID]
+		current = strings.TrimSpace(current)
+		if !exists || current == "" {
+			return
+		}
+		if region == "" {
+			region = current
+			continue
+		}
+		if current != region {
+			return
+		}
+	}
+	setUnifiedVideoMaterialResponseRegion(ctx, region)
+}
+
+func logUnifiedVideoMaterialRegionProjectionError(ctx context.Context, err error) {
+	logger.LogWarn(ctx, fmt.Sprintf(
+		"material region projection query failed trace_id=%s error=%q",
+		requestIDFromContext(ctx), err.Error(),
+	))
 }
 
 // TouchUnifiedVideoAssetsForTask 保护本次任务使用的主绑定，并为存量单绑定惰性补齐多绑定快照。

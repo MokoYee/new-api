@@ -134,6 +134,10 @@ func (a bytePlusDanceVideoMaterialAdapter) MaterialLibraryIdentity(channel *mode
 	)
 }
 
+func (bytePlusDanceVideoMaterialAdapter) MaterialRegion(channel *model.Channel) string {
+	return bytePlusMaterialRegion(channel)
+}
+
 func (a bytePlusDanceVideoMaterialAdapter) CreateGroup(ctx context.Context, channel *model.Channel, input videoMaterialGroupInput) (string, *videoMaterialAdapterError) {
 	projectName, err := bytePlusMaterialProjectName(channel)
 	if err != nil {

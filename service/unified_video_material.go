@@ -209,6 +209,7 @@ func replayUnifiedVideoAssetGroup(c *gin.Context, tokenID int, idempotencyKey *s
 	}
 	if group.Status == model.VideoAssetGroupStatusActive && group.DeletedAt == 0 {
 		recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultReplayed, nil, group)
+		applyUnifiedVideoMaterialGroupRegions(c.Request.Context(), []*model.VideoAssetGroup{group})
 		return group, true, nil
 	}
 	if group.Status == model.VideoAssetGroupStatusCreating && group.DeletedAt == 0 {
@@ -256,6 +257,7 @@ func replayUnifiedVideoAsset(c *gin.Context, tokenID int, idempotencyKey *string
 		return nil, true, newUnifiedVideoMaterialError("idempotency_request_in_progress", "The idempotent request is still being processed.", http.StatusConflict, nil)
 	}
 	recordUnifiedVideoMaterialIdempotencyResult(c, videoMaterialIdempotencyResultReplayed, asset, group)
+	applyUnifiedVideoMaterialAssetRegions(c.Request.Context(), []*model.VideoAsset{asset})
 	return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, true, nil
 }
 
@@ -625,6 +627,7 @@ func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 	if _, err := registerPrimaryVideoAssetGroupBinding(channel, adapter, group); err != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", err)
 	}
+	applyUnifiedVideoMaterialGroupRegions(c.Request.Context(), []*model.VideoAssetGroup{group})
 	return group, nil
 }
 
@@ -680,6 +683,7 @@ func ListUnifiedVideoAssetGroups(c *gin.Context, req dto.VolcArkListAssetGroupsR
 	if queryErr != nil {
 		return nil, 0, 0, 0, unifiedVideoMaterialStorageError("asset_group_list_failed", "The asset group list could not be queried. Please try again later.", queryErr)
 	}
+	applyUnifiedVideoMaterialGroupRegions(c.Request.Context(), groups)
 	return groups, total, page, pageSize, nil
 }
 
@@ -703,6 +707,7 @@ func GetUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, requestedProjectNa
 		return nil, unifiedVideoMaterialGroupNotFound("The asset group does not exist or is not accessible.")
 	}
 	applyUnifiedVideoMaterialBindingContext(c, group.ChannelID, group.Provider)
+	applyUnifiedVideoMaterialGroupRegions(c.Request.Context(), []*model.VideoAssetGroup{group})
 	return group, nil
 }
 
@@ -1118,6 +1123,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 	if _, err := registerPrimaryVideoAssetBinding(channel, adapter, asset); err != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_binding_save_failed", "The asset binding could not be saved. Please try again later.", err)
 	}
+	applyUnifiedVideoMaterialAssetRegions(c.Request.Context(), []*model.VideoAsset{asset})
 	return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
 }
 
@@ -1215,6 +1221,7 @@ func ListUnifiedVideoAssets(c *gin.Context, req dto.VolcArkListAssetsRequest) ([
 		}
 		records = append(records, UnifiedVideoAssetRecord{Asset: asset, Group: group})
 	}
+	applyUnifiedVideoMaterialAssetRegions(c.Request.Context(), assets)
 	return records, total, page, pageSize, nil
 }
 
@@ -1260,6 +1267,7 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		return nil, unifiedVideoMaterialAssetNotFound("The asset does not exist or is not accessible.")
 	}
 	applyUnifiedVideoMaterialBindingContext(c, asset.ChannelID, asset.Provider)
+	applyUnifiedVideoMaterialAssetRegions(c.Request.Context(), []*model.VideoAsset{asset})
 	var group *model.VideoAssetGroup
 	if asset.GroupID > 0 {
 		group, found, err = model.GetVideoAssetGroupByTokenAndID(asset.TokenID, asset.GroupID)

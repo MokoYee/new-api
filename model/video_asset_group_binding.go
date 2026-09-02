@@ -57,6 +57,31 @@ func GetVideoAssetGroupMaterialBinding(groupID int, libraryKey string) (*VideoAs
 	return &binding, result.RowsAffected == 1, nil
 }
 
+// ListActiveVideoAssetGroupMaterialBindings 批量读取素材组当前可用的素材库绑定。
+// 调用方仍需按素材组持久化的渠道、Provider 和上游组 ID 识别主绑定。
+func ListActiveVideoAssetGroupMaterialBindings(groupIDs []int) ([]*VideoAssetGroupMaterialBinding, error) {
+	uniqueIDs := make([]int, 0, len(groupIDs))
+	seen := make(map[int]struct{}, len(groupIDs))
+	for _, groupID := range groupIDs {
+		if groupID <= 0 {
+			continue
+		}
+		if _, exists := seen[groupID]; exists {
+			continue
+		}
+		seen[groupID] = struct{}{}
+		uniqueIDs = append(uniqueIDs, groupID)
+	}
+	if len(uniqueIDs) == 0 {
+		return nil, nil
+	}
+	var bindings []*VideoAssetGroupMaterialBinding
+	err := DB.Select("group_id", "material_library_id", "channel_id", "provider", "upstream_group_id").
+		Where("group_id IN ? and status = ?", uniqueIDs, VideoAssetGroupBindingStatusActive).
+		Find(&bindings).Error
+	return bindings, err
+}
+
 func InsertVideoAssetGroupMaterialBinding(binding *VideoAssetGroupMaterialBinding) error {
 	if binding == nil || binding.GroupID <= 0 || strings.TrimSpace(binding.LibraryKey) == "" ||
 		binding.MaterialLibraryID <= 0 || binding.ChannelID <= 0 || strings.TrimSpace(binding.Provider) == "" {

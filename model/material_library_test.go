@@ -14,19 +14,43 @@ func TestMaterialLibraryRejectsIncompatibleIdentity(t *testing.T) {
 	identity := strings.Repeat("a", 63) + "1"
 	require.NoError(t, DB.Where("identity_hash = ?", identity).Delete(&MaterialLibrary{}).Error)
 	t.Cleanup(func() { _ = DB.Where("identity_hash = ?", identity).Delete(&MaterialLibrary{}).Error })
-	first, err := EnsureMaterialLibrary(identity, strings.Repeat("b", 64), VideoAssetProviderTurboVideo, 91001)
+	first, err := EnsureMaterialLibrary(identity, strings.Repeat("b", 64), VideoAssetProviderTurboVideo, "", 91001)
 	require.NoError(t, err)
 	require.NotNil(t, first)
 
-	reused, err := EnsureMaterialLibrary(identity, strings.Repeat("b", 64), VideoAssetProviderTurboVideo, 91001)
+	reused, err := EnsureMaterialLibrary(identity, strings.Repeat("b", 64), VideoAssetProviderTurboVideo, "ap-southeast-1", 91001)
 	require.NoError(t, err)
 	assert.Equal(t, first.ID, reused.ID)
 	assert.Equal(t, 91001, reused.ChannelID)
+	assert.Equal(t, "ap-southeast-1", reused.Region)
 
-	_, err = EnsureMaterialLibrary(identity, strings.Repeat("c", 64), VideoAssetProviderTurboVideo, 91001)
+	_, err = EnsureMaterialLibrary(identity, strings.Repeat("c", 64), VideoAssetProviderTurboVideo, "", 91001)
 	assert.ErrorIs(t, err, ErrMaterialLibraryConflict)
-	_, err = EnsureMaterialLibrary(identity, strings.Repeat("b", 64), VideoAssetProviderTurboVideo, 91002)
+	_, err = EnsureMaterialLibrary(identity, strings.Repeat("b", 64), VideoAssetProviderTurboVideo, "", 91002)
 	assert.ErrorIs(t, err, ErrMaterialLibraryConflict)
+}
+
+func TestMaterialLibraryRegionKeepsFirstObservedSnapshot(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&MaterialLibrary{}))
+	identity := strings.Repeat("d", 64)
+	require.NoError(t, DB.Where("identity_hash = ?", identity).Delete(&MaterialLibrary{}).Error)
+	t.Cleanup(func() { _ = DB.Where("identity_hash = ?", identity).Delete(&MaterialLibrary{}).Error })
+	library, err := EnsureMaterialLibrary(identity, strings.Repeat("e", 64), VideoAssetProviderK23Seedance, "", 91003)
+	require.NoError(t, err)
+	assert.Empty(t, library.Region)
+
+	updated, err := InitializeMaterialLibraryRegion(library.ID, "ap-southeast-1")
+	require.NoError(t, err)
+	assert.True(t, updated)
+	updated, err = InitializeMaterialLibraryRegion(library.ID, "cn-beijing")
+	require.NoError(t, err)
+	assert.False(t, updated)
+
+	regions, err := GetMaterialLibraryRegions([]int{library.ID})
+	require.NoError(t, err)
+	assert.Equal(t, "ap-southeast-1", regions[library.ID])
+	_, err = InitializeMaterialLibraryRegion(library.ID, "invalid\nregion")
+	assert.ErrorIs(t, err, ErrMaterialLibraryInvalid)
 }
 
 func TestVideoAssetGroupMaterialBindingLeasePreventsDuplicateCreate(t *testing.T) {

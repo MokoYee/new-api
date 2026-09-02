@@ -19,6 +19,7 @@ const unifiedVideoUpstreamLogBodyLimit = 16 * 1024
 
 type unifiedVideoMaterialLogContextKey struct{}
 type unifiedVideoMaterialReplayLogContextKey struct{}
+type unifiedVideoMaterialResponseMetadataContextKey struct{}
 
 type unifiedVideoMaterialLogState struct {
 	mu      sync.Mutex
@@ -26,8 +27,14 @@ type unifiedVideoMaterialLogState struct {
 	attempt int
 }
 
+type unifiedVideoMaterialResponseMetadataState struct {
+	mu     sync.RWMutex
+	region string
+}
+
 type unifiedVideoMaterialUpstreamCall struct {
 	enabled     bool
+	channel     *model.Channel
 	stage       string
 	attemptText string
 	method      string
@@ -43,6 +50,9 @@ type unifiedVideoMaterialUpstreamCall struct {
 func WithUnifiedVideoMaterialUpstreamLogging(ctx context.Context, stage string) context.Context {
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if _, ok := ctx.Value(unifiedVideoMaterialResponseMetadataContextKey{}).(*unifiedVideoMaterialResponseMetadataState); !ok {
+		ctx = context.WithValue(ctx, unifiedVideoMaterialResponseMetadataContextKey{}, &unifiedVideoMaterialResponseMetadataState{})
 	}
 	if _, ok := ctx.Value(unifiedVideoMaterialLogContextKey{}).(*unifiedVideoMaterialLogState); ok {
 		return ctx
@@ -82,6 +92,7 @@ func beginUnifiedVideoMaterialUpstreamCall(ctx context.Context, channel *model.C
 
 	call := unifiedVideoMaterialUpstreamCall{
 		enabled:     true,
+		channel:     channel,
 		stage:       stage,
 		attemptText: fmt.Sprintf("%d", attempt),
 		method:      method,
@@ -105,6 +116,9 @@ func beginUnifiedVideoMaterialUpstreamCall(ctx context.Context, channel *model.C
 }
 
 func (call unifiedVideoMaterialUpstreamCall) finish(ctx context.Context, statusCode int, body []byte, requestErr error) {
+	if region := recordUnifiedVideoMaterialUpstreamRegion(ctx, body); region != "" && call.channel != nil {
+		persistUnifiedVideoMaterialUpstreamRegion(ctx, call.channel, call.provider, region)
+	}
 	if !call.enabled {
 		return
 	}
@@ -121,6 +135,85 @@ func (call unifiedVideoMaterialUpstreamCall) finish(ctx context.Context, statusC
 		return
 	}
 	logger.LogInfo(ctx, message)
+}
+
+func recordUnifiedVideoMaterialUpstreamRegion(ctx context.Context, body []byte) string {
+	if ctx == nil || len(body) == 0 {
+		return ""
+	}
+	state, ok := ctx.Value(unifiedVideoMaterialResponseMetadataContextKey{}).(*unifiedVideoMaterialResponseMetadataState)
+	if !ok || state == nil {
+		return ""
+	}
+	var envelope struct {
+		ResponseMetadata struct {
+			Region string `json:"Region"`
+		} `json:"ResponseMetadata"`
+	}
+	if common.Unmarshal(body, &envelope) != nil {
+		return ""
+	}
+	region := strings.TrimSpace(envelope.ResponseMetadata.Region)
+	if !setUnifiedVideoMaterialResponseRegion(ctx, region) {
+		return ""
+	}
+	return region
+}
+
+func setUnifiedVideoMaterialResponseRegion(ctx context.Context, region string) bool {
+	if ctx == nil {
+		return false
+	}
+	region = strings.TrimSpace(region)
+	if region == "" || len(region) > 64 || strings.IndexFunc(region, func(r rune) bool { return r < 0x20 || r == 0x7f }) >= 0 {
+		return false
+	}
+	state, ok := ctx.Value(unifiedVideoMaterialResponseMetadataContextKey{}).(*unifiedVideoMaterialResponseMetadataState)
+	if !ok || state == nil {
+		return false
+	}
+	state.mu.Lock()
+	state.region = region
+	state.mu.Unlock()
+	return true
+}
+
+func persistUnifiedVideoMaterialUpstreamRegion(ctx context.Context, channel *model.Channel, provider, region string) {
+	adapter := videoMaterialAdapterForChannel(channel)
+	if adapter == nil || strings.TrimSpace(adapter.Provider()) != strings.TrimSpace(provider) {
+		return
+	}
+	library, err := resolveVideoMaterialLibrary(channel, adapter)
+	if err == nil && library != nil && library.record != nil {
+		if _, initialized := videoMaterialLibraryRegionCache.Load(library.key); initialized {
+			return
+		}
+		_, err = model.InitializeMaterialLibraryRegion(library.record.ID, region)
+		if err == nil {
+			videoMaterialLibraryRegionCache.Store(library.key, region)
+		}
+	}
+	if err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf(
+			"material region projection initialization failed trace_id=%s channel_id=%d provider=%q error=%q",
+			requestIDFromContext(ctx), channel.Id, adapter.Provider(), err.Error(),
+		))
+	}
+}
+
+// UnifiedVideoMaterialUpstreamRegion 返回当前统一素材请求最后一次上游响应中的区域。
+// 没有上游调用或上游未返回 Region 时返回空字符串，由协议层决定兼容回退值。
+func UnifiedVideoMaterialUpstreamRegion(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	state, ok := ctx.Value(unifiedVideoMaterialResponseMetadataContextKey{}).(*unifiedVideoMaterialResponseMetadataState)
+	if !ok || state == nil {
+		return ""
+	}
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	return state.region
 }
 
 func requestIDFromContext(ctx context.Context) string {
