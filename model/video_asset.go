@@ -34,7 +34,7 @@ const (
 var ErrVideoAssetNotReady = errors.New("video asset is not ready")
 
 type VideoAsset struct {
-	ID                     int     `json:"-" gorm:"primaryKey"`
+	ID                     int     `json:"-" gorm:"primaryKey;index:idx_video_assets_provider_poll,priority:5"`
 	PublicAssetID          string  `json:"id" gorm:"type:varchar(64);uniqueIndex;not null"`
 	UserID                 int     `json:"user_id" gorm:"index;not null"`
 	TokenID                int     `json:"token_id" gorm:"index;index:idx_video_assets_token_channel,priority:1;index:idx_video_assets_token_group,priority:1;uniqueIndex:idx_video_assets_token_idem,priority:1"`
@@ -45,11 +45,11 @@ type VideoAsset struct {
 	Model                  string  `json:"model" gorm:"type:varchar(255);index;not null"`
 	ModelFamily            string  `json:"model_family" gorm:"type:varchar(128);index"`
 	ChannelID              int     `json:"channel_id" gorm:"index;not null;index:idx_video_assets_token_channel,priority:2"`
-	Provider               string  `json:"provider" gorm:"type:varchar(64);index"`
+	Provider               string  `json:"provider" gorm:"type:varchar(64);index;index:idx_video_assets_provider_poll,priority:1"`
 	MaterialLibraryID      int     `json:"-" gorm:"not null;default:0;index"`
 	MaterialLibraryKey     string  `json:"-" gorm:"type:varchar(64);not null;default:'';index"`
 	AssetType              string  `json:"asset_type" gorm:"type:varchar(32)"`
-	Status                 string  `json:"status" gorm:"type:varchar(32);index;index:idx_video_assets_poll,priority:1"`
+	Status                 string  `json:"status" gorm:"type:varchar(32);index;index:idx_video_assets_poll,priority:1;index:idx_video_assets_provider_poll,priority:2"`
 	DisplayName            string  `json:"display_name" gorm:"type:varchar(255)"`
 	MimeType               string  `json:"mime_type" gorm:"type:varchar(128)"`
 	ImageCategory          string  `json:"image_category" gorm:"type:varchar(64)"`
@@ -71,9 +71,9 @@ type VideoAsset struct {
 	RawResponse            string  `json:"raw_response" gorm:"type:text"`
 	ErrorCode              string  `json:"error_code,omitempty" gorm:"type:varchar(128);not null;default:''"`
 	Error                  string  `json:"error" gorm:"type:text"`
-	NextPollAt             int64   `json:"next_poll_at" gorm:"bigint;not null;default:0;index:idx_video_assets_poll,priority:2"`
+	NextPollAt             int64   `json:"next_poll_at" gorm:"bigint;not null;default:0;index:idx_video_assets_poll,priority:2;index:idx_video_assets_provider_poll,priority:4"`
 	PollAttempts           int     `json:"poll_attempts" gorm:"not null;default:0"`
-	DeletedAt              int64   `json:"deleted_at" gorm:"bigint;not null;default:0;index;index:idx_video_assets_poll,priority:3;index:idx_video_assets_token_group,priority:3"`
+	DeletedAt              int64   `json:"deleted_at" gorm:"bigint;not null;default:0;index;index:idx_video_assets_poll,priority:3;index:idx_video_assets_provider_poll,priority:3;index:idx_video_assets_token_group,priority:3"`
 	CreatedAt              int64   `json:"created_at" gorm:"bigint"`
 	UpdatedAt              int64   `json:"updated_at" gorm:"bigint"`
 }
