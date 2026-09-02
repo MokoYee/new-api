@@ -93,6 +93,56 @@ func TestRedisUserRateLimiterUsesSharedFixedWindow(t *testing.T) {
 	assert.Equal(t, 23*time.Second, redisServer.TTL(key))
 }
 
+func TestLogQueryRateLimitAggregatesRequestsByAuthenticatedUser(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	redisServer, _ := useRateLimitMiniRedis(t)
+
+	router := gin.New()
+	router.GET(
+		"/logs",
+		func(c *gin.Context) { c.Set("id", 42) },
+		LogQueryRateLimit(),
+		func(c *gin.Context) { c.Status(http.StatusNoContent) },
+	)
+	router.GET(
+		"/logs/other",
+		func(c *gin.Context) { c.Set("id", 43) },
+		LogQueryRateLimit(),
+		func(c *gin.Context) { c.Status(http.StatusNoContent) },
+	)
+
+	for range LogQueryRateLimitNum {
+		assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/logs", "192.0.2.70:12345").Code)
+	}
+	assert.Equal(t, http.StatusTooManyRequests, performRateLimitRequest(router, "/logs", "198.51.100.70:12345").Code)
+	assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/logs/other", "198.51.100.70:12345").Code)
+
+	key := redisUserRateLimitKey("LQ", 42)
+	assert.True(t, redisServer.Exists(key))
+	assert.Equal(t, time.Duration(LogQueryRateLimitDuration)*time.Second, redisServer.TTL(key))
+}
+
+func TestLogQueryRateLimitExemptsRootUser(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	redisServer, _ := useRateLimitMiniRedis(t)
+
+	router := gin.New()
+	router.GET(
+		"/logs",
+		func(c *gin.Context) {
+			c.Set("id", 100)
+			c.Set("role", common.RoleRootUser)
+		},
+		LogQueryRateLimit(),
+		func(c *gin.Context) { c.Status(http.StatusNoContent) },
+	)
+
+	for range LogQueryRateLimitNum * 2 {
+		assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/logs", "192.0.2.71:12345").Code)
+	}
+	assert.False(t, redisServer.Exists(redisUserRateLimitKey("LQ", 100)))
+}
+
 func TestRedisEmailVerificationRateLimiterPreservesResponseAndTTL(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	redisServer, _ := useRateLimitMiniRedis(t)

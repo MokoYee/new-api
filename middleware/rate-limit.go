@@ -14,6 +14,13 @@ import (
 
 const redisRateLimitNamespace = "rateLimit:v2"
 
+const (
+	// LogQueryRateLimitNum 和 LogQueryRateLimitDuration 保护日志数据库查询，
+	// 频率按认证用户计算，避免同一用户通过多页面或脚本并发压垮日志库。
+	LogQueryRateLimitNum      = 60
+	LogQueryRateLimitDuration = 60
+)
+
 var inMemoryRateLimiter common.InMemoryRateLimiter
 
 var defNext = func(c *gin.Context) {
@@ -166,4 +173,18 @@ func SearchRateLimit() func(c *gin.Context) {
 		return defNext
 	}
 	return userRateLimitFactory(common.SearchRateLimitNum, common.SearchRateLimitDuration, "SR")
+}
+
+// LogQueryRateLimit 限制已认证用户的日志列表和统计请求频率。
+// 必须注册在鉴权中间件之后，确保可以使用认证用户 ID 作为分布式限流键。
+func LogQueryRateLimit() func(c *gin.Context) {
+	limiter := userRateLimitFactory(LogQueryRateLimitNum, LogQueryRateLimitDuration, "LQ")
+	return func(c *gin.Context) {
+		// Root 需要处理全平台结算和故障排查，不受普通运营账号的查询频率限制。
+		if c.GetInt("role") == common.RoleRootUser {
+			c.Next()
+			return
+		}
+		limiter(c)
+	}
 }
