@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestCrossChannelTaskUploadsOnceAndReusesTargetBinding(t *testing.T) {
+func TestCrossChannelTaskReusesSharedMaterialLibraryBinding(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	var createCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -24,6 +24,8 @@ func TestCrossChannelTaskUploadsOnceAndReusesTargetBinding(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":"target-upstream","status":"Active"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/target-upstream":
 			_, _ = w.Write([]byte(`{"id":"target-upstream","status":"Active"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/upstream-shared":
+			_, _ = w.Write([]byte(`{"id":"upstream-shared","status":"Active"}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -43,15 +45,15 @@ func TestCrossChannelTaskUploadsOnceAndReusesTargetBinding(t *testing.T) {
 	)
 
 	require.Nil(t, materialErr)
-	assert.Equal(t, map[string]string{asset.PublicAssetID: "asset://target-upstream"}, replacements)
-	assert.EqualValues(t, 1, createCalls.Load())
+	assert.Equal(t, map[string]string{asset.PublicAssetID: "asset://upstream-shared"}, replacements)
+	assert.Zero(t, createCalls.Load())
 
 	replacements, materialErr = ReuploadUnifiedVideoAssetsForTask(
 		context.Background(), 7, asset.TokenID, 92002, []*model.VideoAsset{asset}, "request-target-cache",
 	)
 	require.Nil(t, materialErr)
-	assert.Equal(t, map[string]string{asset.PublicAssetID: "asset://target-upstream"}, replacements)
-	assert.EqualValues(t, 1, createCalls.Load())
+	assert.Equal(t, map[string]string{asset.PublicAssetID: "asset://upstream-shared"}, replacements)
+	assert.Zero(t, createCalls.Load())
 	sourceChannel, err := model.GetChannelById(92001, true)
 	require.NoError(t, err)
 	targetChannel, err := model.GetChannelById(92002, true)
@@ -60,10 +62,11 @@ func TestCrossChannelTaskUploadsOnceAndReusesTargetBinding(t *testing.T) {
 	require.NoError(t, err)
 	targetLibrary, err := resolveVideoMaterialLibrary(targetChannel, turboVideoMaterialAdapter{})
 	require.NoError(t, err)
-	assert.NotEqual(t, sourceLibrary.key, targetLibrary.key)
+	assert.Equal(t, sourceLibrary.key, targetLibrary.key)
+	assert.Equal(t, sourceLibrary.record.ID, targetLibrary.record.ID)
 }
 
-func TestChannelsAlwaysUseIsolatedMaterialLibraries(t *testing.T) {
+func TestChannelsShareMaterialLibraryWhenPhysicalIdentityMatches(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -74,6 +77,44 @@ func TestChannelsAlwaysUseIsolatedMaterialLibraries(t *testing.T) {
 	first, err := model.GetChannelById(92005, true)
 	require.NoError(t, err)
 	second, err := model.GetChannelById(92006, true)
+	require.NoError(t, err)
+	firstLibrary, err := resolveVideoMaterialLibrary(first, turboVideoMaterialAdapter{})
+	require.NoError(t, err)
+	secondLibrary, err := resolveVideoMaterialLibrary(second, turboVideoMaterialAdapter{})
+	require.NoError(t, err)
+	assert.Equal(t, firstLibrary.key, secondLibrary.key)
+	assert.Equal(t, firstLibrary.record.ID, secondLibrary.record.ID)
+	channelIDs, err := model.ListMaterialLibraryChannelIDs(firstLibrary.record.ID, firstLibrary.record.Provider, 92007)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []int{92005, 92006, 92007}, channelIDs)
+}
+
+func TestMaterialCreateSelectionDeduplicatesChannelsSharingPhysicalLibrary(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(server.Close)
+	insertUnifiedTurboChannel(t, 92010, server.URL, "default", false)
+	insertUnifiedTurboChannel(t, 92011, server.URL, "default", false)
+	ctx := newUnifiedVideoMaterialTestContext(t, 92012, "default")
+
+	candidates, materialErr := selectUnifiedVideoMaterialCreateCandidates(ctx, "")
+
+	require.Nil(t, materialErr)
+	require.Len(t, candidates, 1)
+	assert.Equal(t, 92010, candidates[0].channel.Id)
+}
+
+func TestChannelsKeepSeparateMaterialLibrariesWhenPhysicalIdentityDiffers(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	firstServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	secondServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	t.Cleanup(firstServer.Close)
+	t.Cleanup(secondServer.Close)
+	insertUnifiedTurboChannel(t, 92008, firstServer.URL, "default", false)
+	insertUnifiedTurboChannel(t, 92009, secondServer.URL, "default", false)
+	first, err := model.GetChannelById(92008, true)
+	require.NoError(t, err)
+	second, err := model.GetChannelById(92009, true)
 	require.NoError(t, err)
 	firstLibrary, err := resolveVideoMaterialLibrary(first, turboVideoMaterialAdapter{})
 	require.NoError(t, err)

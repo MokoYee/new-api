@@ -18,7 +18,7 @@ var (
 	ErrMaterialLibraryConflict = errors.New("material library compatibility conflict")
 )
 
-// MaterialLibrary 是渠道与上游素材命名空间之间的稳定边界。
+// MaterialLibrary 是多个渠道共享的上游素材命名空间稳定边界。
 // IdentityHash 和 CompatibilityHash 都是无密钥明文的哈希，禁止保存凭证原文。
 type MaterialLibrary struct {
 	ID                int    `json:"-" gorm:"primaryKey"`
@@ -27,12 +27,13 @@ type MaterialLibrary struct {
 	Provider          string `json:"-" gorm:"type:varchar(64);not null;index"`
 	Region            string `json:"-" gorm:"type:varchar(64);not null;default:''"`
 	Status            string `json:"-" gorm:"type:varchar(16);not null;index"`
-	ChannelID         int    `json:"-" gorm:"not null;default:0;index"`
-	CreatedAt         int64  `json:"-" gorm:"bigint"`
-	UpdatedAt         int64  `json:"-" gorm:"bigint"`
+	// ChannelID 保留首次登记该素材库的渠道，作为历史兼容和审计信息，不代表唯一所属渠道。
+	ChannelID int   `json:"-" gorm:"not null;default:0;index"`
+	CreatedAt int64 `json:"-" gorm:"bigint"`
+	UpdatedAt int64 `json:"-" gorm:"bigint"`
 }
 
-// EnsureMaterialLibrary 幂等登记渠道级素材库身份。
+// EnsureMaterialLibrary 幂等登记物理素材库身份。
 func EnsureMaterialLibrary(identityHash, compatibilityHash, provider, region string, channelID int) (*MaterialLibrary, error) {
 	identityHash = strings.TrimSpace(identityHash)
 	compatibilityHash = strings.TrimSpace(compatibilityHash)
@@ -63,7 +64,7 @@ func EnsureMaterialLibrary(identityHash, compatibilityHash, provider, region str
 				return err
 			}
 		}
-		if current.Provider != provider || current.CompatibilityHash != compatibilityHash || current.ChannelID != channelID {
+		if current.Provider != provider || current.CompatibilityHash != compatibilityHash {
 			return ErrMaterialLibraryConflict
 		}
 		updates := map[string]any{}
@@ -134,4 +135,62 @@ func normalizeMaterialLibraryRegion(region string) (string, error) {
 		return "", ErrMaterialLibraryInvalid
 	}
 	return region, nil
+}
+
+// MaterialLibraryChannel 保存物理素材库可由哪些渠道访问。
+// 同一素材库可以对应多个视频渠道，例如同一套素材凭证下拆分的不同模型渠道。
+type MaterialLibraryChannel struct {
+	ID                int    `json:"-" gorm:"primaryKey"`
+	MaterialLibraryID int    `json:"-" gorm:"not null;uniqueIndex:idx_material_library_channels_scope,priority:1;index"`
+	ChannelID         int    `json:"-" gorm:"not null;uniqueIndex:idx_material_library_channels_scope,priority:2;index"`
+	Provider          string `json:"-" gorm:"type:varchar(64);not null;index"`
+	CreatedAt         int64  `json:"-" gorm:"bigint"`
+	UpdatedAt         int64  `json:"-" gorm:"bigint"`
+}
+
+func (MaterialLibraryChannel) TableName() string {
+	return "material_library_channels"
+}
+
+// EnsureMaterialLibraryChannel 幂等登记渠道与物理素材库的关联。
+func EnsureMaterialLibraryChannel(materialLibraryID, channelID int, provider string) error {
+	provider = strings.TrimSpace(provider)
+	if materialLibraryID <= 0 || channelID <= 0 || provider == "" {
+		return ErrMaterialLibraryInvalid
+	}
+	now := common.GetTimestamp()
+	association := &MaterialLibraryChannel{
+		MaterialLibraryID: materialLibraryID, ChannelID: channelID, Provider: provider,
+		CreatedAt: now, UpdatedAt: now,
+	}
+	return DB.Clauses(clause.OnConflict{DoNothing: true}).Create(association).Error
+}
+
+// ListMaterialLibraryChannelIDs 返回素材库已登记的渠道，并始终保留当前调用渠道作为兜底。
+func ListMaterialLibraryChannelIDs(materialLibraryID int, provider string, currentChannelID int) ([]int, error) {
+	provider = strings.TrimSpace(provider)
+	if materialLibraryID <= 0 || provider == "" || currentChannelID <= 0 {
+		return nil, ErrMaterialLibraryInvalid
+	}
+	var associations []MaterialLibraryChannel
+	if err := DB.Select("channel_id").Where("material_library_id = ? and provider = ?", materialLibraryID, provider).
+		Find(&associations).Error; err != nil {
+		return nil, err
+	}
+	result := make([]int, 0, len(associations)+1)
+	seen := make(map[int]struct{}, len(associations)+1)
+	for _, association := range associations {
+		if association.ChannelID <= 0 {
+			continue
+		}
+		if _, exists := seen[association.ChannelID]; exists {
+			continue
+		}
+		seen[association.ChannelID] = struct{}{}
+		result = append(result, association.ChannelID)
+	}
+	if _, exists := seen[currentChannelID]; !exists {
+		result = append(result, currentChannelID)
+	}
+	return result, nil
 }

@@ -37,7 +37,7 @@ func setupVVDanceAssetTestDB(t *testing.T) {
 	model.DB = db
 	model.LOG_DB = db
 	require.NoError(t, db.AutoMigrate(
-		&model.Channel{}, &model.MaterialLibrary{}, &model.VideoAsset{}, &model.VideoAssetBinding{},
+		&model.Channel{}, &model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAsset{}, &model.VideoAssetBinding{},
 		&model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetFallbackGroup{},
 		&model.SystemTask{}, &model.SystemTaskLock{},
 	))

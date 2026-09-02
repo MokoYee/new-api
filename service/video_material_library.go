@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -14,6 +13,7 @@ import (
 
 var resolvedVideoMaterialLibraryCache sync.Map
 var videoMaterialLibraryRegionCache sync.Map
+var videoMaterialLibraryChannelCache sync.Map
 
 type resolvedVideoMaterialLibrary struct {
 	record *model.MaterialLibrary
@@ -28,13 +28,16 @@ func resolveVideoMaterialLibrary(channel *model.Channel, adapter videoMaterialAd
 	if err != nil {
 		return nil, err
 	}
-	identityKey, err := materialLibraryIdentity(adapter.Provider(), "channel", strconv.Itoa(channel.Id), compatibilityKey)
+	identityKey, err := materialLibraryIdentity(adapter.Provider(), "physical", compatibilityKey)
 	if err != nil {
 		return nil, err
 	}
 	cacheKey := fmt.Sprintf("%d:%s:%s:%s", channel.Id, adapter.Provider(), identityKey, compatibilityKey)
 	if cached, ok := resolvedVideoMaterialLibraryCache.Load(cacheKey); ok {
 		if library, valid := cached.(*resolvedVideoMaterialLibrary); valid && library != nil && library.record != nil {
+			if err := ensureVideoMaterialLibraryChannel(library.record.ID, channel.Id, adapter.Provider(), cacheKey); err != nil {
+				return nil, err
+			}
 			return library, nil
 		}
 	}
@@ -49,16 +52,31 @@ func resolveVideoMaterialLibrary(channel *model.Channel, adapter videoMaterialAd
 	if record.Region != "" {
 		videoMaterialLibraryRegionCache.Store(identityKey, record.Region)
 	}
+	if err := ensureVideoMaterialLibraryChannel(record.ID, channel.Id, adapter.Provider(), cacheKey); err != nil {
+		return nil, err
+	}
 	resolved := &resolvedVideoMaterialLibrary{record: record, key: identityKey}
 	resolvedVideoMaterialLibraryCache.Store(cacheKey, resolved)
 	return resolved, nil
+}
+
+func ensureVideoMaterialLibraryChannel(materialLibraryID, channelID int, provider, cacheKey string) error {
+	key := fmt.Sprintf("%p:%s", model.DB, cacheKey)
+	if _, exists := videoMaterialLibraryChannelCache.Load(key); exists {
+		return nil
+	}
+	if err := model.EnsureMaterialLibraryChannel(materialLibraryID, channelID, provider); err != nil {
+		return err
+	}
+	videoMaterialLibraryChannelCache.Store(key, struct{}{})
+	return nil
 }
 
 func videoMaterialLibraryChannelIDs(library *resolvedVideoMaterialLibrary, current *model.Channel) ([]int, error) {
 	if library == nil || library.record == nil || current == nil {
 		return nil, fmt.Errorf("material library is invalid")
 	}
-	return []int{current.Id}, nil
+	return model.ListMaterialLibraryChannelIDs(library.record.ID, library.record.Provider, current.Id)
 }
 
 func registerPrimaryVideoAssetGroupBinding(channel *model.Channel, adapter videoMaterialAdapter, group *model.VideoAssetGroup) (*model.VideoAssetGroupMaterialBinding, error) {

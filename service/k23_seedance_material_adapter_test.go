@@ -153,7 +153,7 @@ func TestK23VisualValidationUsesOfficialActionContract(t *testing.T) {
 
 func TestK23UngroupedAssetReusesInternalFallbackGroup(t *testing.T) {
 	require.NoError(t, model.DB.AutoMigrate(
-		&model.MaterialLibrary{}, &model.VideoAssetFallbackGroup{}, &model.VideoAsset{},
+		&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetFallbackGroup{}, &model.VideoAsset{},
 		&model.VideoAssetBinding{}, &model.VideoAssetGroupMaterialBinding{},
 	))
 	t.Cleanup(func() {

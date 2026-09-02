@@ -698,7 +698,7 @@ func TestUnifiedVideoMaterialUngroupedAssetDTOOmitsGroupID(t *testing.T) {
 func TestUnifiedVideoMaterialGroupTitleOnlyAppearsInList(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(
-		&model.MaterialLibrary{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
+		&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
 	))
 	group := &model.VideoAssetGroup{
 		PublicGroupID:   "group-title-contract",
@@ -750,7 +750,7 @@ func TestUnifiedVideoMaterialGroupTitleOnlyAppearsInList(t *testing.T) {
 func TestUnifiedVideoMaterialListGroupsFallsBackForMixedRegions(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(
-		&model.MaterialLibrary{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
+		&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
 	))
 	for index, region := range []string{"ap-southeast-1", "eu-west-1"} {
 		channelID := 20 + index
@@ -788,7 +788,7 @@ func TestUnifiedVideoMaterialListGroupsFallsBackForMixedRegions(t *testing.T) {
 
 func TestUnifiedVideoMaterialListAssetsUsesLibraryRegionProjection(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.MaterialLibrary{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}))
 	library, err := model.EnsureMaterialLibrary(
 		strings.Repeat("5", 64), strings.Repeat("6", 64), model.VideoAssetProviderTurboVideo, "ap-southeast-1", 30,
 	)

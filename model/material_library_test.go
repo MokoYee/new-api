@@ -10,7 +10,7 @@ import (
 )
 
 func TestMaterialLibraryRejectsIncompatibleIdentity(t *testing.T) {
-	require.NoError(t, DB.AutoMigrate(&MaterialLibrary{}))
+	require.NoError(t, DB.AutoMigrate(&MaterialLibrary{}, &MaterialLibraryChannel{}))
 	identity := strings.Repeat("a", 63) + "1"
 	require.NoError(t, DB.Where("identity_hash = ?", identity).Delete(&MaterialLibrary{}).Error)
 	t.Cleanup(func() { _ = DB.Where("identity_hash = ?", identity).Delete(&MaterialLibrary{}).Error })
@@ -26,12 +26,18 @@ func TestMaterialLibraryRejectsIncompatibleIdentity(t *testing.T) {
 
 	_, err = EnsureMaterialLibrary(identity, strings.Repeat("c", 64), VideoAssetProviderTurboVideo, "", 91001)
 	assert.ErrorIs(t, err, ErrMaterialLibraryConflict)
-	_, err = EnsureMaterialLibrary(identity, strings.Repeat("b", 64), VideoAssetProviderTurboVideo, "", 91002)
-	assert.ErrorIs(t, err, ErrMaterialLibraryConflict)
+	shared, err := EnsureMaterialLibrary(identity, strings.Repeat("b", 64), VideoAssetProviderTurboVideo, "", 91002)
+	require.NoError(t, err)
+	assert.Equal(t, first.ID, shared.ID)
+	require.NoError(t, EnsureMaterialLibraryChannel(first.ID, 91001, VideoAssetProviderTurboVideo))
+	require.NoError(t, EnsureMaterialLibraryChannel(first.ID, 91002, VideoAssetProviderTurboVideo))
+	channelIDs, err := ListMaterialLibraryChannelIDs(first.ID, VideoAssetProviderTurboVideo, 91003)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []int{91001, 91002, 91003}, channelIDs)
 }
 
 func TestMaterialLibraryRegionKeepsFirstObservedSnapshot(t *testing.T) {
-	require.NoError(t, DB.AutoMigrate(&MaterialLibrary{}))
+	require.NoError(t, DB.AutoMigrate(&MaterialLibrary{}, &MaterialLibraryChannel{}))
 	identity := strings.Repeat("d", 64)
 	require.NoError(t, DB.Where("identity_hash = ?", identity).Delete(&MaterialLibrary{}).Error)
 	t.Cleanup(func() { _ = DB.Where("identity_hash = ?", identity).Delete(&MaterialLibrary{}).Error })

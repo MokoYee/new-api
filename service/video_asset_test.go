@@ -39,7 +39,7 @@ func setupVideoAssetServiceTestDB(t *testing.T) {
 	model.DB = db
 	model.LOG_DB = db
 	require.NoError(t, db.AutoMigrate(
-		&model.Channel{}, &model.Ability{}, &model.MaterialLibrary{}, &model.VideoAsset{},
+		&model.Channel{}, &model.Ability{}, &model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAsset{},
 		&model.VideoAssetBinding{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
 	))
 

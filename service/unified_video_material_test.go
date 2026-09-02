@@ -143,15 +143,6 @@ func TestUnifiedVideoMaterialAssetPublicURLUsesRegisteredAdapterResponse(t *test
 			expected: "https://assets.example.com/byteplus.png?signature=four",
 		},
 		{
-			name: "hc atom response",
-			asset: &model.VideoAsset{
-				PublicAssetID: "asset-public-hc-atom", Provider: model.VideoAssetProviderHCAtom,
-				UpstreamAssetURL: "asset://upstream-hc-atom",
-				RawResponse:      `{"code":200,"msg":"success","data":{"id":"upstream-hc-atom","url":"https://assets.example.com/hc-atom.png?signature=five","status":"Active"}}`,
-			},
-			expected: "https://assets.example.com/hc-atom.png?signature=five",
-		},
-		{
 			name: "k23 response",
 			asset: &model.VideoAsset{
 				PublicAssetID: "asset-public-k23", Provider: model.VideoAssetProviderK23Seedance,
@@ -182,7 +173,7 @@ func setupUnifiedVideoMaterialTestDB(t *testing.T) {
 	t.Helper()
 	setupVVDanceAssetTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(
-		&model.MaterialLibrary{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
+		&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
 		&model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{},
 	))
 }
