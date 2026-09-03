@@ -1,9 +1,45 @@
 package model
 
 import (
+	"strings"
+
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 )
+
+// HasAbilityForGroupsModel 判断模型是否在指定分组中配置过渠道能力。
+// 它保留禁用渠道，用于区分“模型不存在”和“模型存在但渠道暂不可用”。
+func HasAbilityForGroupsModel(groups []string, modelName string) (bool, error) {
+	modelName = strings.TrimSpace(modelName)
+	if modelName == "" || len(groups) == 0 {
+		return false, nil
+	}
+	uniqueGroups := make([]string, 0, len(groups))
+	seenGroups := make(map[string]struct{}, len(groups))
+	for _, group := range groups {
+		group = strings.TrimSpace(group)
+		if group == "" {
+			continue
+		}
+		if _, exists := seenGroups[group]; exists {
+			continue
+		}
+		seenGroups[group] = struct{}{}
+		uniqueGroups = append(uniqueGroups, group)
+	}
+	if len(uniqueGroups) == 0 {
+		return false, nil
+	}
+	models := []string{modelName}
+	if normalized := ratio_setting.FormatMatchingModelName(modelName); normalized != "" && normalized != modelName {
+		models = append(models, normalized)
+	}
+	var count int64
+	err := DB.Model(&Ability{}).
+		Where(map[string]any{"group": uniqueGroups, "model": models}).
+		Count(&count).Error
+	return count > 0, err
+}
 
 func HasEnabledChannelTypeForGroupModel(group string, modelName string, channelType int) (bool, error) {
 	ids, err := GetEnabledChannelIDsForGroupModel(group, modelName)

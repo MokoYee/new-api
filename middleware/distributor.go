@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -142,6 +143,9 @@ func Distribute() func(c *gin.Context) {
 						Retry:       common.GetPointer(0),
 					})
 					if err != nil {
+						if abortVolcArkUnavailableModel(c, usingGroup, modelRequest.Model) {
+							return
+						}
 						showGroup := usingGroup
 						if usingGroup == "auto" {
 							showGroup = fmt.Sprintf("auto(%s)", selectGroup)
@@ -156,6 +160,9 @@ func Distribute() func(c *gin.Context) {
 						return
 					}
 					if channel == nil {
+						if abortVolcArkUnavailableModel(c, usingGroup, modelRequest.Model) {
+							return
+						}
 						abortWithOpenAiMessage(c, http.StatusServiceUnavailable, i18n.T(c, i18n.MsgDistributorNoAvailableChannel, map[string]any{"Group": usingGroup, "Model": modelRequest.Model}), types.ErrorCodeModelNotFound)
 						return
 					}
@@ -169,6 +176,43 @@ func Distribute() func(c *gin.Context) {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
 	}
+}
+
+func abortVolcArkUnavailableModel(c *gin.Context, usingGroup, modelName string) bool {
+	usingGroup = strings.TrimSpace(usingGroup)
+	modelName = strings.TrimSpace(modelName)
+	if c == nil || c.Request == nil || usingGroup == "" || modelName == "" || !relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path) {
+		return false
+	}
+	groups := []string{usingGroup}
+	if usingGroup == "auto" {
+		groups = service.GetRequestAutoGroups(c, common.GetContextKeyString(c, constant.ContextKeyUserGroup))
+	}
+	if len(groups) == 0 {
+		return false
+	}
+	configured, err := model.HasAbilityForGroupsModel(groups, modelName)
+	if err != nil || configured {
+		return false
+	}
+	requestID := strings.TrimSpace(c.GetString(common.RequestIdKey))
+	if requestID == "" {
+		requestID = common.NewRequestId()
+		c.Set(common.RequestIdKey, requestID)
+	}
+	param := ""
+	c.JSON(http.StatusBadRequest, taskdto.VolcArkTaskErrorResponse{Error: taskdto.VolcArkTaskError{
+		Code: "InvalidEndpointOrModel.NotFound",
+		Message: common.MessageWithRequestId(
+			fmt.Sprintf("The model or endpoint %s does not exist or you do not have access to it.", strings.TrimSpace(modelName)),
+			requestID,
+		),
+		Param: &param,
+		Type:  taskdto.VolcArkTaskErrorType(http.StatusBadRequest),
+	}})
+	c.Abort()
+	logger.LogError(c.Request.Context(), fmt.Sprintf("user %d | Ark video model is not configured for the current group: %q", c.GetInt("id"), modelName))
+	return true
 }
 
 // channelSupportsRequestPath reports whether a channel can serve the request path.
