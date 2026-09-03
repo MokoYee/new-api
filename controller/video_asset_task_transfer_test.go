@@ -83,6 +83,24 @@ func TestRewriteVideoAssetValueForTaskRejectsDifferentUser(t *testing.T) {
 	assert.Empty(t, rewrites)
 }
 
+func TestRewriteVideoAssetValueForTaskCollectsUnknownOfficialPublicAsset(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	payload := any(map[string]any{"url": "asset://asset-20260903000100-official"})
+	rewrites := make([]videoAssetRewrite, 0, 1)
+	publicAssetIDs := make(map[string]struct{})
+
+	err := rewriteVideoAssetValueForTaskWithPublicAssets(7, 2405, true, true, &payload, &rewrites, publicAssetIDs)
+
+	require.NoError(t, err)
+	assert.Empty(t, rewrites)
+	assert.Equal(t, map[string]struct{}{"asset-20260903000100-official": {}}, publicAssetIDs)
+	assert.Equal(t, "asset://asset-20260903000100-official", payload.(map[string]any)["url"])
+
+	ordinaryPayload := any(map[string]any{"url": "asset://asset-20260903000100-official"})
+	ordinaryRewrites := make([]videoAssetRewrite, 0, 1)
+	assert.Error(t, rewriteVideoAssetValueForTask(7, 2405, true, true, &ordinaryPayload, &ordinaryRewrites))
+}
+
 func TestResolveVideoAssetsForTaskTransfersCrossTokenAssetBeforeSubmission(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	const modelName = "doubao-seedance-2-0"

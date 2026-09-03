@@ -51,14 +51,42 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		}
 	}
 	rewrites := make([]videoAssetRewrite, 0)
-	if err := rewriteVideoAssetValueForTask(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, officialVideoTask, &payload, &rewrites); err != nil {
+	publicAssetIDs := make(map[string]struct{})
+	if err := rewriteVideoAssetValueForTaskWithPublicAssets(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, officialVideoTask, &payload, &rewrites, publicAssetIDs); err != nil {
 		return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
 	}
-	if len(rewrites) == 0 {
+	if len(rewrites) == 0 && len(publicAssetIDs) == 0 {
 		resetVideoAssetRequestBody(c, storage)
 		return nil
 	}
+	publicAssetIDList := make([]string, 0, len(publicAssetIDs))
+	for assetID := range publicAssetIDs {
+		publicAssetIDList = append(publicAssetIDList, assetID)
+	}
+	if len(rewrites) == 0 {
+		channel, _, allowedGroup, selectionErr := service.SelectUnifiedVideoTaskChannel(c, info.OriginModelName)
+		if selectionErr != nil {
+			return service.TaskErrorWrapperLocal(selectionErr, selectionErr.Code, selectionErr.StatusCode)
+		}
+		if !service.TokenCanUseModel(c, info.OriginModelName) {
+			return service.TaskErrorWrapperLocal(fmt.Errorf("token is not allowed to use model %s", info.OriginModelName), "model_forbidden", http.StatusForbidden)
+		}
+		if validationErr := service.ValidateSeedancePublicAssetsForTask(c.Request.Context(), channel, publicAssetIDList, c.GetString(common.RequestIdKey)); validationErr != nil {
+			return service.TaskErrorWrapperLocal(validationErr, validationErr.Code, validationErr.StatusCode)
+		}
+		if info.TaskRelayInfo == nil {
+			info.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
+		}
+		info.TaskRelayInfo.VideoAssetRepairOriginalBody = nil
+		info.TaskRelayInfo.VideoAssetRepairBindings = nil
+		info.TaskRelayInfo.VideoAssetRepairCachedBindings = nil
+		info.TaskRelayInfo.VideoAssetRepairTargetChannel = 0
+		info.TaskRelayInfo.VideoAssetRepairTargetProvider = ""
+		resetVideoAssetRequestBody(c, storage)
+		return lockUnifiedVideoTaskChannel(c, info, channel, allowedGroup)
+	}
 	prepareSeedanceTaskRequestSnapshot(c, body, rewrites)
+	appendSeedanceTaskRequestPublicAssetIDs(c, publicAssetIDList)
 	crossTokenTransferSources := collectTaskTransferSources(rewrites)
 	requiresTaskTransfer := len(crossTokenTransferSources) > 0
 	if officialVideoTask {
@@ -171,6 +199,11 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if !service.TokenCanUseModel(c, info.OriginModelName) {
 		return service.TaskErrorWrapperLocal(fmt.Errorf("token is not allowed to use model %s", info.OriginModelName), "model_forbidden", http.StatusForbidden)
 	}
+	if len(publicAssetIDList) > 0 {
+		if validationErr := service.ValidateSeedancePublicAssetsForTask(c.Request.Context(), channel, publicAssetIDList, c.GetString(common.RequestIdKey)); validationErr != nil {
+			return service.TaskErrorWrapperLocal(validationErr, validationErr.Code, validationErr.StatusCode)
+		}
+	}
 	taskTransferSources := collectTaskTransferSourcesForTarget(rewrites, channel.Id, provider)
 	requiresTaskTransfer = len(taskTransferSources) > 0
 	directAssets := make([]*model.VideoAsset, 0, len(rewrites)-len(taskTransferSources))
@@ -211,7 +244,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
 		}
 		refreshedRewrites := make([]videoAssetRewrite, 0, len(rewrites))
-		if err := rewriteVideoAssetValueForTask(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, officialVideoTask, &refreshedPayload, &refreshedRewrites); err != nil {
+		if err := rewriteVideoAssetValueForTaskWithPublicAssets(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, officialVideoTask, &refreshedPayload, &refreshedRewrites, make(map[string]struct{})); err != nil {
 			return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
 		}
 		if len(refreshedRewrites) != len(rewrites) {
@@ -393,6 +426,10 @@ func rewriteVideoAssetValue(userID, tokenID int, strict bool, value *any, rewrit
 }
 
 func rewriteVideoAssetValueForTask(userID, tokenID int, strict, allowSameUserTaskTransfer bool, value *any, rewrites *[]videoAssetRewrite) error {
+	return rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID, strict, allowSameUserTaskTransfer, value, rewrites, nil)
+}
+
+func rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID int, strict, allowSameUserTaskTransfer bool, value *any, rewrites *[]videoAssetRewrite, publicAssetIDs map[string]struct{}) error {
 	switch typed := (*value).(type) {
 	case map[string]any:
 		for key, child := range typed {
@@ -409,11 +446,17 @@ func rewriteVideoAssetValueForTask(userID, tokenID int, strict, allowSameUserTas
 					continue
 				}
 				if strict {
+					if allowSameUserTaskTransfer && publicAssetIDs != nil {
+						if assetID := model.NormalizeSeedancePublicAssetID(str); assetID != "" {
+							publicAssetIDs[assetID] = struct{}{}
+							continue
+						}
+					}
 					return fmt.Errorf("asset does not exist or is not accessible")
 				}
 			}
 			childAny := child
-			if err := rewriteVideoAssetValueForTask(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites); err != nil {
+			if err := rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites, publicAssetIDs); err != nil {
 				return err
 			}
 			typed[key] = childAny
@@ -433,11 +476,17 @@ func rewriteVideoAssetValueForTask(userID, tokenID int, strict, allowSameUserTas
 					continue
 				}
 				if strict {
+					if allowSameUserTaskTransfer && publicAssetIDs != nil {
+						if assetID := model.NormalizeSeedancePublicAssetID(str); assetID != "" {
+							publicAssetIDs[assetID] = struct{}{}
+							continue
+						}
+					}
 					return fmt.Errorf("asset does not exist or is not accessible")
 				}
 			}
 			childAny := child
-			if err := rewriteVideoAssetValueForTask(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites); err != nil {
+			if err := rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites, publicAssetIDs); err != nil {
 				return err
 			}
 			typed[i] = childAny

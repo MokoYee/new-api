@@ -384,6 +384,10 @@ func (a vvdanceVideoMaterialAdapter) RefreshAsset(ctx context.Context, channel *
 	return refreshVVDanceMaterialAsset(ctx, client, asset)
 }
 
+func (a vvdanceVideoMaterialAdapter) VerifyPublicAsset(ctx context.Context, channel *model.Channel, upstreamAssetID string) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
+	return a.RefreshAsset(ctx, channel, &model.VideoAsset{UpstreamAssetID: upstreamAssetID})
+}
+
 func (a vvdanceVideoMaterialAdapter) UpdateAsset(ctx context.Context, channel *model.Channel, upstreamAssetID, name string) *videoMaterialAdapterError {
 	if strings.TrimSpace(upstreamAssetID) == "" {
 		return nil

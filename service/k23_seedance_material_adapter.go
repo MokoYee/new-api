@@ -542,6 +542,10 @@ func (a k23SeedanceVideoMaterialAdapter) RefreshAsset(ctx context.Context, chann
 	return binding, nil
 }
 
+func (a k23SeedanceVideoMaterialAdapter) VerifyPublicAsset(ctx context.Context, channel *model.Channel, upstreamAssetID string) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
+	return a.RefreshAsset(ctx, channel, &model.VideoAsset{UpstreamAssetID: upstreamAssetID})
+}
+
 func (a k23SeedanceVideoMaterialAdapter) UpdateAsset(ctx context.Context, channel *model.Channel, upstreamAssetID, name string) *videoMaterialAdapterError {
 	upstreamAssetID = strings.TrimSpace(upstreamAssetID)
 	if upstreamAssetID == "" {

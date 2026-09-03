@@ -44,7 +44,7 @@ func setupVideoAssetResolveTestDB(t *testing.T) {
 	model.LOG_DB = db
 	require.NoError(t, db.AutoMigrate(
 		&model.Channel{}, &model.Ability{}, &model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{},
-		&model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetBinding{}, &model.VideoAsset{},
+		&model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetBinding{}, &model.VideoAsset{}, &model.SeedancePublicAsset{},
 	))
 
 	t.Cleanup(func() {
@@ -148,6 +148,47 @@ func TestOfficialVideoTaskRejectsUnknownTurboAsset(t *testing.T) {
 
 	require.NotNil(t, taskErr)
 	require.Equal(t, "resolve_video_assets_failed", taskErr.Code)
+}
+
+func TestOfficialVideoTaskAllowsVerifiedVVDancePublicAsset(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	const (
+		modelName = "dreamina-seedance-2-0-260128"
+		assetID   = "asset-20260903000100-official"
+		channelID = 2499
+	)
+	var verifyCalls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		verifyCalls.Add(1)
+		require.Equal(t, "GetAsset", r.URL.Query().Get("Action"))
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		require.JSONEq(t, `{"ProjectName":"default","Id":"`+assetID+`"}`, string(body))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"` + assetID + `","Status":"Active"}}`))
+	}))
+	t.Cleanup(server.Close)
+	insertVideoAssetResolveChannel(t, channelID, "default", modelName)
+	setting, err := common.Marshal(relaydto.ChannelSettings{AssetRegion: "cn-beijing"})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelID).Updates(map[string]any{
+		"type": constant.ChannelTypeVVDance, "key": "api-key|api-secret", "base_url": server.URL, "setting": string(setting),
+	}).Error)
+
+	for range 2 {
+		ctx := newVideoAssetResolveContext(t, `{"model":"`+modelName+`","content":[{"type":"image_url","image_url":{"url":"asset://`+assetID+`"}}]}`)
+		ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+		info := &relaycommon.RelayInfo{OriginModelName: modelName}
+
+		taskErr := resolveVideoAssetsForTask(ctx, info)
+
+		require.Nil(t, taskErr)
+		locked, ok := info.LockedChannel.(*model.Channel)
+		require.True(t, ok)
+		require.Equal(t, channelID, locked.Id)
+		require.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://"+assetID)
+	}
+	require.Equal(t, int32(1), verifyCalls.Load())
 }
 
 func TestOfficialVideoTaskRefreshesTurboPendingAssetsBeforeRelay(t *testing.T) {

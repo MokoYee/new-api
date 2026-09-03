@@ -134,6 +134,12 @@ type videoMaterialTaskSubmitRefresher interface {
 	refreshPendingAssetOnTaskSubmit()
 }
 
+// videoMaterialPublicAssetVerifier 验证目标素材库是否可以读取一个未登记的
+// 官方公共素材 ID。只有实现该能力的适配器才能接收公共素材透传。
+type videoMaterialPublicAssetVerifier interface {
+	VerifyPublicAsset(ctx context.Context, channel *model.Channel, upstreamAssetID string) (*videoMaterialAssetBinding, *videoMaterialAdapterError)
+}
+
 // videoMaterialFallbackGroupProvider 为上游要求 GroupId 的适配器提供可复用的
 // 内部兜底组。统一编排负责调用，适配器负责其上游协议与素材库身份。
 type videoMaterialFallbackGroupProvider interface {

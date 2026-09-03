@@ -94,6 +94,33 @@ func prepareSeedanceTaskRequestSnapshot(c *gin.Context, body []byte, rewrites []
 	c.Set(seedanceTaskRequestAssetsKey, assets)
 }
 
+func appendSeedanceTaskRequestPublicAssetIDs(c *gin.Context, publicAssetIDs []string) {
+	if c == nil || len(publicAssetIDs) == 0 {
+		return
+	}
+	assets := make([]seedanceTaskAssetSnapshot, 0, len(publicAssetIDs))
+	if current, exists := c.Get(seedanceTaskRequestAssetsKey); exists {
+		assets, _ = current.([]seedanceTaskAssetSnapshot)
+	}
+	seen := make(map[string]struct{}, len(assets)+len(publicAssetIDs))
+	for _, asset := range assets {
+		seen[asset.AssetID] = struct{}{}
+	}
+	for _, value := range publicAssetIDs {
+		assetID := model.NormalizeSeedancePublicAssetID(value)
+		if assetID == "" {
+			continue
+		}
+		if _, exists := seen[assetID]; exists {
+			continue
+		}
+		seen[assetID] = struct{}{}
+		assets = append(assets, seedanceTaskAssetSnapshot{AssetID: assetID})
+	}
+	sort.Slice(assets, func(i, j int) bool { return assets[i].AssetID < assets[j].AssetID })
+	c.Set(seedanceTaskRequestAssetsKey, assets)
+}
+
 // logSeedanceTaskRequestSnapshot 仅追加 SAE 支持日志，不修改原有任务日志和数据库记录。
 func logSeedanceTaskRequestSnapshot(c *gin.Context, task *model.Task, info *relaycommon.RelayInfo, submitErr *taskdto.TaskError) {
 	if c == nil || info == nil || info.TaskRelayInfo == nil || c.GetBool(seedanceTaskRequestLogWrittenKey) {
