@@ -26,27 +26,15 @@ func TestResetStatusCode(t *testing.T) {
 		expectedCode     int
 	}{
 		{
-			name:             "map string value",
-			statusCode:       429,
-			statusCodeConfig: `{"429":"503"}`,
-			expectedCode:     503,
-		},
-		{
-			name:             "map string value with spaces",
-			statusCode:       429,
-			statusCodeConfig: `{"429":" 503 "}`,
-			expectedCode:     503,
-		},
-		{
-			name:             "map int value",
-			statusCode:       429,
-			statusCodeConfig: `{"429":503}`,
-			expectedCode:     503,
-		},
-		{
 			name:             "skip invalid string value",
 			statusCode:       429,
 			statusCodeConfig: `{"429":"bad-code"}`,
+			expectedCode:     429,
+		},
+		{
+			name:             "ignore scalar mapping without rule object",
+			statusCode:       429,
+			statusCodeConfig: `{"429":503}`,
 			expectedCode:     429,
 		},
 		{
@@ -80,6 +68,20 @@ func TestResetStatusCode(t *testing.T) {
 			statusCodeConfig: "{\"502\":{\"code\":\"400\",\"keyword\":\"quota exceeded\\ncontext window\"}}",
 			expectedCode:     400,
 		},
+		{
+			name:             "conditional mapping replaces error message",
+			statusCode:       429,
+			statusCodeConfig: `{"429":{"code":429,"keywords":["token-plan"],"passthrough_body":false,"custom_message":"Token plan quota exhausted."}}`,
+			errorMessage:     "Your token-plan 1-week quota has been exhausted.",
+			expectedCode:     429,
+		},
+		{
+			name:             "conditional custom message does not match keyword",
+			statusCode:       429,
+			statusCodeConfig: `{"429":{"code":429,"keywords":["token-plan"],"passthrough_body":false,"custom_message":"Token plan quota exhausted."}}`,
+			errorMessage:     "upstream rate limit exceeded",
+			expectedCode:     429,
+		},
 	}
 
 	for _, tc := range testCases {
@@ -97,8 +99,23 @@ func TestResetStatusCode(t *testing.T) {
 			}
 			ResetStatusCode(newAPIError, tc.statusCodeConfig)
 			require.Equal(t, tc.expectedCode, newAPIError.StatusCode)
+			if tc.name == "conditional mapping replaces error message" {
+				require.Equal(t, "Token plan quota exhausted.", newAPIError.Error())
+			}
 		})
 	}
+}
+
+func TestValidateStatusCodeMappingMessageOptions(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, ValidateStatusCodeMapping(`{"429":{"code":429,"passthrough_body":true}}`))
+	require.NoError(t, ValidateStatusCodeMapping(`{"429":{"code":429,"passthrough_body":false,"custom_message":"quota exhausted"}}`))
+	require.Error(t, ValidateStatusCodeMapping(`{"429":503}`))
+	require.Error(t, ValidateStatusCodeMapping(`{"429":"503"}`))
+	require.Error(t, ValidateStatusCodeMapping(`{"429":{"code":429,"passthrough_body":false}}`))
+	require.Error(t, ValidateStatusCodeMapping(`{"429":{"code":429,"custom_message":"quota exhausted"}}`))
+	require.Error(t, ValidateStatusCodeMapping(`{"429":{"code":429,"passthrough_body":"true"}}`))
 }
 
 func TestRelayErrorHandlerTruncatesInvalidJSONBodyInLog(t *testing.T) {

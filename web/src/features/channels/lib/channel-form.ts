@@ -138,12 +138,35 @@ function isOptionalStatusCodeMapping(value: string | undefined): boolean {
     return Object.entries(parsed).every(([from, to]) => {
       const fromCode = Number(from)
       const toCode = parseStatusCodeMappingTarget(to)
-      return (
+      if (
         Number.isInteger(fromCode) &&
         fromCode >= 100 &&
         fromCode <= 599 &&
-        toCode !== null
-      )
+        toCode !== null &&
+        isJsonObjectValue(to)
+      ) {
+        if (
+          'passthrough_body' in to &&
+          typeof to.passthrough_body !== 'boolean'
+        ) {
+          return false
+        }
+        if (
+          'custom_message' in to &&
+          (typeof to.custom_message !== 'string' ||
+            to.custom_message.trim().length > 512)
+        ) {
+          return false
+        }
+        if (to.passthrough_body === false) {
+          return (
+            typeof to.custom_message === 'string' &&
+            to.custom_message.trim().length > 0
+          )
+        }
+        return !('custom_message' in to)
+      }
+      return false
     })
   } catch {
     return false
@@ -201,7 +224,15 @@ function normalizeStatusCodeMapping(value: string | undefined): string {
     const parsed = JSON.parse(value)
     if (!isJsonObjectValue(parsed)) return value
 
-    const normalized: Record<string, { code: string; keywords?: string[] }> = {}
+    const normalized: Record<
+      string,
+      {
+        code: string
+        keywords?: string[]
+        passthrough_body?: boolean
+        custom_message?: string
+      }
+    > = {}
     for (const [from, mapping] of Object.entries(parsed)) {
       const fromCode = Number(from.trim())
       const toCode = parseStatusCodeMappingTarget(mapping)
@@ -209,14 +240,48 @@ function normalizeStatusCodeMapping(value: string | undefined): string {
         !Number.isInteger(fromCode) ||
         fromCode < 100 ||
         fromCode > 599 ||
-        toCode === null
+        toCode === null ||
+        !isJsonObjectValue(mapping)
       ) {
         return value
       }
       const keywords = parseStatusCodeMappingKeywords(mapping)
+      const passthroughBody = isJsonObjectValue(mapping)
+        ? mapping.passthrough_body
+        : undefined
+      const customMessage = isJsonObjectValue(mapping)
+        ? mapping.custom_message
+        : undefined
+      if (
+        passthroughBody !== undefined &&
+        typeof passthroughBody !== 'boolean'
+      ) {
+        return value
+      }
+      if (
+        customMessage !== undefined &&
+        (typeof customMessage !== 'string' || customMessage.trim().length > 512)
+      ) {
+        return value
+      }
+      if (
+        passthroughBody === false &&
+        (typeof customMessage !== 'string' || !customMessage.trim())
+      ) {
+        return value
+      }
+      if (customMessage !== undefined && passthroughBody !== false) {
+        return value
+      }
       normalized[String(fromCode)] = {
         code: String(toCode),
         ...(keywords.length > 0 ? { keywords } : {}),
+        ...(passthroughBody !== undefined
+          ? { passthrough_body: passthroughBody }
+          : {}),
+        ...(passthroughBody === false && typeof customMessage === 'string'
+          ? { custom_message: customMessage.trim() }
+          : {}),
       }
     }
     return JSON.stringify(normalized, null, 2)

@@ -488,6 +488,9 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	if channel == nil {
 		return fmt.Errorf("channel cannot be empty")
 	}
+	if err := service.ValidateStatusCodeMapping(channel.GetStatusCodeMapping()); err != nil {
+		return fmt.Errorf("状态码映射格式错误：%s", err.Error())
+	}
 
 	// 校验 channel settings
 	if err := channel.ValidateSettings(); err != nil {

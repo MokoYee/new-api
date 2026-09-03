@@ -21,6 +21,7 @@ import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 
@@ -35,6 +36,8 @@ type StatusCodeMappingRow = {
   fromCode: string
   toCode: string
   keywords: string
+  passthroughBody: boolean
+  customMessage: string
 }
 
 const STATUS_CODE_MAPPING_TEMPLATE = {
@@ -50,6 +53,10 @@ function nextRowId() {
   return rowIdSequence
 }
 
+function isJsonObjectValue(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 function parseStatusCodeTarget(value: unknown): string {
   if (typeof value === 'number' && Number.isInteger(value)) return String(value)
   if (typeof value === 'string') return value
@@ -60,6 +67,11 @@ function parseStatusCodeTarget(value: unknown): string {
     if (target) return target
   }
   return ''
+}
+
+function parseStatusCodeRuleTarget(value: unknown): string {
+  if (!isJsonObjectValue(value)) return ''
+  return parseStatusCodeTarget(value)
 }
 
 function splitKeywords(value: string): string[] {
@@ -91,8 +103,18 @@ function parseStatusRows(value: string): StatusCodeMappingRow[] | null {
       ([fromCode, mapping]) => ({
         id: nextRowId(),
         fromCode,
-        toCode: parseStatusCodeTarget(mapping),
+        toCode: parseStatusCodeRuleTarget(mapping),
         keywords: parseStatusCodeKeywords(mapping).join('\n'),
+        passthroughBody:
+          !isJsonObjectValue(mapping) ||
+          typeof mapping.passthrough_body !== 'boolean'
+            ? true
+            : mapping.passthrough_body,
+        customMessage:
+          isJsonObjectValue(mapping) &&
+          typeof mapping.custom_message === 'string'
+            ? mapping.custom_message
+            : '',
       })
     )
   } catch {
@@ -107,9 +129,12 @@ function stringifyStatusRows(rows: StatusCodeMappingRow[]): string {
     const toCode = row.toCode.trim()
     if (!fromCode || !toCode) continue
     const keywords = splitKeywords(row.keywords)
+    const customMessage = row.customMessage.trim()
     mapping[fromCode] = {
       code: toCode,
       ...(keywords.length > 0 ? { keywords } : {}),
+      passthrough_body: row.passthroughBody,
+      ...(!row.passthroughBody ? { custom_message: customMessage } : {}),
     }
   }
   return Object.keys(mapping).length > 0 ? JSON.stringify(mapping, null, 2) : ''
@@ -230,16 +255,17 @@ export function StatusCodeMappingEditor(props: EditorProps) {
             </div>
           ) : (
             <div className='space-y-2'>
-              <div className='text-muted-foreground hidden grid-cols-[7rem_7rem_minmax(0,1fr)_2.5rem] gap-2 text-sm font-medium md:grid'>
+              <div className='text-muted-foreground hidden grid-cols-[7rem_7rem_minmax(0,1fr)_minmax(13rem,1fr)_2.5rem] gap-2 text-sm font-medium md:grid'>
                 <div>{t('Original Code')}</div>
                 <div>{t('Mapped Code')}</div>
                 <div>{t('Keywords')}</div>
+                <div>{t('Error Message')}</div>
                 <div />
               </div>
               {rows.map((row) => (
                 <div
                   key={row.id}
-                  className='grid grid-cols-1 gap-2 md:grid-cols-[7rem_7rem_minmax(0,1fr)_2.5rem]'
+                  className='grid grid-cols-1 gap-2 md:grid-cols-[7rem_7rem_minmax(0,1fr)_minmax(13rem,1fr)_2.5rem]'
                 >
                   <Input
                     value={row.fromCode}
@@ -287,6 +313,48 @@ export function StatusCodeMappingEditor(props: EditorProps) {
                     disabled={props.disabled}
                     className='min-h-10 resize-y'
                   />
+                  <div className='flex min-w-0 flex-col gap-2'>
+                    <label className='text-muted-foreground flex min-h-10 items-center gap-2 text-sm'>
+                      <Checkbox
+                        checked={row.passthroughBody}
+                        onCheckedChange={(checked) =>
+                          syncRows(
+                            rows.map((item) =>
+                              item.id === row.id
+                                ? {
+                                    ...item,
+                                    passthroughBody: checked === true,
+                                  }
+                                : item
+                            )
+                          )
+                        }
+                        disabled={props.disabled}
+                        aria-label={t('Pass Through Upstream Error')}
+                      />
+                      <span>{t('Pass Through Upstream Error')}</span>
+                    </label>
+                    {!row.passthroughBody && (
+                      <Input
+                        value={row.customMessage}
+                        onChange={(event) =>
+                          syncRows(
+                            rows.map((item) =>
+                              item.id === row.id
+                                ? {
+                                    ...item,
+                                    customMessage: event.target.value,
+                                  }
+                                : item
+                            )
+                          )
+                        }
+                        placeholder={t('Custom Error Message')}
+                        disabled={props.disabled}
+                        aria-label={t('Custom Error Message')}
+                      />
+                    )}
+                  </div>
                   <Button
                     type='button'
                     variant='ghost'
@@ -317,6 +385,8 @@ export function StatusCodeMappingEditor(props: EditorProps) {
                   fromCode: '',
                   toCode: '',
                   keywords: '',
+                  passthroughBody: true,
+                  customMessage: '',
                 },
               ])
             }

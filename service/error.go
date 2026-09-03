@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -160,55 +161,123 @@ func ResetStatusCode(newApiErr *types.NewAPIError, statusCodeMappingStr string) 
 	if newApiErr == nil {
 		return
 	}
-	newApiErr.StatusCode = mappedStatusCode(newApiErr.StatusCode, newApiErr.Error(), statusCodeMappingStr)
+	statusCode, customMessage, matched := mappedStatusCodeAndMessage(newApiErr.StatusCode, newApiErr.Error(), statusCodeMappingStr)
+	newApiErr.StatusCode = statusCode
+	if matched && customMessage != "" {
+		newApiErr.Err = errors.New(customMessage)
+	}
 }
 
 func mappedStatusCode(statusCode int, errorMessage, statusCodeMappingStr string) int {
+	mapped, _, _ := mappedStatusCodeAndMessage(statusCode, errorMessage, statusCodeMappingStr)
+	return mapped
+}
+
+func mappedStatusCodeAndMessage(statusCode int, errorMessage, statusCodeMappingStr string) (int, string, bool) {
 	if statusCodeMappingStr == "" || statusCodeMappingStr == "{}" {
-		return statusCode
+		return statusCode, "", false
 	}
 	statusCodeMapping := make(map[string]any)
 	err := common.Unmarshal([]byte(statusCodeMappingStr), &statusCodeMapping)
 	if err != nil {
-		return statusCode
+		return statusCode, "", false
 	}
 	if statusCode == http.StatusOK {
-		return statusCode
+		return statusCode, "", false
 	}
 	codeStr := strconv.Itoa(statusCode)
 	if value, ok := statusCodeMapping[codeStr]; ok {
-		intCode, ok := parseStatusCodeMappingValueWithError(value, errorMessage)
+		intCode, customMessage, ok := parseStatusCodeMappingValueWithError(value, errorMessage)
 		if !ok {
-			return statusCode
+			return statusCode, "", false
 		}
-		return intCode
+		return intCode, customMessage, true
 	}
-	return statusCode
+	return statusCode, "", false
 }
 
-func parseStatusCodeMappingValueWithError(value any, errorMessage string) (int, bool) {
-	if intCode, ok := parseStatusCodeMappingValue(value); ok {
-		return intCode, true
-	}
+func parseStatusCodeMappingValueWithError(value any, errorMessage string) (int, string, bool) {
 	rule, ok := value.(map[string]any)
 	if !ok {
-		return 0, false
+		return 0, "", false
 	}
 	intCode, ok := parseStatusCodeConditionalTarget(rule)
 	if !ok {
-		return 0, false
+		return 0, "", false
 	}
 	keywords := parseStatusCodeConditionalKeywords(rule)
 	if len(keywords) == 0 {
-		return intCode, true
+		return intCode, parseStatusCodeCustomMessage(rule), true
 	}
 	normalizedMessage := strings.ToLower(errorMessage)
 	for _, keyword := range keywords {
 		if strings.Contains(normalizedMessage, strings.ToLower(keyword)) {
-			return intCode, true
+			return intCode, parseStatusCodeCustomMessage(rule), true
 		}
 	}
-	return 0, false
+	return 0, "", false
+}
+
+func parseStatusCodeCustomMessage(rule map[string]any) string {
+	passthrough, ok := rule["passthrough_body"].(bool)
+	if !ok || passthrough {
+		return ""
+	}
+	message, ok := rule["custom_message"].(string)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(message)
+}
+
+// ValidateStatusCodeMapping validates the channel-level response mapping at the API boundary.
+// Each top-level status code must use an object rule so matching can remain explicit.
+func ValidateStatusCodeMapping(value string) error {
+	value = strings.TrimSpace(value)
+	if value == "" || value == "{}" {
+		return nil
+	}
+	if len(value) > 1024 {
+		return fmt.Errorf("status code mapping cannot exceed 1024 bytes")
+	}
+	var mapping map[string]any
+	if err := common.Unmarshal([]byte(value), &mapping); err != nil || mapping == nil {
+		return fmt.Errorf("status code mapping must be a JSON object")
+	}
+	for fromCode, rawRule := range mapping {
+		parsedFromCode, err := strconv.Atoi(strings.TrimSpace(fromCode))
+		if err != nil || parsedFromCode < 100 || parsedFromCode > 599 {
+			return fmt.Errorf("status code mapping contains invalid original status code %q", fromCode)
+		}
+		rule, ok := rawRule.(map[string]any)
+		if !ok {
+			return fmt.Errorf("status code mapping target for %d must be an object", parsedFromCode)
+		}
+		targetCode, ok := parseStatusCodeConditionalTarget(rule)
+		if !ok || targetCode < 100 || targetCode > 599 {
+			return fmt.Errorf("status code mapping target for %d must be between 100 and 599", parsedFromCode)
+		}
+		if rawPassthrough, exists := rule["passthrough_body"]; exists {
+			if _, ok := rawPassthrough.(bool); !ok {
+				return fmt.Errorf("passthrough_body for %d must be a boolean", parsedFromCode)
+			}
+		}
+		if rawMessage, exists := rule["custom_message"]; exists {
+			message, ok := rawMessage.(string)
+			if !ok || utf8.RuneCountInString(strings.TrimSpace(message)) > 512 {
+				return fmt.Errorf("custom_message for %d must be at most 512 characters", parsedFromCode)
+			}
+		}
+		passthrough, hasPassthrough := rule["passthrough_body"].(bool)
+		message, hasMessage := rule["custom_message"].(string)
+		if hasPassthrough && !passthrough && strings.TrimSpace(message) == "" {
+			return fmt.Errorf("custom_message for %d is required when passthrough_body is false", parsedFromCode)
+		}
+		if hasMessage && (!hasPassthrough || passthrough) {
+			return fmt.Errorf("custom_message for %d requires passthrough_body to be false", parsedFromCode)
+		}
+	}
+	return nil
 }
 
 func parseStatusCodeConditionalTarget(rule map[string]any) (int, bool) {
