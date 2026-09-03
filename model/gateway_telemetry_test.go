@@ -126,7 +126,7 @@ func TestGetBillingEventsAfterContextReadsExistingConsumeLogs(t *testing.T) {
 		Quota:            770000,
 		PromptTokens:     10,
 		CompletionTokens: 20,
-		Other:            `{"is_task":true}`,
+		Other:            `{"is_task":true,"cache_read_tokens":123}`,
 	}
 	require.NoError(t, LOG_DB.Create(consume).Error)
 	require.NoError(t, LOG_DB.Create(&Log{
@@ -134,7 +134,7 @@ func TestGetBillingEventsAfterContextReadsExistingConsumeLogs(t *testing.T) {
 	}).Error)
 	require.NoError(t, LOG_DB.Create(&Log{
 		RequestId: "req-refund", CreatedAt: 3, Type: LogTypeRefund, UserId: 7,
-		ModelName: "dreamina-seedance-2-0", Quota: 1000, Other: `{"task_id":"task-1"}`,
+		ModelName: "dreamina-seedance-2-0", Quota: 1000, Other: `{"task_id":"task-1","cache_tokens":"45"}`,
 	}).Error)
 
 	rows, err := GetBillingEventsAfterContext(context.Background(), GatewayTelemetryCursor{}, 10)
@@ -148,9 +148,11 @@ func TestGetBillingEventsAfterContextReadsExistingConsumeLogs(t *testing.T) {
 	assert.Equal(t, int64(770000), rows[0].QuotaUnits)
 	assert.Equal(t, int64(10), rows[0].PromptTokens)
 	assert.Equal(t, int64(20), rows[0].CompletionTokens)
+	assert.Equal(t, int64(123), rows[0].CacheTokens)
 	assert.Equal(t, "refund", rows[1].BillingEventType)
 	assert.Equal(t, "task_refund", rows[1].BillingStage)
 	assert.Zero(t, rows[1].BusinessRequestCount)
+	assert.Equal(t, int64(45), rows[1].CacheTokens)
 
 	afterConsume, err := GetBillingEventsAfterContext(
 		context.Background(), GatewayTelemetryCursor{Id: int64(consume.Id)}, 10,

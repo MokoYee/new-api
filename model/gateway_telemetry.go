@@ -353,6 +353,7 @@ func billingEventsFromLogs(logs []Log) []BillingEvent {
 			QuotaUnits:           int64(log.Quota),
 			PromptTokens:         int64(log.PromptTokens),
 			CompletionTokens:     int64(log.CompletionTokens),
+			CacheTokens:          common.ParseBillingCacheReadTokens(log.Other).Value,
 		})
 	}
 	return rows
