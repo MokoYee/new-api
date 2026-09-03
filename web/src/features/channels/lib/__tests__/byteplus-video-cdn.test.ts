@@ -43,6 +43,17 @@ function bytePlusForm(videoCDNBaseURL: string) {
 }
 
 describe('Ark Seedance video CDN base URL', () => {
+  test('uses the default unified material region when it is empty', () => {
+    const form = bytePlusForm('')
+    form.asset_region = ''
+
+    assert.equal(channelFormSchema.safeParse(form).success, true)
+    assert.equal(
+      JSON.parse(buildSettingJSON(form)).asset_region,
+      'ap-southeast-1'
+    )
+  })
+
   test('persists a validated HTTPS origin in channel settings', () => {
     const form = bytePlusForm(' https://cdn.example.com/ ')
 

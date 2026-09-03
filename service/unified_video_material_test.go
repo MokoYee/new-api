@@ -1324,6 +1324,47 @@ func TestSelectUnifiedVideoMaterialChannelRejectsAmbiguousAndMultiKey(t *testing
 	assert.Equal(t, "asset_channel_unavailable", materialErr.Code)
 }
 
+func TestSelectUnifiedVideoMaterialChannelFiltersByRequestRegion(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 11, server.URL, "default", false)
+	insertVVDanceAssetTestChannel(t, 12, server.URL, "default", common.ChannelStatusEnabled)
+	regionSetting, err := common.Marshal(relaydto.ChannelSettings{AssetRegion: "ap-southeast-1"})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 12).Update("setting", string(regionSetting)).Error)
+	ctx := newUnifiedVideoMaterialTestContext(t, 810, "default")
+	common.SetContextKey(ctx, constant.ContextKeyVideoMaterialRequestRegion, "ap-southeast-1")
+
+	channel, adapter, materialErr := SelectUnifiedVideoMaterialChannel(ctx)
+
+	require.Nil(t, materialErr)
+	require.NotNil(t, channel)
+	assert.Equal(t, 12, channel.Id)
+	assert.Equal(t, model.VideoAssetProviderVVDance, adapter.Provider())
+}
+
+func TestSelectUnifiedVideoMaterialChannelRejectsUnconfiguredRequestRegion(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, 13, server.URL, "default", false)
+	ctx := newUnifiedVideoMaterialTestContext(t, 811, "default")
+	common.SetContextKey(ctx, constant.ContextKeyVideoMaterialRequestRegion, "ap-southeast-1")
+
+	channel, _, materialErr := SelectUnifiedVideoMaterialChannel(ctx)
+
+	assert.Nil(t, channel)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_region_unavailable", materialErr.Code)
+	assert.Equal(t, "InvalidParameter", materialErr.ArkErrorCode())
+	assert.Equal(t, http.StatusBadRequest, materialErr.StatusCode)
+}
+
 func TestUnifiedVideoMaterialCreateRejectsDifferentPhysicalLibraries(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

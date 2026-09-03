@@ -353,6 +353,8 @@ func unifiedVideoMaterialPublicError(action string, materialErr *service.Unified
 			return "ResourceNotFound", materialErr.Message, http.StatusNotFound
 		case "ResourceNotFound":
 			return arkCode, materialErr.Message, http.StatusNotFound
+		case "InvalidParameter":
+			return arkCode, materialErr.Message, http.StatusBadRequest
 		}
 	}
 

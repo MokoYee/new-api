@@ -670,7 +670,8 @@ export const channelFormSchema = z
           'Material Base URL must be an HTTPS origin without a path'
         )
       }
-      if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(data.asset_region?.trim() || '')) {
+      const assetRegion = data.asset_region?.trim() || ''
+      if (assetRegion && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(assetRegion)) {
         addRequiredIssue(
           ctx,
           'asset_region',
@@ -704,6 +705,14 @@ export const channelFormSchema = z
           ctx,
           'key',
           'K23 API key cannot contain separators or line breaks'
+        )
+      }
+      const assetRegion = data.asset_region?.trim() || ''
+      if (assetRegion && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(assetRegion)) {
+        addRequiredIssue(
+          ctx,
+          'asset_region',
+          'Material Region must contain 1 to 63 lowercase letters, numbers, or hyphens'
         )
       }
       if (!isOptionalHTTPSBaseURL(data.base_url)) {
@@ -1105,6 +1114,7 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     )
   }
   if (formData.type === 10025) {
+    settingObj.asset_region = formData.asset_region?.trim() || 'cn-beijing'
     settingObj.asset_project_name =
       formData.asset_project_name?.trim() || 'default'
   }

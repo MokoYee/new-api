@@ -253,8 +253,24 @@ func (k23SeedanceVideoMaterialAdapter) ValidateChannel(channel *model.Channel) e
 	if _, err := k23pkg.NormalizeHTTPSBaseURL(channel.GetBaseURL()); err != nil {
 		return err
 	}
+	if _, err := k23pkg.NormalizeRegion(channel.GetSetting().AssetRegion); err != nil {
+		return err
+	}
 	_, err := k23MaterialProjectName(channel)
 	return err
+}
+
+// MaterialRoutingRegion 仅供统一层 Region 路由和响应元数据回退使用。
+// K23 上游素材接口使用 Bearer 认证，不会收到该 Region 字段，也不会参与 K23 上游请求。
+func (k23SeedanceVideoMaterialAdapter) MaterialRoutingRegion(channel *model.Channel) string {
+	if channel == nil {
+		return k23pkg.DefaultMaterialRegion
+	}
+	region, err := k23pkg.NormalizeRegion(channel.GetSetting().AssetRegion)
+	if err != nil {
+		return ""
+	}
+	return region
 }
 
 func (a k23SeedanceVideoMaterialAdapter) MaterialLibraryIdentity(channel *model.Channel) (string, error) {

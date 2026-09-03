@@ -56,9 +56,12 @@ const (
 
 	ContextKeyLocalCountTokens ContextKey = "local_count_tokens"
 
-	ContextKeySystemPromptOverride            ContextKey = "system_prompt_override"
-	ContextKeyUnifiedVideoMaterial            ContextKey = "unified_video_material"
-	ContextKeyVolcArkVideoMaterial            ContextKey = "volc_ark_video_material"
+	ContextKeySystemPromptOverride ContextKey = "system_prompt_override"
+	ContextKeyUnifiedVideoMaterial ContextKey = "unified_video_material"
+	ContextKeyVolcArkVideoMaterial ContextKey = "volc_ark_video_material"
+	// ContextKeyVideoMaterialRequestRegion 保存客户端 AK/SK 中的 Region，
+	// 仅用于本地渠道路由，禁止作为上游请求字段或请求头透传。
+	ContextKeyVideoMaterialRequestRegion      ContextKey = "video_material_request_region"
 	ContextKeyVideoMaterialIdempotencyLogInfo ContextKey = "video_material_idempotency_log_info"
 
 	// ContextKeyFileSourcesToCleanup stores file sources that need cleanup when request ends

@@ -117,6 +117,9 @@ func authenticateArkVideoMaterial(c *gin.Context, authorization string, now time
 	if authErr != nil {
 		return authErr
 	}
+	// Region 参与 HMAC 作用域计算，并用于统一素材渠道路由。客户端传入值只
+	// 保存在本次请求上下文中，不能作为上游请求头或 Body 参数透传。
+	common.SetContextKey(c, constant.ContextKeyVideoMaterialRequestRegion, parsed.region)
 
 	credential, err := model.GetArkCredentialByAccessKey(parsed.accessKey)
 	if err != nil {
@@ -206,6 +209,9 @@ func parseArkMaterialAuthorization(value string) (*arkMaterialAuthorization, *ar
 	if len(credentialDay) != 8 || !isArkMaterialDecimal(credentialDay) {
 		return nil, newArkMaterialAuthError(http.StatusBadRequest, "InvalidCredential", "The credential scope date is invalid.")
 	}
+	if !isArkMaterialRegion(credentialParts[2]) {
+		return nil, newArkMaterialAuthError(http.StatusBadRequest, "InvalidAuthorization", "The credential scope region is invalid.")
+	}
 
 	signedHeaders := strings.Split(values["SignedHeaders"], ";")
 	if len(signedHeaders) == 0 {
@@ -252,7 +258,7 @@ func verifyArkMaterialSignature(c *gin.Context, parsed *arkMaterialAuthorization
 	if c == nil || c.Request == nil || c.Request.URL == nil || parsed == nil || secretKey == "" {
 		return newArkMaterialAuthError(http.StatusBadRequest, "MissingRequestInfo", "Required signed request information is missing.")
 	}
-	if parsed.region != arkMaterialRegion || parsed.service != arkMaterialService || parsed.terminal != arkMaterialCredentialTerminal {
+	if parsed.service != arkMaterialService || parsed.terminal != arkMaterialCredentialTerminal {
 		return newArkMaterialAuthError(http.StatusBadRequest, "InvalidCredential", "The credential scope is invalid.")
 	}
 
@@ -436,6 +442,20 @@ func isArkMaterialDecimal(value string) bool {
 	return true
 }
 
+func isArkMaterialRegion(value string) bool {
+	if len(value) < 1 || len(value) > 63 || value != strings.ToLower(value) {
+		return false
+	}
+	for index := 0; index < len(value); index++ {
+		char := value[index]
+		if (char >= 'a' && char <= 'z') || (char >= '0' && char <= '9') || (index > 0 && char == '-') {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 func newArkMaterialAuthError(statusCode int, code, message string) *arkMaterialAuthError {
 	return &arkMaterialAuthError{statusCode: statusCode, code: code, message: message}
 }
@@ -454,12 +474,16 @@ func abortArkMaterialAuth(c *gin.Context, authErr *arkMaterialAuthError) {
 	if version == "" {
 		version = "2024-01-01"
 	}
+	region := common.GetContextKeyString(c, constant.ContextKeyVideoMaterialRequestRegion)
+	if region == "" {
+		region = arkMaterialRegion
+	}
 	payload := dto.VolcArkErrorResponse{ResponseMetadata: dto.VolcArkResponseMetadata{
 		RequestID: requestID,
 		Action:    action,
 		Version:   version,
 		Service:   arkMaterialService,
-		Region:    arkMaterialRegion,
+		Region:    region,
 		Error: &dto.VolcArkResponseError{
 			Code:    authErr.code,
 			Message: authErr.message,
@@ -473,7 +497,7 @@ func abortArkMaterialAuth(c *gin.Context, authErr *arkMaterialAuthError) {
 				"Action":    action,
 				"Version":   version,
 				"Service":   arkMaterialService,
-				"Region":    arkMaterialRegion,
+				"Region":    region,
 				"Error": gin.H{
 					"Code":    "InternalError",
 					"Message": common.TranslateMessage(c, i18n.MsgDatabaseError),

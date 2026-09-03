@@ -45,3 +45,16 @@ func TestNormalizeProjectNameDefaultsAndBounds(t *testing.T) {
 	_, err = NormalizeProjectName(strings.Repeat("项", 256))
 	assert.Error(t, err)
 }
+
+func TestNormalizeRegionDefaultsAndBounds(t *testing.T) {
+	region, err := NormalizeRegion("")
+	require.NoError(t, err)
+	assert.Equal(t, DefaultMaterialRegion, region)
+
+	region, err = NormalizeRegion(" AP-SOUTHEAST-1 ")
+	require.NoError(t, err)
+	assert.Equal(t, "ap-southeast-1", region)
+
+	_, err = NormalizeRegion("ap_southeast_1")
+	assert.Error(t, err)
+}

@@ -576,6 +576,9 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 		if _, err := k23seedancepkg.NormalizeHTTPSBaseURL(*channel.BaseURL); err != nil {
 			return fmt.Errorf("K23 Seedance 接入地址格式错误：%s", err.Error())
 		}
+		if _, err := k23seedancepkg.NormalizeRegion(channel.GetSetting().AssetRegion); err != nil {
+			return fmt.Errorf("K23 Seedance 素材 Region 格式错误：%s", err.Error())
+		}
 		if _, err := k23seedancepkg.NormalizeProjectName(channel.GetSetting().AssetProjectName); err != nil {
 			return fmt.Errorf("K23 Seedance 素材 ProjectName 格式错误：%s", err.Error())
 		}
@@ -1216,6 +1219,10 @@ func UpdateChannel(c *gin.Context) {
 			}
 		}
 		if channel.Type == constant.ChannelTypeK23Seedance {
+			if _, err := k23seedancepkg.NormalizeRegion(channel.GetSetting().AssetRegion); err != nil {
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "K23 Seedance 素材 Region 格式错误：" + err.Error()})
+				return
+			}
 			if _, err := k23seedancepkg.NormalizeProjectName(channel.GetSetting().AssetProjectName); err != nil {
 				c.JSON(http.StatusOK, gin.H{"success": false, "message": "K23 Seedance 素材 ProjectName 格式错误：" + err.Error()})
 				return

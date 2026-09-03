@@ -69,6 +69,13 @@ describe('K23 Seedance channel', () => {
     )
   })
 
+  test('uses the default unified material region when it is empty', () => {
+    const form = { ...k23Form(), asset_region: '' }
+
+    assert.equal(channelFormSchema.safeParse(form).success, true)
+    assert.equal(JSON.parse(buildSettingJSON(form)).asset_region, 'cn-beijing')
+  })
+
   test('persists the normalized material ProjectName', () => {
     const form = { ...k23Form(), asset_project_name: ' production ' }
 

@@ -317,12 +317,14 @@ function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
         name='asset_region'
         render={({ field }) => (
           <FormItem>
-            <FormLabel>{t('Material Region *')}</FormLabel>
+            <FormLabel>{t('Unified Material Region')}</FormLabel>
             <FormControl>
               <Input placeholder='ap-southeast-1' {...field} />
             </FormControl>
             <FormDescription>
-              {t('Region used to sign Ark material requests.')}
+              {t(
+                'Optional. Used for unified material routing and material request signing. Defaults to ap-southeast-1.'
+              )}
             </FormDescription>
             <FormMessage />
           </FormItem>
@@ -354,26 +356,46 @@ function K23SeedanceEndpointFields(props: { sensitiveLocked: boolean }) {
   const form = useFormContext<ChannelFormValues>()
 
   return (
-    <FormField
-      control={form.control}
-      name='base_url'
-      render={({ field }) => (
-        <FormItem>
-          <FormLabel>{t('Video API Base URL *')}</FormLabel>
-          <FormControl>
-            <Input
-              placeholder='https://ai.k23.cn/seedance'
-              disabled={props.sensitiveLocked}
-              {...field}
-            />
-          </FormControl>
-          <FormDescription>
-            {t('Base URL shared by K23 video task and material requests.')}
-          </FormDescription>
-          <FormMessage />
-        </FormItem>
-      )}
-    />
+    <>
+      <FormField
+        control={form.control}
+        name='base_url'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Video API Base URL *')}</FormLabel>
+            <FormControl>
+              <Input
+                placeholder='https://ai.k23.cn/seedance'
+                disabled={props.sensitiveLocked}
+                {...field}
+              />
+            </FormControl>
+            <FormDescription>
+              {t('Base URL shared by K23 video task and material requests.')}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={form.control}
+        name='asset_region'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Unified Material Region')}</FormLabel>
+            <FormControl>
+              <Input placeholder='cn-beijing' {...field} />
+            </FormControl>
+            <FormDescription>
+              {t(
+                'Optional. Used for unified material routing and material request signing. Defaults to cn-beijing.'
+              )}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+    </>
   )
 }
 
@@ -443,13 +465,13 @@ function VVDanceCredentialFields(props: SeedanceCredentialFieldsProps) {
         name='asset_region'
         render={({ field }) => (
           <FormItem>
-            <FormLabel>{t('Material Region')}</FormLabel>
+            <FormLabel>{t('Unified Material Region')}</FormLabel>
             <FormControl>
               <Input placeholder='cn-beijing' {...field} />
             </FormControl>
             <FormDescription>
               {t(
-                'Optional. Region used to sign VVDance material requests. Defaults to cn-beijing.'
+                'Optional. Used for unified material routing and material request signing. Defaults to cn-beijing.'
               )}
             </FormDescription>
             <FormMessage />

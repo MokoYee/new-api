@@ -77,10 +77,14 @@ func setupArkMaterialAuthTestDB(t *testing.T) (*model.User, *model.Token, *model
 }
 
 func signArkMaterialTestRequest(t *testing.T, request *http.Request, body []byte, accessKey, secretKey string, now time.Time) {
+	signArkMaterialTestRequestWithRegion(t, request, body, accessKey, secretKey, arkMaterialRegion, now)
+}
+
+func signArkMaterialTestRequestWithRegion(t *testing.T, request *http.Request, body []byte, accessKey, secretKey, region string, now time.Time) {
 	t.Helper()
 	headers, err := vvdance.SignMaterialRequest(request.Method, request.URL, body, vvdance.Credentials{
 		APIKey: accessKey, APISecret: secretKey,
-	}, arkMaterialRegion, arkMaterialService, now)
+	}, region, arkMaterialService, now)
 	require.NoError(t, err)
 	vvdance.ApplyMaterialHeaders(request, headers)
 }
@@ -143,6 +147,28 @@ func TestVideoMaterialAuthDispatchAuthenticatesHMACAndRestoresTokenContext(t *te
 
 	assert.Equal(t, http.StatusNoContent, recorder.Code)
 	assert.Equal(t, body, bodySeenByHandler)
+}
+
+func TestVideoMaterialAuthDispatchStoresNonDefaultRequestRegion(t *testing.T) {
+	_, _, credential := setupArkMaterialAuthTestDB(t)
+	gin.SetMode(gin.TestMode)
+	body := []byte(`{"ProjectName":"default"}`)
+	region := "ap-southeast-1"
+	seenRegion := ""
+	router := gin.New()
+	router.Use(BodyStorageCleanup())
+	router.POST("/api/v3/", VideoMaterialAuthDispatch(), func(c *gin.Context) {
+		seenRegion = common.GetContextKeyString(c, constant.ContextKeyVideoMaterialRequestRegion)
+		c.Status(http.StatusNoContent)
+	})
+	request := httptest.NewRequest(http.MethodPost, "https://gateway.example/api/v3/?Action=ListAssets&Version=2024-01-01", strings.NewReader(string(body)))
+	signArkMaterialTestRequestWithRegion(t, request, body, credential.AccessKey, credential.SecretKey, region, time.Now().UTC())
+	recorder := httptest.NewRecorder()
+
+	router.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusNoContent, recorder.Code)
+	assert.Equal(t, region, seenRegion)
 }
 
 func TestVideoMaterialAuthDispatchMarksBearerAsUnifiedMaterialRequest(t *testing.T) {
@@ -255,10 +281,19 @@ func TestVideoMaterialAuthDispatchRejectsInvalidHMACRequests(t *testing.T) {
 			wantCode:   "InvalidTimestamp",
 		},
 		{
-			name: "invalid credential scope",
+			name: "invalid credential region format",
 			prepare: func(request *http.Request) {
 				signArkMaterialTestRequest(t, request, body, credential.AccessKey, credential.SecretKey, now)
-				request.Header.Set("Authorization", strings.Replace(request.Header.Get("Authorization"), "/cn-beijing/ark/request", "/ap-southeast-1/ark/request", 1))
+				request.Header.Set("Authorization", strings.Replace(request.Header.Get("Authorization"), "/cn-beijing/ark/request", "/ap_southeast_1/ark/request", 1))
+			},
+			wantStatus: http.StatusBadRequest,
+			wantCode:   "InvalidAuthorization",
+		},
+		{
+			name: "invalid credential service",
+			prepare: func(request *http.Request) {
+				signArkMaterialTestRequest(t, request, body, credential.AccessKey, credential.SecretKey, now)
+				request.Header.Set("Authorization", strings.Replace(request.Header.Get("Authorization"), "/ark/request", "/material/request", 1))
 			},
 			wantStatus: http.StatusBadRequest,
 			wantCode:   "InvalidCredential",

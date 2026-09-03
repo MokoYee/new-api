@@ -80,6 +80,12 @@ type videoMaterialRegionProvider interface {
 	MaterialRegion(channel *model.Channel) string
 }
 
+// videoMaterialRoutingRegionProvider 提供仅用于统一层渠道路由的 Region。
+// 这类 Region 不代表上游响应快照，适配器也不应因此向上游请求追加字段。
+type videoMaterialRoutingRegionProvider interface {
+	MaterialRoutingRegion(channel *model.Channel) string
+}
+
 func materialLibraryIdentity(provider string, parts ...string) (string, error) {
 	provider = strings.TrimSpace(provider)
 	if provider == "" || len(parts) == 0 {

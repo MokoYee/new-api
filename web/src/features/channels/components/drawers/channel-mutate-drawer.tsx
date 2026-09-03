@@ -1376,6 +1376,9 @@ export function ChannelMutateDrawer({
       if (!form.getValues('asset_project_name')) {
         form.setValue('asset_project_name', 'default')
       }
+      if (!form.getValues('asset_region')) {
+        form.setValue('asset_region', 'cn-beijing')
+      }
     }
 
     // Type 18 (Xunfei) - set default other (version)

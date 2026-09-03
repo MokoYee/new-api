@@ -26,6 +26,7 @@ import (
 
 const (
 	UnifiedVideoMaterialVersion       = "2024-01-01"
+	UnifiedVideoMaterialDefaultRegion = "cn-beijing"
 	videoMaterialDefaultPage          = 1
 	videoMaterialDefaultSize          = 10
 	videoMaterialMaxPageSize          = 100
@@ -377,6 +378,7 @@ func selectUnifiedVideoMaterialCreateCandidates(c *gin.Context, requiredProvider
 
 func selectUnifiedVideoMaterialCandidates(c *gin.Context, modelName, requiredProvider string) ([]*unifiedVideoMaterialChannelCandidate, *UnifiedVideoMaterialError) {
 	groups := vvdanceAssetCandidateGroups(c)
+	requestRegion := unifiedVideoMaterialRequestRegion(c)
 	specificChannelID, err := unifiedVideoMaterialSpecificChannelID(c)
 	if err != nil {
 		return nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The specified asset channel is unavailable.", http.StatusServiceUnavailable, err)
@@ -410,13 +412,20 @@ func selectUnifiedVideoMaterialCandidates(c *gin.Context, modelName, requiredPro
 	}
 
 	available := make([]*unifiedVideoMaterialChannelCandidate, 0, len(allCandidates))
+	regionMatched := 0
 	for _, candidate := range allCandidates {
 		channel := candidate.channel
 		adapter := videoMaterialAdapterForChannel(channel)
+		if requestRegion != "" && unifiedVideoMaterialChannelRegion(channel, adapter) == requestRegion {
+			regionMatched++
+		}
 		if channel.Status != common.ChannelStatusEnabled || channel.ChannelInfo.IsMultiKey || adapter == nil {
 			continue
 		}
 		if err := adapter.ValidateChannel(channel); err != nil {
+			continue
+		}
+		if requestRegion != "" && unifiedVideoMaterialChannelRegion(channel, adapter) != requestRegion {
 			continue
 		}
 		available = append(available, candidate)
@@ -435,6 +444,8 @@ func selectUnifiedVideoMaterialCandidates(c *gin.Context, modelName, requiredPro
 	var selectionErr *UnifiedVideoMaterialError
 	if len(allCandidates) == 0 {
 		selectionErr = newUnifiedVideoMaterialError("asset_channel_not_configured", "No asset channel is configured for the current group.", http.StatusServiceUnavailable, nil)
+	} else if requestRegion != "" && regionMatched == 0 {
+		selectionErr = unifiedVideoMaterialRegionError(requestRegion)
 	} else if len(available) == 0 {
 		selectionErr = newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel for the current group is temporarily unavailable.", http.StatusServiceUnavailable, nil)
 	}
@@ -458,6 +469,46 @@ func selectUnifiedVideoMaterialCandidates(c *gin.Context, modelName, requiredPro
 		return available[i].channel.Id < available[j].channel.Id
 	})
 	return available, nil
+}
+
+func unifiedVideoMaterialRequestRegion(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(common.GetContextKeyString(c, constant.ContextKeyVideoMaterialRequestRegion)))
+}
+
+func unifiedVideoMaterialChannelRegion(channel *model.Channel, adapter videoMaterialAdapter) string {
+	if adapter != nil {
+		if provider, ok := adapter.(videoMaterialRoutingRegionProvider); ok {
+			if region := strings.ToLower(strings.TrimSpace(provider.MaterialRoutingRegion(channel))); region != "" {
+				return region
+			}
+		}
+		if provider, ok := adapter.(videoMaterialRegionProvider); ok {
+			if region := strings.ToLower(strings.TrimSpace(provider.MaterialRegion(channel))); region != "" {
+				return region
+			}
+		}
+	}
+	return UnifiedVideoMaterialDefaultRegion
+}
+
+func unifiedVideoMaterialRegionError(region string) *UnifiedVideoMaterialError {
+	return &UnifiedVideoMaterialError{
+		Code:       "asset_region_unavailable",
+		Message:    fmt.Sprintf("The requested material Region %s is not available for the current resource.", region),
+		StatusCode: http.StatusBadRequest,
+		arkCode:    "InvalidParameter",
+	}
+}
+
+func validateUnifiedVideoMaterialChannelRegion(c *gin.Context, channel *model.Channel, adapter videoMaterialAdapter) *UnifiedVideoMaterialError {
+	requestRegion := unifiedVideoMaterialRequestRegion(c)
+	if requestRegion == "" || unifiedVideoMaterialChannelRegion(channel, adapter) == requestRegion {
+		return nil
+	}
+	return unifiedVideoMaterialRegionError(requestRegion)
 }
 
 func applyUnifiedVideoMaterialChannelContext(c *gin.Context, channel *model.Channel, adapter videoMaterialAdapter) {
@@ -705,6 +756,20 @@ func GetUnifiedVideoAssetGroup(c *gin.Context, publicGroupID, requestedProjectNa
 	}
 	if !found || group.ProjectName != projectName {
 		return nil, unifiedVideoMaterialGroupNotFound("The asset group does not exist or is not accessible.")
+	}
+	if requestRegion := unifiedVideoMaterialRequestRegion(c); requestRegion != "" {
+		channel, adapter, bindingErr := loadVideoMaterialChannelBinding(group.ChannelID, group.Provider)
+		if bindingErr != nil {
+			return nil, newUnifiedVideoMaterialError(
+				"asset_channel_binding_unavailable",
+				"The channel bound to this material resource is unavailable. Please contact the administrator.",
+				http.StatusServiceUnavailable,
+				bindingErr,
+			)
+		}
+		if regionErr := validateUnifiedVideoMaterialChannelRegion(c, channel, adapter); regionErr != nil {
+			return nil, regionErr
+		}
 	}
 	applyUnifiedVideoMaterialBindingContext(c, group.ChannelID, group.Provider)
 	applyUnifiedVideoMaterialGroupRegions(c.Request.Context(), []*model.VideoAssetGroup{group})
@@ -1266,6 +1331,20 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		}
 		return nil, unifiedVideoMaterialAssetNotFound("The asset does not exist or is not accessible.")
 	}
+	if requestRegion := unifiedVideoMaterialRequestRegion(c); requestRegion != "" {
+		channel, adapter, bindingErr := loadVideoMaterialChannelBinding(asset.ChannelID, asset.Provider)
+		if bindingErr != nil {
+			return nil, newUnifiedVideoMaterialError(
+				"asset_channel_binding_unavailable",
+				"The channel bound to this material resource is unavailable. Please contact the administrator.",
+				http.StatusServiceUnavailable,
+				bindingErr,
+			)
+		}
+		if regionErr := validateUnifiedVideoMaterialChannelRegion(c, channel, adapter); regionErr != nil {
+			return nil, regionErr
+		}
+	}
 	applyUnifiedVideoMaterialBindingContext(c, asset.ChannelID, asset.Provider)
 	applyUnifiedVideoMaterialAssetRegions(c.Request.Context(), []*model.VideoAsset{asset})
 	var group *model.VideoAssetGroup
@@ -1584,6 +1663,9 @@ func loadBoundUnifiedVideoMaterialChannel(c *gin.Context, channelID int, provide
 			err,
 		)
 	}
+	if regionErr := validateUnifiedVideoMaterialChannelRegion(c, channel, adapter); regionErr != nil {
+		return nil, nil, regionErr
+	}
 	applyUnifiedVideoMaterialChannelContext(c, channel, adapter)
 	return channel, adapter, nil
 }
@@ -1600,6 +1682,9 @@ func loadUnifiedVideoMaterialChannel(c *gin.Context, channelID int, provider str
 		if specificChannelChanged || !unifiedVideoMaterialChannelInCurrentGroup(c, channel) {
 			return nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The channel bound to the asset group has changed. Please create the asset group and assets again.", http.StatusConflict, specificChannelErr)
 		}
+	}
+	if regionErr := validateUnifiedVideoMaterialChannelRegion(c, channel, adapter); regionErr != nil {
+		return nil, nil, regionErr
 	}
 	applyUnifiedVideoMaterialChannelContext(c, channel, adapter)
 	return channel, adapter, nil

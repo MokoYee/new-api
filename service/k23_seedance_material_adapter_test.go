@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	k23pkg "github.com/QuantumNous/new-api/pkg/k23seedance"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -347,4 +348,27 @@ func TestK23MaterialAdapterRegistryAndLibraryIdentity(t *testing.T) {
 	assert.True(t, supportsAssetUpdate)
 	assert.True(t, validatesAssetInput)
 	assert.True(t, refreshesBeforeSubmit)
+}
+
+func TestK23MaterialRegionIsLocalOnlyAndDefaultsToBeijing(t *testing.T) {
+	adapter := k23SeedanceVideoMaterialAdapter{}
+	channel := k23MaterialTestChannel("https://ai.k23.cn/seedance")
+
+	assert.Equal(t, k23pkg.DefaultMaterialRegion, adapter.MaterialRoutingRegion(channel))
+	channel.SetSetting(dto.ChannelSettings{AssetRegion: "ap-southeast-1", AssetProjectName: "default"})
+	assert.Equal(t, "ap-southeast-1", adapter.MaterialRoutingRegion(channel))
+
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer sk-k23", r.Header.Get("Authorization"))
+		assert.Empty(t, r.Header.Get("X-Region"))
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		assert.NotContains(t, string(body), `"Region"`)
+		writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-region"}}`)
+	}))
+	defer server.Close()
+	useK23MaterialTestClient(t, server)
+
+	_, adapterErr := adapter.CreateGroup(context.Background(), k23MaterialTestChannel(server.URL), videoMaterialGroupInput{Name: "region-test"})
+	require.Nil(t, adapterErr)
 }

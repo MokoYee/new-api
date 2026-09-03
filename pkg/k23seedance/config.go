@@ -3,11 +3,17 @@ package k23seedance
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 )
 
-const DefaultProjectName = "default"
+const (
+	DefaultProjectName    = "default"
+	DefaultMaterialRegion = "cn-beijing"
+)
+
+var regionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
 // NormalizeAPIKey 校验并规范化 K23 单凭证。
 // 素材与视频任务共用同一凭证，因此禁止将多 Key 编码进有状态渠道。
@@ -44,6 +50,18 @@ func NormalizeProjectName(value string) (string, error) {
 	}
 	if utf8.RuneCountInString(value) > 255 || strings.ContainsAny(value, "\r\n") {
 		return "", fmt.Errorf("material project name must contain 1 to 255 characters without line breaks")
+	}
+	return value, nil
+}
+
+// NormalizeRegion 校验并规范化统一素材路由使用的 Region，留空时使用北京区域。
+func NormalizeRegion(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" {
+		return DefaultMaterialRegion, nil
+	}
+	if !regionPattern.MatchString(value) {
+		return "", fmt.Errorf("material region is invalid")
 	}
 	return value, nil
 }

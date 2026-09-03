@@ -29,6 +29,8 @@ func TestParseCredentialsRequiresExactlyThreeNonEmptyParts(t *testing.T) {
 }
 
 func TestNormalizeBytePlusEndpoints(t *testing.T) {
+	assert.Equal(t, "ap-southeast-1", DefaultMaterialRegion)
+
 	baseURL, err := NormalizeHTTPSBaseURL(" https://ark.ap-southeast.bytepluses.com/api/v3/ ")
 	require.NoError(t, err)
 	assert.Equal(t, "https://ark.ap-southeast.bytepluses.com/api/v3", baseURL)
@@ -66,7 +68,7 @@ func TestSignMaterialRequestMatchesReferenceVector(t *testing.T) {
 	headers, err := SignMaterialRequest(http.MethodPost, target, body, Credentials{
 		MaterialAccessKey: "access-key",
 		MaterialSecretKey: "secret-key",
-	}, DefaultMaterialRegion, "ark", now)
+	}, "ap-southeast-1", "ark", now)
 	require.NoError(t, err)
 	assert.Equal(t, "20260731T010203Z", headers.Date)
 	assert.Equal(t, "df1be21bde063e7aef90dd7e7e27cf9f9d97ff6b4d9f28f94fe604c0697586da", headers.ContentSHA256)

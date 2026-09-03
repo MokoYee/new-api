@@ -376,6 +376,10 @@ func TestValidateK23SeedanceChannel(t *testing.T) {
 	invalidProject.SetSetting(dto.ChannelSettings{AssetProjectName: "project\nother"})
 	require.ErrorContains(t, validateChannel(&invalidProject, true), "ProjectName 格式错误")
 
+	invalidRegion := *valid
+	invalidRegion.SetSetting(dto.ChannelSettings{AssetRegion: "ap_southeast_1", AssetProjectName: "default"})
+	require.ErrorContains(t, validateChannel(&invalidRegion, true), "Region 格式错误")
+
 	multiKey := *valid
 	multiKey.ChannelInfo.IsMultiKey = true
 	require.ErrorContains(t, validateChannel(&multiKey, true), "不支持多密钥")
