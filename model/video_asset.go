@@ -361,6 +361,17 @@ func TouchVideoAsset(id int) error {
 		return result.Error
 	}
 	if result.RowsAffected != 1 {
+		var eligibleCount int64
+		verifyErr := DB.Model(&VideoAsset{}).
+			Where("id = ? and status NOT IN ? and deleted_at = ?", id, []string{VideoAssetStatusDeleting, VideoAssetStatusDeleted}, 0).
+			Count(&eligibleCount).Error
+		if verifyErr != nil {
+			return verifyErr
+		}
+		// MySQL 默认只统计实际发生变化的行；同一秒内重复 touch 时，0 行不代表素材不可用。
+		if eligibleCount == 1 {
+			return nil
+		}
 		return ErrVideoAssetNotReady
 	}
 	return nil
@@ -390,6 +401,17 @@ func TouchVideoAssets(ids []int) error {
 		return result.Error
 	}
 	if result.RowsAffected != int64(len(uniqueIDs)) {
+		var eligibleCount int64
+		verifyErr := DB.Model(&VideoAsset{}).
+			Where("id IN ? and status NOT IN ? and deleted_at = ?", uniqueIDs, []string{VideoAssetStatusDeleting, VideoAssetStatusDeleted}, 0).
+			Count(&eligibleCount).Error
+		if verifyErr != nil {
+			return verifyErr
+		}
+		// 批量更新同样不能直接用 RowsAffected 判断；只有不满足条件的素材才算真正失败。
+		if eligibleCount == int64(len(uniqueIDs)) {
+			return nil
+		}
 		return ErrVideoAssetNotReady
 	}
 	return nil
@@ -962,7 +984,16 @@ func UpdateVideoAssetByTokenAndPublicID(tokenID int, publicAssetID string, updat
 	if err != nil || !found || update.RequireStatus == nil {
 		return found, err
 	}
-	return asset.Status == *update.RequireStatus, nil
+	if asset.Status == *update.RequireStatus {
+		return true, nil
+	}
+	// CAS 期间可能已有轮询流程把素材推进到本次更新的目标状态；只要上游素材 ID
+	// 也已经收敛，就视为幂等成功，不能把并发正常更新误报成内部 500。
+	if update.Status != nil && asset.Status == *update.Status &&
+		(update.UpstreamAssetID == nil || NormalizeVideoAssetID(asset.UpstreamAssetID) == NormalizeVideoAssetID(*update.UpstreamAssetID)) {
+		return true, nil
+	}
+	return false, nil
 }
 
 // HasOtherVideoAssetsUsingUpstreamRecordID 检查同一上游兜底组是否仍被其它素材引用。

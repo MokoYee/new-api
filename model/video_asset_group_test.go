@@ -225,6 +225,33 @@ func TestVideoAssetGroupAssetListAndUpdateAreTokenScoped(t *testing.T) {
 	assert.Equal(t, errorMessage, stored.Error)
 }
 
+func TestUpdateVideoAssetTreatsAlreadyConvergedStateAsSuccess(t *testing.T) {
+	resetVideoAssetGroupTestTables(t)
+	asset := &VideoAsset{
+		PublicAssetID:    "asset-converged-state",
+		UserID:           7,
+		TokenID:          701,
+		ChannelID:        7001,
+		Provider:         VideoAssetProviderK23Seedance,
+		Status:           VideoAssetStatusCompleted,
+		UpstreamAssetID:  "asset-upstream-converged",
+		UpstreamAssetURL: VideoAssetURLPrefix + "asset-upstream-converged",
+	}
+	require.NoError(t, InsertVideoAsset(asset))
+
+	targetStatus := VideoAssetStatusCompleted
+	targetUpstreamAssetID := "asset-upstream-converged"
+	previousStatus := VideoAssetStatusRepairing
+	updated, err := UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, VideoAssetUpdate{
+		Status:          &targetStatus,
+		UpstreamAssetID: &targetUpstreamAssetID,
+		RequireStatus:   &previousStatus,
+	})
+
+	require.NoError(t, err)
+	assert.True(t, updated, "并发流程已经收敛到相同的状态和上游素材时，应按幂等成功处理")
+}
+
 func TestListVideoAssetsByTokenAndGroupIncludesUngroupedAssets(t *testing.T) {
 	resetVideoAssetGroupTestTables(t)
 	group := &VideoAssetGroup{
