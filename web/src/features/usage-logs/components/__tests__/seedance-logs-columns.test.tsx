@@ -21,6 +21,8 @@ import { after, test } from 'node:test'
 
 import { Window } from 'happy-dom'
 
+import type { SeedanceTaskLog } from '../../types'
+
 const domWindow = new Window()
 for (const key of [
   'window',
@@ -259,6 +261,61 @@ test('builds task-level billing columns without a separate upstream task ID colu
   assert.equal(videoInputBadge.classList.contains('border'), true)
   assert.equal(videoInputBadge.classList.contains('bg-amber-500/10'), false)
   assert.equal(videoInputBadge.classList.contains('!text-amber-600'), true)
+  await act(async () => root.unmount())
+  container.remove()
+})
+
+test('exposes cost and discount as hideable Seedance columns', async () => {
+  let hideableColumnIds: string[] = []
+  const taskLog: SeedanceTaskLog = {
+    id: 2,
+    user_id: 1,
+    group: 'default',
+    token_id: 1,
+    token_name: 'test',
+    submit_time: 100,
+    finish_time: 200,
+    task_id: 'system-task',
+    status: 'SUCCESS',
+    model: 'doubao-seedance-2-0',
+    actual_quota: 2000000,
+    group_ratio: 0.8,
+    pre_consumed_quota: 2000000,
+    total_tokens: 108900,
+    completion_tokens: 108900,
+  }
+
+  function Preview() {
+    const columns = useSeedanceLogsColumns(false, false)
+    const table = useReactTable({
+      data: [taskLog],
+      columns,
+      getCoreRowModel: getCoreRowModel(),
+    })
+    hideableColumnIds = table
+      .getAllColumns()
+      .filter(
+        (column) => 'accessorFn' in column.columnDef && column.getCanHide()
+      )
+      .map((column) => column.id)
+    return null
+  }
+
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  await act(async () => {
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <UsageLogsProvider>
+          <Preview />
+        </UsageLogsProvider>
+      </I18nextProvider>
+    )
+  })
+
+  assert.equal(hideableColumnIds.includes('cost'), true)
+  assert.equal(hideableColumnIds.includes('discount'), true)
   await act(async () => root.unmount())
   container.remove()
 })

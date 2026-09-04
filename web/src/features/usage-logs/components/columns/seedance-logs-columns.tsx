@@ -373,11 +373,13 @@ export function useSeedanceLogsColumns(
     {
       id: 'cost',
       header: t('Cost'),
+      accessorFn: (row) => row.actual_quota,
       cell: ({ row }) => <CostCell log={row.original} />,
     },
     {
       id: 'discount',
       header: t('Discount'),
+      accessorFn: (row) => row.group_ratio,
       cell: ({ row }) => (
         <span className='font-mono text-emerald-600 dark:text-emerald-400'>
           {formatRatio(row.original.group_ratio)}
