@@ -167,6 +167,8 @@ func buildChannelStatsCSVHeader(groupBy string) []string {
 		header = append(header, "日期", "渠道名称")
 	case model.UsageStatsGroupByChannel:
 		header = append(header, "渠道名称")
+	case model.UsageStatsGroupByChannelUser:
+		header = append(header, "渠道名称", "用户名", "模型")
 	default:
 		header = append(header, "日期", "渠道名称", "模型", "上游模型")
 	}
@@ -184,6 +186,8 @@ func buildChannelStatsCSVRecord(row model.UsageChannelStats, groupBy string) []s
 		record = append(record, row.StatDate, displayNameOrId(row.ChannelName, row.ChannelId))
 	case model.UsageStatsGroupByChannel:
 		record = append(record, displayNameOrId(row.ChannelName, row.ChannelId))
+	case model.UsageStatsGroupByChannelUser:
+		record = append(record, displayNameOrId(row.ChannelName, row.ChannelId), row.Username, row.ModelName)
 	default:
 		record = append(record, row.StatDate, displayNameOrId(row.ChannelName, row.ChannelId), row.ModelName, row.UpstreamModelName)
 	}
@@ -682,13 +686,16 @@ func parseUsageStatsGroupBy(c *gin.Context, scopedGroupBy string) string {
 		if scopedGroupBy == model.UsageStatsGroupByChannel {
 			return model.UsageStatsGroupByChannel
 		}
+	case model.UsageStatsGroupByChannelUser:
+		if scopedGroupBy == model.UsageStatsGroupByChannel {
+			return model.UsageStatsGroupByChannelUser
+		}
 	}
 	return model.UsageStatsGroupByDetail
 }
 
 func usageChannelStatsQuery(query model.UsageStatsQuery) model.UsageStatsQuery {
 	query.UserId = 0
-	query.Username = ""
 	query.UserRemark = ""
 	query.TokenName = ""
 	return query

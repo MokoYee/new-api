@@ -12,7 +12,7 @@ import (
 
 func prepareUsageIntradayTestTables(t *testing.T) {
 	t.Helper()
-	require.NoError(t, DB.AutoMigrate(&UsageIntradayUserStats{}, &UsageIntradayUserState{}))
+	require.NoError(t, DB.AutoMigrate(&UsageIntradayUserStats{}, &UsageIntradayUserState{}, &SeedanceTaskLog{}))
 	require.NoError(t, DB.Exec("DELETE FROM usage_intraday_user_stats").Error)
 	require.NoError(t, DB.Exec("DELETE FROM usage_intraday_user_states").Error)
 }
@@ -109,6 +109,49 @@ func TestRebuildUsageIntradayUserStatsCountsTaskSettlementAsAmountOnly(t *testin
 	assert.EqualValues(t, 4, row.UseTimeSum)
 	assert.EqualValues(t, 120, row.GrossQuota)
 	assert.EqualValues(t, 120, row.NetQuota)
+}
+
+func TestRebuildUsageIntradayUserStatsUsesSeedanceTaskLogForActualTokens(t *testing.T) {
+	prepareUsageIntradayTestTables(t)
+	require.NoError(t, DB.AutoMigrate(&SeedanceTaskLog{}))
+	bucketStart := time.Date(2040, 2, 3, 11, 30, 0, 0, time.Local)
+	bucketEnd := bucketStart.Add(5 * time.Minute)
+	const taskLogID = 940004
+
+	require.NoError(t, DB.Where("id = ?", taskLogID).Delete(&SeedanceTaskLog{}).Error)
+	require.NoError(t, LOG_DB.Where("created_at >= ? AND created_at < ?", bucketStart.Unix(), bucketEnd.Unix()).Delete(&Log{}).Error)
+	t.Cleanup(func() {
+		_ = DB.Where("id = ?", taskLogID).Delete(&SeedanceTaskLog{}).Error
+		_ = LOG_DB.Where("created_at >= ? AND created_at < ?", bucketStart.Unix(), bucketEnd.Unix()).Delete(&Log{}).Error
+	})
+
+	require.NoError(t, LOG_DB.Create(&Log{
+		UserId: 102, CreatedAt: bucketStart.Add(time.Minute).Unix(), Type: LogTypeConsume,
+		TokenName: "seedance-token", ModelName: "doubao-seedance-2-0", Quota: 100,
+		ChannelId: 8, TokenId: 202, Group: "default", RequestId: "request-intraday-usage",
+		Other: `{"is_task":true,"task_id":"task-intraday-usage"}`,
+	}).Error)
+	require.NoError(t, DB.Create(&SeedanceTaskLog{
+		ID: taskLogID, TaskID: "task-intraday-usage", Platform: seedanceTaskPlatforms[0], UserID: 102,
+		Username: "seedance-user", Group: "default", TokenID: 202, TokenName: "seedance-token",
+		ChannelID: 8, ModelName: "different-task-snapshot-model", Status: TaskStatusSuccess,
+		RequestID:  "request-intraday-usage",
+		SubmitTime: bucketStart.Add(time.Minute).Unix(), CompletionTokens: 108900, TotalTokens: 108900,
+	}).Error)
+	usageLogs, err := GetSeedanceTaskUsageLogs(bucketStart.Unix(), bucketEnd.Unix())
+	require.NoError(t, err)
+	require.Len(t, usageLogs, 1)
+	assert.Equal(t, "request-intraday-usage", usageLogs[0].RequestID)
+
+	rows, err := aggregateUsageIntradayUserBucket(context.Background(), bucketStart, bucketEnd)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.EqualValues(t, 1, rows[0].RequestCount)
+	assert.Equal(t, "doubao-seedance-2-0", rows[0].ModelName)
+	assert.Zero(t, rows[0].PromptTokens)
+	assert.EqualValues(t, 108900, rows[0].CompletionTokens)
+	assert.EqualValues(t, 108900, rows[0].TotalTokens)
+	assert.EqualValues(t, 100, rows[0].NetQuota)
 }
 
 func TestUsageIntradayUserStatsQueryHonorsGroupingAndFilters(t *testing.T) {

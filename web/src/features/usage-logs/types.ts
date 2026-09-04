@@ -555,7 +555,12 @@ export interface GetMaterialLogDetailResponse {
 
 export type UsageStatsReportType = 'summary' | 'user' | 'channel'
 export type UsageStatsDataScope = 'all' | 'managed' | 'self'
-export type UsageStatsGroupBy = 'detail' | 'date' | 'user' | 'channel'
+export type UsageStatsGroupBy =
+  | 'detail'
+  | 'date'
+  | 'user'
+  | 'channel'
+  | 'channel_user'
 export type UsageStatsSortBy =
   | 'date'
   | 'net_quota'
@@ -621,6 +626,8 @@ export type UsageStatsTotals = Omit<UsageStatsBaseRow, 'stat_date'>
 export interface UsageChannelStatsRow extends UsageStatsBaseRow {
   channel_id: number
   channel_name: string
+  user_id?: number
+  username?: string
   model_name: string
   upstream_model_name: string
 }

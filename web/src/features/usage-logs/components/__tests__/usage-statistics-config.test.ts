@@ -22,6 +22,13 @@ import { describe, test } from 'node:test'
 import { getUsageStatsReportConfig } from '../../lib/usage-stats-report-config'
 
 describe('usage statistics report filters', () => {
+  test('exposes username filtering for channel usage', () => {
+    const config = getUsageStatsReportConfig('channel', true)
+
+    assert.equal(config.showUsernameFilter, true)
+    assert.equal(config.includeUsernameParam, true)
+  })
+
   test('exposes channel filtering for every administrator user usage grouping', () => {
     const config = getUsageStatsReportConfig('user', true)
 

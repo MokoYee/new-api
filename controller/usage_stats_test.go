@@ -113,6 +113,18 @@ func TestParseUsageStatsGroupByKeepsDetailDefault(t *testing.T) {
 			defaultValue: model.UsageStatsGroupByChannel,
 			want:         model.UsageStatsGroupByChannel,
 		},
+		{
+			name:         "channel user is accepted only for channel stats",
+			rawQuery:     "group_by=channel_user",
+			defaultValue: model.UsageStatsGroupByChannel,
+			want:         model.UsageStatsGroupByChannelUser,
+		},
+		{
+			name:         "channel user is rejected for user stats",
+			rawQuery:     "group_by=channel_user",
+			defaultValue: model.UsageStatsGroupByUser,
+			want:         model.UsageStatsGroupByDetail,
+		},
 	}
 
 	for _, tt := range tests {
@@ -210,6 +222,19 @@ func TestUsageStatsCSVDateGroupIncludesScopedEntity(t *testing.T) {
 			ChannelName: "channel-a",
 		}, model.UsageStatsGroupByDate)[:2],
 	)
+	assert.Equal(t,
+		[]string{"渠道名称", "用户名", "模型"},
+		buildChannelStatsCSVHeader(model.UsageStatsGroupByChannelUser)[:3],
+	)
+	assert.Equal(t,
+		[]string{"channel-a", "alice", "gpt-a"},
+		buildChannelStatsCSVRecord(model.UsageChannelStats{
+			ChannelId:   10,
+			ChannelName: "channel-a",
+			Username:    "alice",
+			ModelName:   "gpt-a",
+		}, model.UsageStatsGroupByChannelUser)[:3],
+	)
 }
 
 func TestUsageUserStatsQueryKeepsChannelFilter(t *testing.T) {
@@ -220,4 +245,14 @@ func TestUsageUserStatsQueryKeepsChannelFilter(t *testing.T) {
 
 	assert.Equal(t, 34, query.ChannelId)
 	assert.Equal(t, model.UsageStatsSortByNetQuota, query.SortBy)
+}
+
+func TestUsageChannelStatsQueryKeepsUsernameFilter(t *testing.T) {
+	query := usageChannelStatsQuery(model.UsageStatsQuery{
+		Username: "alice",
+		UserId:   34,
+	})
+
+	assert.Equal(t, "alice", query.Username)
+	assert.Zero(t, query.UserId)
 }

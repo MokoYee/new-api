@@ -15,22 +15,23 @@ import (
 )
 
 const (
-	UsageSummaryStatusRunning  = "running"
-	UsageSummaryStatusSuccess  = "success"
-	UsageSummaryStatusFailed   = "failed"
-	UsageStatsGroupByDetail    = "detail"
-	UsageStatsGroupByDate      = "date"
-	UsageStatsGroupByUser      = "user"
-	UsageStatsGroupByChannel   = "channel"
-	UsageStatsSortByDate       = "date"
-	UsageStatsSortByNetQuota   = "net_quota"
-	UsageStatsSortByRequests   = "request_count"
-	UsageStatsSortByTokens     = "total_tokens"
-	UsageStatsSortByCache      = "cache_tokens"
-	UsageStatsSortOrderAsc     = "asc"
-	UsageStatsSortOrderDesc    = "desc"
-	usageStatsMaxRangeDays     = 120
-	usageSummaryFailureTimeout = 5 * time.Second
+	UsageSummaryStatusRunning    = "running"
+	UsageSummaryStatusSuccess    = "success"
+	UsageSummaryStatusFailed     = "failed"
+	UsageStatsGroupByDetail      = "detail"
+	UsageStatsGroupByDate        = "date"
+	UsageStatsGroupByUser        = "user"
+	UsageStatsGroupByChannel     = "channel"
+	UsageStatsGroupByChannelUser = "channel_user"
+	UsageStatsSortByDate         = "date"
+	UsageStatsSortByNetQuota     = "net_quota"
+	UsageStatsSortByRequests     = "request_count"
+	UsageStatsSortByTokens       = "total_tokens"
+	UsageStatsSortByCache        = "cache_tokens"
+	UsageStatsSortOrderAsc       = "asc"
+	UsageStatsSortOrderDesc      = "desc"
+	usageStatsMaxRangeDays       = 120
+	usageSummaryFailureTimeout   = 5 * time.Second
 )
 
 type UsageDailyStats struct {
@@ -103,6 +104,8 @@ type UsageChannelStats struct {
 	StatDate             string `json:"stat_date"`
 	ChannelId            int    `json:"channel_id"`
 	ChannelName          string `json:"channel_name"`
+	UserId               int    `json:"user_id,omitempty"`
+	Username             string `json:"username,omitempty"`
 	ModelName            string `json:"model_name"`
 	UpstreamModelName    string `json:"upstream_model_name"`
 	RequestCount         int64  `json:"request_count"`
@@ -372,6 +375,8 @@ func usageChannelStatsGroupFields(groupBy string) (string, string) {
 		return "stat_date, channel_id", "stat_date, channel_id"
 	case UsageStatsGroupByChannel:
 		return "channel_id", "channel_id"
+	case UsageStatsGroupByChannelUser:
+		return "channel_id, user_id, model_name", "channel_id, user_id, model_name"
 	default:
 		return "stat_date, channel_id, model_name, upstream_model_name", "stat_date, channel_id, model_name, upstream_model_name"
 	}
@@ -385,6 +390,9 @@ func usageChannelStatsSelectFields(groupBy string) (string, string) {
 	case UsageStatsGroupByChannel:
 		return "'' as stat_date, channel_id, max(channel_name_snapshot) as channel_name, '' as model_name, '' as upstream_model_name,",
 			"channel_id"
+	case UsageStatsGroupByChannelUser:
+		return "'' as stat_date, channel_id, max(channel_name_snapshot) as channel_name, user_id, max(username_snapshot) as username, model_name, '' as upstream_model_name,",
+			"channel_id, user_id, model_name"
 	default:
 		return "stat_date, channel_id, max(channel_name_snapshot) as channel_name, model_name, upstream_model_name,",
 			"stat_date, channel_id, model_name, upstream_model_name"
@@ -397,6 +405,8 @@ func usageChannelStatsDefaultOrderBy(groupBy string) string {
 		return "stat_date desc, net_quota desc, channel_id asc"
 	case UsageStatsGroupByChannel:
 		return "net_quota desc, channel_id asc"
+	case UsageStatsGroupByChannelUser:
+		return "net_quota desc, channel_id asc, user_id asc, model_name asc"
 	default:
 		return "stat_date desc, net_quota desc, channel_id asc, model_name asc"
 	}
@@ -755,6 +765,9 @@ func rebuildUsageDailyStatsForDateWithContext(ctx context.Context, date time.Tim
 	if err != nil {
 		return err
 	}
+	if err := accumulateSeedanceTaskUsageForDailyStats(ctx, accumulator, start.Unix(), end.Unix()); err != nil {
+		return err
+	}
 	channelSnapshots, err := getUsageDailyStatsChannelSnapshotsWithContext(ctx, accumulator.channelIds)
 	if err != nil {
 		return err
@@ -798,6 +811,7 @@ func accumulateUsageLogsForDailyStatsWithContext(ctx context.Context, statDate s
 			"token_id",
 			"token_name",
 			"model_name",
+			"request_id",
 			logGroupCol,
 			"other",
 		}).
@@ -847,16 +861,18 @@ type usageDailyStatsKey struct {
 }
 
 type usageDailyStatsAccumulator struct {
-	statDate   string
-	stats      map[usageDailyStatsKey]*UsageDailyStats
-	channelIds map[int]struct{}
+	statDate        string
+	stats           map[usageDailyStatsKey]*UsageDailyStats
+	channelIds      map[int]struct{}
+	taskRequestKeys map[string]usageDailyStatsKey
 }
 
 func newUsageDailyStatsAccumulator(statDate string) *usageDailyStatsAccumulator {
 	return &usageDailyStatsAccumulator{
-		statDate:   statDate,
-		stats:      make(map[usageDailyStatsKey]*UsageDailyStats),
-		channelIds: make(map[int]struct{}),
+		statDate:        statDate,
+		stats:           make(map[usageDailyStatsKey]*UsageDailyStats),
+		channelIds:      make(map[int]struct{}),
+		taskRequestKeys: make(map[string]usageDailyStatsKey),
 	}
 }
 
@@ -903,6 +919,11 @@ func (accumulator *usageDailyStatsAccumulator) add(log Log) {
 		len(other.PreConsumedQuota) > 0,
 		len(other.ActualQuota) > 0,
 	)
+	if businessRequestCount > 0 && businessKind == "video_task" {
+		if requestID := strings.TrimSpace(log.RequestId); requestID != "" {
+			accumulator.taskRequestKeys[requestID] = key
+		}
+	}
 	if businessRequestCount > 0 {
 		row.RequestCount++
 		if log.IsStream {
@@ -935,6 +956,72 @@ func (accumulator *usageDailyStatsAccumulator) add(log Log) {
 		row.GrossQuota += int64(log.Quota)
 		row.NetQuota += int64(log.Quota)
 	}
+}
+
+func accumulateSeedanceTaskUsageForDailyStats(ctx context.Context, accumulator *usageDailyStatsAccumulator, startUnix, endUnix int64) error {
+	if accumulator == nil {
+		return nil
+	}
+	tasks, err := GetSeedanceTaskUsageLogs(startUnix, endUnix)
+	if err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if task == nil {
+			continue
+		}
+		if task.ChannelID > 0 {
+			accumulator.channelIds[task.ChannelID] = struct{}{}
+		}
+		completionTokens := int64(task.CompletionTokens)
+		totalTokens := int64(task.TotalTokens)
+		if completionTokens <= 0 {
+			completionTokens = totalTokens
+		}
+		if completionTokens <= 0 {
+			continue
+		}
+		if totalTokens < completionTokens {
+			totalTokens = completionTokens
+		}
+		key := usageDailyStatsKey{
+			UserId:            task.UserID,
+			TokenId:           task.TokenID,
+			ChannelId:         task.ChannelID,
+			ModelName:         strings.TrimSpace(task.ModelName),
+			UpstreamModelName: strings.TrimSpace(task.UpstreamModelName),
+			GroupName:         strings.TrimSpace(task.Group),
+		}
+		if requestID := strings.TrimSpace(task.RequestID); requestID != "" {
+			if linkedKey, linked := accumulator.taskRequestKeys[requestID]; linked {
+				key = linkedKey
+			}
+		}
+		row, ok := accumulator.stats[key]
+		if !ok {
+			row = &UsageDailyStats{
+				StatDate:          accumulator.statDate,
+				UserId:            key.UserId,
+				UsernameSnapshot:  strings.TrimSpace(task.Username),
+				TokenId:           key.TokenId,
+				TokenNameSnapshot: strings.TrimSpace(task.TokenName),
+				ChannelId:         key.ChannelId,
+				ModelName:         key.ModelName,
+				UpstreamModelName: key.UpstreamModelName,
+				GroupName:         key.GroupName,
+				BillingSource:     key.BillingSource,
+				IsStream:          key.IsStream,
+			}
+			accumulator.stats[key] = row
+		}
+		row.PromptTokens += totalTokens - completionTokens
+		row.CompletionTokens += completionTokens
+		row.TotalTokens += totalTokens
+	}
+	return nil
 }
 
 func (accumulator *usageDailyStatsAccumulator) finalize(channelSnapshots map[int]usageStatsChannelSnapshot) []UsageDailyStats {

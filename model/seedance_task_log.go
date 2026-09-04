@@ -150,6 +150,23 @@ func CountSeedanceTaskLogs(params SeedanceTaskQueryParams) (int64, error) {
 	return total, err
 }
 
+// GetSeedanceTaskUsageLogs 返回指定提交日期内的成功任务用量事实。
+// 统计只读取一任务一行的投影，不再把 logs 中的预扣/结算流水当作 token 来源。
+func GetSeedanceTaskUsageLogs(startTimestamp, endTimestamp int64) ([]*SeedanceTaskLog, error) {
+	if endTimestamp <= startTimestamp {
+		return nil, nil
+	}
+	var logs []*SeedanceTaskLog
+	err := DB.Select(
+		"id", "task_id", "platform", "user_id", "username", "group", "token_id", "token_name",
+		"channel_id", "model_name", "upstream_model_name", "status", "submit_time",
+		"request_id", "completion_tokens", "total_tokens",
+	).Where("platform IN ? and status = ? and submit_time >= ? and submit_time < ?", seedanceTaskPlatforms, TaskStatusSuccess, startTimestamp, endTimestamp).
+		Where("completion_tokens > ? or total_tokens > ?", 0, 0).
+		Order("submit_time asc, id asc").Find(&logs).Error
+	return logs, err
+}
+
 func GetSeedanceTaskLogSummary(params SeedanceTaskQueryParams) (SeedanceTaskSummary, error) {
 	var row SeedanceTaskSummary
 	query := seedanceTaskLogQuery(params)

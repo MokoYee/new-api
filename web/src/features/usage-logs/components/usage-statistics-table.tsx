@@ -85,6 +85,7 @@ import type {
   UsageStatsTotals,
 } from '../types'
 import { IntradayUsageStatisticsTable } from './intraday-usage-statistics-table'
+import { LogModelFilterCombobox } from './log-model-filter-combobox'
 import { LogUsernameFilterCombobox } from './log-username-filter-combobox'
 import {
   LogsFilterField,
@@ -649,15 +650,10 @@ export function UsageStatisticsTable() {
   )
   const modelFilter = (
     <LogsFilterField>
-      <LogsFilterInput
-        placeholder={t('Model Name')}
+      <LogModelFilterCombobox
         value={filters.modelName}
-        onKeyDown={handleKeyDown}
-        onChange={(event) =>
-          setFilters((prev) => ({
-            ...prev,
-            modelName: event.target.value,
-          }))
+        onValueChange={(value) =>
+          setFilters((prev) => ({ ...prev, modelName: value || '' }))
         }
       />
     </LogsFilterField>
@@ -698,27 +694,13 @@ export function UsageStatisticsTable() {
   ) : null
   const usernameFilter = reportConfig.showUsernameFilter ? (
     <LogsFilterField>
-      {isAgent ? (
-        <LogUsernameFilterCombobox
-          dataScope='managed'
-          value={filters.username}
-          onValueChange={(value) =>
-            setFilters((prev) => ({ ...prev, username: value || '' }))
-          }
-        />
-      ) : (
-        <LogsFilterInput
-          placeholder={t('Username')}
-          value={filters.username}
-          onKeyDown={handleKeyDown}
-          onChange={(event) =>
-            setFilters((prev) => ({
-              ...prev,
-              username: event.target.value,
-            }))
-          }
-        />
-      )}
+      <LogUsernameFilterCombobox
+        dataScope={isAgent ? 'managed' : 'all'}
+        value={filters.username}
+        onValueChange={(value) =>
+          setFilters((prev) => ({ ...prev, username: value || '' }))
+        }
+      />
     </LogsFilterField>
   ) : null
   const userRemarkFilter = reportConfig.showUserRemarkFilter ? (
@@ -1116,10 +1098,18 @@ function useUsageStatisticsColumns(
     }
 
     if (reportType === 'channel') {
-      if (groupBy === 'channel' || groupBy === 'date' || groupBy === 'detail') {
+      if (
+        groupBy === 'channel' ||
+        groupBy === 'channel_user' ||
+        groupBy === 'date' ||
+        groupBy === 'detail'
+      ) {
         baseColumns.push(channelColumn(t('Channel')))
       }
-      if (groupBy === 'detail') {
+      if (groupBy === 'channel_user') {
+        baseColumns.push(userColumn(t, canOpenUserDialog))
+      }
+      if (groupBy === 'detail' || groupBy === 'channel_user') {
         baseColumns.push(modelColumn(t('Model')))
       }
     } else if (reportType === 'user') {
@@ -1194,7 +1184,8 @@ function userColumn(
       const username = 'username' in original ? original.username : ''
       const userRemark =
         'user_remark' in original ? original.user_remark?.trim() || '' : ''
-      const userId = 'user_id' in original ? original.user_id : 0
+      const userId =
+        'user_id' in original && original.user_id ? original.user_id : 0
       const displayName = username || (userId > 0 ? `#${userId}` : '-')
       const maskedName = sensitiveVisible ? displayName : '••••'
       const maskedRemark = sensitiveVisible ? userRemark : '••••'
@@ -1792,6 +1783,7 @@ function getUsageStatsGroupByItems(
       { value: 'date', label: 'Date' },
       { value: 'channel', label: 'Channel' },
       { value: 'detail', label: 'Detail' },
+      { value: 'channel_user', label: 'User Detail' },
     ]
   }
   return []
@@ -1802,7 +1794,8 @@ function isUsageStatsGroupByValue(value: string): value is UsageStatsGroupBy {
     value === 'detail' ||
     value === 'date' ||
     value === 'user' ||
-    value === 'channel'
+    value === 'channel' ||
+    value === 'channel_user'
   )
 }
 

@@ -337,6 +337,40 @@ func TestUsageChannelStatsDateGroupAggregatesEachChannelPerDay(t *testing.T) {
 	assert.EqualValues(t, 1000, stats[2].NetQuota)
 }
 
+func TestUsageChannelStatsChannelUserGroupAggregatesByClientModel(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	truncateUsageDailyStatsForTest(t)
+	require.NoError(t, DB.Create(&[]UsageDailyStats{
+		{StatDate: "2026-06-01", UserId: 1, UsernameSnapshot: "alice", TokenId: 10, ChannelId: 10, ChannelNameSnapshot: "channel-a", ModelName: "gpt-a", UpstreamModelName: "provider-a", NetQuota: 300},
+		{StatDate: "2026-06-02", UserId: 1, UsernameSnapshot: "alice", TokenId: 11, ChannelId: 10, ChannelNameSnapshot: "channel-a", ModelName: "gpt-a", UpstreamModelName: "provider-b", NetQuota: 50},
+		{StatDate: "2026-06-01", UserId: 1, UsernameSnapshot: "alice", TokenId: 10, ChannelId: 10, ChannelNameSnapshot: "channel-a", ModelName: "gpt-b", UpstreamModelName: "provider-a", NetQuota: 200},
+		{StatDate: "2026-06-01", UserId: 2, UsernameSnapshot: "bob", TokenId: 20, ChannelId: 10, ChannelNameSnapshot: "channel-a", ModelName: "gpt-a", UpstreamModelName: "provider-a", NetQuota: 700},
+		{StatDate: "2026-06-01", UserId: 1, UsernameSnapshot: "alice", TokenId: 10, ChannelId: 20, ChannelNameSnapshot: "channel-b", ModelName: "gpt-a", UpstreamModelName: "provider-c", NetQuota: 1200},
+	}).Error)
+
+	stats, total, err := GetUsageChannelStatsPage(UsageStatsQuery{
+		StartDate: "2026-06-01",
+		EndDate:   "2026-06-02",
+		GroupBy:   UsageStatsGroupByChannelUser,
+	}, 0, 10)
+
+	require.NoError(t, err)
+	assert.EqualValues(t, 4, total)
+	require.Len(t, stats, 4)
+	assert.Equal(t, "channel-b", stats[0].ChannelName)
+	assert.Equal(t, "alice", stats[0].Username)
+	assert.Equal(t, "gpt-a", stats[0].ModelName)
+	assert.EqualValues(t, 1200, stats[0].NetQuota)
+	assert.Empty(t, stats[0].UpstreamModelName)
+	assert.Equal(t, "bob", stats[1].Username)
+	assert.EqualValues(t, 700, stats[1].NetQuota)
+	assert.Equal(t, "alice", stats[2].Username)
+	assert.Equal(t, "gpt-a", stats[2].ModelName)
+	assert.EqualValues(t, 350, stats[2].NetQuota)
+	assert.Equal(t, "gpt-b", stats[3].ModelName)
+	assert.EqualValues(t, 200, stats[3].NetQuota)
+}
+
 func TestUsageStatsOrderByUsesAllowListedSort(t *testing.T) {
 	orderBy := usageStatsOrderBy(UsageStatsQuery{
 		GroupBy:   UsageStatsGroupByDetail,
@@ -394,7 +428,7 @@ func TestAggregateUsageDailyStatsCountsTaskSettlementAsAmountOnly(t *testing.T) 
 }
 
 func TestRebuildUsageDailyStatsForDateStreamsLogsBeforeWritingSameSQLiteDatabase(t *testing.T) {
-	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}))
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}, &SeedanceTaskLog{}))
 	date := time.Date(2026, time.January, 15, 0, 0, 0, 0, time.Local)
 	startUnix := date.Unix()
 	endUnix := date.AddDate(0, 0, 1).Unix()
@@ -490,6 +524,58 @@ func TestRebuildUsageDailyStatsForDateStreamsLogsBeforeWritingSameSQLiteDatabase
 	assert.EqualValues(t, 800, row.NetQuota)
 	assert.EqualValues(t, 2, row.UseTimeSum)
 	assert.EqualValues(t, 125, row.FirstResponseTimeSum)
+}
+
+func TestRebuildUsageDailyStatsUsesSeedanceTaskLogForActualTokens(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&UsageDailyStats{}, &SeedanceTaskLog{}))
+	date := time.Date(2040, time.February, 3, 0, 0, 0, 0, time.Local)
+	startUnix := date.Unix()
+	endUnix := date.AddDate(0, 0, 1).Unix()
+	statDate := date.Format("2006-01-02")
+	const channelID = 940003
+	const taskLogID = 940003
+
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error)
+	require.NoError(t, DB.Where("id = ?", taskLogID).Delete(&SeedanceTaskLog{}).Error)
+	require.NoError(t, DB.Where("created_at >= ? AND created_at < ?", startUnix, endUnix).Delete(&Log{}).Error)
+	require.NoError(t, DB.Where("id = ?", channelID).Delete(&Channel{}).Error)
+	t.Cleanup(func() {
+		_ = DB.Where("stat_date = ?", statDate).Delete(&UsageDailyStats{}).Error
+		_ = DB.Where("id = ?", taskLogID).Delete(&SeedanceTaskLog{}).Error
+		_ = DB.Where("created_at >= ? AND created_at < ?", startUnix, endUnix).Delete(&Log{}).Error
+		_ = DB.Where("id = ?", channelID).Delete(&Channel{}).Error
+	})
+
+	require.NoError(t, DB.Create(&Channel{Id: channelID, Name: "seedance-usage-channel", Key: "test-key"}).Error)
+	require.NoError(t, DB.Create(&Log{
+		UserId: 101, Username: "seedance-user", CreatedAt: startUnix + 10, Type: LogTypeConsume,
+		TokenName: "seedance-token", ModelName: "doubao-seedance-2-0", Quota: 100,
+		ChannelId: channelID, TokenId: 201, Group: "default", RequestId: "request-task-usage",
+		Other: `{"is_task":true,"task_id":"task-usage"}`,
+	}).Error)
+	require.NoError(t, DB.Create(&SeedanceTaskLog{
+		ID: taskLogID, TaskID: "task-usage", Platform: seedanceTaskPlatforms[0], UserID: 101,
+		Username: "seedance-user", Group: "default", TokenID: 201, TokenName: "seedance-token",
+		ChannelID: channelID, ModelName: "different-task-snapshot-model", Status: TaskStatusSuccess,
+		RequestID:  "request-task-usage",
+		SubmitTime: startUnix + 10, CompletionTokens: 108900, TotalTokens: 108900,
+	}).Error)
+	usageLogs, err := GetSeedanceTaskUsageLogs(startUnix, endUnix)
+	require.NoError(t, err)
+	require.Len(t, usageLogs, 1)
+	assert.Equal(t, "request-task-usage", usageLogs[0].RequestID)
+
+	require.NoError(t, rebuildUsageDailyStatsForDate(date))
+
+	var rows []UsageDailyStats
+	require.NoError(t, DB.Where("stat_date = ?", statDate).Find(&rows).Error)
+	require.Len(t, rows, 1)
+	assert.EqualValues(t, 1, rows[0].RequestCount)
+	assert.Equal(t, "doubao-seedance-2-0", rows[0].ModelName)
+	assert.Zero(t, rows[0].PromptTokens)
+	assert.EqualValues(t, 108900, rows[0].CompletionTokens)
+	assert.EqualValues(t, 108900, rows[0].TotalTokens)
+	assert.EqualValues(t, 100, rows[0].NetQuota)
 }
 
 func TestRebuildUsageDailyStatsForDateKeepsPreviousSnapshotWhenStreamingFails(t *testing.T) {

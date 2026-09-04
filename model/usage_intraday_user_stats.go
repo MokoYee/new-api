@@ -118,7 +118,7 @@ func aggregateUsageIntradayUserBucket(ctx context.Context, bucketStart time.Time
 	dbRows, err := LOG_DB.WithContext(ctx).Model(&Log{}).
 		Select([]string{
 			"user_id", "username", "type", "prompt_tokens", "completion_tokens", "quota", "use_time",
-			"is_stream", "channel_id", "token_id", "token_name", "model_name", groupColumn, "other",
+			"is_stream", "channel_id", "token_id", "token_name", "model_name", "request_id", groupColumn, "other",
 		}).
 		Where("created_at >= ? AND created_at < ?", bucketStart.Unix(), bucketEnd.Unix()).
 		Where("type IN ?", []int{LogTypeConsume, LogTypeRefund}).
@@ -131,6 +131,7 @@ func aggregateUsageIntradayUserBucket(ctx context.Context, bucketStart time.Time
 
 	statDate := bucketStart.In(time.Local).Format("2006-01-02")
 	stats := make(map[usageIntradayUserKey]*UsageIntradayUserStats)
+	taskRequestKeys := make(map[string]usageIntradayUserKey)
 	for dbRows.Next() {
 		var log Log
 		if err := LOG_DB.ScanRows(dbRows, &log); err != nil {
@@ -178,6 +179,11 @@ func aggregateUsageIntradayUserBucket(ctx context.Context, bucketStart time.Time
 			len(other.PreConsumedQuota) > 0,
 			len(other.ActualQuota) > 0,
 		)
+		if businessRequestCount > 0 && businessKind == "video_task" {
+			if requestID := strings.TrimSpace(log.RequestId); requestID != "" {
+				taskRequestKeys[requestID] = key
+			}
+		}
 		if businessRequestCount > 0 {
 			row.RequestCount++
 			if log.IsStream {
@@ -218,6 +224,9 @@ func aggregateUsageIntradayUserBucket(ctx context.Context, bucketStart time.Time
 	if err := dbRows.Close(); err != nil {
 		return nil, err
 	}
+	if err := accumulateSeedanceTaskUsageForIntradayStats(ctx, stats, taskRequestKeys, bucketStart.Unix(), bucketEnd.Unix()); err != nil {
+		return nil, err
+	}
 
 	result := make([]UsageIntradayUserStats, 0, len(stats))
 	for _, row := range stats {
@@ -248,6 +257,72 @@ func aggregateUsageIntradayUserBucket(ctx context.Context, bucketStart time.Time
 		return !result[i].IsStream && result[j].IsStream
 	})
 	return result, nil
+}
+
+func accumulateSeedanceTaskUsageForIntradayStats(ctx context.Context, stats map[usageIntradayUserKey]*UsageIntradayUserStats, taskRequestKeys map[string]usageIntradayUserKey, startUnix, endUnix int64) error {
+	tasks, err := GetSeedanceTaskUsageLogs(startUnix, endUnix)
+	if err != nil {
+		return err
+	}
+	for _, task := range tasks {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if task == nil {
+			continue
+		}
+		completionTokens := int64(task.CompletionTokens)
+		totalTokens := int64(task.TotalTokens)
+		if completionTokens <= 0 {
+			completionTokens = totalTokens
+		}
+		if completionTokens <= 0 {
+			continue
+		}
+		if totalTokens < completionTokens {
+			totalTokens = completionTokens
+		}
+		key := usageIntradayUserKey{
+			UserId:            task.UserID,
+			TokenId:           task.TokenID,
+			ChannelId:         task.ChannelID,
+			ModelName:         strings.TrimSpace(task.ModelName),
+			UpstreamModelName: strings.TrimSpace(task.UpstreamModelName),
+			GroupName:         strings.TrimSpace(task.Group),
+		}
+		if requestID := strings.TrimSpace(task.RequestID); requestID != "" {
+			if linkedKey, linked := taskRequestKeys[requestID]; linked {
+				key = linkedKey
+			}
+		}
+		row, ok := stats[key]
+		if !ok {
+			dimensionData, err := common.Marshal(key)
+			if err != nil {
+				return fmt.Errorf("marshal intraday Seedance usage dimension: %w", err)
+			}
+			row = &UsageIntradayUserStats{
+				BucketStart:       startUnix,
+				DimensionHash:     fmt.Sprintf("%x", sha256.Sum256(dimensionData)),
+				StatDate:          time.Unix(startUnix, 0).In(time.Local).Format("2006-01-02"),
+				UserId:            key.UserId,
+				UsernameSnapshot:  strings.TrimSpace(task.Username),
+				TokenId:           key.TokenId,
+				TokenNameSnapshot: strings.TrimSpace(task.TokenName),
+				ChannelId:         key.ChannelId,
+				ModelName:         key.ModelName,
+				UpstreamModelName: key.UpstreamModelName,
+				GroupName:         key.GroupName,
+				BillingSource:     key.BillingSource,
+				IsStream:          key.IsStream,
+			}
+			stats[key] = row
+		}
+		row.PromptTokens += totalTokens - completionTokens
+		row.CompletionTokens += completionTokens
+		row.TotalTokens += totalTokens
+	}
+	return nil
 }
 
 // DeleteUsageIntradayUserStatsBefore 保留今日全量以及仍处于三桶修复窗口内的昨日数据。
