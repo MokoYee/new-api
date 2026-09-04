@@ -154,6 +154,29 @@ func TestRespondTaskErrorUsesStrictVolcArkEnvelope(t *testing.T) {
 	}
 }
 
+func TestRespondTaskErrorUsesAssetNotFoundParameter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/ark/api/v3/contents/generations/tasks", nil)
+
+	param := "content[0].image_url.url"
+	message := fmt.Sprintf("The parameter `%s` specified in the request is not valid: The specified asset asset-20260904140951-6mqm4 is not found. Request id: request-missing-asset", param)
+	respondTaskError(c, &dto.TaskError{
+		Code:       "asset_not_found",
+		Message:    message,
+		ArkParam:   param,
+		StatusCode: http.StatusBadRequest,
+		LocalError: true,
+	})
+
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
+	assert.Equal(t, "InvalidParameter", gjson.Get(recorder.Body.String(), "error.code").String())
+	assert.Equal(t, message, gjson.Get(recorder.Body.String(), "error.message").String())
+	assert.Equal(t, param, gjson.Get(recorder.Body.String(), "error.param").String())
+	assert.Equal(t, "BadRequest", gjson.Get(recorder.Body.String(), "error.type").String())
+}
+
 func TestDeleteVolcArkVideoTaskHonorsArkVisibleStatus(t *testing.T) {
 	db := setupVolcArkTaskDeleteTestDB(t)
 	now := time.Now().Unix()

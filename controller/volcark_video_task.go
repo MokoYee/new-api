@@ -101,6 +101,9 @@ func volcArkTaskErrorResponse(taskErr *dto.TaskError) (int, dto.VolcArkTaskError
 	if message := strings.TrimSpace(taskErr.Message); message != "" {
 		response.Error.Message = message
 	}
+	if param := strings.TrimSpace(taskErr.ArkParam); param != "" {
+		response.Error.Param = &param
+	}
 	if taskErr.Code == "NotFound.TaskId" || taskErr.Code == "InvalidAction.RunningTaskDeletion" {
 		response.Error.Code = taskErr.Code
 		emptyParam := ""

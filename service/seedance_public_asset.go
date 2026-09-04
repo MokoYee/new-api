@@ -26,6 +26,12 @@ const (
 // ValidateSeedancePublicAssetsForTask 验证并缓存任务中未登记的官方公共素材。
 // 用户私有素材一旦在平台登记，就不能通过上游 ID 重新进入公共素材路径。
 func ValidateSeedancePublicAssetsForTask(ctx context.Context, channel *model.Channel, assetIDs []string, requestID string) *UnifiedVideoMaterialError {
+	return ValidateSeedancePublicAssetsForTaskWithParams(ctx, channel, assetIDs, nil, requestID)
+}
+
+// ValidateSeedancePublicAssetsForTaskWithParams 在验证公共素材时保留原始请求参数路径，
+// 使任务端点能够返回与官方创建任务一致的参数错误，而不改变素材查询接口的错误契约。
+func ValidateSeedancePublicAssetsForTaskWithParams(ctx context.Context, channel *model.Channel, assetIDs []string, assetParams map[string]string, requestID string) *UnifiedVideoMaterialError {
 	if channel == nil || channel.Id <= 0 || len(assetIDs) == 0 || len(assetIDs) > maxUnifiedVideoAssetRepairsPerTask {
 		return invalidUnifiedVideoMaterialRequest(fmt.Errorf("invalid public asset validation request"))
 	}
@@ -63,7 +69,7 @@ func ValidateSeedancePublicAssetsForTask(ctx context.Context, channel *model.Cha
 	}
 	sort.Strings(uniqueIDs)
 	for _, assetID := range uniqueIDs {
-		if validationErr := validateSeedancePublicAssetForTask(ctx, channel, adapter, verifier, library, assetID, requestID); validationErr != nil {
+		if validationErr := validateSeedancePublicAssetForTask(ctx, channel, adapter, verifier, library, assetID, assetParams, requestID); validationErr != nil {
 			return validationErr
 		}
 	}
@@ -77,15 +83,20 @@ func validateSeedancePublicAssetForTask(
 	verifier videoMaterialPublicAssetVerifier,
 	library *resolvedVideoMaterialLibrary,
 	assetID string,
+	assetParams map[string]string,
 	requestID string,
 ) *UnifiedVideoMaterialError {
+	assetParam := ""
+	if assetParams != nil {
+		assetParam = strings.TrimSpace(assetParams[assetID])
+	}
 	now := common.GetTimestamp()
 	cached, found, err := model.GetSeedancePublicAsset(library.record.ID, assetID)
 	if err != nil {
 		return unifiedVideoMaterialStorageError("public_asset_lookup_failed", "The official public asset could not be queried. Please try again later.", err)
 	}
 	if found {
-		if cacheErr, handled := seedancePublicAssetCacheResult(ctx, library.record.ID, assetID, cached, now); handled {
+		if cacheErr, handled := seedancePublicAssetCacheResult(ctx, library.record.ID, assetID, cached, now, assetParam, requestID); handled {
 			return cacheErr
 		}
 	}
@@ -95,7 +106,7 @@ func validateSeedancePublicAssetForTask(
 		return unifiedVideoMaterialStorageError("public_asset_private_check_failed", "The official public asset could not be verified. Please try again later.", err)
 	}
 	if private {
-		return newUnifiedVideoMaterialError("asset_not_found", "The asset does not exist or is not accessible.", http.StatusBadRequest, nil)
+		return seedancePublicAssetTaskNotFoundError(assetID, assetParam, requestID, nil)
 	}
 
 	owner := strings.TrimSpace(requestID)
@@ -110,7 +121,7 @@ func validateSeedancePublicAssetForTask(
 	current := cached
 	for {
 		now = common.GetTimestamp()
-		if cacheErr, handled := seedancePublicAssetCacheResult(ctx, library.record.ID, assetID, current, now); handled {
+		if cacheErr, handled := seedancePublicAssetCacheResult(ctx, library.record.ID, assetID, current, now, assetParam, requestID); handled {
 			return cacheErr
 		}
 		if current != nil && current.Status == model.SeedancePublicAssetStatusVerifying && current.VerificationLeaseUntil > now {
@@ -137,13 +148,13 @@ func validateSeedancePublicAssetForTask(
 			return unifiedVideoMaterialStorageError("public_asset_claim_failed", "The official public asset could not be verified. Please try again later.", claimErr)
 		}
 		if claimed {
-			return verifyAndPersistSeedancePublicAsset(ctx, channel, verifier, claimedAsset, assetID, owner, requestID)
+			return verifyAndPersistSeedancePublicAsset(ctx, channel, verifier, claimedAsset, assetID, assetParam, owner, requestID)
 		}
 		current = claimedAsset
 	}
 }
 
-func seedancePublicAssetCacheResult(ctx context.Context, materialLibraryID int, assetID string, asset *model.SeedancePublicAsset, now int64) (*UnifiedVideoMaterialError, bool) {
+func seedancePublicAssetCacheResult(ctx context.Context, materialLibraryID int, assetID string, asset *model.SeedancePublicAsset, now int64, assetParam, requestID string) (*UnifiedVideoMaterialError, bool) {
 	if asset == nil || asset.ValidationExpiresAt <= now {
 		return nil, false
 	}
@@ -156,7 +167,7 @@ func seedancePublicAssetCacheResult(ctx context.Context, materialLibraryID int, 
 		}
 		return nil, true
 	case model.SeedancePublicAssetStatusInvalid:
-		return newUnifiedVideoMaterialError("asset_not_found", "The official public asset does not exist or is not accessible.", http.StatusBadRequest, nil), true
+		return seedancePublicAssetTaskNotFoundError(assetID, assetParam, requestID, nil), true
 	case model.SeedancePublicAssetStatusError:
 		return newUnifiedVideoMaterialError("public_asset_verification_failed", "The official public asset could not be verified. Please try again later.", http.StatusBadGateway, nil), true
 	default:
@@ -184,6 +195,7 @@ func verifyAndPersistSeedancePublicAsset(
 	verifier videoMaterialPublicAssetVerifier,
 	record *model.SeedancePublicAsset,
 	assetID string,
+	assetParam string,
 	owner string,
 	requestID string,
 ) *UnifiedVideoMaterialError {
@@ -209,7 +221,7 @@ func verifyAndPersistSeedancePublicAsset(
 			return unifiedVideoMaterialStorageError("public_asset_state_save_failed", "The official public asset could not be verified. Please try again later.", err)
 		}
 		if confirmedInvalid {
-			return newUnifiedVideoMaterialError("asset_not_found", "The official public asset does not exist or is not accessible.", http.StatusBadRequest, adapterErr)
+			return seedancePublicAssetTaskNotFoundError(assetID, assetParam, requestID, adapterErr)
 		}
 		return newUnifiedVideoMaterialError("public_asset_verification_failed", "The official public asset could not be verified. Please try again later.", http.StatusBadGateway, adapterErr)
 	}
@@ -245,4 +257,24 @@ func verifyAndPersistSeedancePublicAsset(
 		strings.TrimSpace(requestID), channel.Id, record.Provider, record.MaterialLibraryID, assetID,
 	))
 	return nil
+}
+
+func seedancePublicAssetTaskNotFoundError(assetID, assetParam, requestID string, cause error) *UnifiedVideoMaterialError {
+	assetID = model.NormalizeSeedancePublicAssetID(assetID)
+	assetParam = strings.TrimSpace(assetParam)
+	if assetParam == "" {
+		assetParam = "content[0].image_url.url"
+	}
+	requestID = strings.TrimSpace(requestID)
+	if requestID == "" {
+		requestID = common.NewRequestId()
+	}
+	materialErr := newUnifiedVideoMaterialError(
+		"asset_not_found",
+		fmt.Sprintf("The parameter `%s` specified in the request is not valid: The specified asset %s is not found. Request id: %s", assetParam, assetID, requestID),
+		http.StatusBadRequest,
+		cause,
+	)
+	materialErr.arkParam = assetParam
+	return materialErr
 }

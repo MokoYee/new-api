@@ -126,9 +126,18 @@ func TestValidateSeedancePublicAssetNegativeCachesConfirmedMissing(t *testing.T)
 	channel := bytePlusDanceTestChannel(server.URL)
 
 	for range 2 {
-		validationErr := ValidateSeedancePublicAssetsForTask(context.Background(), channel, []string{"asset-20260903000200-missing"}, "request-missing")
+		validationErr := ValidateSeedancePublicAssetsForTaskWithParams(
+			context.Background(),
+			channel,
+			[]string{"asset-20260903000200-missing"},
+			map[string]string{"asset-20260903000200-missing": "content[0].image_url.url"},
+			"request-missing",
+		)
 		require.NotNil(t, validationErr)
 		assert.Equal(t, "asset_not_found", validationErr.Code)
+		assert.Equal(t, "The parameter `content[0].image_url.url` specified in the request is not valid: The specified asset asset-20260903000200-missing is not found. Request id: request-missing", validationErr.Message)
+		taskErr := TaskErrorWrapperLocal(validationErr, validationErr.Code, validationErr.StatusCode)
+		assert.Equal(t, "content[0].image_url.url", taskErr.ArkParam)
 	}
 	assert.Equal(t, int32(1), requests.Load())
 }

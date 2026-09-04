@@ -48,6 +48,7 @@ type UnifiedVideoMaterialError struct {
 	StatusCode int
 	Cause      error
 	arkCode    string
+	arkParam   string
 }
 
 func (e *UnifiedVideoMaterialError) Error() string {

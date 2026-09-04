@@ -383,6 +383,10 @@ func TaskErrorWrapper(err error, code string, statusCode int) *taskdto.TaskError
 		StatusCode: statusCode,
 		Error:      err,
 	}
+	var materialErr *UnifiedVideoMaterialError
+	if errors.As(err, &materialErr) && materialErr != nil {
+		taskError.ArkParam = materialErr.arkParam
+	}
 
 	return taskError
 }

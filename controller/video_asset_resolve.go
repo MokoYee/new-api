@@ -52,7 +52,8 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	}
 	rewrites := make([]videoAssetRewrite, 0)
 	publicAssetIDs := make(map[string]struct{})
-	if err := rewriteVideoAssetValueForTaskWithPublicAssets(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, officialVideoTask, &payload, &rewrites, publicAssetIDs); err != nil {
+	publicAssetParams := make(map[string]string)
+	if err := rewriteVideoAssetValueForTaskWithPublicAssetsAndParams(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, officialVideoTask, &payload, &rewrites, publicAssetIDs, publicAssetParams); err != nil {
 		return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
 	}
 	if len(rewrites) == 0 && len(publicAssetIDs) == 0 {
@@ -71,7 +72,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		if !service.TokenCanUseModel(c, info.OriginModelName) {
 			return service.TaskErrorWrapperLocal(fmt.Errorf("token is not allowed to use model %s", info.OriginModelName), "model_forbidden", http.StatusForbidden)
 		}
-		if validationErr := service.ValidateSeedancePublicAssetsForTask(c.Request.Context(), channel, publicAssetIDList, c.GetString(common.RequestIdKey)); validationErr != nil {
+		if validationErr := service.ValidateSeedancePublicAssetsForTaskWithParams(c.Request.Context(), channel, publicAssetIDList, publicAssetParams, c.GetString(common.RequestIdKey)); validationErr != nil {
 			return service.TaskErrorWrapperLocal(validationErr, validationErr.Code, validationErr.StatusCode)
 		}
 		if info.TaskRelayInfo == nil {
@@ -200,7 +201,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		return service.TaskErrorWrapperLocal(fmt.Errorf("token is not allowed to use model %s", info.OriginModelName), "model_forbidden", http.StatusForbidden)
 	}
 	if len(publicAssetIDList) > 0 {
-		if validationErr := service.ValidateSeedancePublicAssetsForTask(c.Request.Context(), channel, publicAssetIDList, c.GetString(common.RequestIdKey)); validationErr != nil {
+		if validationErr := service.ValidateSeedancePublicAssetsForTaskWithParams(c.Request.Context(), channel, publicAssetIDList, publicAssetParams, c.GetString(common.RequestIdKey)); validationErr != nil {
 			return service.TaskErrorWrapperLocal(validationErr, validationErr.Code, validationErr.StatusCode)
 		}
 	}
@@ -430,9 +431,18 @@ func rewriteVideoAssetValueForTask(userID, tokenID int, strict, allowSameUserTas
 }
 
 func rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID int, strict, allowSameUserTaskTransfer bool, value *any, rewrites *[]videoAssetRewrite, publicAssetIDs map[string]struct{}) error {
+	return rewriteVideoAssetValueForTaskWithPublicAssetsAndParams(userID, tokenID, strict, allowSameUserTaskTransfer, value, rewrites, publicAssetIDs, nil)
+}
+
+func rewriteVideoAssetValueForTaskWithPublicAssetsAndParams(userID, tokenID int, strict, allowSameUserTaskTransfer bool, value *any, rewrites *[]videoAssetRewrite, publicAssetIDs map[string]struct{}, publicAssetParams map[string]string) error {
+	return rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID, strict, allowSameUserTaskTransfer, value, rewrites, publicAssetIDs, publicAssetParams, "")
+}
+
+func rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID int, strict, allowSameUserTaskTransfer bool, value *any, rewrites *[]videoAssetRewrite, publicAssetIDs map[string]struct{}, publicAssetParams map[string]string, path string) error {
 	switch typed := (*value).(type) {
 	case map[string]any:
 		for key, child := range typed {
+			childPath := appendVideoTaskJSONPath(path, key)
 			if str, ok := child.(string); ok && strings.HasPrefix(strings.TrimSpace(str), model.VideoAssetURLPrefix) {
 				asset, found, taskTransferNeeded, err := getVideoAssetForTask(userID, tokenID, str, strict, allowSameUserTaskTransfer)
 				if err != nil {
@@ -449,6 +459,11 @@ func rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID int, strict, 
 					if allowSameUserTaskTransfer && publicAssetIDs != nil {
 						if assetID := model.NormalizeSeedancePublicAssetID(str); assetID != "" {
 							publicAssetIDs[assetID] = struct{}{}
+							if publicAssetParams != nil {
+								if _, exists := publicAssetParams[assetID]; !exists {
+									publicAssetParams[assetID] = childPath
+								}
+							}
 							continue
 						}
 					}
@@ -456,13 +471,14 @@ func rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID int, strict, 
 				}
 			}
 			childAny := child
-			if err := rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites, publicAssetIDs); err != nil {
+			if err := rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites, publicAssetIDs, publicAssetParams, childPath); err != nil {
 				return err
 			}
 			typed[key] = childAny
 		}
 	case []any:
 		for i, child := range typed {
+			childPath := appendVideoTaskJSONArrayPath(path, i)
 			if str, ok := child.(string); ok && strings.HasPrefix(strings.TrimSpace(str), model.VideoAssetURLPrefix) {
 				asset, found, taskTransferNeeded, err := getVideoAssetForTask(userID, tokenID, str, strict, allowSameUserTaskTransfer)
 				if err != nil {
@@ -479,6 +495,11 @@ func rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID int, strict, 
 					if allowSameUserTaskTransfer && publicAssetIDs != nil {
 						if assetID := model.NormalizeSeedancePublicAssetID(str); assetID != "" {
 							publicAssetIDs[assetID] = struct{}{}
+							if publicAssetParams != nil {
+								if _, exists := publicAssetParams[assetID]; !exists {
+									publicAssetParams[assetID] = childPath
+								}
+							}
 							continue
 						}
 					}
@@ -486,13 +507,31 @@ func rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID int, strict, 
 				}
 			}
 			childAny := child
-			if err := rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites, publicAssetIDs); err != nil {
+			if err := rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites, publicAssetIDs, publicAssetParams, childPath); err != nil {
 				return err
 			}
 			typed[i] = childAny
 		}
 	}
 	return nil
+}
+
+func appendVideoTaskJSONPath(path, key string) string {
+	key = strings.TrimSpace(key)
+	if path == "" {
+		return key
+	}
+	if key == "" {
+		return path
+	}
+	return path + "." + key
+}
+
+func appendVideoTaskJSONArrayPath(path string, index int) string {
+	if path == "" {
+		return fmt.Sprintf("[%d]", index)
+	}
+	return fmt.Sprintf("%s[%d]", path, index)
 }
 
 func getVideoAssetForTask(userID, tokenID int, assetID string, strict, allowSameUserTaskTransfer bool) (*model.VideoAsset, bool, bool, error) {

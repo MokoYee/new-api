@@ -5,10 +5,12 @@ import (
 )
 
 type TaskError struct {
-	Code       string `json:"code"`
-	Message    string `json:"message"`
-	Data       any    `json:"data"`
-	RequestID  string `json:"request_id,omitempty"`
+	Code      string `json:"code"`
+	Message   string `json:"message"`
+	Data      any    `json:"data"`
+	RequestID string `json:"request_id,omitempty"`
+	// ArkParam 仅供严格 Ark 任务错误响应使用，不进入普通任务错误 JSON。
+	ArkParam   string `json:"-"`
 	StatusCode int    `json:"-"`
 	LocalError bool   `json:"-"`
 	Error      error  `json:"-"`

@@ -88,13 +88,27 @@ func TestRewriteVideoAssetValueForTaskCollectsUnknownOfficialPublicAsset(t *test
 	payload := any(map[string]any{"url": "asset://asset-20260903000100-official"})
 	rewrites := make([]videoAssetRewrite, 0, 1)
 	publicAssetIDs := make(map[string]struct{})
+	publicAssetParams := make(map[string]string)
 
-	err := rewriteVideoAssetValueForTaskWithPublicAssets(7, 2405, true, true, &payload, &rewrites, publicAssetIDs)
+	err := rewriteVideoAssetValueForTaskWithPublicAssetsAndParams(7, 2405, true, true, &payload, &rewrites, publicAssetIDs, publicAssetParams)
 
 	require.NoError(t, err)
 	assert.Empty(t, rewrites)
 	assert.Equal(t, map[string]struct{}{"asset-20260903000100-official": {}}, publicAssetIDs)
+	assert.Equal(t, map[string]string{"asset-20260903000100-official": "url"}, publicAssetParams)
 	assert.Equal(t, "asset://asset-20260903000100-official", payload.(map[string]any)["url"])
+
+	nestedPayload := any(map[string]any{
+		"content": []any{
+			map[string]any{
+				"image_url": map[string]any{"url": "asset://asset-20260903000100-official"},
+			},
+		},
+	})
+	nestedParams := make(map[string]string)
+	nestedRewrites := make([]videoAssetRewrite, 0, 1)
+	require.NoError(t, rewriteVideoAssetValueForTaskWithPublicAssetsAndParams(7, 2405, true, true, &nestedPayload, &nestedRewrites, make(map[string]struct{}), nestedParams))
+	assert.Equal(t, "content[0].image_url.url", nestedParams["asset-20260903000100-official"])
 
 	ordinaryPayload := any(map[string]any{"url": "asset://asset-20260903000100-official"})
 	ordinaryRewrites := make([]videoAssetRewrite, 0, 1)
