@@ -525,11 +525,27 @@ func pauseUnifiedVideoAssetRepair(asset *model.VideoAsset, leaseOwner string, ca
 		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", fmt.Errorf("asset repair state is missing"))
 	}
 	expired, err := model.ExpireVideoAssetRepairLease(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion)
-	if err != nil || !expired {
-		if err == nil {
-			err = fmt.Errorf("asset repair lease expiration CAS was not applied")
-		}
+	if err != nil {
 		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", err)
+	}
+	if !expired {
+		latest, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+		if lookupErr != nil {
+			return unifiedVideoMaterialStorageError("asset_repair_lookup_failed", "The asset restoration state could not be confirmed. Please try again later.", lookupErr)
+		}
+		if !found || latest == nil {
+			return unifiedVideoMaterialNotFound("The asset does not exist or is not accessible.")
+		}
+		switch latest.Status {
+		case model.VideoAssetStatusCompleted:
+			// 其它节点可能已经完成修复；当前请求无需把已收敛状态误报为内部错误。
+			return newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset restoration completed concurrently. Please retry the video task.", http.StatusConflict, cause)
+		case model.VideoAssetStatusRepairFailed, model.VideoAssetStatusRepairUnknown:
+			return newUnifiedVideoMaterialError("asset_reupload_required", "The asset could not be restored. Please upload it again.", http.StatusConflict, cause)
+		default:
+			// 租约已被其它节点接管或状态仍在迁移，交给下一次请求继续观察。
+			return newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored. Please retry the video task later.", http.StatusConflict, cause)
+		}
 	}
 	return newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored. Please retry the video task later.", http.StatusConflict, cause)
 }

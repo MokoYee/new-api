@@ -232,7 +232,16 @@ func UpdateActiveVideoAssetGroupMaterialBinding(groupID int, libraryKey, expecte
 			"upstream_group_id": replacementGroupID, "binding_version": gorm.Expr("binding_version + ?", 1),
 			"updated_at": common.GetTimestamp(),
 		})
-	return result.RowsAffected == 1, result.Error
+	if result.Error != nil || result.RowsAffected == 1 {
+		return result.RowsAffected == 1, result.Error
+	}
+	// CAS 期间可能已有其它请求完成同一个换绑；目标状态已落库时按幂等成功处理。
+	current, found, err := GetVideoAssetGroupMaterialBinding(groupID, libraryKey)
+	if err != nil || !found || current == nil {
+		return false, err
+	}
+	return current.Status == VideoAssetGroupBindingStatusActive &&
+		NormalizeVideoAssetGroupID(current.UpstreamGroupID) == replacementGroupID, nil
 }
 
 func FailVideoAssetGroupMaterialBinding(id int, owner, status, code, message string) (bool, error) {
