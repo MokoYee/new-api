@@ -142,7 +142,7 @@ func (asyncTaskPollHandler) Enabled() bool {
 	return constant.UpdateTask && (model.HasUnfinishedSyncTasks() || model.HasPendingTaskCallbacks(common.GetTimestamp()))
 }
 
-func (asyncTaskPollHandler) Interval() time.Duration { return 10 * time.Second }
+func (asyncTaskPollHandler) Interval() time.Duration { return 5 * time.Second }
 
 func (asyncTaskPollHandler) NewPayload() any { return nil }
 

@@ -83,6 +83,7 @@ func TaskModel2VolcArkVideoTask(task *model.Task) *dto.VolcArkVideoTaskResponse 
 }
 
 // VolcArkVideoTaskStatus 禁止透传供应商私有状态，并将内部状态映射到 Ark 公共状态。
+// 平台没有本地排队队列；任务已被上游受理后，queued 对客户端统一表现为 running。
 func VolcArkVideoTaskStatus(task *model.Task) string {
 	if task == nil {
 		return "running"
@@ -104,7 +105,7 @@ func VolcArkVideoTaskStatus(task *model.Task) string {
 		}
 		return "failed"
 	case model.TaskStatusNotStart, model.TaskStatusSubmitted, model.TaskStatusQueued:
-		return "queued"
+		return "running"
 	case model.TaskStatusInProgress:
 		return "running"
 	default:

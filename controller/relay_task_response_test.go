@@ -45,7 +45,7 @@ func TestOfficialVideoTaskSubmitPreservesLegacyResponseContract(t *testing.T) {
 	assert.Equal(t, response.ID, decoded.ID)
 	assert.Equal(t, response.ID, decoded.TaskID)
 	assert.Equal(t, "dreamina-seedance-2-0", decoded.Model)
-	assert.Equal(t, dto.VideoStatusQueued, decoded.Status)
+	assert.Equal(t, dto.VideoStatusInProgress, decoded.Status)
 	assert.Equal(t, int64(1779381684), decoded.CreatedAt)
 	assert.Contains(t, gjson.ParseBytes(recorder.Body.Bytes()).Map(), "task_id")
 	assert.NotContains(t, recorder.Body.String(), "upstream-id")

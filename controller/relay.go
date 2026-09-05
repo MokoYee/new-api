@@ -19,6 +19,7 @@ import (
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
+	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -1057,6 +1058,11 @@ func RelayTask(c *gin.Context) {
 	// ── 成功：先持久化任务，再结算并记录消费 ──
 	if taskErr == nil {
 		task := model.InitTask(result.Platform, relayInfo)
+		if isOfficialVideoTask {
+			// 上游已成功受理任务，平台没有本地排队阶段；对外立即进入处理中。
+			task.Status = model.TaskStatusInProgress
+			task.Progress = taskcommon.ProgressInProgress
+		}
 		task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
 		relayInfo.UpstreamTaskID = result.UpstreamTaskID
 		task.PrivateData.BillingSource = relayInfo.BillingSource
@@ -1066,7 +1072,7 @@ func RelayTask(c *gin.Context) {
 		task.PrivateData.VolcArkContext = volcArkContext
 		if isVolcArkVideoTask && relayInfo.TaskRelayInfo != nil && relayInfo.TaskRelayInfo.CallbackURL != "" {
 			task.CallbackURL = relayInfo.TaskRelayInfo.CallbackURL
-			task.CallbackPendingStatus = "queued"
+			task.CallbackPendingStatus = "running"
 		}
 		billingContext := &model.TaskBillingContext{
 			ModelPrice:            relayInfo.PriceData.ModelPrice,
@@ -1206,6 +1212,7 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 // 默认使用平台 ID；Ark 兼容入口也统一使用平台生成的 TaskID。
 func officialVideoTaskCreatedResponse(task *model.Task) *dto.OpenAIVideo {
 	response := dto.NewOpenAIVideo()
+	response.Status = dto.VideoStatusInProgress
 	if task == nil {
 		return response
 	}

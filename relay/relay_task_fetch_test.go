@@ -393,6 +393,24 @@ func TestOfficialVideoTaskFailureResponseFallsBackWithoutReason(t *testing.T) {
 	assert.Equal(t, "The video generation task failed.", response.Error.Message)
 }
 
+func TestUnifiedVideoTaskStatusDoesNotExposeQueuedState(t *testing.T) {
+	for _, status := range []model.TaskStatus{
+		model.TaskStatusNotStart,
+		model.TaskStatusSubmitted,
+		model.TaskStatusQueued,
+		model.TaskStatusInProgress,
+	} {
+		t.Run(string(status), func(t *testing.T) {
+			response := TaskModel2VideoGenerationTask(&model.Task{
+				TaskID: "task-public",
+				Status: status,
+			})
+
+			assert.Equal(t, "running", response.Status)
+		})
+	}
+}
+
 func TestLegacyVideoTaskFetchReturnsCompatibleSanitizedResponse(t *testing.T) {
 	originalDB := model.DB
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))

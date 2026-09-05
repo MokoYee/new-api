@@ -527,34 +527,39 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 		}
 		return fmt.Errorf("CacheGetChannel failed: %w", err)
 	}
-	adaptor := GetTaskAdaptorFunc(platform)
-	if adaptor == nil {
+	if GetTaskAdaptorFunc == nil {
 		return fmt.Errorf("video adaptor not found")
 	}
-	info := &relaycommon.RelayInfo{}
-	info.ChannelMeta = &relaycommon.ChannelMeta{
-		ChannelBaseUrl: cacheGetChannel.GetBaseURL(),
-	}
-	info.ApiKey = cacheGetChannel.Key
-	adaptor.Init(info)
-	disablePollingSleep := cacheGetChannel.GetOtherSettings().DisableTaskPollingSleep
-	for i, taskId := range taskIds {
-		if ctx.Err() != nil {
-			return ctx.Err()
-		}
-		if err := updateVideoSingleTask(ctx, adaptor, cacheGetChannel, taskId, taskM); err != nil {
-			logger.LogError(ctx, fmt.Sprintf("Failed to update video task %s: %s", taskId, err.Error()))
-		}
-		if disablePollingSleep || i == len(taskIds)-1 {
-			continue
-		}
 
-		// sleep 1 second between tasks for this channel only.
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(1 * time.Second):
-		}
+	// 查询接口没有素材上传那样的 QPS 限制。同一渠道的任务并发查询，
+	// 每个任务使用独立适配器实例，避免适配器内部的渠道凭证或解析状态互相覆盖。
+	var wg sync.WaitGroup
+	for _, taskId := range taskIds {
+		taskID := taskId
+		wg.Add(1)
+		gopool.Go(func() {
+			defer wg.Done()
+			if ctx.Err() != nil {
+				return
+			}
+			taskAdaptor := GetTaskAdaptorFunc(platform)
+			if taskAdaptor == nil {
+				logger.LogError(ctx, fmt.Sprintf("Video adaptor not found for task %s", taskID))
+				return
+			}
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelBaseUrl: cacheGetChannel.GetBaseURL(),
+			}}
+			info.ApiKey = cacheGetChannel.Key
+			taskAdaptor.Init(info)
+			if err := updateVideoSingleTask(ctx, taskAdaptor, cacheGetChannel, taskID, taskM); err != nil {
+				logger.LogError(ctx, fmt.Sprintf("Failed to update video task %s: %s", taskID, err.Error()))
+			}
+		})
+	}
+	wg.Wait()
+	if ctx.Err() != nil {
+		return ctx.Err()
 	}
 	return nil
 }

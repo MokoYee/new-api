@@ -153,9 +153,9 @@ func TestVolcArkVideoTaskStatusMapsQueuedAndRunningStates(t *testing.T) {
 		data   string
 		want   string
 	}{
-		{name: "not started", status: model.TaskStatusNotStart, data: `{"status":"provider_created"}`, want: "queued"},
-		{name: "submitted", status: model.TaskStatusSubmitted, data: `{"status":"provider_submitted"}`, want: "queued"},
-		{name: "queued", status: model.TaskStatusQueued, data: `{"status":"provider_pending"}`, want: "queued"},
+		{name: "not started is accepted", status: model.TaskStatusNotStart, data: `{"status":"provider_created"}`, want: "running"},
+		{name: "submitted is accepted", status: model.TaskStatusSubmitted, data: `{"status":"provider_submitted"}`, want: "running"},
+		{name: "upstream queued stays publicly running", status: model.TaskStatusQueued, data: `{"status":"provider_pending"}`, want: "running"},
 		{name: "running", status: model.TaskStatusInProgress, data: `{"status":"provider_processing"}`, want: "running"},
 		{name: "cancelled", status: model.TaskStatusFailure, data: `{"data":{"task":{"status":"cancelled"}}}`, want: "cancelled"},
 		{name: "american spelling normalized", status: model.TaskStatusFailure, data: `{"status":"canceled"}`, want: "cancelled"},

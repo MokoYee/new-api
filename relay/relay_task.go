@@ -893,10 +893,10 @@ func videoGenerationTaskStatus(status model.TaskStatus) string {
 		return "succeeded"
 	case model.TaskStatusFailure:
 		return "failed"
-	case model.TaskStatusInProgress:
-		return "running"
 	default:
-		return "queued"
+		// 官方统一视频入口没有平台侧排队队列；NOT_START、SUBMITTED、
+		// QUEUED 以及上游暂时返回的未知处理中状态，统一表示为已受理处理中。
+		return "running"
 	}
 }
 

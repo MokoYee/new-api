@@ -194,7 +194,7 @@ func seedPollingTask(t *testing.T, channelID int, publicID string, upstreamID st
 	return task
 }
 
-func TestUpdateVideoTasksDefaultSleepWaitsBetweenTasks(t *testing.T) {
+func TestUpdateVideoTasksPollsSameChannelConcurrently(t *testing.T) {
 	truncate(t)
 
 	const channelID = 101
@@ -207,7 +207,7 @@ func TestUpdateVideoTasksDefaultSleepWaitsBetweenTasks(t *testing.T) {
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
 	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
 	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
@@ -220,11 +220,11 @@ func TestUpdateVideoTasksDefaultSleepWaitsBetweenTasks(t *testing.T) {
 		second.GetUpstreamTaskID(): second,
 	})
 
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.Equal(t, 1, adaptor.fetchCount())
+	require.NoError(t, err)
+	assert.Equal(t, 2, adaptor.fetchCount())
 }
 
-func TestUpdateVideoTasksCanSkipPollingSleepPerChannel(t *testing.T) {
+func TestUpdateVideoTasksDoesNotDependOnChannelPollingSleepSetting(t *testing.T) {
 	truncate(t)
 
 	const channelID = 102
@@ -271,7 +271,7 @@ func TestUpdateVideoTasksDefaultSleepDoesNotBlockOtherChannels(t *testing.T) {
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
 	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
 	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
@@ -290,8 +290,13 @@ func TestUpdateVideoTasksDefaultSleepDoesNotBlockOtherChannels(t *testing.T) {
 		secondChannelSecond.GetUpstreamTaskID(): secondChannelSecond,
 	})
 
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.ElementsMatch(t, []string{"upstream_a_1", "upstream_b_1"}, adaptor.fetchedTaskIDs())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{
+		"upstream_a_1",
+		"upstream_a_2",
+		"upstream_b_1",
+		"upstream_b_2",
+	}, adaptor.fetchedTaskIDs())
 }
 
 func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
@@ -364,7 +369,7 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 	}, adaptor.fetchedTaskIDs())
 }
 
-func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {
+func TestUpdateVideoTasksPollsAllTasksAcrossChannelsConcurrently(t *testing.T) {
 	truncate(t)
 
 	const sleepyChannelID = 301
@@ -381,7 +386,7 @@ func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {
 	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
 	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
 
 	err := UpdateVideoTasks(ctx, constant.TaskPlatform("kling"), map[int][]string{
@@ -400,8 +405,13 @@ func TestUpdateVideoTasksMixedChannelSleepSettings(t *testing.T) {
 		fastSecond.GetUpstreamTaskID():   fastSecond,
 	})
 
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.ElementsMatch(t, []string{"upstream_sleepy_1", "upstream_fast_1", "upstream_fast_2"}, adaptor.fetchedTaskIDs())
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{
+		"upstream_sleepy_1",
+		"upstream_sleepy_2",
+		"upstream_fast_1",
+		"upstream_fast_2",
+	}, adaptor.fetchedTaskIDs())
 }
 
 func TestExtractVideoTaskResultURLPrefersNestedUpstreamURL(t *testing.T) {
