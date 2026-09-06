@@ -131,10 +131,13 @@ func (midjourneyPollHandler) Run(ctx context.Context, task *model.SystemTask, ru
 	finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusSucceeded, summary, nil)
 }
 
-// asyncTaskPollHandler runs one async-task (Suno/video) polling pass per
-// scheduled run. Like midjourneyPollHandler, Enabled() folds in the unfinished
-// task existence check so an idle system schedules no rows.
+// asyncTaskPollHandler owns a continuous async-task (Suno/video) polling worker
+// while unfinished work exists. The system-task lease prevents another master
+// from running the same worker; keeping the row active removes the scheduler
+// create/claim gap between two polling passes.
 type asyncTaskPollHandler struct{}
+
+const asyncTaskPollInterval = 5 * time.Second
 
 func (asyncTaskPollHandler) Type() string { return model.SystemTaskTypeAsyncTaskPoll }
 
@@ -142,12 +145,32 @@ func (asyncTaskPollHandler) Enabled() bool {
 	return constant.UpdateTask && (model.HasUnfinishedSyncTasks() || model.HasPendingTaskCallbacks(common.GetTimestamp()))
 }
 
-func (asyncTaskPollHandler) Interval() time.Duration { return 5 * time.Second }
+func (asyncTaskPollHandler) Interval() time.Duration { return asyncTaskPollInterval }
 
 func (asyncTaskPollHandler) NewPayload() any { return nil }
 
 func (asyncTaskPollHandler) Run(ctx context.Context, task *model.SystemTask, runnerID string) {
-	summary := service.RunTaskPollingOnce(ctx, service.NewSystemTaskProgressReporter(task, runnerID))
+	report := service.NewSystemTaskProgressReporter(task, runnerID)
+	summary := service.TaskPollSummary{}
+	for {
+		summary = service.RunTaskPollingOnce(ctx, report)
+		if ctx.Err() != nil ||
+			(!model.HasUnfinishedSyncTasks() && !model.HasPendingTaskCallbacks(common.GetTimestamp())) {
+			break
+		}
+
+		timer := time.NewTimer(asyncTaskPollInterval)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				<-timer.C
+			}
+		case <-timer.C:
+		}
+		if ctx.Err() != nil {
+			break
+		}
+	}
 	finishSystemTaskHandler(task, runnerID, model.SystemTaskStatusSucceeded, summary, nil)
 }
 
