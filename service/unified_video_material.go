@@ -34,6 +34,8 @@ const (
 	videoMaterialIdempotencyHeader    = "Idempotency-Key"
 	videoMaterialOperationCreateGroup = "CreateAssetGroup"
 	videoMaterialOperationCreateAsset = "CreateAsset"
+	// 绑定协调失败只允许有限次重新读取和修复，避免异常状态下阻塞请求。
+	videoMaterialGroupBindingReconcileAttempts = 2
 
 	videoMaterialIdempotencyResultConflict   = "conflict"
 	videoMaterialIdempotencyResultFailed     = "failed"
@@ -1094,35 +1096,51 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		SourceURL:          sourceURL,
 	}
 	var insertErr error
-	if group == nil {
-		insertErr = insertVideoAssetWithPublicIDRetry(asset, nil)
-	} else {
+	for attempt := 0; ; attempt++ {
+		if group == nil {
+			insertErr = insertVideoAssetWithPublicIDRetry(asset, nil)
+			break
+		}
 		insertErr = insertVideoAssetWithPublicIDRetry(asset, group)
-		if errors.Is(insertErr, model.ErrVideoAssetGroupBindingChanged) && policy.allowCompatibleGroupRebind {
-			latestGroup, found, lookupErr := model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
-			if lookupErr != nil {
-				return nil, unifiedVideoMaterialStorageError("asset_group_get_failed", "The asset group could not be queried. Please try again later.", lookupErr)
+		if !errors.Is(insertErr, model.ErrVideoAssetGroupBindingChanged) ||
+			!policy.allowCompatibleGroupRebind || attempt >= videoMaterialGroupBindingReconcileAttempts {
+			break
+		}
+
+		latestGroup, found, lookupErr := model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
+		if lookupErr != nil {
+			return nil, unifiedVideoMaterialStorageError("asset_group_get_failed", "The asset group could not be queried. Please try again later.", lookupErr)
+		}
+		if !found || latestGroup == nil || latestGroup.Status != model.VideoAssetGroupStatusActive || !isTurboVideoCompatibleMaterialProvider(latestGroup.Provider) {
+			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, insertErr)
+		}
+		if policy.allowGroupProviderSwitch {
+			group, channel, adapter, channelErr = loadOrRebindTurboVideoCompatibleGroupChannel(c, latestGroup)
+		} else {
+			group, channel, adapter, channelErr = loadOrRebindUnifiedVideoAssetGroupChannel(c, latestGroup)
+		}
+		if channelErr != nil {
+			return nil, channelErr
+		}
+		asset.ChannelID = channel.Id
+		asset.Provider = adapter.Provider()
+		selectedLibrary, err = resolveVideoMaterialLibrary(channel, adapter)
+		if err != nil {
+			return nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, err)
+		}
+		asset.MaterialLibraryID = selectedLibrary.record.ID
+		asset.MaterialLibraryKey = selectedLibrary.key
+		// 重绑定后必须同步上游组 ID；否则占位记录虽然指向了新渠道，
+		// 后续 CreateAsset 仍会把旧渠道的组 ID 发给新适配器。
+		assetInput.UpstreamGroupID = group.UpstreamGroupID
+		assetInput, fallbackGroupErr = ensureVideoMaterialFallbackAssetGroup(c.Request.Context(), adapter, channel, c.GetInt("token_id"), assetInput)
+		if fallbackGroupErr != nil {
+			return nil, fallbackGroupErr
+		}
+		if validator, ok := adapter.(videoMaterialAssetInputValidator); ok {
+			if err := validator.ValidateAssetInput(assetInput); err != nil {
+				return nil, invalidUnifiedVideoMaterialRequest(err)
 			}
-			if !found || latestGroup.Status != model.VideoAssetGroupStatusActive || !isTurboVideoCompatibleMaterialProvider(latestGroup.Provider) {
-				return nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, insertErr)
-			}
-			if policy.allowGroupProviderSwitch {
-				group, channel, adapter, channelErr = loadOrRebindTurboVideoCompatibleGroupChannel(c, latestGroup)
-			} else {
-				group, channel, adapter, channelErr = loadOrRebindUnifiedVideoAssetGroupChannel(c, latestGroup)
-			}
-			if channelErr != nil {
-				return nil, channelErr
-			}
-			asset.ChannelID = channel.Id
-			asset.Provider = adapter.Provider()
-			selectedLibrary, err = resolveVideoMaterialLibrary(channel, adapter)
-			if err != nil {
-				return nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, err)
-			}
-			asset.MaterialLibraryID = selectedLibrary.record.ID
-			asset.MaterialLibraryKey = selectedLibrary.key
-			insertErr = insertVideoAssetWithPublicIDRetry(asset, group)
 		}
 	}
 	if insertErr != nil {
@@ -1133,7 +1151,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 			return nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, insertErr)
 		}
 		if errors.Is(insertErr, model.ErrVideoAssetGroupBindingChanged) {
-			return nil, newUnifiedVideoMaterialError("asset_group_binding_changed", "The asset group binding has changed. Please try again.", http.StatusConflict, insertErr)
+			return nil, newUnifiedVideoMaterialError("asset_group_binding_unavailable", "The target asset group binding is temporarily unavailable. Please try again later.", http.StatusServiceUnavailable, insertErr)
 		}
 		return nil, unifiedVideoMaterialStorageError("asset_create_failed", "The asset could not be created. Please try again later.", insertErr)
 	}
@@ -1556,7 +1574,9 @@ func loadOrRebindVideoAssetGroupChannel(c *gin.Context, group *model.VideoAssetG
 		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_not_active", "Assets cannot be created in the asset group's current state.", http.StatusConflict, nil)
 	}
 	if channel, adapter, channelErr := loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true); channelErr == nil {
-		return group, channel, adapter, nil
+		// 主绑定已经切换但目标 binding 可能尚未补齐，先统一协调一次，
+		// 避免后续占位写入因缺少精确 binding 被误判为绑定变化。
+		return ensureUnifiedVideoAssetGroupChannel(c, group, channel, adapter)
 	}
 	boundChannel, boundLookupErr := model.GetChannelById(group.ChannelID, true)
 	if boundLookupErr == nil && boundChannel != nil && boundChannel.Status == common.ChannelStatusEnabled && !boundChannel.ChannelInfo.IsMultiKey {

@@ -1529,6 +1529,61 @@ func TestUnifiedVideoMaterialCreateAssetRebindsK23GroupToVVDance(t *testing.T) {
 	require.Equal(t, "pending", record.Asset.Status)
 }
 
+func TestUnifiedVideoMaterialCreateAssetRepairsStaleTargetGroupBindingProjection(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var groupCalls atomic.Int32
+	var assetCalls atomic.Int32
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			groupCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"unexpected-group"}}`))
+		case "CreateAsset":
+			assetCalls.Add(1)
+			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"vv-asset-from-stale-binding"}}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer target.Close()
+	insertUnifiedK23Channel(t, 1121, "https://old-k23.example.com", "default")
+	insertVVDanceAssetTestChannel(t, 1122, target.URL, "default", common.ChannelStatusEnabled)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1121).Update("status", common.ChannelStatusManuallyDisabled).Error)
+	group := &model.VideoAssetGroup{
+		PublicGroupID: "group-stale-target-binding", UserID: 7, TokenID: 1123, ChannelID: 1121,
+		Provider: model.VideoAssetProviderK23Seedance, UpstreamGroupID: "k23-old-group",
+		Name: "stale-target-binding", Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	targetChannel, err := model.GetChannelById(1122, true)
+	require.NoError(t, err)
+	targetAdapter := videoMaterialAdapterForChannel(targetChannel)
+	targetLibrary, err := resolveVideoMaterialLibrary(targetChannel, targetAdapter)
+	require.NoError(t, err)
+	require.NoError(t, model.InsertVideoAssetGroupMaterialBinding(&model.VideoAssetGroupMaterialBinding{
+		GroupID: group.ID, LibraryKey: targetLibrary.key, MaterialLibraryID: targetLibrary.record.ID,
+		ChannelID: 1121, Provider: model.VideoAssetProviderK23Seedance,
+		UpstreamGroupID: "vv-existing-group", Status: model.VideoAssetGroupBindingStatusActive,
+	}))
+	ctx := newUnifiedVideoMaterialTestContext(t, group.TokenID, "default")
+
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		GroupID: group.PublicGroupID, Name: "new-reference", URL: "https://cdn.example.com/new-reference.png", AssetType: "Image",
+	})
+
+	require.Nil(t, materialErr)
+	require.NotNil(t, record)
+	assert.Zero(t, groupCalls.Load(), "已有目标组 binding 时不应重复创建上游素材组")
+	assert.EqualValues(t, 1, assetCalls.Load())
+	assert.Equal(t, "vv-existing-group", record.Group.UpstreamGroupID)
+	assert.Equal(t, "vv-asset-from-stale-binding", record.Asset.UpstreamAssetID)
+	var binding model.VideoAssetGroupMaterialBinding
+	require.NoError(t, model.DB.Where("group_id = ? and library_key = ?", group.ID, targetLibrary.key).First(&binding).Error)
+	assert.Equal(t, 1122, binding.ChannelID)
+	assert.Equal(t, model.VideoAssetProviderVVDance, binding.Provider)
+}
+
 func TestUnifiedVideoMaterialCreateCandidatesDoNotCrossAutoGroupOrder(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

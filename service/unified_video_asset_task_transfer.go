@@ -437,6 +437,19 @@ func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channe
 		}
 	}
 	if bindingFound && binding.Status == model.VideoAssetGroupBindingStatusActive && strings.TrimSpace(binding.UpstreamGroupID) != "" {
+		if binding.MaterialLibraryID != library.record.ID || binding.ChannelID != channel.Id || binding.Provider != adapter.Provider() {
+			// 同一物理素材库可能由多个渠道访问，缓存 binding 的渠道投影必须
+			// 与本次实际路由一致，否则占位写入会错误地认为组绑定已变化。
+			binding, err = model.EnsureActiveVideoAssetGroupMaterialBinding(
+				group, library.record.ID, library.key, channel.Id, adapter.Provider(), binding.UpstreamGroupID,
+			)
+			if err != nil {
+				return "", unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", err)
+			}
+			if binding == nil {
+				return "", unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", fmt.Errorf("active asset group binding is missing after synchronization"))
+			}
+		}
 		return strings.TrimSpace(binding.UpstreamGroupID), nil
 	}
 	if !bindingFound {

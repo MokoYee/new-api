@@ -867,10 +867,11 @@ func TestSweepTimedOutTasksHonorsRefundRolloutBoundary(t *testing.T) {
 	truncate(t)
 
 	const (
-		userID          = 403
-		initialQuota    = 10_000
-		legacyTaskQuota = 1_800
-		modernTaskQuota = 1_200
+		userID                    = 403
+		initialQuota              = 10_000
+		legacyTaskQuota           = 1_800
+		modernTaskQuota           = 1_200
+		progressCompleteTaskQuota = 900
 	)
 	seedUser(t, userID, initialQuota)
 
@@ -886,6 +887,12 @@ func TestSweepTimedOutTasksHonorsRefundRolloutBoundary(t *testing.T) {
 	modernTask.SubmitTime = 1771718400 // 2026-02-22 00:00:00 UTC
 	require.NoError(t, model.DB.Create(modernTask).Error)
 
+	progressCompleteTask := makeTask(userID, 0, progressCompleteTaskQuota, 0, BillingSourceWallet, 0)
+	progressCompleteTask.TaskID = "in_progress_with_complete_progress"
+	progressCompleteTask.Progress = "100%"
+	progressCompleteTask.SubmitTime = 1771718401
+	require.NoError(t, model.DB.Create(progressCompleteTask).Error)
+
 	previousTimeout := constant.TaskTimeoutMinutes
 	constant.TaskTimeoutMinutes = 1
 	t.Cleanup(func() { constant.TaskTimeoutMinutes = previousTimeout })
@@ -894,14 +901,19 @@ func TestSweepTimedOutTasksHonorsRefundRolloutBoundary(t *testing.T) {
 
 	var reloadedLegacy model.Task
 	var reloadedModern model.Task
+	var reloadedProgressComplete model.Task
 	require.NoError(t, model.DB.First(&reloadedLegacy, legacyTask.ID).Error)
 	require.NoError(t, model.DB.First(&reloadedModern, modernTask.ID).Error)
+	require.NoError(t, model.DB.First(&reloadedProgressComplete, progressCompleteTask.ID).Error)
 	assert.EqualValues(t, model.TaskStatusFailure, reloadedLegacy.Status)
 	assert.EqualValues(t, model.TaskStatusFailure, reloadedModern.Status)
+	assert.EqualValues(t, model.TaskStatusFailure, reloadedProgressComplete.Status)
 	assert.Zero(t, reloadedLegacy.Quota)
 	assert.Zero(t, reloadedModern.Quota)
+	assert.Zero(t, reloadedProgressComplete.Quota)
 	assert.Contains(t, reloadedLegacy.FailReason, "旧系统遗留任务")
 	assert.Contains(t, reloadedModern.FailReason, "任务超时")
-	assert.Equal(t, initialQuota+modernTaskQuota, getUserQuota(t, userID))
-	assert.Equal(t, int64(1), countLogs(t))
+	assert.Contains(t, reloadedProgressComplete.FailReason, "任务超时")
+	assert.Equal(t, initialQuota+modernTaskQuota+progressCompleteTaskQuota, getUserQuota(t, userID))
+	assert.Equal(t, int64(2), countLogs(t))
 }
