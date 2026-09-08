@@ -1,11 +1,13 @@
 package controller
 
 import (
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -38,9 +40,31 @@ type tokenRequest struct {
 	AutoGroups tokenAutoGroupsInput `json:"auto_groups"`
 }
 
+// tokenUpdateRequest 使用指针区分“未传字段”和“显式写入零值”。
+// API Key 更新允许只修改单个配置，不会因缺少字段覆盖现有值。
+type tokenUpdateRequest struct {
+	Name               *string              `json:"name"`
+	Status             *int                 `json:"status"`
+	ExpiredTime        *int64               `json:"expired_time"`
+	UnlimitedQuota     *bool                `json:"unlimited_quota"`
+	ModelLimitsEnabled *bool                `json:"model_limits_enabled"`
+	ModelLimits        *string              `json:"model_limits"`
+	AllowIps           *string              `json:"allow_ips"`
+	Group              *string              `json:"group"`
+	CrossGroupRetry    *bool                `json:"cross_group_retry"`
+	AutoGroups         tokenAutoGroupsInput `json:"auto_groups"`
+}
+
 type tokenResponse struct {
 	*model.Token
 	AutoGroups []string `json:"auto_groups"`
+}
+
+const tokenLogCursorVersion = 1
+
+type tokenLogCursorEnvelope struct {
+	Version int   `json:"version"`
+	ID      int64 `json:"id"`
 }
 
 func buildMaskedTokenResponse(token *model.Token) *tokenResponse {
@@ -66,6 +90,77 @@ func buildMaskedTokenResponses(tokens []*model.Token) []*tokenResponse {
 		maskedTokens = append(maskedTokens, buildMaskedTokenResponse(token))
 	}
 	return maskedTokens
+}
+
+func buildTokenUsageData(token *model.Token) gin.H {
+	expiredAt := token.ExpiredTime
+	if expiredAt == -1 {
+		expiredAt = 0
+	}
+	return gin.H{
+		"object":               "token_usage",
+		"name":                 token.Name,
+		"total_granted":        token.RemainQuota + token.UsedQuota,
+		"total_used":           token.UsedQuota,
+		"total_available":      token.RemainQuota,
+		"unlimited_quota":      token.UnlimitedQuota,
+		"model_limits":         token.GetModelLimitsMap(),
+		"model_limits_enabled": token.ModelLimitsEnabled,
+		"expires_at":           expiredAt,
+	}
+}
+
+func getOwnedTokenFromPath(c *gin.Context) (*model.Token, bool) {
+	tokenID, err := strconv.Atoi(c.Param("id"))
+	if err != nil || tokenID <= 0 {
+		common.ApiErrorI18n(c, i18n.MsgInvalidParams)
+		return nil, false
+	}
+	token, err := model.GetTokenByIds(tokenID, c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return nil, false
+	}
+	return token, true
+}
+
+func encodeTokenLogCursor(cursor model.TokenLogCursor) (string, error) {
+	payload, err := common.Marshal(tokenLogCursorEnvelope{
+		Version: tokenLogCursorVersion,
+		ID:      cursor.ID,
+	})
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(payload), nil
+}
+
+func decodeTokenLogCursor(raw string) (model.TokenLogCursor, error) {
+	if strings.TrimSpace(raw) == "" {
+		return model.TokenLogCursor{}, nil
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(raw)
+	if err != nil {
+		return model.TokenLogCursor{}, fmt.Errorf("invalid cursor")
+	}
+	var envelope tokenLogCursorEnvelope
+	if err := common.Unmarshal(payload, &envelope); err != nil || envelope.Version != tokenLogCursorVersion || envelope.ID <= 0 {
+		return model.TokenLogCursor{}, fmt.Errorf("invalid cursor")
+	}
+	return model.TokenLogCursor{ID: envelope.ID}, nil
+}
+
+func parseTokenLogTimestamp(c *gin.Context, name string) (int64, bool) {
+	raw := strings.TrimSpace(c.Query(name))
+	if raw == "" {
+		return 0, true
+	}
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": name + " must be a positive Unix timestamp"})
+		return 0, false
+	}
+	return value, true
 }
 
 func getTokenRequestUserGroup(c *gin.Context) (string, error) {
@@ -349,25 +444,79 @@ func GetTokenUsage(c *gin.Context) {
 		return
 	}
 
-	expiredAt := token.ExpiredTime
-	if expiredAt == -1 {
-		expiredAt = 0
-	}
-
 	c.JSON(http.StatusOK, gin.H{
 		"code":    true,
 		"message": "ok",
-		"data": gin.H{
-			"object":               "token_usage",
-			"name":                 token.Name,
-			"total_granted":        token.RemainQuota + token.UsedQuota,
-			"total_used":           token.UsedQuota,
-			"total_available":      token.RemainQuota,
-			"unlimited_quota":      token.UnlimitedQuota,
-			"model_limits":         token.GetModelLimitsMap(),
-			"model_limits_enabled": token.ModelLimitsEnabled,
-			"expires_at":           expiredAt,
-		},
+		"data":    buildTokenUsageData(token),
+	})
+}
+
+// GetManagedTokenUsage 返回当前用户指定 API Key 的额度快照。
+// 认证凭证是个人访问令牌或后台会话，不是被查询的 API Key。
+func GetManagedTokenUsage(c *gin.Context) {
+	token, ok := getOwnedTokenFromPath(c)
+	if !ok {
+		return
+	}
+	data := buildTokenUsageData(token)
+	data["token_id"] = token.Id
+	common.ApiSuccess(c, data)
+}
+
+// GetManagedTokenLogs 按 token_id 返回当前用户 API Key 的用量明细。
+// 使用游标分页，不执行 COUNT(*)，单次最多返回 100 条。
+func GetManagedTokenLogs(c *gin.Context) {
+	token, ok := getOwnedTokenFromPath(c)
+	if !ok {
+		return
+	}
+	limit := 50
+	if rawLimit := strings.TrimSpace(c.Query("limit")); rawLimit != "" {
+		parsed, err := strconv.Atoi(rawLimit)
+		if err != nil || parsed < 1 || parsed > 100 {
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "limit must be between 1 and 100"})
+			return
+		}
+		limit = parsed
+	}
+	startTimestamp, ok := parseTokenLogTimestamp(c, "start_timestamp")
+	if !ok {
+		return
+	}
+	endTimestamp, ok := parseTokenLogTimestamp(c, "end_timestamp")
+	if !ok {
+		return
+	}
+	if startTimestamp != 0 && endTimestamp != 0 && startTimestamp > endTimestamp {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "start_timestamp must not be greater than end_timestamp"})
+		return
+	}
+	cursor, err := decodeTokenLogCursor(c.Query("cursor"))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	page, err := model.GetTokenLogsByUserAndID(c.GetInt("id"), token.Id, startTimestamp, endTimestamp, cursor, limit)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	nextCursor := ""
+	if page.HasMore {
+		nextCursor, err = encodeTokenLogCursor(page.NextCursor)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	common.ApiSuccess(c, gin.H{
+		"items":           page.Logs,
+		"limit":           limit,
+		"has_more":        page.HasMore,
+		"next_cursor":     nextCursor,
+		"token_id":        token.Id,
+		"start_timestamp": startTimestamp,
+		"end_timestamp":   endTimestamp,
 	})
 }
 
@@ -447,6 +596,9 @@ func AddToken(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"message": "",
+		"data": gin.H{
+			"token_id": cleanToken.Id,
+		},
 	})
 }
 
@@ -535,6 +687,163 @@ func UpdateToken(c *gin.Context) {
 		"success": true,
 		"message": "",
 		"data":    buildMaskedTokenResponse(cleanToken),
+	})
+}
+
+// UpdateTokenConfig 只更新请求中显式出现的字段，供个人访问令牌驱动的外部系统使用。
+// 额度的 increase/decrease 不在此接口内执行，避免把原子操作误当成普通配置覆盖。
+func UpdateTokenConfig(c *gin.Context) {
+	request := tokenUpdateRequest{}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	cleanToken, ok := getOwnedTokenFromPath(c)
+	if !ok {
+		return
+	}
+	if request.Name != nil && len(*request.Name) > 50 {
+		common.ApiErrorI18n(c, i18n.MsgTokenNameTooLong)
+		return
+	}
+	if request.Status != nil && *request.Status != common.TokenStatusEnabled && *request.Status != common.TokenStatusDisabled {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "status must be enabled or disabled"})
+		return
+	}
+	updateFields := make([]string, 0, 12)
+	effectiveUnlimitedQuota := cleanToken.UnlimitedQuota
+	if request.UnlimitedQuota != nil {
+		effectiveUnlimitedQuota = *request.UnlimitedQuota
+	}
+	effectiveExpiredTime := cleanToken.ExpiredTime
+	if request.ExpiredTime != nil {
+		effectiveExpiredTime = *request.ExpiredTime
+	}
+	effectiveStatus := cleanToken.Status
+	if request.Status != nil {
+		effectiveStatus = *request.Status
+	}
+	if effectiveStatus == common.TokenStatusEnabled {
+		if cleanToken.Status == common.TokenStatusExpired && effectiveExpiredTime <= common.GetTimestamp() && effectiveExpiredTime != -1 {
+			common.ApiErrorI18n(c, i18n.MsgTokenExpiredCannotEnable)
+			return
+		}
+		if cleanToken.Status == common.TokenStatusExhausted && cleanToken.RemainQuota <= 0 && !effectiveUnlimitedQuota {
+			common.ApiErrorI18n(c, i18n.MsgTokenExhaustedCannotEable)
+			return
+		}
+	}
+	if request.Status != nil {
+		cleanToken.Status = *request.Status
+		updateFields = append(updateFields, "status")
+	}
+	if request.Name != nil {
+		cleanToken.Name = *request.Name
+		updateFields = append(updateFields, "name")
+	}
+	if request.ExpiredTime != nil {
+		cleanToken.ExpiredTime = *request.ExpiredTime
+		updateFields = append(updateFields, "expired_time")
+	}
+	if request.UnlimitedQuota != nil {
+		cleanToken.UnlimitedQuota = *request.UnlimitedQuota
+		updateFields = append(updateFields, "unlimited_quota")
+	}
+	if request.ModelLimitsEnabled != nil {
+		cleanToken.ModelLimitsEnabled = *request.ModelLimitsEnabled
+		updateFields = append(updateFields, "model_limits_enabled")
+	}
+	if request.ModelLimits != nil {
+		cleanToken.ModelLimits = *request.ModelLimits
+		updateFields = append(updateFields, "model_limits")
+	}
+	if request.AllowIps != nil {
+		cleanToken.AllowIps = request.AllowIps
+		updateFields = append(updateFields, "allow_ips")
+	}
+	if request.Group != nil {
+		cleanToken.Group = *request.Group
+		updateFields = append(updateFields, "group")
+	}
+	if request.CrossGroupRetry != nil {
+		cleanToken.CrossGroupRetry = *request.CrossGroupRetry
+		updateFields = append(updateFields, "cross_group_retry")
+	}
+	if cleanToken.Group != "auto" {
+		if request.Group != nil || request.CrossGroupRetry != nil || request.AutoGroups.Set {
+			cleanToken.CrossGroupRetry = false
+			_ = cleanToken.SetAutoGroups(nil)
+			if request.CrossGroupRetry == nil {
+				updateFields = append(updateFields, "cross_group_retry")
+			}
+			updateFields = append(updateFields, "auto_groups")
+		}
+	} else if request.AutoGroups.Set {
+		if !setTokenAutoGroups(c, cleanToken, request.AutoGroups.Groups) {
+			return
+		}
+		updateFields = append(updateFields, "auto_groups")
+	}
+	if len(updateFields) > 0 {
+		if err := cleanToken.UpdateFields(updateFields...); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
+	common.ApiSuccess(c, buildMaskedTokenResponse(cleanToken))
+}
+
+type tokenQuotaOperationRequest struct {
+	Action string `json:"action"`
+	Amount *int   `json:"amount"`
+}
+
+// UpdateTokenQuota 执行当前用户指定 API Key 的原子额度操作。
+// 增加和扣减都必须携带幂等键，避免外部系统重试造成重复改额。
+func UpdateTokenQuota(c *gin.Context) {
+	token, ok := getOwnedTokenFromPath(c)
+	if !ok {
+		return
+	}
+	values := c.Request.Header.Values("Idempotency-Key")
+	if len(values) != 1 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Idempotency-Key must be provided exactly once"})
+		return
+	}
+	idempotencyKey := strings.TrimSpace(values[0])
+	if idempotencyKey == "" || len(idempotencyKey) > 128 || strings.IndexFunc(idempotencyKey, unicode.IsControl) >= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "Idempotency-Key must contain 1 to 128 non-control characters"})
+		return
+	}
+	var request tokenQuotaOperationRequest
+	if err := c.ShouldBindJSON(&request); err != nil || request.Amount == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": "action and amount are required"})
+		return
+	}
+	result, err := model.ApplyTokenQuotaOperation(c.GetInt("id"), token.Id, request.Action, *request.Amount, idempotencyKey)
+	if err != nil {
+		switch {
+		case errors.Is(err, model.ErrTokenQuotaOperationConflict):
+			c.JSON(http.StatusConflict, gin.H{"success": false, "message": err.Error()})
+		case errors.Is(err, model.ErrTokenQuotaOperationInsufficient):
+			c.JSON(http.StatusConflict, gin.H{"success": false, "message": "insufficient token quota"})
+		case errors.Is(err, model.ErrTokenQuotaOperationInvalid):
+			c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		case errors.Is(err, model.ErrTokenQuotaOperationUnavailable):
+			c.JSON(http.StatusServiceUnavailable, gin.H{"success": false, "message": err.Error()})
+		default:
+			common.ApiError(c, err)
+		}
+		return
+	}
+	common.ApiSuccess(c, gin.H{
+		"token_id":     token.Id,
+		"action":       result.Operation.Action,
+		"amount":       result.Operation.Amount,
+		"before_quota": result.Operation.BeforeQuota,
+		"after_quota":  result.Operation.AfterQuota,
+		"replayed":     result.Replayed,
+		"operation_id": result.Operation.ID,
 	})
 }
 

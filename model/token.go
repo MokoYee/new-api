@@ -346,6 +346,33 @@ func (token *Token) Update() (err error) {
 	return err
 }
 
+// UpdateFields 在事务中只更新指定字段，避免配置接口把读取时的旧额度覆盖回数据库。
+// 更新前锁定当前 Token，确保额度配置与并发扣费不会互相覆盖。
+func (token *Token) UpdateFields(fields ...string) (err error) {
+	if token == nil || token.Id <= 0 || token.UserId <= 0 || len(fields) == 0 {
+		return errors.New("invalid token update")
+	}
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		var current Token
+		if err := lockForUpdate(tx).Where("id = ? and user_id = ?", token.Id, token.UserId).First(&current).Error; err != nil {
+			return err
+		}
+		return tx.Model(&Token{}).Where("id = ? and user_id = ?", token.Id, token.UserId).Select(fields).Updates(token).Error
+	})
+	if err != nil {
+		return err
+	}
+	if err := DB.First(token, "id = ? and user_id = ?", token.Id, token.UserId).Error; err != nil {
+		return err
+	}
+	if shouldUpdateRedis(true, nil) {
+		if cacheErr := cachePatchTokenFieldsIfExists(*token, fields); cacheErr != nil {
+			common.SysLog("failed to update token cache fields: " + cacheErr.Error())
+		}
+	}
+	return nil
+}
+
 func (token *Token) SelectUpdate() (err error) {
 	defer func() {
 		if shouldUpdateRedis(true, err) {

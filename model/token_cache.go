@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -38,6 +39,64 @@ func cacheIncrTokenQuota(key string, increment int64) error {
 
 func cacheDecrTokenQuota(key string, decrement int64) error {
 	return cacheIncrTokenQuota(key, -decrement)
+}
+
+func cacheIncrTokenQuotaIfExists(key string, increment int) error {
+	key = common.GenerateHMAC(key)
+	cacheKey := fmt.Sprintf("token:%s", key)
+	_, err := common.RDB.Eval(context.Background(), `
+		if redis.call('EXISTS', KEYS[1]) == 0 then
+			return 0
+		end
+		return redis.call('HINCRBY', KEYS[1], ARGV[1], ARGV[2])
+	`, []string{cacheKey}, constant.TokenFiledRemainQuota, increment).Result()
+	return err
+}
+
+func cachePatchTokenFieldsIfExists(token Token, fields []string) error {
+	args := make([]any, 0, len(fields)*2)
+	for _, field := range fields {
+		switch field {
+		case "name":
+			args = append(args, "Name", token.Name)
+		case "status":
+			args = append(args, "Status", token.Status)
+		case "expired_time":
+			args = append(args, "ExpiredTime", token.ExpiredTime)
+		case "unlimited_quota":
+			args = append(args, "UnlimitedQuota", token.UnlimitedQuota)
+		case "model_limits_enabled":
+			args = append(args, "ModelLimitsEnabled", token.ModelLimitsEnabled)
+		case "model_limits":
+			args = append(args, "ModelLimits", token.ModelLimits)
+		case "allow_ips":
+			value := ""
+			if token.AllowIps != nil {
+				value = *token.AllowIps
+			}
+			args = append(args, "AllowIps", value)
+		case "group":
+			args = append(args, "Group", token.Group)
+		case "cross_group_retry":
+			args = append(args, "CrossGroupRetry", token.CrossGroupRetry)
+		case "auto_groups":
+			args = append(args, "AutoGroups", token.AutoGroups)
+		}
+	}
+	if len(args) == 0 {
+		return nil
+	}
+	cacheKey := fmt.Sprintf("token:%s", common.GenerateHMAC(token.Key))
+	_, err := common.RDB.Eval(context.Background(), `
+		if redis.call('EXISTS', KEYS[1]) == 0 then
+			return 0
+		end
+		for i = 1, #ARGV, 2 do
+			redis.call('HSET', KEYS[1], ARGV[i], ARGV[i + 1])
+		end
+		return 1
+	`, []string{cacheKey}, args...).Result()
+	return err
 }
 
 func cacheSetTokenField(key string, field string, value string) error {

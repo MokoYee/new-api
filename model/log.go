@@ -162,6 +162,60 @@ func GetLogByTokenId(tokenId int) (logs []*Log, err error) {
 	return logs, err
 }
 
+// TokenLogCursor 使用日志主键进行稳定翻页，避免 OFFSET 扫描历史日志。
+type TokenLogCursor struct {
+	ID int64
+}
+
+type TokenLogPage struct {
+	Logs       []*Log
+	HasMore    bool
+	NextCursor TokenLogCursor
+}
+
+const maxTokenLogPageSize = 100
+
+// GetTokenLogsByUserAndID 按用户和 Token 双重约束查询用量明细。
+// 该接口不计算总数，只多取一条判断是否还有下一页，避免大日志表 COUNT(*)。
+func GetTokenLogsByUserAndID(userID, tokenID int, startTimestamp, endTimestamp int64, cursor TokenLogCursor, limit int) (TokenLogPage, error) {
+	page := TokenLogPage{}
+	if userID <= 0 || tokenID <= 0 {
+		return page, gorm.ErrInvalidData
+	}
+	if limit <= 0 {
+		limit = maxTokenLogPageSize
+	}
+	if limit > maxTokenLogPageSize {
+		limit = maxTokenLogPageSize
+	}
+
+	tx := LOG_DB.Where("user_id = ? and token_id = ?", userID, tokenID)
+	if startTimestamp != 0 {
+		tx = tx.Where("created_at >= ?", startTimestamp)
+	}
+	if endTimestamp != 0 {
+		tx = tx.Where("created_at <= ?", endTimestamp)
+	}
+
+	if cursor.ID > 0 {
+		tx = tx.Where("id < ?", cursor.ID)
+	}
+
+	var logs []*Log
+	if err := tx.Order("id desc").Limit(limit + 1).Find(&logs).Error; err != nil {
+		return page, err
+	}
+	page.HasMore = len(logs) > limit
+	if page.HasMore {
+		last := logs[limit-1]
+		page.NextCursor = TokenLogCursor{ID: int64(last.Id)}
+		logs = logs[:limit]
+	}
+	formatUserLogs(logs, 0)
+	page.Logs = logs
+	return page, nil
+}
+
 func RecordLog(userId int, logType int, content string) {
 	if logType == LogTypeConsume && !common.LogConsumeEnabled {
 		return
