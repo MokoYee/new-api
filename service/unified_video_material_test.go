@@ -143,13 +143,13 @@ func TestUnifiedVideoMaterialAssetPublicURLUsesRegisteredAdapterResponse(t *test
 			expected: "https://assets.example.com/byteplus.png?signature=four",
 		},
 		{
-			name: "k23 response",
+			name: "seedanceBearer response",
 			asset: &model.VideoAsset{
-				PublicAssetID: "asset-public-k23", Provider: model.VideoAssetProviderK23Seedance,
-				UpstreamAssetURL: "asset://upstream-k23",
-				RawResponse:      `{"ResponseMetadata":{"RequestId":"request-k23"},"Result":{"Id":"upstream-k23","URL":"https://assets.example.com/k23.png?signature=six","Status":"Active"}}`,
+				PublicAssetID: "asset-public-seedance", Provider: model.VideoAssetProviderSeedanceBearer,
+				UpstreamAssetURL: "asset://upstream-seedance",
+				RawResponse:      `{"ResponseMetadata":{"RequestId":"request-seedance"},"Result":{"Id":"upstream-seedance","URL":"https://assets.example.com/seedanceBearer.png?signature=six","Status":"Active"}}`,
 			},
-			expected: "https://assets.example.com/k23.png?signature=six",
+			expected: "https://assets.example.com/seedanceBearer.png?signature=six",
 		},
 		{
 			name: "upstream id is hidden",
@@ -269,16 +269,16 @@ func insertUnifiedTurboChannel(t *testing.T, id int, baseURL, group string, mult
 	}).Error)
 }
 
-func insertUnifiedK23Channel(t *testing.T, id int, baseURL, group string) {
+func insertUnifiedSeedanceBearerChannel(t *testing.T, id int, baseURL, group string) {
 	t.Helper()
 	setting, err := common.Marshal(relaydto.ChannelSettings{AssetProjectName: "default"})
 	require.NoError(t, err)
 	require.NoError(t, model.DB.Create(&model.Channel{
 		Id:      id,
-		Type:    constant.ChannelTypeK23Seedance,
-		Key:     "sk-k23",
+		Type:    constant.ChannelTypeSeedanceBearer,
+		Key:     "sk-seedance-test",
 		Status:  common.ChannelStatusEnabled,
-		Name:    "k23-material",
+		Name:    "seedance-material",
 		BaseURL: common.GetPointer(baseURL),
 		Group:   group,
 		Setting: common.GetPointer(string(setting)),
@@ -445,27 +445,27 @@ func TestUnifiedVideoMaterialCreateAssetIsIdempotent(t *testing.T) {
 	assert.Equal(t, firstRecord.Asset.PublicAssetID, conflictInfo.ExistingPublicAssetID)
 }
 
-func TestUnifiedVideoMaterialCreatesK23VideoAndAudioAssets(t *testing.T) {
+func TestUnifiedVideoMaterialCreatesSeedanceBearerVideoAndAudioAssets(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	var assetCreateCalls atomic.Int32
 	var createdAssetTypes []string
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("Action") {
 		case "CreateAssetGroup":
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-upstream"}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-upstream"}}`)
 		case "CreateAsset":
-			var request k23CreateAssetRequest
+			var request seedanceBearerCreateAssetRequest
 			require.NoError(t, common.DecodeJson(r.Body, &request))
 			createdAssetTypes = append(createdAssetTypes, request.AssetType)
 			assetID := fmt.Sprintf("asset-upstream-%d", assetCreateCalls.Add(1))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"`+assetID+`"}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"`+assetID+`"}}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
-	insertUnifiedK23Channel(t, 84, server.URL, "default")
+	useSeedanceBearerMaterialTestClient(t, server)
+	insertUnifiedSeedanceBearerChannel(t, 84, server.URL, "default")
 
 	group, materialErr := CreateUnifiedVideoAssetGroup(
 		newUnifiedVideoMaterialTestContext(t, 804, "default"),
@@ -486,7 +486,7 @@ func TestUnifiedVideoMaterialCreatesK23VideoAndAudioAssets(t *testing.T) {
 		require.NotNil(t, record.Group)
 		assert.Equal(t, request.AssetType, record.Asset.AssetType)
 		assert.Equal(t, group.PublicGroupID, record.Group.PublicGroupID)
-		assert.Equal(t, model.VideoAssetProviderK23Seedance, record.Asset.Provider)
+		assert.Equal(t, model.VideoAssetProviderSeedanceBearer, record.Asset.Provider)
 		assert.True(t, strings.HasPrefix(record.Asset.PublicAssetID, "asset-"))
 		assert.NotEqual(t, record.Asset.UpstreamAssetID, record.Asset.PublicAssetID)
 	}
@@ -498,24 +498,24 @@ func TestUnifiedVideoMaterialCreatesK23VideoAndAudioAssets(t *testing.T) {
 	assert.Equal(t, int64(2), assetCount)
 }
 
-func TestUnifiedVideoMaterialArkK23UsesPlatformPublicIDs(t *testing.T) {
+func TestUnifiedVideoMaterialArkSeedanceBearerUsesPlatformPublicIDs(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Query().Get("Action") {
 		case "CreateAssetGroup":
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-k23-upstream"}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-seedance-upstream"}}`)
 		case "CreateAsset":
-			var request k23CreateAssetRequest
+			var request seedanceBearerCreateAssetRequest
 			require.NoError(t, common.DecodeJson(r.Body, &request))
-			assert.Equal(t, "group-k23-upstream", request.GroupID)
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-k23-upstream"}}`)
+			assert.Equal(t, "group-seedance-upstream", request.GroupID)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-seedance-upstream"}}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
-	insertUnifiedK23Channel(t, 85, server.URL, "default")
+	useSeedanceBearerMaterialTestClient(t, server)
+	insertUnifiedSeedanceBearerChannel(t, 85, server.URL, "default")
 
 	ctx := newUnifiedVideoMaterialTestContext(t, 805, "default")
 	common.SetContextKey(ctx, constant.ContextKeyUnifiedVideoMaterial, true)
@@ -523,8 +523,8 @@ func TestUnifiedVideoMaterialArkK23UsesPlatformPublicIDs(t *testing.T) {
 	require.Nil(t, materialErr)
 	require.NotNil(t, group)
 	assert.True(t, strings.HasPrefix(group.PublicGroupID, "group-"))
-	assert.NotEqual(t, "group-k23-upstream", group.PublicGroupID)
-	assert.Equal(t, "group-k23-upstream", group.UpstreamGroupID)
+	assert.NotEqual(t, "group-seedance-upstream", group.PublicGroupID)
+	assert.Equal(t, "group-seedance-upstream", group.UpstreamGroupID)
 
 	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(805, group.PublicGroupID)
 	require.NoError(t, err)
@@ -542,15 +542,15 @@ func TestUnifiedVideoMaterialArkK23UsesPlatformPublicIDs(t *testing.T) {
 	require.Nil(t, materialErr)
 	require.NotNil(t, record)
 	assert.True(t, strings.HasPrefix(record.Asset.PublicAssetID, "asset-"))
-	assert.NotEqual(t, "asset-k23-upstream", record.Asset.PublicAssetID)
-	assert.Equal(t, "asset-k23-upstream", record.Asset.UpstreamAssetID)
+	assert.NotEqual(t, "asset-seedance-upstream", record.Asset.PublicAssetID)
+	assert.Equal(t, "asset-seedance-upstream", record.Asset.UpstreamAssetID)
 
 	storedAsset, found, err := model.GetVideoAssetByTokenAndPublicID(805, record.Asset.PublicAssetID)
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, record.Asset.ID, storedAsset.ID)
 	assert.Equal(t, record.Asset.PublicAssetID, storedAsset.PublicAssetID)
-	assert.Equal(t, "asset-k23-upstream", storedAsset.UpstreamAssetID)
+	assert.Equal(t, "asset-seedance-upstream", storedAsset.UpstreamAssetID)
 }
 
 func TestUnifiedVideoMaterialFailedIdempotencyReplayRecordsExistingAsset(t *testing.T) {
@@ -1485,7 +1485,7 @@ func TestUnifiedVideoMaterialCreateAssetRebindsGroupRemovedFromCurrentRouteWitho
 	assert.Equal(t, model.VideoAssetStatusCompleted, record.Asset.Status)
 }
 
-func TestUnifiedVideoMaterialCreateAssetRebindsK23GroupToVVDance(t *testing.T) {
+func TestUnifiedVideoMaterialCreateAssetRebindsSeedanceBearerGroupToVVDance(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	var groupCalls atomic.Int32
 	var assetCalls atomic.Int32
@@ -1503,13 +1503,13 @@ func TestUnifiedVideoMaterialCreateAssetRebindsK23GroupToVVDance(t *testing.T) {
 		}
 	}))
 	defer target.Close()
-	insertUnifiedK23Channel(t, 1111, "https://old-k23.example.com", "default")
+	insertUnifiedSeedanceBearerChannel(t, 1111, "https://old-seedance.example.com", "default")
 	insertVVDanceAssetTestChannel(t, 1112, target.URL, "default", common.ChannelStatusEnabled)
 	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1111).Update("status", common.ChannelStatusManuallyDisabled).Error)
 	group := &model.VideoAssetGroup{
-		PublicGroupID: "group-k23-to-vv", UserID: 7, TokenID: 1113, ChannelID: 1111,
-		Provider: model.VideoAssetProviderK23Seedance, UpstreamGroupID: "k23-old-group",
-		Name: "k23-to-vv", Status: model.VideoAssetGroupStatusActive,
+		PublicGroupID: "group-seedance-to-vv", UserID: 7, TokenID: 1113, ChannelID: 1111,
+		Provider: model.VideoAssetProviderSeedanceBearer, UpstreamGroupID: "seedance-old-group",
+		Name: "seedance-to-vv", Status: model.VideoAssetGroupStatusActive,
 	}
 	require.NoError(t, model.InsertVideoAssetGroup(group))
 	ctx := newUnifiedVideoMaterialTestContext(t, group.TokenID, "default")
@@ -1547,12 +1547,12 @@ func TestUnifiedVideoMaterialCreateAssetRepairsStaleTargetGroupBindingProjection
 		}
 	}))
 	defer target.Close()
-	insertUnifiedK23Channel(t, 1121, "https://old-k23.example.com", "default")
+	insertUnifiedSeedanceBearerChannel(t, 1121, "https://old-seedance.example.com", "default")
 	insertVVDanceAssetTestChannel(t, 1122, target.URL, "default", common.ChannelStatusEnabled)
 	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1121).Update("status", common.ChannelStatusManuallyDisabled).Error)
 	group := &model.VideoAssetGroup{
 		PublicGroupID: "group-stale-target-binding", UserID: 7, TokenID: 1123, ChannelID: 1121,
-		Provider: model.VideoAssetProviderK23Seedance, UpstreamGroupID: "k23-old-group",
+		Provider: model.VideoAssetProviderSeedanceBearer, UpstreamGroupID: "seedance-old-group",
 		Name: "stale-target-binding", Status: model.VideoAssetGroupStatusActive,
 	}
 	require.NoError(t, model.InsertVideoAssetGroup(group))
@@ -1563,7 +1563,7 @@ func TestUnifiedVideoMaterialCreateAssetRepairsStaleTargetGroupBindingProjection
 	require.NoError(t, err)
 	require.NoError(t, model.InsertVideoAssetGroupMaterialBinding(&model.VideoAssetGroupMaterialBinding{
 		GroupID: group.ID, LibraryKey: targetLibrary.key, MaterialLibraryID: targetLibrary.record.ID,
-		ChannelID: 1121, Provider: model.VideoAssetProviderK23Seedance,
+		ChannelID: 1121, Provider: model.VideoAssetProviderSeedanceBearer,
 		UpstreamGroupID: "vv-existing-group", Status: model.VideoAssetGroupBindingStatusActive,
 	}))
 	ctx := newUnifiedVideoMaterialTestContext(t, group.TokenID, "default")

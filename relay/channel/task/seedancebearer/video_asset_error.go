@@ -1,4 +1,4 @@
-package k23seedance
+package seedancebearer
 
 import (
 	"net/http"
@@ -16,7 +16,7 @@ type videoTaskErrorEnvelope struct {
 	} `json:"error"`
 }
 
-// confirmedMissingVideoAssetBindings 仅识别 K23 Ark 明确返回的素材不存在错误，
+// confirmedMissingVideoAssetBindings 仅识别 Bearer Seedance 明确返回的素材不存在错误，
 // 并要求错误正文精确点名本次请求中已登记的上游素材 ID。
 func confirmedMissingVideoAssetBindings(taskErr *dto.TaskError, bindings map[string]string) map[string]string {
 	if taskErr == nil || taskErr.StatusCode != http.StatusBadRequest || taskErr.Code != "fail_to_fetch_task" {

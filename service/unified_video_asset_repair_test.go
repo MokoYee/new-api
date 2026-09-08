@@ -863,7 +863,7 @@ func TestConcurrentRepairUnifiedTurboVideoAssetCreatesOnce(t *testing.T) {
 	require.Equal(t, int64(1), stored.BindingVersion)
 }
 
-func TestReuploadUnifiedVideoAssetToK23ChannelPreservesPrimaryAndWaitsForActive(t *testing.T) {
+func TestReuploadUnifiedVideoAssetToSeedanceBearerChannelPreservesPrimaryAndWaitsForActive(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	const (
 		targetChannelID = 2451
@@ -874,59 +874,59 @@ func TestReuploadUnifiedVideoAssetToK23ChannelPreservesPrimaryAndWaitsForActive(
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Query().Get("Action") {
 		case "CreateAssetGroup":
-			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"k23-target-group"}}`)
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"seedance-target-group"}}`)
 		case "CreateAsset":
-			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"k23-target-asset"}}`)
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"seedance-target-asset"}}`)
 		case "GetAsset":
-			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"k23-target-asset","GroupId":"k23-target-group","Status":"Active","URL":"https://assets.example.com/k23-target.png"}}`)
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"seedance-target-asset","GroupId":"seedance-target-group","Status":"Active","URL":"https://assets.example.com/seedance-target.png"}}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
-	insertUnifiedK23Channel(t, targetChannelID, server.URL, "default")
-	insertUnifiedK23Channel(t, sourceChannelID, "https://old-k23.example.com", "default")
+	useSeedanceBearerMaterialTestClient(t, server)
+	insertUnifiedSeedanceBearerChannel(t, targetChannelID, server.URL, "default")
+	insertUnifiedSeedanceBearerChannel(t, sourceChannelID, "https://old-seedance.example.com", "default")
 	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", sourceChannelID).Update("status", common.ChannelStatusManuallyDisabled).Error)
 	group := &model.VideoAssetGroup{
-		PublicGroupID: "group-k23-migration", UserID: 7, TokenID: tokenID, ChannelID: sourceChannelID,
-		Provider: model.VideoAssetProviderK23Seedance, UpstreamGroupID: "k23-old-group",
-		Name: "k23-migration", Status: model.VideoAssetGroupStatusActive,
+		PublicGroupID: "group-seedance-migration", UserID: 7, TokenID: tokenID, ChannelID: sourceChannelID,
+		Provider: model.VideoAssetProviderSeedanceBearer, UpstreamGroupID: "seedance-old-group",
+		Name: "seedance-migration", Status: model.VideoAssetGroupStatusActive,
 	}
 	require.NoError(t, model.InsertVideoAssetGroup(group))
 	asset := &model.VideoAsset{
-		PublicAssetID: "asset-k23-public", UserID: 7, TokenID: tokenID, GroupID: group.ID,
-		Model: "doubao-seedance-2-0", ChannelID: sourceChannelID, Provider: model.VideoAssetProviderK23Seedance,
+		PublicAssetID: "asset-seedance-public", UserID: 7, TokenID: tokenID, GroupID: group.ID,
+		Model: "doubao-seedance-2-0", ChannelID: sourceChannelID, Provider: model.VideoAssetProviderSeedanceBearer,
 		AssetType: "Image", Status: model.VideoAssetStatusCompleted, DisplayName: "reference",
-		SourceURL: "https://cdn.example.com/k23-reference.png", UpstreamAssetID: "k23-old-asset",
-		UpstreamAssetURL: "asset://k23-old-asset",
+		SourceURL: "https://cdn.example.com/seedance-reference.png", UpstreamAssetID: "seedance-old-asset",
+		UpstreamAssetURL: "asset://seedance-old-asset",
 	}
 	require.NoError(t, model.InsertVideoAssetForActiveGroup(group, asset))
 	ctx := newUnifiedVideoMaterialTestContext(t, tokenID, "default")
 
 	bindings, materialErr := ReuploadUnifiedVideoAssetsForTask(
-		context.Background(), ctx.GetInt("id"), tokenID, targetChannelID, []*model.VideoAsset{asset}, "request-k23-migration",
+		context.Background(), ctx.GetInt("id"), tokenID, targetChannelID, []*model.VideoAsset{asset}, "request-seedance-migration",
 	)
 
 	require.Nil(t, materialErr)
-	require.Equal(t, "asset://k23-target-asset", bindings[asset.PublicAssetID])
+	require.Equal(t, "asset://seedance-target-asset", bindings[asset.PublicAssetID])
 	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, asset.PublicAssetID, stored.PublicAssetID)
 	require.Equal(t, sourceChannelID, stored.ChannelID)
-	require.Equal(t, model.VideoAssetProviderK23Seedance, stored.Provider)
-	require.Equal(t, "k23-old-asset", stored.UpstreamAssetID)
+	require.Equal(t, model.VideoAssetProviderSeedanceBearer, stored.Provider)
+	require.Equal(t, "seedance-old-asset", stored.UpstreamAssetID)
 	require.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
 	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(tokenID, group.PublicGroupID)
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, sourceChannelID, storedGroup.ChannelID)
-	require.Equal(t, "k23-old-group", storedGroup.UpstreamGroupID)
+	require.Equal(t, "seedance-old-group", storedGroup.UpstreamGroupID)
 	var targetAssetBinding model.VideoAssetBinding
 	require.NoError(t, model.DB.Where("source_asset_id = ? and target_channel_id = ?", asset.PublicAssetID, targetChannelID).First(&targetAssetBinding).Error)
-	require.Equal(t, "k23-target-asset", targetAssetBinding.UpstreamAssetID)
+	require.Equal(t, "seedance-target-asset", targetAssetBinding.UpstreamAssetID)
 	var targetGroupBinding model.VideoAssetGroupMaterialBinding
 	require.NoError(t, model.DB.Where("group_id = ? and channel_id = ?", group.ID, targetChannelID).First(&targetGroupBinding).Error)
-	require.Equal(t, "k23-target-group", targetGroupBinding.UpstreamGroupID)
+	require.Equal(t, "seedance-target-group", targetGroupBinding.UpstreamGroupID)
 }

@@ -30,7 +30,7 @@ func TestUnifiedVideoMaterialUpstreamRegionUsesLatestNonEmptyMetadata(t *testing
 
 func TestUnifiedVideoMaterialUpstreamRegionIgnoresInvalidMetadata(t *testing.T) {
 	ctx := WithUnifiedVideoMaterialUpstreamLogging(context.Background(), "GetVisualValidateResult")
-	call := beginUnifiedVideoMaterialUpstreamCall(ctx, nil, "k23_seedance", http.MethodPost, "https://upstream.example.com", nil)
+	call := beginUnifiedVideoMaterialUpstreamCall(ctx, nil, "seedance_bearer", http.MethodPost, "https://upstream.example.com", nil)
 	call.finish(ctx, http.StatusOK, []byte(`{"ResponseMetadata":{"Region":"ap-southeast-1\ninvalid"},"Result":{}}`), nil)
 
 	assert.Empty(t, UnifiedVideoMaterialUpstreamRegion(ctx))
@@ -38,9 +38,9 @@ func TestUnifiedVideoMaterialUpstreamRegionIgnoresInvalidMetadata(t *testing.T) 
 
 func TestUnifiedVideoMaterialUpstreamRegionPersistsMaterialLibraryProjection(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
-	channel := k23MaterialTestChannel("https://region-projection.example.com")
+	channel := seedanceBearerMaterialTestChannel("https://region-projection.example.com")
 	channel.Id = 93051
-	adapter := k23SeedanceVideoMaterialAdapter{}
+	adapter := seedanceBearerVideoMaterialAdapter{}
 	library, err := resolveVideoMaterialLibrary(channel, adapter)
 	require.NoError(t, err)
 	assert.Empty(t, library.record.Region)

@@ -355,18 +355,24 @@ func TestValidateHCAtomChannel(t *testing.T) {
 	require.ErrorContains(t, validateChannel(&multiKey, true), "不支持多密钥")
 }
 
-func TestValidateK23SeedanceChannel(t *testing.T) {
-	baseURL := "https://ai.k23.cn/seedance"
+func TestValidateSeedanceBearerChannel(t *testing.T) {
+	baseURL := "https://video.example.com/api/v3"
 	valid := &model.Channel{
-		Type: constant.ChannelTypeK23Seedance, BaseURL: &baseURL, Key: "sk-k23", Group: "default",
+		Type: constant.ChannelTypeSeedanceBearer, BaseURL: &baseURL, Key: "sk-seedance-test", Group: "default",
 	}
 	valid.SetSetting(dto.ChannelSettings{AssetProjectName: "default"})
 	require.NoError(t, validateChannel(valid, true))
 
-	insecureBaseURL := "http://ai.k23.cn/seedance"
+	insecureBaseURL := "http://video.example.com/api/v3"
 	invalidBaseURL := *valid
 	invalidBaseURL.BaseURL = &insecureBaseURL
 	require.ErrorContains(t, validateChannel(&invalidBaseURL, true), "接入地址格式错误")
+
+	invalidMaterialBaseURL := *valid
+	invalidMaterialBaseURL.SetSetting(dto.ChannelSettings{
+		AssetBaseURL: "http://material.example.com", AssetProjectName: "default",
+	})
+	require.ErrorContains(t, validateChannel(&invalidMaterialBaseURL, true), "素材库地址格式错误")
 
 	invalidCredentials := *valid
 	invalidCredentials.Key = "key-one|key-two"

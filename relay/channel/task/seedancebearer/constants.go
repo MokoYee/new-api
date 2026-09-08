@@ -1,12 +1,13 @@
-package k23seedance
+package seedancebearer
 
-const ChannelName = "k23-seedance"
+const ChannelName = "seedance"
 
 var ModelList = []string{
 	"doubao-seedance-2-0-260128",
 	"doubao-seedance-2-0-mini-260615",
 	"doubao-seedance-2-0-fast-260128",
 	"doubao-seedance-2-5-260628",
+	"minimax-h3",
 }
 
 const (

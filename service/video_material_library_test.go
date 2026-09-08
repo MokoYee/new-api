@@ -161,7 +161,7 @@ func TestCapacityCleanupDeletesSharedUpstreamOnceAndStalesAllReferences(t *testi
 	require.NoError(t, err)
 	asset := &model.VideoAsset{
 		PublicAssetID: "asset-capacity-source", UserID: 7, TokenID: 92012, ChannelID: 92013,
-		Provider: model.VideoAssetProviderK23Seedance, Status: model.VideoAssetStatusCompleted,
+		Provider: model.VideoAssetProviderSeedanceBearer, Status: model.VideoAssetStatusCompleted,
 		UpstreamAssetID: "source-upstream", UpstreamAssetURL: "asset://source-upstream",
 	}
 	require.NoError(t, model.InsertVideoAsset(asset))
@@ -218,7 +218,7 @@ func TestRepairTaskAssetBindingRecreatesSnapshotWithoutReplacingPrimary(t *testi
 	require.NoError(t, err)
 	asset := &model.VideoAsset{
 		PublicAssetID: "asset-binding-repair", UserID: 7, TokenID: 92022, ChannelID: 92023,
-		Provider: model.VideoAssetProviderK23Seedance, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+		Provider: model.VideoAssetProviderSeedanceBearer, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
 		SourceURL: "https://cdn.example.com/source.png", UpstreamAssetID: "primary-upstream",
 		UpstreamAssetURL: "asset://primary-upstream",
 	}

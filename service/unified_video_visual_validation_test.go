@@ -33,7 +33,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestUnifiedVideoVisualValidationCreatesAndRegistersK23Group(t *testing.T) {
+func TestUnifiedVideoVisualValidationCreatesAndRegistersSeedanceBearerGroup(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
 	var resultCalls atomic.Int32
@@ -43,17 +43,17 @@ func TestUnifiedVideoVisualValidationCreatesAndRegistersK23Group(t *testing.T) {
 		switch r.URL.Query().Get("Action") {
 		case "CreateVisualValidateSession":
 			assert.JSONEq(t, `{"CallbackURL":"https://1.1.1.1/callback","ProjectName":"default"}`, string(body))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"vvs-unified-session","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-unified-session","CallbackURL":"https://1.1.1.1/callback"}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"vvs-unified-session","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-unified-session","CallbackURL":"https://1.1.1.1/callback"}}`)
 		case "GetVisualValidateResult":
 			resultCalls.Add(1)
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"GroupId":"group-unified-liveness"}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"GroupId":"group-unified-liveness"}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
-	insertUnifiedK23Channel(t, 190, server.URL, "default")
+	useSeedanceBearerMaterialTestClient(t, server)
+	insertUnifiedSeedanceBearerChannel(t, 190, server.URL, "default")
 
 	createContext := newUnifiedVideoMaterialTestContext(t, 1900, "default")
 	created, materialErr := CreateUnifiedVideoVisualValidationSession(createContext, dto.VolcArkCreateVisualValidateSessionRequest{
@@ -73,7 +73,7 @@ func TestUnifiedVideoVisualValidationCreatesAndRegistersK23Group(t *testing.T) {
 	assert.NotEqual(t, "group-unified-liveness", result.GroupID)
 	assert.True(t, strings.HasPrefix(result.GroupID, "group-"))
 	assert.Equal(t, 190, resultContext.GetInt("channel_id"))
-	assert.Equal(t, "k23-material", resultContext.GetString("channel_name"))
+	assert.Equal(t, "seedance-material", resultContext.GetString("channel_name"))
 
 	replayed, materialErr := GetUnifiedVideoVisualValidationResult(resultContext, dto.VolcArkGetVisualValidateResultRequest{
 		BytedToken: created.BytedToken, ProjectName: "default",
@@ -158,7 +158,7 @@ func TestUnifiedVideoVisualValidationRejectsExpiredSession(t *testing.T) {
 	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
 	const bytedToken = "vvs-expired"
 	require.NoError(t, model.InsertVideoVisualValidationSession(&model.VideoVisualValidationSession{
-		UserID: 7, TokenID: 1902, ChannelID: 192, Provider: model.VideoAssetProviderK23Seedance,
+		UserID: 7, TokenID: 1902, ChannelID: 192, Provider: model.VideoAssetProviderSeedanceBearer,
 		ProjectName: model.VideoAssetDefaultProjectName, ExpiresAt: common.GetTimestamp() - 1,
 	}, bytedToken))
 	ctx := newUnifiedVideoMaterialTestContext(t, 1902, "default")
@@ -177,14 +177,14 @@ func TestUnifiedVideoVisualValidationReturnsEmptyGroupWhenUpstreamIsStillProcess
 	setupUnifiedVideoMaterialTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"GroupId":""}}`)
+		writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"GroupId":""}}`)
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
-	insertUnifiedK23Channel(t, 193, server.URL, "default")
+	useSeedanceBearerMaterialTestClient(t, server)
+	insertUnifiedSeedanceBearerChannel(t, 193, server.URL, "default")
 	const bytedToken = "vvs-processing"
 	require.NoError(t, model.InsertVideoVisualValidationSession(&model.VideoVisualValidationSession{
-		UserID: 7, TokenID: 1903, ChannelID: 193, Provider: model.VideoAssetProviderK23Seedance,
+		UserID: 7, TokenID: 1903, ChannelID: 193, Provider: model.VideoAssetProviderSeedanceBearer,
 		ProjectName: model.VideoAssetDefaultProjectName, ExpiresAt: common.GetTimestamp() + 1800,
 	}, bytedToken))
 

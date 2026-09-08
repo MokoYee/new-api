@@ -52,7 +52,7 @@ func TestVideoVisualValidationSessionHashesTokenAndRegistersLivenessGroup(t *tes
 	setupVideoVisualValidationTestDB(t)
 	const bytedToken = "vvs-secret-session-token"
 	session := &VideoVisualValidationSession{
-		UserID: 7, TokenID: 8, ChannelID: 9, Provider: VideoAssetProviderK23Seedance,
+		UserID: 7, TokenID: 8, ChannelID: 9, Provider: VideoAssetProviderSeedanceBearer,
 		ProjectName: VideoAssetDefaultProjectName, ExpiresAt: common.GetTimestamp() + 1800,
 	}
 
@@ -77,12 +77,12 @@ func TestVideoVisualValidationSessionHashesTokenAndRegistersLivenessGroup(t *tes
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, VideoAssetGroupTypeLivenessFace, group.GroupType)
-	assert.Equal(t, VideoAssetProviderK23Seedance, group.Provider)
+	assert.Equal(t, VideoAssetProviderSeedanceBearer, group.Provider)
 	assert.Equal(t, 9, group.ChannelID)
 	assert.Equal(t, "group-liveness-upstream", group.UpstreamGroupID)
 
 	conflictingSession := &VideoVisualValidationSession{
-		UserID: 7, TokenID: 8, ChannelID: 9, Provider: VideoAssetProviderK23Seedance,
+		UserID: 7, TokenID: 8, ChannelID: 9, Provider: VideoAssetProviderSeedanceBearer,
 		ProjectName: VideoAssetDefaultProjectName, ExpiresAt: common.GetTimestamp() + 1800,
 	}
 	require.NoError(t, InsertVideoVisualValidationSession(conflictingSession, "vvs-conflicting-session"))
@@ -90,7 +90,7 @@ func TestVideoVisualValidationSessionHashesTokenAndRegistersLivenessGroup(t *tes
 	require.ErrorContains(t, err, "binding conflicts")
 
 	expired := &VideoVisualValidationSession{
-		UserID: 7, TokenID: 8, ChannelID: 9, Provider: VideoAssetProviderK23Seedance,
+		UserID: 7, TokenID: 8, ChannelID: 9, Provider: VideoAssetProviderSeedanceBearer,
 		ProjectName: VideoAssetDefaultProjectName, ExpiresAt: common.GetTimestamp() - 3600,
 	}
 	require.NoError(t, InsertVideoVisualValidationSession(expired, "vvs-expired-cleanup"))

@@ -57,7 +57,7 @@ func TestReuploadUnifiedVideoAssetsForTaskUsesTargetChannelWithoutMutatingSource
 		UserID:           7,
 		TokenID:          2302,
 		ChannelID:        2303,
-		Provider:         model.VideoAssetProviderK23Seedance,
+		Provider:         model.VideoAssetProviderSeedanceBearer,
 		AssetType:        "Image",
 		Status:           model.VideoAssetStatusCompleted,
 		DisplayName:      "reference",
@@ -71,7 +71,7 @@ func TestReuploadUnifiedVideoAssetsForTaskUsesTargetChannelWithoutMutatingSource
 	require.Nil(t, materialErr)
 	assert.Equal(t, map[string]string{"asset-source-cross-token": "asset://target-asset"}, replacements)
 	assert.EqualValues(t, 1, createCalls.Load())
-	assert.Equal(t, model.VideoAssetProviderK23Seedance, source.Provider)
+	assert.Equal(t, model.VideoAssetProviderSeedanceBearer, source.Provider)
 	assert.Equal(t, "source-upstream", source.UpstreamAssetID)
 	assert.Equal(t, 2303, source.ChannelID)
 
@@ -105,7 +105,7 @@ func TestReuploadUnifiedVideoAssetsForTaskRecreatesMissingCachedBinding(t *testi
 	insertUnifiedTurboChannel(t, 2305, server.URL, "default", false)
 	source := &model.VideoAsset{
 		PublicAssetID: "asset-source-repair-cache", UserID: 7, TokenID: 2306,
-		ChannelID: 2307, Provider: model.VideoAssetProviderK23Seedance, AssetType: "Image",
+		ChannelID: 2307, Provider: model.VideoAssetProviderSeedanceBearer, AssetType: "Image",
 		Status: model.VideoAssetStatusCompleted, DisplayName: "reference",
 		SourceURL: "https://cdn.example.com/reference.png", UpstreamAssetID: "source-upstream",
 	}
@@ -120,7 +120,7 @@ func TestReuploadUnifiedVideoAssetsForTaskRecreatesMissingCachedBinding(t *testi
 	assert.EqualValues(t, 2, createCalls.Load(), "缓存绑定确认 404 后应只重新上传一次")
 }
 
-func TestReuploadUnifiedVideoAssetsForTaskRetriesRateLimitOnceAndPollsK23(t *testing.T) {
+func TestReuploadUnifiedVideoAssetsForTaskRetriesRateLimitOnceAndPollsSeedanceBearer(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	var createCalls atomic.Int32
 	var getCalls atomic.Int32
@@ -147,10 +147,10 @@ func TestReuploadUnifiedVideoAssetsForTaskRetriesRateLimitOnceAndPollsK23(t *tes
 		}
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
-	insertUnifiedK23Channel(t, 2311, server.URL, "default")
+	useSeedanceBearerMaterialTestClient(t, server)
+	insertUnifiedSeedanceBearerChannel(t, 2311, server.URL, "default")
 	source := &model.VideoAsset{
-		PublicAssetID:    "asset-source-k23-transfer",
+		PublicAssetID:    "asset-source-seedanceBearer-transfer",
 		UserID:           7,
 		TokenID:          2312,
 		ChannelID:        2313,
@@ -163,10 +163,10 @@ func TestReuploadUnifiedVideoAssetsForTaskRetriesRateLimitOnceAndPollsK23(t *tes
 		UpstreamAssetURL: "asset://source-upstream",
 	}
 
-	replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2314, 2311, []*model.VideoAsset{source}, "request-k23-transfer")
+	replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2314, 2311, []*model.VideoAsset{source}, "request-seedanceBearer-transfer")
 
 	require.Nil(t, materialErr)
-	assert.Equal(t, map[string]string{"asset-source-k23-transfer": "asset://target-asset"}, replacements)
+	assert.Equal(t, map[string]string{"asset-source-seedanceBearer-transfer": "asset://target-asset"}, replacements)
 	assert.EqualValues(t, 2, createCalls.Load(), "429 只允许对本次目标素材重试一次")
 	assert.GreaterOrEqual(t, getCalls.Load(), int32(2), "异步素材必须轮询到 Active")
 }
@@ -175,7 +175,7 @@ func TestReuploadUnifiedVideoAssetsForTaskRejectsDifferentUser(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	source := &model.VideoAsset{
 		PublicAssetID: "asset-other-user", UserID: 8, TokenID: 2322,
-		Provider: model.VideoAssetProviderK23Seedance, Status: model.VideoAssetStatusCompleted,
+		Provider: model.VideoAssetProviderSeedanceBearer, Status: model.VideoAssetStatusCompleted,
 		AssetType: "Image", SourceURL: "https://cdn.example.com/reference.png",
 	}
 
@@ -211,8 +211,8 @@ func TestReuploadUnifiedVideoAssetsForTaskDoesNotReturnAfterOneAssetFails(t *tes
 	defer server.Close()
 	insertUnifiedTurboChannel(t, 2331, server.URL, "default", false)
 	sources := []*model.VideoAsset{
-		{PublicAssetID: "asset-transfer-ok", UserID: 7, TokenID: 2332, Provider: model.VideoAssetProviderK23Seedance, AssetType: "Image", Status: model.VideoAssetStatusCompleted, DisplayName: "ok", SourceURL: "https://cdn.example.com/ok.png"},
-		{PublicAssetID: "asset-transfer-fail", UserID: 7, TokenID: 2333, Provider: model.VideoAssetProviderK23Seedance, AssetType: "Image", Status: model.VideoAssetStatusCompleted, DisplayName: "fail", SourceURL: "https://cdn.example.com/fail.png"},
+		{PublicAssetID: "asset-transfer-ok", UserID: 7, TokenID: 2332, Provider: model.VideoAssetProviderSeedanceBearer, AssetType: "Image", Status: model.VideoAssetStatusCompleted, DisplayName: "ok", SourceURL: "https://cdn.example.com/ok.png"},
+		{PublicAssetID: "asset-transfer-fail", UserID: 7, TokenID: 2333, Provider: model.VideoAssetProviderSeedanceBearer, AssetType: "Image", Status: model.VideoAssetStatusCompleted, DisplayName: "fail", SourceURL: "https://cdn.example.com/fail.png"},
 	}
 
 	replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2334, 2331, sources, "request-transfer-failure")

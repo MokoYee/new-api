@@ -16,19 +16,19 @@ import (
 const VideoAssetURLPrefix = "asset://"
 
 const (
-	VideoAssetProviderVVDance       = "vvdance"
-	VideoAssetProviderTurboVideo    = "turbo_video"
-	VideoAssetProviderECloudDance   = "ecloud_dance"
-	VideoAssetProviderBytePlusDance = "byteplus_dance"
-	VideoAssetProviderHCAtom        = "hc_atom"
-	VideoAssetProviderK23Seedance   = "k23_seedance"
-	VideoAssetStatusCompleted       = "completed"
-	VideoAssetStatusStale           = "stale"
-	VideoAssetStatusRepairing       = "repairing"
-	VideoAssetStatusRepairFailed    = "repair_failed"
-	VideoAssetStatusRepairUnknown   = "repair_unknown"
-	VideoAssetStatusDeleting        = "deleting"
-	VideoAssetStatusDeleted         = "deleted"
+	VideoAssetProviderVVDance        = "vvdance"
+	VideoAssetProviderTurboVideo     = "turbo_video"
+	VideoAssetProviderECloudDance    = "ecloud_dance"
+	VideoAssetProviderBytePlusDance  = "byteplus_dance"
+	VideoAssetProviderHCAtom         = "hc_atom"
+	VideoAssetProviderSeedanceBearer = "seedance_bearer"
+	VideoAssetStatusCompleted        = "completed"
+	VideoAssetStatusStale            = "stale"
+	VideoAssetStatusRepairing        = "repairing"
+	VideoAssetStatusRepairFailed     = "repair_failed"
+	VideoAssetStatusRepairUnknown    = "repair_unknown"
+	VideoAssetStatusDeleting         = "deleting"
+	VideoAssetStatusDeleted          = "deleted"
 )
 
 var ErrVideoAssetNotReady = errors.New("video asset is not ready")

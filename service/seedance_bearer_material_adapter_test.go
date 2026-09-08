@@ -11,30 +11,30 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
-	k23pkg "github.com/QuantumNous/new-api/pkg/k23seedance"
+	seedancebearerpkg "github.com/QuantumNous/new-api/pkg/seedancebearer"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
 
-func k23MaterialTestChannel(baseURL string) *model.Channel {
+func seedanceBearerMaterialTestChannel(baseURL string) *model.Channel {
 	channel := &model.Channel{
-		Id: constant.ChannelTypeK23Seedance, Type: constant.ChannelTypeK23Seedance,
-		Key: "sk-k23", BaseURL: &baseURL,
+		Id: constant.ChannelTypeSeedanceBearer, Type: constant.ChannelTypeSeedanceBearer,
+		Key: "sk-seedance-test", BaseURL: &baseURL,
 	}
 	channel.SetSetting(dto.ChannelSettings{AssetProjectName: "default"})
 	return channel
 }
 
-func useK23MaterialTestClient(t *testing.T, server *httptest.Server) {
+func useSeedanceBearerMaterialTestClient(t *testing.T, server *httptest.Server) {
 	t.Helper()
 	originalClient := httpClient
 	httpClient = server.Client()
 	t.Cleanup(func() { httpClient = originalClient })
 }
 
-func writeK23MaterialResponse(t *testing.T, w http.ResponseWriter, status int, body string) {
+func writeSeedanceBearerMaterialResponse(t *testing.T, w http.ResponseWriter, status int, body string) {
 	t.Helper()
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -42,45 +42,45 @@ func writeK23MaterialResponse(t *testing.T, w http.ResponseWriter, status int, b
 	require.NoError(t, err)
 }
 
-func TestK23MaterialLifecycleUsesBearerActionProtocol(t *testing.T) {
+func TestSeedanceBearerMaterialLifecycleUsesBearerActionProtocol(t *testing.T) {
 	var deleteGroupHits atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "Bearer sk-k23", r.Header.Get("Authorization"))
-		assert.Equal(t, "/assets/", r.URL.Path)
-		assert.Equal(t, k23MaterialVersion, r.URL.Query().Get("Version"))
+		assert.Equal(t, "Bearer sk-seedance-test", r.Header.Get("Authorization"))
+		assert.Equal(t, "/", r.URL.Path)
+		assert.Equal(t, seedanceBearerMaterialVersion, r.URL.Query().Get("Version"))
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
 		switch r.URL.Query().Get("Action") {
 		case "CreateAssetGroup":
 			assert.JSONEq(t, `{"Name":"material-test","Description":"test group","GroupType":"AIGC","ProjectName":"default"}`, string(body))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-group"},"Result":{"Id":"group-upstream"}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-group"},"Result":{"Id":"group-upstream"}}`)
 		case "CreateAsset":
 			assert.JSONEq(t, `{"GroupId":"group-upstream","Name":"reference","URL":"https://source.example.com/reference.png","AssetType":"Image","ProjectName":"default"}`, string(body))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-asset"},"Result":{"Id":"asset-upstream"}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-asset"},"Result":{"Id":"asset-upstream"}}`)
 		case "GetAsset":
 			assert.JSONEq(t, `{"Id":"asset-upstream","ProjectName":"default"}`, string(body))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{
 				"ResponseMetadata":{"RequestId":"req-detail"},
 				"Result":{"Id":"asset-upstream","GroupId":"group-upstream","Status":"Active","URL":"https://cdn.example.com/reference.png"}
 			}`)
 		case "UpdateAsset":
 			assert.JSONEq(t, `{"Id":"asset-upstream","Name":"reference-v2","ProjectName":"default"}`, string(body))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-update"},"Result":{}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-update"},"Result":{}}`)
 		case "DeleteAsset":
 			assert.JSONEq(t, `{"Id":"asset-upstream","ProjectName":"default"}`, string(body))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-delete"},"Result":{}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-delete"},"Result":{}}`)
 		case "DeleteAssetGroup":
 			deleteGroupHits.Add(1)
 			assert.JSONEq(t, `{"Id":"group-upstream","ProjectName":"default"}`, string(body))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-delete-group"},"Result":{}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-delete-group"},"Result":{}}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
-	channel := k23MaterialTestChannel(server.URL)
-	adapter := k23SeedanceVideoMaterialAdapter{}
+	useSeedanceBearerMaterialTestClient(t, server)
+	channel := seedanceBearerMaterialTestChannel(server.URL)
+	adapter := seedanceBearerVideoMaterialAdapter{}
 
 	groupID, groupErr := adapter.CreateGroup(context.Background(), channel, videoMaterialGroupInput{
 		Name: "material-test", Description: "test group", GroupType: model.VideoAssetGroupTypeAIGC,
@@ -111,48 +111,72 @@ func TestK23MaterialLifecycleUsesBearerActionProtocol(t *testing.T) {
 	assert.EqualValues(t, 1, deleteGroupHits.Load())
 }
 
-func TestK23VisualValidationUsesOfficialActionContract(t *testing.T) {
+func TestSeedanceBearerVisualValidationUsesOfficialActionContract(t *testing.T) {
 	logBuffer := captureVideoMaterialTestLogs(t)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "Bearer sk-k23", r.Header.Get("Authorization"))
-		assert.Equal(t, "/assets/", r.URL.Path)
+		assert.Equal(t, "Bearer sk-seedance-test", r.Header.Get("Authorization"))
+		assert.Equal(t, "/", r.URL.Path)
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
 		switch r.URL.Query().Get("Action") {
 		case "CreateVisualValidateSession":
 			assert.JSONEq(t, `{"CallbackURL":"https://www.example.com/callback","ProjectName":"default"}`, string(body))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{
-				"BytedToken":"vvs-k23-session",
-				"H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-k23-session",
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{
+				"BytedToken":"vvs-seedance-session",
+				"H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-seedance-session",
 				"CallbackURL":"https://www.example.com/callback"
 			}`)
 		case "GetVisualValidateResult":
-			assert.JSONEq(t, `{"BytedToken":"vvs-k23-session","ProjectName":"default"}`, string(body))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-result"},"Result":{"GroupId":"group-liveness-k23"}}`)
+			assert.JSONEq(t, `{"BytedToken":"vvs-seedance-session","ProjectName":"default"}`, string(body))
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{"RequestId":"req-result"},"Result":{"GroupId":"group-liveness-seedance"}}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
-	channel := k23MaterialTestChannel(server.URL)
-	adapter := k23SeedanceVideoMaterialAdapter{}
+	useSeedanceBearerMaterialTestClient(t, server)
+	channel := seedanceBearerMaterialTestChannel(server.URL)
+	adapter := seedanceBearerVideoMaterialAdapter{}
 
 	session, adapterErr := adapter.CreateVisualValidationSession(context.Background(), channel, videoMaterialVisualValidationInput{
 		CallbackURL: "https://www.example.com/callback", ProjectName: "default",
 	})
 	require.Nil(t, adapterErr)
 	require.NotNil(t, session)
-	assert.Equal(t, "vvs-k23-session", session.BytedToken)
-	assert.Contains(t, session.H5Link, "vvs-k23-session")
+	assert.Equal(t, "vvs-seedance-session", session.BytedToken)
+	assert.Contains(t, session.H5Link, "vvs-seedance-session")
 
 	groupID, adapterErr := adapter.GetVisualValidationResult(context.Background(), channel, session.BytedToken, "default")
 	require.Nil(t, adapterErr)
-	assert.Equal(t, "group-liveness-k23", groupID)
-	assert.NotContains(t, logBuffer.String(), "vvs-k23-session")
+	assert.Equal(t, "group-liveness-seedance", groupID)
+	assert.NotContains(t, logBuffer.String(), "vvs-seedance-session")
 }
 
-func TestK23UngroupedAssetReusesInternalFallbackGroup(t *testing.T) {
+func TestSeedanceBearerMaterialBaseURLOverridesVideoBaseURL(t *testing.T) {
+	videoServer := httptest.NewTLSServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("material request must not use the video base URL")
+	}))
+	defer videoServer.Close()
+	materialServer := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/assets/", r.URL.Path)
+		assert.Equal(t, "CreateAssetGroup", r.URL.Query().Get("Action"))
+		writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-material"}}`)
+	}))
+	defer materialServer.Close()
+	useSeedanceBearerMaterialTestClient(t, materialServer)
+
+	channel := seedanceBearerMaterialTestChannel(videoServer.URL)
+	channel.SetSetting(dto.ChannelSettings{
+		AssetBaseURL: materialServer.URL + "/assets", AssetProjectName: "default",
+	})
+	groupID, adapterErr := (seedanceBearerVideoMaterialAdapter{}).CreateGroup(
+		context.Background(), channel, videoMaterialGroupInput{Name: "material-test"},
+	)
+	require.Nil(t, adapterErr)
+	assert.Equal(t, "group-material", groupID)
+}
+
+func TestSeedanceBearerUngroupedAssetReusesInternalFallbackGroup(t *testing.T) {
 	require.NoError(t, model.DB.AutoMigrate(
 		&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetFallbackGroup{}, &model.VideoAsset{},
 		&model.VideoAssetBinding{}, &model.VideoAssetGroupMaterialBinding{},
@@ -170,25 +194,25 @@ func TestK23UngroupedAssetReusesInternalFallbackGroup(t *testing.T) {
 			body, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
 			assert.JSONEq(t, `{"Name":"material","GroupType":"AIGC","ProjectName":"default"}`, string(body))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-fallback"}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-fallback"}}`)
 		case "CreateAsset":
 			body, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
 			assert.JSONEq(t, `{"GroupId":"group-fallback","Name":"reference","URL":"https://source.example.com/reference.png","AssetType":"Image","ProjectName":"default"}`, string(body))
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-upstream"}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-upstream"}}`)
 		case "DeleteAsset":
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
 		case "DeleteAssetGroup":
 			deleteGroupHits.Add(1)
-			writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
-	adapter := k23SeedanceVideoMaterialAdapter{}
-	channel := k23MaterialTestChannel(server.URL)
+	useSeedanceBearerMaterialTestClient(t, server)
+	adapter := seedanceBearerVideoMaterialAdapter{}
+	channel := seedanceBearerMaterialTestChannel(server.URL)
 
 	groupID, adapterErr := adapter.EnsureFallbackAssetGroup(context.Background(), channel, 805)
 	require.Nil(t, adapterErr)
@@ -207,13 +231,13 @@ func TestK23UngroupedAssetReusesInternalFallbackGroup(t *testing.T) {
 	assert.Equal(t, "group-fallback", binding.UpstreamRecordID)
 
 	require.Nil(t, adapter.DeleteAsset(context.Background(), channel, &model.VideoAsset{
-		ID: 1, TokenID: 805, Provider: model.VideoAssetProviderK23Seedance,
+		ID: 1, TokenID: 805, Provider: model.VideoAssetProviderSeedanceBearer,
 		UpstreamAssetID: binding.UpstreamAssetID, UpstreamRecordID: binding.UpstreamRecordID,
 	}))
 	assert.Zero(t, deleteGroupHits.Load(), "共享兜底组不能随单个素材删除")
 }
 
-func TestK23SupportsOfficialAssetTypes(t *testing.T) {
+func TestSeedanceBearerSupportsOfficialAssetTypes(t *testing.T) {
 	tests := []struct {
 		assetType string
 		url       string
@@ -227,18 +251,18 @@ func TestK23SupportsOfficialAssetTypes(t *testing.T) {
 		t.Run(test.assetType, func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, "CreateAsset", r.URL.Query().Get("Action"))
-				var request k23CreateAssetRequest
+				var request seedanceBearerCreateAssetRequest
 				require.NoError(t, common.DecodeJson(r.Body, &request))
 				assert.Equal(t, test.assetType, request.AssetType)
 				assert.Equal(t, test.url, request.URL)
-				writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-upstream"}}`)
+				writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-upstream"}}`)
 			}))
 			defer server.Close()
-			useK23MaterialTestClient(t, server)
+			useSeedanceBearerMaterialTestClient(t, server)
 
-			binding, adapterErr := (k23SeedanceVideoMaterialAdapter{}).CreateAsset(
+			binding, adapterErr := (seedanceBearerVideoMaterialAdapter{}).CreateAsset(
 				context.Background(),
-				k23MaterialTestChannel(server.URL),
+				seedanceBearerMaterialTestChannel(server.URL),
 				videoMaterialAssetInput{
 					UpstreamGroupID: "group-upstream",
 					Name:            "reference",
@@ -253,17 +277,17 @@ func TestK23SupportsOfficialAssetTypes(t *testing.T) {
 	}
 }
 
-func TestK23RejectsAssetTypeOutsideOfficialContractBeforeCreatingFallbackGroup(t *testing.T) {
+func TestSeedanceBearerRejectsAssetTypeOutsideOfficialContractBeforeCreatingFallbackGroup(t *testing.T) {
 	var upstreamHits atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		upstreamHits.Add(1)
-		writeK23MaterialResponse(t, w, http.StatusInternalServerError, `{}`)
+		writeSeedanceBearerMaterialResponse(t, w, http.StatusInternalServerError, `{}`)
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
+	useSeedanceBearerMaterialTestClient(t, server)
 
-	adapter := k23SeedanceVideoMaterialAdapter{}
-	_, adapterErr := adapter.CreateAsset(context.Background(), k23MaterialTestChannel(server.URL), videoMaterialAssetInput{
+	adapter := seedanceBearerVideoMaterialAdapter{}
+	_, adapterErr := adapter.CreateAsset(context.Background(), seedanceBearerMaterialTestChannel(server.URL), videoMaterialAssetInput{
 		Name: "reference", URL: "https://source.example.com/reference.bin", AssetType: "Document",
 	})
 
@@ -272,7 +296,7 @@ func TestK23RejectsAssetTypeOutsideOfficialContractBeforeCreatingFallbackGroup(t
 	assert.Zero(t, upstreamHits.Load())
 }
 
-func TestK23MaterialDistinguishesConfirmedAndUnknownFailures(t *testing.T) {
+func TestSeedanceBearerMaterialDistinguishesConfirmedAndUnknownFailures(t *testing.T) {
 	tests := []struct {
 		name        string
 		status      int
@@ -299,14 +323,14 @@ func TestK23MaterialDistinguishesConfirmedAndUnknownFailures(t *testing.T) {
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				writeK23MaterialResponse(t, w, test.status, test.body)
+				writeSeedanceBearerMaterialResponse(t, w, test.status, test.body)
 			}))
 			defer server.Close()
-			useK23MaterialTestClient(t, server)
+			useSeedanceBearerMaterialTestClient(t, server)
 
-			_, adapterErr := (k23SeedanceVideoMaterialAdapter{}).CreateAsset(
+			_, adapterErr := (seedanceBearerVideoMaterialAdapter{}).CreateAsset(
 				context.Background(),
-				k23MaterialTestChannel(server.URL),
+				seedanceBearerMaterialTestChannel(server.URL),
 				videoMaterialAssetInput{UpstreamGroupID: "group-upstream", URL: "https://source.example.com/a.png", AssetType: "Image"},
 			)
 			require.NotNil(t, adapterErr)
@@ -314,28 +338,28 @@ func TestK23MaterialDistinguishesConfirmedAndUnknownFailures(t *testing.T) {
 			assert.Equal(t, test.wantCode, adapterErr.UpstreamCode)
 			assert.False(t, adapterErr.RetryableCreate)
 			assert.False(t, adapterErr.CapacityExhausted)
-			assert.NotContains(t, adapterErr.Error(), "sk-k23")
+			assert.NotContains(t, adapterErr.Error(), "sk-seedance-test")
 		})
 	}
 }
 
-func TestK23MaterialAdapterRegistryAndLibraryIdentity(t *testing.T) {
-	channel := k23MaterialTestChannel("https://ai.k23.cn/seedance")
+func TestSeedanceBearerMaterialAdapterRegistryAndLibraryIdentity(t *testing.T) {
+	channel := seedanceBearerMaterialTestChannel("https://video.example.com/api/v3")
 	adapter := videoMaterialAdapterForChannel(channel)
 	require.NotNil(t, adapter)
-	assert.Equal(t, model.VideoAssetProviderK23Seedance, adapter.Provider())
-	assert.True(t, IsUnifiedVideoMaterialProvider(model.VideoAssetProviderK23Seedance))
+	assert.Equal(t, model.VideoAssetProviderSeedanceBearer, adapter.Provider())
+	assert.True(t, IsUnifiedVideoMaterialProvider(model.VideoAssetProviderSeedanceBearer))
 	provider, ok := UnifiedVideoMaterialProviderForChannel(channel)
 	assert.True(t, ok)
-	assert.Equal(t, model.VideoAssetProviderK23Seedance, provider)
+	assert.Equal(t, model.VideoAssetProviderSeedanceBearer, provider)
 
 	identity, err := adapter.MaterialLibraryIdentity(channel)
 	require.NoError(t, err)
 	assert.NotEmpty(t, identity)
 	assert.NotContains(t, identity, channel.Key)
 
-	otherCredential := k23MaterialTestChannel("https://ai.k23.cn/seedance")
-	otherCredential.Key = "sk-k23-other"
+	otherCredential := seedanceBearerMaterialTestChannel("https://video.example.com/api/v3")
+	otherCredential.Key = "sk-seedance-test-other"
 	otherIdentity, err := adapter.MaterialLibraryIdentity(otherCredential)
 	require.NoError(t, err)
 	assert.NotEqual(t, identity, otherIdentity)
@@ -350,25 +374,25 @@ func TestK23MaterialAdapterRegistryAndLibraryIdentity(t *testing.T) {
 	assert.True(t, refreshesBeforeSubmit)
 }
 
-func TestK23MaterialRegionIsLocalOnlyAndDefaultsToBeijing(t *testing.T) {
-	adapter := k23SeedanceVideoMaterialAdapter{}
-	channel := k23MaterialTestChannel("https://ai.k23.cn/seedance")
+func TestSeedanceBearerMaterialRegionIsLocalOnlyAndDefaultsToBeijing(t *testing.T) {
+	adapter := seedanceBearerVideoMaterialAdapter{}
+	channel := seedanceBearerMaterialTestChannel("https://video.example.com/api/v3")
 
-	assert.Equal(t, k23pkg.DefaultMaterialRegion, adapter.MaterialRoutingRegion(channel))
+	assert.Equal(t, seedancebearerpkg.DefaultMaterialRegion, adapter.MaterialRoutingRegion(channel))
 	channel.SetSetting(dto.ChannelSettings{AssetRegion: "ap-southeast-1", AssetProjectName: "default"})
 	assert.Equal(t, "ap-southeast-1", adapter.MaterialRoutingRegion(channel))
 
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "Bearer sk-k23", r.Header.Get("Authorization"))
+		assert.Equal(t, "Bearer sk-seedance-test", r.Header.Get("Authorization"))
 		assert.Empty(t, r.Header.Get("X-Region"))
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
 		assert.NotContains(t, string(body), `"Region"`)
-		writeK23MaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-region"}}`)
+		writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-region"}}`)
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
+	useSeedanceBearerMaterialTestClient(t, server)
 
-	_, adapterErr := adapter.CreateGroup(context.Background(), k23MaterialTestChannel(server.URL), videoMaterialGroupInput{Name: "region-test"})
+	_, adapterErr := adapter.CreateGroup(context.Background(), seedanceBearerMaterialTestChannel(server.URL), videoMaterialGroupInput{Name: "region-test"})
 	require.Nil(t, adapterErr)
 }

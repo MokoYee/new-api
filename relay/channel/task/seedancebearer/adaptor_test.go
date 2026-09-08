@@ -1,4 +1,4 @@
-package k23seedance
+package seedancebearer
 
 import (
 	"fmt"
@@ -21,7 +21,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func newK23TaskContext(body string) *gin.Context {
+func newSeedanceBearerTaskContext(body string) *gin.Context {
 	gin.SetMode(gin.TestMode)
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(body))
@@ -29,17 +29,17 @@ func newK23TaskContext(body string) *gin.Context {
 	return ctx
 }
 
-func newK23TaskAdaptor() *TaskAdaptor {
+func newSeedanceBearerTaskAdaptor() *TaskAdaptor {
 	adaptor := &TaskAdaptor{}
 	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
-		ChannelBaseUrl: "https://ai.k23.cn/seedance",
-		ApiKey:         "sk-k23",
+		ChannelBaseUrl: "https://video.example.com/api/v3",
+		ApiKey:         "sk-seedance-test",
 	}})
 	return adaptor
 }
 
-func TestK23TaskValidationAcceptsDocumentedRequest(t *testing.T) {
-	ctx := newK23TaskContext(`{
+func TestSeedanceBearerTaskValidationAcceptsDocumentedRequest(t *testing.T) {
+	ctx := newSeedanceBearerTaskContext(`{
 		"model":"doubao-seedance-2-5-260628",
 		"content":[{"type":"text","text":"生成一段视频"}],
 		"generate_audio":false,
@@ -57,13 +57,13 @@ func TestK23TaskValidationAcceptsDocumentedRequest(t *testing.T) {
 	}`)
 	info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
 
-	taskErr := newK23TaskAdaptor().ValidateRequestAndSetAction(ctx, info)
+	taskErr := newSeedanceBearerTaskAdaptor().ValidateRequestAndSetAction(ctx, info)
 	require.Nil(t, taskErr)
 	assert.Equal(t, constant.TaskActionGenerate, info.Action)
-	assert.Equal(t, "sk-k23", info.TaskRelayInfo.PollingKey)
+	assert.Equal(t, "sk-seedance-test", info.TaskRelayInfo.PollingKey)
 }
 
-func TestK23TaskValidationRejectsOnlyRequiredAndBillingSafetyViolations(t *testing.T) {
+func TestSeedanceBearerTaskValidationRejectsOnlyRequiredAndBillingSafetyViolations(t *testing.T) {
 	tests := []struct {
 		name string
 		body string
@@ -75,19 +75,19 @@ func TestK23TaskValidationRejectsOnlyRequiredAndBillingSafetyViolations(t *testi
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			taskErr := newK23TaskAdaptor().ValidateRequestAndSetAction(newK23TaskContext(test.body), &relaycommon.RelayInfo{})
+			taskErr := newSeedanceBearerTaskAdaptor().ValidateRequestAndSetAction(newSeedanceBearerTaskContext(test.body), &relaycommon.RelayInfo{})
 			require.NotNil(t, taskErr)
 			assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 		})
 	}
 }
 
-func TestK23TaskValidationPassesProviderFieldsToUpstream(t *testing.T) {
+func TestSeedanceBearerTaskValidationPassesProviderFieldsToUpstream(t *testing.T) {
 	body := `{
 		"model":"doubao-seedance-2-5-260628",
 		"content":[{"type":"text","text":"x"}],
 		"callback_url":"https://client.example.com/callback",
-		"safety_identifier":"a value the provider may interpret",
+		"safety_identifier":{"user_id":"user-hash"},
 		"duration":1,
 		"resolution":"future-resolution",
 		"ratio":"future-ratio",
@@ -97,13 +97,20 @@ func TestK23TaskValidationPassesProviderFieldsToUpstream(t *testing.T) {
 		"execution_expires_after":1,
 		"priority":99,
 		"seed":-999,
-		"tools":[{"type":"future-tool"}]
+		"tools":{"type":"future-tool"}
 	}`
-	require.Nil(t, newK23TaskAdaptor().ValidateRequestAndSetAction(newK23TaskContext(body), &relaycommon.RelayInfo{}))
+	require.Nil(t, newSeedanceBearerTaskAdaptor().ValidateRequestAndSetAction(newSeedanceBearerTaskContext(body), &relaycommon.RelayInfo{}))
 }
 
-func TestK23PrepareBillingRequestKeepsK23DurationSafetyBound(t *testing.T) {
-	ctx := newK23TaskContext(`{
+func TestSeedanceBearerMatchesDocumentedModelFamilies(t *testing.T) {
+	adapter := newSeedanceBearerTaskAdaptor()
+	assert.True(t, adapter.MatchesTaskModel("doubao-seedance-2-5-260628"))
+	assert.True(t, adapter.MatchesTaskModel("minimax-h3"))
+	assert.False(t, adapter.MatchesTaskModel("unrelated-video-model"))
+}
+
+func TestSeedanceBearerPrepareBillingRequestKeepsSeedanceBearerDurationSafetyBound(t *testing.T) {
+	ctx := newSeedanceBearerTaskContext(`{
 		"model":"public-seedance-model",
 		"content":[{"type":"text","text":"x"}],
 		"duration":1
@@ -112,19 +119,19 @@ func TestK23PrepareBillingRequestKeepsK23DurationSafetyBound(t *testing.T) {
 		UpstreamModelName: "doubao-seedance-2-0-260128",
 	}}
 
-	require.Nil(t, newK23TaskAdaptor().ValidateRequestAndSetAction(ctx, info))
-	require.NoError(t, newK23TaskAdaptor().PrepareBillingRequest(ctx, info))
+	require.Nil(t, newSeedanceBearerTaskAdaptor().ValidateRequestAndSetAction(ctx, info))
+	require.NoError(t, newSeedanceBearerTaskAdaptor().PrepareBillingRequest(ctx, info))
 
-	tooLong := newK23TaskContext(fmt.Sprintf(`{
+	tooLong := newSeedanceBearerTaskContext(fmt.Sprintf(`{
 		"model":"public-seedance-model",
 		"content":[{"type":"text","text":"x"}],
 		"duration":%d
 	}`, maxDurationSeconds+1))
-	assert.ErrorContains(t, newK23TaskAdaptor().PrepareBillingRequest(tooLong, info), "between 1 and")
+	assert.ErrorContains(t, newSeedanceBearerTaskAdaptor().PrepareBillingRequest(tooLong, info), "between 1 and")
 }
 
-func TestK23BuildRequestBodyMapsModelAndPreservesExplicitFalse(t *testing.T) {
-	ctx := newK23TaskContext(`{
+func TestSeedanceBearerBuildRequestBodyMapsModelAndPreservesExplicitFalse(t *testing.T) {
+	ctx := newSeedanceBearerTaskContext(`{
 		"model":"public-seedance-model",
 		"content":[{"type":"text","text":"x"}],
 		"generate_audio":false,
@@ -139,7 +146,7 @@ func TestK23BuildRequestBodyMapsModelAndPreservesExplicitFalse(t *testing.T) {
 		IsModelMapped: true, UpstreamModelName: "doubao-seedance-2-5-260628",
 	}}
 
-	requestBody, err := newK23TaskAdaptor().BuildRequestBody(ctx, info)
+	requestBody, err := newSeedanceBearerTaskAdaptor().BuildRequestBody(ctx, info)
 	require.NoError(t, err)
 	body, err := io.ReadAll(requestBody)
 	require.NoError(t, err)
@@ -156,7 +163,7 @@ func TestK23BuildRequestBodyMapsModelAndPreservesExplicitFalse(t *testing.T) {
 	}`, string(body))
 }
 
-func TestK23TaskResponseAndPollingContract(t *testing.T) {
+func TestSeedanceBearerTaskResponseAndPollingContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
@@ -206,7 +213,7 @@ func TestK23TaskResponseAndPollingContract(t *testing.T) {
 	assert.ErrorContains(t, err, "usage.completion_tokens")
 }
 
-func TestConfirmedMissingVideoAssetBindingsUsesK23ArkContract(t *testing.T) {
+func TestConfirmedMissingVideoAssetBindingsUsesSeedanceBearerArkContract(t *testing.T) {
 	bindings := map[string]string{
 		"asset-public-a": "asset-20260828160330-7xgbv",
 		"asset-public-b": "asset-upstream-b",
@@ -225,7 +232,7 @@ func TestConfirmedMissingVideoAssetBindingsUsesK23ArkContract(t *testing.T) {
 	}, bindings))
 }
 
-func TestK23ArkTaskUsesPlatformIDAndPersistsUpstreamBinding(t *testing.T) {
+func TestSeedanceBearerArkTaskUsesPlatformIDAndPersistsUpstreamBinding(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
@@ -233,29 +240,29 @@ func TestK23ArkTaskUsesPlatformIDAndPersistsUpstreamBinding(t *testing.T) {
 	response := &http.Response{
 		Header: http.Header{},
 		Body: io.NopCloser(strings.NewReader(
-			`{"id":"cgt-k23-upstream","status":"queued","model":"upstream-model"}`,
+			`{"id":"cgt-seedance-upstream","status":"queued","model":"upstream-model"}`,
 		)),
 	}
 	info := &relaycommon.RelayInfo{
 		OriginModelName: "public-seedance-model",
-		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: constant.ChannelTypeK23Seedance},
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: constant.ChannelTypeSeedanceBearer},
 		TaskRelayInfo:   &relaycommon.TaskRelayInfo{PublicTaskID: "cgt-platform-placeholder"},
 	}
 
 	upstreamTaskID, taskData, taskErr := (&TaskAdaptor{}).DoResponse(ctx, response, info)
 	require.Nil(t, taskErr)
-	assert.Equal(t, "cgt-k23-upstream", upstreamTaskID)
+	assert.Equal(t, "cgt-seedance-upstream", upstreamTaskID)
 	assert.Equal(t, "cgt-platform-placeholder", info.PublicTaskID)
 	assert.Contains(t, recorder.Body.String(), `"id":"cgt-platform-placeholder"`)
 	assert.JSONEq(t, recorder.Body.String(), string(taskData))
 
-	task := model.InitTask(constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeK23Seedance)), info)
+	task := model.InitTask(constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSeedanceBearer)), info)
 	task.PrivateData.UpstreamTaskID = upstreamTaskID
 	assert.Equal(t, "cgt-platform-placeholder", task.TaskID)
-	assert.Equal(t, "cgt-k23-upstream", task.PrivateData.UpstreamTaskID)
+	assert.Equal(t, "cgt-seedance-upstream", task.PrivateData.UpstreamTaskID)
 }
 
-func TestK23ConvertToOpenAIVideoPreservesPublicIdentityAndFailure(t *testing.T) {
+func TestSeedanceBearerConvertToOpenAIVideoPreservesPublicIdentityAndFailure(t *testing.T) {
 	data, err := (&TaskAdaptor{}).ConvertToOpenAIVideo(&model.Task{
 		TaskID: "task-public", Status: model.TaskStatusFailure, FailReason: "CONTENT_RISK: rejected",
 	})

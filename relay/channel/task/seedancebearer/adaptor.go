@@ -1,8 +1,9 @@
-package k23seedance
+package seedancebearer
 
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,7 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
-	k23pkg "github.com/QuantumNous/new-api/pkg/k23seedance"
+	seedancebearerpkg "github.com/QuantumNous/new-api/pkg/seedancebearer"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -48,21 +49,19 @@ type contentItem struct {
 }
 
 type submitRequest struct {
-	Model                 string        `json:"model"`
-	Content               []contentItem `json:"content"`
-	Duration              *int          `json:"duration,omitempty"`
-	Resolution            *string       `json:"resolution,omitempty"`
-	Ratio                 *string       `json:"ratio,omitempty"`
-	Seed                  *int64        `json:"seed,omitempty"`
-	OmniReferenceTaskType *string       `json:"omni_reference_task_type,omitempty"`
-	OutputFormat          *string       `json:"output_format,omitempty"`
-	ExecutionExpiresAfter *int          `json:"execution_expires_after,omitempty"`
-	Priority              *int          `json:"priority,omitempty"`
-	SafetyIdentifier      *string       `json:"safety_identifier,omitempty"`
-	BitrateMode           *string       `json:"bitrate_mode,omitempty"`
-	Tools                 []struct {
-		Type string `json:"type"`
-	} `json:"tools,omitempty"`
+	Model                 string          `json:"model"`
+	Content               []contentItem   `json:"content"`
+	Duration              *int            `json:"duration,omitempty"`
+	Resolution            *string         `json:"resolution,omitempty"`
+	Ratio                 *string         `json:"ratio,omitempty"`
+	Seed                  *int64          `json:"seed,omitempty"`
+	OmniReferenceTaskType *string         `json:"omni_reference_task_type,omitempty"`
+	OutputFormat          *string         `json:"output_format,omitempty"`
+	ExecutionExpiresAfter *int            `json:"execution_expires_after,omitempty"`
+	Priority              *int            `json:"priority,omitempty"`
+	SafetyIdentifier      json.RawMessage `json:"safety_identifier,omitempty"`
+	BitrateMode           *string         `json:"bitrate_mode,omitempty"`
+	Tools                 json.RawMessage `json:"tools,omitempty"`
 }
 
 func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
@@ -70,12 +69,12 @@ func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 		a.credentialErr = fmt.Errorf("channel metadata is required")
 		return
 	}
-	baseURL, err := k23pkg.NormalizeHTTPSBaseURL(info.ChannelBaseUrl)
+	baseURL, err := seedancebearerpkg.NormalizeHTTPSBaseURL(info.ChannelBaseUrl)
 	if err != nil {
 		a.credentialErr = err
 		return
 	}
-	apiKey, err := k23pkg.NormalizeAPIKey(info.ApiKey)
+	apiKey, err := seedancebearerpkg.NormalizeAPIKey(info.ApiKey)
 	if err != nil {
 		a.credentialErr = err
 		return
@@ -104,7 +103,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 }
 
 // PrepareBillingRequest 在模型映射完成后校验计费所需的时长边界。
-// K23 的模型能力、枚举值和生命周期参数由上游校验，适配器不再维护版本白名单。
+// Bearer Seedance 的模型能力、枚举值和生命周期参数由上游校验，适配器不再维护版本白名单。
 func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.RelayInfo) error {
 	var request submitRequest
 	if err := common.UnmarshalBodyReusable(c, &request); err != nil {
@@ -239,11 +238,11 @@ func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy 
 	if !ok || strings.TrimSpace(taskID) == "" {
 		return nil, fmt.Errorf("invalid task_id")
 	}
-	baseURL, err := k23pkg.NormalizeHTTPSBaseURL(baseURL)
+	baseURL, err := seedancebearerpkg.NormalizeHTTPSBaseURL(baseURL)
 	if err != nil {
 		return nil, err
 	}
-	key, err = k23pkg.NormalizeAPIKey(key)
+	key, err = seedancebearerpkg.NormalizeAPIKey(key)
 	if err != nil {
 		return nil, err
 	}
@@ -362,7 +361,8 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 }
 
 func (a *TaskAdaptor) MatchesTaskModel(modelName string) bool {
-	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(modelName)), "doubao-seedance-")
+	modelName = strings.ToLower(strings.TrimSpace(modelName))
+	return strings.HasPrefix(modelName, "doubao-seedance-") || strings.HasPrefix(modelName, "minimax-h3")
 }
 
 func (a *TaskAdaptor) GetModelList() []string { return ModelList }

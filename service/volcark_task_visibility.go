@@ -18,14 +18,14 @@ func FindVisibleVolcArkTask(userID int, tokenID int, taskID string, now time.Tim
 	if err != nil {
 		return nil, false, err
 	}
-	k23Platform := constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeK23Seedance))
+	seedanceBearerPlatform := constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSeedanceBearer))
 	for _, task := range tasks {
 		if task == nil || tokenID <= 0 || task.PrivateData.TokenId != tokenID || task.PrivateData.VolcArkContext == nil {
 			continue
 		}
 		platformID := strings.HasPrefix(task.TaskID, "cgt-")
-		k23UpstreamID := task.Platform == k23Platform && strings.TrimSpace(task.PrivateData.UpstreamTaskID) == task.TaskID
-		if !platformID && !k23UpstreamID {
+		seedanceBearerUpstreamID := task.Platform == seedanceBearerPlatform && strings.TrimSpace(task.PrivateData.UpstreamTaskID) == task.TaskID
+		if !platformID && !seedanceBearerUpstreamID {
 			continue
 		}
 		createdAt := task.CreatedAt

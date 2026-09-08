@@ -418,7 +418,7 @@ func GetByTaskId(userId int, taskId string) (*Task, bool, error) {
 }
 
 // GetByTaskIdCandidates 返回同一用户下匹配公开任务 ID 的全部候选。
-// 历史 K23 Ark 记录可能把上游 ID作为公开 ID，查询方仍需按 Token 和协议上下文收紧可见性。
+// 历史 10025 渠道记录可能把上游 ID 作为公开 ID，查询方仍需按 Token 和协议上下文收紧可见性。
 func GetByTaskIdCandidates(userID int, taskID string) ([]*Task, error) {
 	taskID = strings.TrimSpace(taskID)
 	if userID <= 0 || taskID == "" {

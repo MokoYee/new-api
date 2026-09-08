@@ -47,26 +47,26 @@ func TestFindVisibleVolcArkTaskEnforcesRetentionAndOwnership(t *testing.T) {
 	assert.Nil(t, task)
 }
 
-func TestFindVisibleVolcArkTaskSupportsK23UpstreamIDWithTokenIsolation(t *testing.T) {
+func TestFindVisibleVolcArkTaskSupportsSeedanceBearerUpstreamIDWithTokenIsolation(t *testing.T) {
 	db := setupVolcArkTaskVisibilityTestDB(t)
 	now := time.Unix(1786611600, 0)
-	k23Platform := constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeK23Seedance))
-	first := newVolcArkVisibilityTask("k23-upstream-task", 81, 801, now.Unix())
-	first.Platform = k23Platform
+	seedanceBearerPlatform := constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSeedanceBearer))
+	first := newVolcArkVisibilityTask("seedance-upstream-task", 81, 801, now.Unix())
+	first.Platform = seedanceBearerPlatform
 	first.PrivateData.UpstreamTaskID = first.TaskID
-	second := newVolcArkVisibilityTask("k23-upstream-task", 81, 802, now.Unix())
-	second.Platform = k23Platform
+	second := newVolcArkVisibilityTask("seedance-upstream-task", 81, 802, now.Unix())
+	second.Platform = seedanceBearerPlatform
 	second.PrivateData.UpstreamTaskID = second.TaskID
 	require.NoError(t, db.Create(&first).Error)
 	require.NoError(t, db.Create(&second).Error)
 
-	task, visible, err := FindVisibleVolcArkTask(81, 801, "k23-upstream-task", now)
+	task, visible, err := FindVisibleVolcArkTask(81, 801, "seedance-upstream-task", now)
 	require.NoError(t, err)
 	require.True(t, visible)
 	assert.Equal(t, first.ID, task.ID)
 	assert.Equal(t, 801, task.PrivateData.TokenId)
 
-	task, visible, err = FindVisibleVolcArkTask(81, 803, "k23-upstream-task", now)
+	task, visible, err = FindVisibleVolcArkTask(81, 803, "seedance-upstream-task", now)
 	require.NoError(t, err)
 	assert.False(t, visible)
 	assert.Nil(t, task)

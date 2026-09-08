@@ -120,17 +120,17 @@ func insertECloudDanceChannelForUpdate(t *testing.T) model.Channel {
 	return channel
 }
 
-func insertK23SeedanceChannelForUpdate(t *testing.T) model.Channel {
+func insertSeedanceBearerChannelForUpdate(t *testing.T) model.Channel {
 	t.Helper()
 
-	baseURL := "https://ai.k23.cn/seedance"
+	baseURL := "https://video.example.com/api/v3"
 	setting := `{"asset_project_name":"default"}`
 	channel := model.Channel{
 		Id:            71,
-		Type:          constant.ChannelTypeK23Seedance,
-		Key:           "sk-k23",
+		Type:          constant.ChannelTypeSeedanceBearer,
+		Key:           "sk-seedance-test",
 		Status:        common.ChannelStatusEnabled,
-		Name:          "k23-seedance",
+		Name:          "seedance-channel",
 		BaseURL:       &baseURL,
 		Models:        "doubao-seedance-2-5-260628",
 		Group:         "default",
@@ -309,15 +309,15 @@ func TestUpdateChannelECloudDanceRejectsMaterialBaseURLPath(t *testing.T) {
 	assert.Contains(t, message, "without a path")
 }
 
-func TestUpdateChannelK23RejectsInsecurePartialBaseURL(t *testing.T) {
+func TestUpdateChannelSeedanceBearerRejectsInsecurePartialBaseURL(t *testing.T) {
 	setupChannelUpdateTestDB(t)
-	origin := insertK23SeedanceChannelForUpdate(t)
+	origin := insertSeedanceBearerChannelForUpdate(t)
 
-	success, message := performChannelUpdate(t, fmt.Sprintf(`{"id":%d,"base_url":"http://ai.k23.cn/seedance"}`, origin.Id))
+	success, message := performChannelUpdate(t, fmt.Sprintf(`{"id":%d,"base_url":"http://video.example.com/api/v3"}`, origin.Id))
 
 	assert.False(t, success)
 	assert.Contains(t, message, "HTTPS")
 	updated, err := model.GetChannelById(origin.Id, true)
 	require.NoError(t, err)
-	assert.Equal(t, "https://ai.k23.cn/seedance", updated.GetBaseURL())
+	assert.Equal(t, "https://video.example.com/api/v3", updated.GetBaseURL())
 }

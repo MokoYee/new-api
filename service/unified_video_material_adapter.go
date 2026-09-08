@@ -203,7 +203,7 @@ var videoMaterialAdapterRegistry = []videoMaterialAdapterRegistration{
 	{ChannelType: constant.ChannelTypeVVDance, Factory: func() videoMaterialAdapter { return vvdanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeECloudDance, Factory: func() videoMaterialAdapter { return ecloudDanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeBytePlusDance, Factory: func() videoMaterialAdapter { return bytePlusDanceVideoMaterialAdapter{} }},
-	{ChannelType: constant.ChannelTypeK23Seedance, Factory: func() videoMaterialAdapter { return k23SeedanceVideoMaterialAdapter{} }},
+	{ChannelType: constant.ChannelTypeSeedanceBearer, Factory: func() videoMaterialAdapter { return seedanceBearerVideoMaterialAdapter{} }},
 }
 
 // IsUnifiedVideoMaterialProvider 判断素材记录是否属于已注册的统一素材适配器。

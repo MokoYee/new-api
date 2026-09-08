@@ -41,7 +41,7 @@ func TestMaterialLibraryRegionKeepsFirstObservedSnapshot(t *testing.T) {
 	identity := strings.Repeat("d", 64)
 	require.NoError(t, DB.Where("identity_hash = ?", identity).Delete(&MaterialLibrary{}).Error)
 	t.Cleanup(func() { _ = DB.Where("identity_hash = ?", identity).Delete(&MaterialLibrary{}).Error })
-	library, err := EnsureMaterialLibrary(identity, strings.Repeat("e", 64), VideoAssetProviderK23Seedance, "", 91003)
+	library, err := EnsureMaterialLibrary(identity, strings.Repeat("e", 64), VideoAssetProviderSeedanceBearer, "", 91003)
 	require.NoError(t, err)
 	assert.Empty(t, library.Region)
 

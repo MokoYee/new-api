@@ -60,13 +60,13 @@ const (
 	ChannelTypeNewAPI         = 60
 	ChannelTypeDummy          // this one is only for count, do not add any channel after this
 
-	ChannelTypeGenericVideo  = 10001
-	ChannelTypeTurboVideo    = 10020
-	ChannelTypeVVDance       = 10021
-	ChannelTypeECloudDance   = 10022
-	ChannelTypeBytePlusDance = 10023
-	ChannelTypeHCAtom        = 10024
-	ChannelTypeK23Seedance   = 10025
+	ChannelTypeGenericVideo   = 10001
+	ChannelTypeTurboVideo     = 10020
+	ChannelTypeVVDance        = 10021
+	ChannelTypeECloudDance    = 10022
+	ChannelTypeBytePlusDance  = 10023
+	ChannelTypeHCAtom         = 10024
+	ChannelTypeSeedanceBearer = 10025
 )
 
 var ChannelBaseURLs = map[int]string{
@@ -132,7 +132,7 @@ var ChannelBaseURLs = map[int]string{
 	ChannelTypeECloudDance:    "",
 	ChannelTypeBytePlusDance:  "https://ark.ap-southeast.bytepluses.com/api/v3",
 	ChannelTypeHCAtom:         "",
-	ChannelTypeK23Seedance:    "https://ai.k23.cn/seedance",
+	ChannelTypeSeedanceBearer: "",
 }
 
 var ChannelTypeNames = map[int]string{
@@ -199,7 +199,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeECloudDance:    "ECloudDance",
 	ChannelTypeBytePlusDance:  "Ark Seedance",
 	ChannelTypeHCAtom:         "HC Atom",
-	ChannelTypeK23Seedance:    "K23 Seedance",
+	ChannelTypeSeedanceBearer: "Seedance",
 }
 
 func GetChannelTypeName(channelType int) string {

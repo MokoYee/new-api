@@ -1180,8 +1180,8 @@ func TestSettle_TieredVideoBillingUsesFrozenExpressionAndUpstreamTokens(t *testi
 			totalTokens:      999999,
 		},
 		{
-			name:             "k23 seedance prefers completion tokens",
-			platform:         constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeK23Seedance)),
+			name:             "seedanceBearer seedance prefers completion tokens",
+			platform:         constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSeedanceBearer)),
 			completionTokens: 100000,
 			totalTokens:      999999,
 		},

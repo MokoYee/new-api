@@ -84,7 +84,7 @@ func TestGetSeedanceTaskUpstreamDetailReadsUpstreamWithoutUpdatingTask(t *testin
 	baseURL := "https://seedance.example.com"
 	channel := &model.Channel{
 		Id:      7001,
-		Type:    constant.ChannelTypeK23Seedance,
+		Type:    constant.ChannelTypeSeedanceBearer,
 		Key:     "channel-secret",
 		Status:  common.ChannelStatusEnabled,
 		BaseURL: &baseURL,
@@ -92,7 +92,7 @@ func TestGetSeedanceTaskUpstreamDetailReadsUpstreamWithoutUpdatingTask(t *testin
 	require.NoError(t, model.DB.Create(channel).Error)
 	task := &model.Task{
 		TaskID:    "task-root-debug",
-		Platform:  constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeK23Seedance)),
+		Platform:  constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSeedanceBearer)),
 		ChannelId: channel.Id,
 		Status:    model.TaskStatusInProgress,
 		PrivateData: model.TaskPrivateData{
@@ -126,10 +126,10 @@ func TestGetSeedanceTaskUpstreamDetailReadsUpstreamWithoutUpdatingTask(t *testin
 
 func TestGetSeedanceTaskUpstreamDetailReturnsUpstreamHTTPError(t *testing.T) {
 	setupSeedanceUpstreamTestDB(t)
-	channel := &model.Channel{Id: 7002, Type: constant.ChannelTypeK23Seedance, Key: "channel-secret", Status: common.ChannelStatusEnabled}
+	channel := &model.Channel{Id: 7002, Type: constant.ChannelTypeSeedanceBearer, Key: "channel-secret", Status: common.ChannelStatusEnabled}
 	require.NoError(t, model.DB.Create(channel).Error)
 	task := &model.Task{
-		TaskID: "task-root-debug-error", Platform: constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeK23Seedance)), ChannelId: channel.Id,
+		TaskID: "task-root-debug-error", Platform: constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSeedanceBearer)), ChannelId: channel.Id,
 		PrivateData: model.TaskPrivateData{UpstreamTaskID: "upstream-root-debug-error"},
 	}
 	require.NoError(t, model.DB.Create(task).Error)
@@ -151,23 +151,23 @@ func TestGetSeedanceAssetUpstreamDetailDoesNotUpdateLocalSnapshot(t *testing.T) 
 	setupSeedanceUpstreamTestDB(t)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "GetAsset", r.URL.Query().Get("Action"))
-		assert.Equal(t, "Bearer sk-k23", r.Header.Get("Authorization"))
+		assert.Equal(t, "Bearer sk-seedance-test", r.Header.Get("Authorization"))
 		w.Header().Set("Content-Type", "application/json")
 		_, err := io.WriteString(w, `{"ResponseMetadata":{"RequestId":"request-detail"},"Result":{"Id":"asset-upstream","GroupId":"group-upstream","Status":"Active","URL":"https://cdn.example.com/fresh.png"}}`)
 		require.NoError(t, err)
 	}))
 	defer server.Close()
-	useK23MaterialTestClient(t, server)
+	useSeedanceBearerMaterialTestClient(t, server)
 
 	baseURL := server.URL
 	channel := &model.Channel{
-		Id: 7003, Type: constant.ChannelTypeK23Seedance, Key: "sk-k23", Status: common.ChannelStatusEnabled, BaseURL: &baseURL,
+		Id: 7003, Type: constant.ChannelTypeSeedanceBearer, Key: "sk-seedance-test", Status: common.ChannelStatusEnabled, BaseURL: &baseURL,
 	}
 	channel.SetSetting(dto.ChannelSettings{AssetProjectName: "default"})
 	require.NoError(t, model.DB.Create(channel).Error)
 	asset := &model.VideoAsset{
 		PublicAssetID: "asset-seedance-upstream", UserID: 12, TokenID: 34, Model: "doubao-seedance-2-0",
-		ChannelID: channel.Id, Provider: model.VideoAssetProviderK23Seedance, AssetType: "Image",
+		ChannelID: channel.Id, Provider: model.VideoAssetProviderSeedanceBearer, AssetType: "Image",
 		Status: "completed", UpstreamAssetID: "asset-upstream", UpstreamAssetURL: model.VideoAssetURLPrefix + "asset-upstream",
 		RawResponse: `{"Result":{"URL":"https://cdn.example.com/expired.png"}}`,
 	}

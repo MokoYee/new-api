@@ -43,7 +43,7 @@ func TestRewriteVideoAssetValueForTaskAllowsSameUserCrossTokenOnlyDuringTaskReso
 		PublicAssetID:    "asset-cross-token",
 		UserID:           7,
 		TokenID:          2401,
-		Provider:         model.VideoAssetProviderK23Seedance,
+		Provider:         model.VideoAssetProviderSeedanceBearer,
 		AssetType:        "Image",
 		Status:           model.VideoAssetStatusCompleted,
 		SourceURL:        "https://cdn.example.com/reference.png",
@@ -71,7 +71,7 @@ func TestRewriteVideoAssetValueForTaskRejectsDifferentUser(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
 		PublicAssetID: "asset-different-user", UserID: 8, TokenID: 2403,
-		Provider: model.VideoAssetProviderK23Seedance, AssetType: "Image",
+		Provider: model.VideoAssetProviderSeedanceBearer, AssetType: "Image",
 		Status: model.VideoAssetStatusCompleted, SourceURL: "https://cdn.example.com/reference.png",
 	}))
 
@@ -138,7 +138,7 @@ func TestResolveVideoAssetsForTaskTransfersCrossTokenAssetBeforeSubmission(t *te
 		TokenID:          2409,
 		Model:            modelName,
 		ChannelID:        2411,
-		Provider:         model.VideoAssetProviderK23Seedance,
+		Provider:         model.VideoAssetProviderSeedanceBearer,
 		AssetType:        "Image",
 		Status:           model.VideoAssetStatusCompleted,
 		DisplayName:      "reference",

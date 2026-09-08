@@ -111,7 +111,7 @@ func TestRequiresTieredVideoTaskBillingUsesProtocolBoundary(t *testing.T) {
 		{name: "ecloud dance unified route", path: "/api/v3/contents/generations/tasks", channelType: constant.ChannelTypeECloudDance, want: true},
 		{name: "byteplus dance unified route", path: "/api/v3/contents/generations/tasks", channelType: constant.ChannelTypeBytePlusDance, want: true},
 		{name: "hc atom compatible private route", path: "/v1/video/generations", channelType: constant.ChannelTypeHCAtom, want: true},
-		{name: "k23 compatible private route", path: "/v1/video/generations", channelType: constant.ChannelTypeK23Seedance, want: true},
+		{name: "seedanceBearer compatible private route", path: "/v1/video/generations", channelType: constant.ChannelTypeSeedanceBearer, want: true},
 		{name: "unrelated private video adapter", path: "/v1/video/generations", channelType: constant.ChannelTypeGenericVideo, want: false},
 	}
 

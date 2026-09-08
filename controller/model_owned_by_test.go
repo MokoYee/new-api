@@ -55,8 +55,8 @@ func TestChannelOwnerNameUsesAdaptorChannelName(t *testing.T) {
 			expected:    string(constant.EndpointTypeSeedance),
 		},
 		{
-			name:        "k23 provider uses public protocol owner",
-			channelType: constant.ChannelTypeK23Seedance,
+			name:        "seedanceBearer provider uses public protocol owner",
+			channelType: constant.ChannelTypeSeedanceBearer,
 			expected:    string(constant.EndpointTypeSeedance),
 		},
 	}

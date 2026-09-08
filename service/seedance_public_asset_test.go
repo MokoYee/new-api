@@ -38,7 +38,7 @@ func TestSeedancePublicAssetVerificationCapabilitiesAreExplicit(t *testing.T) {
 	}{
 		{name: "VVDance", adapter: vvdanceVideoMaterialAdapter{}, supported: true},
 		{name: "BytePlus", adapter: bytePlusDanceVideoMaterialAdapter{}, supported: true},
-		{name: "K23", adapter: k23SeedanceVideoMaterialAdapter{}, supported: true},
+		{name: "SeedanceBearer", adapter: seedanceBearerVideoMaterialAdapter{}, supported: true},
 		{name: "Turbo", adapter: turboVideoMaterialAdapter{}},
 		{name: "ECloud", adapter: ecloudDanceVideoMaterialAdapter{}},
 	}

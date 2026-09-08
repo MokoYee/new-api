@@ -232,7 +232,7 @@ func TestUpdateVideoAssetTreatsAlreadyConvergedStateAsSuccess(t *testing.T) {
 		UserID:           7,
 		TokenID:          701,
 		ChannelID:        7001,
-		Provider:         VideoAssetProviderK23Seedance,
+		Provider:         VideoAssetProviderSeedanceBearer,
 		Status:           VideoAssetStatusCompleted,
 		UpstreamAssetID:  "asset-upstream-converged",
 		UpstreamAssetURL: VideoAssetURLPrefix + "asset-upstream-converged",

@@ -18,13 +18,13 @@ func TestVideoAssetFallbackGroupUsesScopedLeaseAndIsReusable(t *testing.T) {
 
 	group := &VideoAssetFallbackGroup{
 		TokenID:    901,
-		Provider:   VideoAssetProviderK23Seedance,
+		Provider:   VideoAssetProviderSeedanceBearer,
 		LibraryKey: "library-a",
 		ChannelID:  101,
 	}
 	require.NoError(t, InsertVideoAssetFallbackGroup(group))
 	duplicate := &VideoAssetFallbackGroup{
-		TokenID: 901, Provider: VideoAssetProviderK23Seedance, LibraryKey: "library-a", ChannelID: 102,
+		TokenID: 901, Provider: VideoAssetProviderSeedanceBearer, LibraryKey: "library-a", ChannelID: 102,
 	}
 	assert.Error(t, InsertVideoAssetFallbackGroup(duplicate))
 
@@ -42,7 +42,7 @@ func TestVideoAssetFallbackGroupUsesScopedLeaseAndIsReusable(t *testing.T) {
 	completed, err := CompleteVideoAssetFallbackGroupCreation(group.ID, "owner-a", 101, "group-upstream")
 	require.NoError(t, err)
 	require.True(t, completed)
-	loaded, found, err := GetVideoAssetFallbackGroup(901, VideoAssetProviderK23Seedance, "library-a")
+	loaded, found, err := GetVideoAssetFallbackGroup(901, VideoAssetProviderSeedanceBearer, "library-a")
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, VideoAssetFallbackGroupStatusActive, loaded.Status)

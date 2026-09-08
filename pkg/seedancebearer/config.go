@@ -1,4 +1,4 @@
-package k23seedance
+package seedancebearer
 
 import (
 	"fmt"
@@ -15,7 +15,7 @@ const (
 
 var regionPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// NormalizeAPIKey 校验并规范化 K23 单凭证。
+// NormalizeAPIKey 校验并规范化 Bearer Seedance 单凭证。
 // 素材与视频任务共用同一凭证，因此禁止将多 Key 编码进有状态渠道。
 func NormalizeAPIKey(value string) (string, error) {
 	value = strings.TrimSpace(value)
@@ -28,7 +28,7 @@ func NormalizeAPIKey(value string) (string, error) {
 	return value, nil
 }
 
-// NormalizeHTTPSBaseURL 校验 K23 视频与素材共用的接入地址。
+// NormalizeHTTPSBaseURL 校验 Bearer Seedance 视频或素材接入地址。
 // 允许部署路径前缀，例如官方地址中的 /seedance，但不允许查询参数或用户信息。
 func NormalizeHTTPSBaseURL(value string) (string, error) {
 	value = strings.TrimRight(strings.TrimSpace(value), "/")

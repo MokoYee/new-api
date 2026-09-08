@@ -1,4 +1,4 @@
-package k23seedance
+package seedancebearer
 
 import (
 	"strings"
@@ -9,14 +9,14 @@ import (
 )
 
 func TestNormalizeHTTPSBaseURL(t *testing.T) {
-	normalized, err := NormalizeHTTPSBaseURL(" https://ai.k23.cn/seedance/ ")
+	normalized, err := NormalizeHTTPSBaseURL(" https://video.example.com/api/v3/ ")
 	require.NoError(t, err)
-	assert.Equal(t, "https://ai.k23.cn/seedance", normalized)
+	assert.Equal(t, "https://video.example.com/api/v3", normalized)
 
 	for _, value := range []string{
-		"http://ai.k23.cn/seedance",
-		"https://user:secret@ai.k23.cn/seedance",
-		"https://ai.k23.cn/seedance?token=secret",
+		"http://video.example.com/api/v3",
+		"https://user:secret@video.example.com/api/v3",
+		"https://video.example.com/api/v3?token=secret",
 	} {
 		_, err = NormalizeHTTPSBaseURL(value)
 		assert.Error(t, err)
@@ -24,9 +24,9 @@ func TestNormalizeHTTPSBaseURL(t *testing.T) {
 }
 
 func TestNormalizeAPIKeyRejectsStatefulMultiKeyEncoding(t *testing.T) {
-	key, err := NormalizeAPIKey(" sk-k23 ")
+	key, err := NormalizeAPIKey(" sk-seedance-test ")
 	require.NoError(t, err)
-	assert.Equal(t, "sk-k23", key)
+	assert.Equal(t, "sk-seedance-test", key)
 
 	for _, value := range []string{"", "sk-one|sk-two", "sk-one\nsk-two"} {
 		_, err = NormalizeAPIKey(value)

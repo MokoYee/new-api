@@ -21,12 +21,12 @@ func TestVideoAssetBindingUsesScopedLeaseAndPreservesCandidate(t *testing.T) {
 		TargetTokenID:   902,
 		LibraryKey:      "library-b",
 		TargetChannelID: 102,
-		Provider:        VideoAssetProviderK23Seedance,
+		Provider:        VideoAssetProviderSeedanceBearer,
 	}
 	require.NoError(t, InsertVideoAssetBinding(binding))
 
 	now := time.Now().Unix()
-	claimed, ok, err := ClaimVideoAssetBinding(binding.ID, 102, VideoAssetProviderK23Seedance, "owner-a", now+30)
+	claimed, ok, err := ClaimVideoAssetBinding(binding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-a", now+30)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, VideoAssetBindingStatusCreating, claimed.Status)
@@ -34,7 +34,7 @@ func TestVideoAssetBindingUsesScopedLeaseAndPreservesCandidate(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, started)
 
-	secondClaim, ok, err := ClaimVideoAssetBinding(binding.ID, 102, VideoAssetProviderK23Seedance, "owner-b", now+31)
+	secondClaim, ok, err := ClaimVideoAssetBinding(binding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-b", now+31)
 	require.NoError(t, err)
 	assert.False(t, ok)
 	assert.Nil(t, secondClaim)
@@ -55,7 +55,7 @@ func TestVideoAssetBindingUsesScopedLeaseAndPreservesCandidate(t *testing.T) {
 	assert.NotZero(t, loaded.LastVerifiedAt)
 
 	updated, err := UpdateVideoAssetBindingVerification(
-		loaded.ID, 103, VideoAssetProviderK23Seedance, "asset-target", "group-target", "asset-target",
+		loaded.ID, 103, VideoAssetProviderSeedanceBearer, "asset-target", "group-target", "asset-target",
 		"asset://asset-target", VideoAssetBindingStatusActive, `{"status":"Active"}`, "", "", 0,
 	)
 	require.NoError(t, err)
@@ -74,17 +74,17 @@ func TestVideoAssetBindingUsesScopedLeaseAndPreservesCandidate(t *testing.T) {
 		TargetTokenID:   903,
 		LibraryKey:      "library-b",
 		TargetChannelID: 102,
-		Provider:        VideoAssetProviderK23Seedance,
+		Provider:        VideoAssetProviderSeedanceBearer,
 	}
 	require.NoError(t, InsertVideoAssetBinding(unknownBinding))
-	claimed, ok, err = ClaimVideoAssetBinding(unknownBinding.ID, 102, VideoAssetProviderK23Seedance, "owner-c", now+30)
+	claimed, ok, err = ClaimVideoAssetBinding(unknownBinding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-c", now+30)
 	require.NoError(t, err)
 	require.True(t, ok)
 	started, err = MarkVideoAssetBindingCreateStarted(unknownBinding.ID, "owner-c")
 	require.NoError(t, err)
 	require.True(t, started)
 	require.NoError(t, DB.Model(&VideoAssetBinding{}).Where("id = ?", unknownBinding.ID).Update("binding_lease_until", now-1).Error)
-	_, ok, err = ClaimVideoAssetBinding(unknownBinding.ID, 102, VideoAssetProviderK23Seedance, "owner-d", now+31)
+	_, ok, err = ClaimVideoAssetBinding(unknownBinding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-d", now+31)
 	require.NoError(t, err)
 	assert.False(t, ok)
 	unknown, found, err := GetVideoAssetBinding("asset-source-unknown", 903, "library-b")
