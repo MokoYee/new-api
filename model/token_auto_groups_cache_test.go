@@ -55,3 +55,22 @@ func TestTokenUpdateSynchronouslyNarrowsPreheatedAutoGroupsCache(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `["vip"]`, immediate.AutoGroups)
 }
+
+func TestTokenPartialUpdateDoesNotOverwriteCachedQuota(t *testing.T) {
+	truncateTables(t)
+	useUserCacheMiniRedis(t)
+	token := Token{
+		UserId: 7, Key: "token-partial-update-cache-key", Name: "before",
+		Status: common.TokenStatusEnabled, ExpiredTime: -1, RemainQuota: 100,
+	}
+	require.NoError(t, token.Insert())
+	require.NoError(t, cacheSetToken(token))
+	require.NoError(t, cacheIncrTokenQuotaIfExists(token.Key, -20))
+
+	token.Name = "after"
+	require.NoError(t, token.UpdateFields("name"))
+	cached, err := cacheGetTokenByKey(token.Key)
+	require.NoError(t, err)
+	assert.Equal(t, "after", cached.Name)
+	assert.Equal(t, 80, cached.RemainQuota)
+}

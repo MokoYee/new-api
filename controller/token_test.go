@@ -16,6 +16,8 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"gorm.io/driver/mysql"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
@@ -99,7 +101,7 @@ func openTokenControllerTestDB(t *testing.T) *gorm.DB {
 func migrateTokenControllerTestDB(t *testing.T, db *gorm.DB) {
 	t.Helper()
 
-	if err := db.AutoMigrate(&model.Token{}); err != nil {
+	if err := db.AutoMigrate(&model.Token{}, &model.TokenQuotaOperation{}); err != nil {
 		t.Fatalf("failed to migrate token table: %v", err)
 	}
 }
@@ -457,6 +459,28 @@ func TestGetAllTokensMasksKeyInResponse(t *testing.T) {
 	}
 }
 
+func TestAddTokenReturnsIDWithoutKey(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+	body := map[string]any{
+		"name": "external-managed-token", "expired_time": -1,
+		"remain_quota": 100, "unlimited_quota": false, "group": "default",
+	}
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/", body, 1)
+	AddToken(ctx)
+
+	response := decodeAPIResponse(t, recorder)
+	require.True(t, response.Success, response.Message)
+	var data struct {
+		TokenID int `json:"token_id"`
+	}
+	require.NoError(t, common.Unmarshal(response.Data, &data))
+	assert.Positive(t, data.TokenID)
+	var stored model.Token
+	require.NoError(t, db.First(&stored, data.TokenID).Error)
+	assert.NotEmpty(t, stored.Key)
+	assert.NotContains(t, recorder.Body.String(), stored.Key)
+}
+
 func TestSearchTokensMasksKeyInResponse(t *testing.T) {
 	db := setupTokenControllerTestDB(t)
 	token := seedToken(t, db, 1, "searchable-token", "ijkl1234mnop5678")
@@ -577,4 +601,77 @@ func TestGetTokenKeyRequiresOwnershipAndReturnsFullKey(t *testing.T) {
 	if strings.Contains(unauthorizedRecorder.Body.String(), token.Key) {
 		t.Fatalf("unauthorized key response leaked raw token key: %s", unauthorizedRecorder.Body.String())
 	}
+}
+
+func TestUpdateTokenConfigPreservesOmittedFields(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+	token := seedToken(t, db, 1, "config-token", "config-token-key")
+	token.RemainQuota = 900
+	token.UnlimitedQuota = false
+	require.NoError(t, db.Save(token).Error)
+
+	body := map[string]any{"name": "renamed-token"}
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/"+strconv.Itoa(token.Id)+"/config", body, 1)
+	ctx.Params = gin.Params{{Key: "id", Value: strconv.Itoa(token.Id)}}
+	UpdateTokenConfig(ctx)
+
+	response := decodeAPIResponse(t, recorder)
+	require.True(t, response.Success, response.Message)
+	var stored model.Token
+	require.NoError(t, db.First(&stored, token.Id).Error)
+	assert.Equal(t, "renamed-token", stored.Name)
+	assert.Equal(t, 900, stored.RemainQuota)
+	assert.False(t, stored.UnlimitedQuota)
+}
+
+func TestUpdateTokenConfigIgnoresDirectQuotaWrite(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+	token := seedToken(t, db, 1, "config-quota-token", "config-quota-key")
+	token.RemainQuota = 900
+	token.UnlimitedQuota = false
+	require.NoError(t, db.Save(token).Error)
+
+	body := map[string]any{"remain_quota": 100}
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/"+strconv.Itoa(token.Id)+"/config", body, 1)
+	ctx.Params = gin.Params{{Key: "id", Value: strconv.Itoa(token.Id)}}
+	UpdateTokenConfig(ctx)
+
+	response := decodeAPIResponse(t, recorder)
+	require.True(t, response.Success, response.Message)
+	var stored model.Token
+	require.NoError(t, db.First(&stored, token.Id).Error)
+	assert.Equal(t, 900, stored.RemainQuota)
+}
+
+func TestUpdateTokenQuotaIsIdempotentAndOwnerScoped(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+	token := seedToken(t, db, 1, "quota-token", "quota-token-key")
+	token.RemainQuota = 100
+	token.UnlimitedQuota = false
+	require.NoError(t, db.Save(token).Error)
+
+	body := map[string]any{"action": "increase", "amount": 50}
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/"+strconv.Itoa(token.Id)+"/quota", body, 1)
+	ctx.Params = gin.Params{{Key: "id", Value: strconv.Itoa(token.Id)}}
+	ctx.Request.Header.Set("Idempotency-Key", "quota-operation-1")
+	UpdateTokenQuota(ctx)
+	response := decodeAPIResponse(t, recorder)
+	require.True(t, response.Success, response.Message)
+
+	replayCtx, replayRecorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/"+strconv.Itoa(token.Id)+"/quota", body, 1)
+	replayCtx.Params = gin.Params{{Key: "id", Value: strconv.Itoa(token.Id)}}
+	replayCtx.Request.Header.Set("Idempotency-Key", "quota-operation-1")
+	UpdateTokenQuota(replayCtx)
+	replayResponse := decodeAPIResponse(t, replayRecorder)
+	require.True(t, replayResponse.Success, replayResponse.Message)
+
+	var stored model.Token
+	require.NoError(t, db.First(&stored, token.Id).Error)
+	assert.Equal(t, 150, stored.RemainQuota)
+
+	unauthorizedCtx, unauthorizedRecorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/"+strconv.Itoa(token.Id)+"/quota", body, 2)
+	unauthorizedCtx.Params = gin.Params{{Key: "id", Value: strconv.Itoa(token.Id)}}
+	unauthorizedCtx.Request.Header.Set("Idempotency-Key", "quota-operation-other-user")
+	UpdateTokenQuota(unauthorizedCtx)
+	assert.False(t, decodeAPIResponse(t, unauthorizedRecorder).Success)
 }
