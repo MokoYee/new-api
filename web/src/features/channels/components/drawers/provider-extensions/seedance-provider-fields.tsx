@@ -351,7 +351,7 @@ function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
   )
 }
 
-function K23SeedanceEndpointFields(props: { sensitiveLocked: boolean }) {
+function SeedanceBearerEndpointFields(props: { sensitiveLocked: boolean }) {
   const { t } = useTranslation()
   const form = useFormContext<ChannelFormValues>()
 
@@ -365,13 +365,37 @@ function K23SeedanceEndpointFields(props: { sensitiveLocked: boolean }) {
             <FormLabel>{t('Video API Base URL *')}</FormLabel>
             <FormControl>
               <Input
-                placeholder='https://ai.k23.cn/seedance'
+                placeholder={t('e.g., https://your-video-api.example.com')}
                 disabled={props.sensitiveLocked}
                 {...field}
               />
             </FormControl>
             <FormDescription>
-              {t('Base URL shared by K23 video task and material requests.')}
+              {t(
+                'Base URL for Seedance video tasks. Materials use this URL when Material Base URL is empty.'
+              )}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+      <FormField
+        control={form.control}
+        name='asset_base_url'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('Material Base URL')}</FormLabel>
+            <FormControl>
+              <Input
+                placeholder={t('e.g., https://your-material-api.example.com')}
+                disabled={props.sensitiveLocked}
+                {...field}
+              />
+            </FormControl>
+            <FormDescription>
+              {t(
+                'Optional. Used for material library requests; when empty, the video API base URL is used.'
+              )}
             </FormDescription>
             <FormMessage />
           </FormItem>
@@ -617,8 +641,10 @@ export function SeedanceEndpointFields(props: SeedanceEndpointFieldsProps) {
       <BytePlusDanceEndpointFields sensitiveLocked={props.sensitiveLocked} />
     )
   }
-  if (props.channelType === SEEDANCE_CHANNEL_TYPES.k23Seedance) {
-    return <K23SeedanceEndpointFields sensitiveLocked={props.sensitiveLocked} />
+  if (props.channelType === SEEDANCE_CHANNEL_TYPES.seedanceBearer) {
+    return (
+      <SeedanceBearerEndpointFields sensitiveLocked={props.sensitiveLocked} />
+    )
   }
   return null
 }

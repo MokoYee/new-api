@@ -87,7 +87,7 @@ export const CHANNEL_TYPES = {
   10022: 'ECloudDance',
   10023: 'Ark Seedance',
   10024: 'HC Atom',
-  10025: 'K23 Seedance',
+  10025: 'Seedance',
 } as const
 
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [
@@ -415,7 +415,7 @@ export const TYPE_TO_KEY_PROMPT: Record<number, string> = {
   10022: 'Enter the ECloudDance video API key',
   10023: 'Enter the Ark video API key',
   10024: 'Enter API key for this channel',
-  10025: 'Enter the K23 API key',
+  10025: 'Enter API key for this channel',
 }
 
 export const CHANNEL_TYPE_WARNINGS: Record<number, string> = {

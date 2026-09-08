@@ -31,36 +31,38 @@ import {
 import { getDefaultBaseUrl } from '../channel-type-config'
 import { getChannelTypeIcon, getKeyPromptForType } from '../channel-utils'
 
-const K23_CHANNEL_TYPE = SEEDANCE_CHANNEL_TYPES.k23Seedance
+const SEEDANCE_BEARER_CHANNEL_TYPE = SEEDANCE_CHANNEL_TYPES.seedanceBearer
 
-function k23Form() {
+function seedanceBearerForm() {
   return {
     ...CHANNEL_FORM_DEFAULT_VALUES,
-    name: 'K23 Seedance',
-    type: K23_CHANNEL_TYPE,
-    base_url: 'https://ai.k23.cn/seedance',
-    key: 'sk-k23',
+    name: 'Seedance',
+    type: SEEDANCE_BEARER_CHANNEL_TYPE,
+    base_url: 'https://video.example.com/api/v3',
+    key: 'sk-seedance-test',
     models: 'doubao-seedance-2-5-260628',
     asset_project_name: 'default',
   }
 }
 
-describe('K23 Seedance channel', () => {
+describe('Seedance channel', () => {
   test('registers independent channel metadata and defaults', () => {
     assert.deepEqual(
-      CHANNEL_TYPE_OPTIONS.find((item) => item.value === K23_CHANNEL_TYPE),
-      { value: K23_CHANNEL_TYPE, label: 'K23 Seedance' }
+      CHANNEL_TYPE_OPTIONS.find(
+        (item) => item.value === SEEDANCE_BEARER_CHANNEL_TYPE
+      ),
+      { value: SEEDANCE_BEARER_CHANNEL_TYPE, label: 'Seedance' }
     )
+    assert.equal(getDefaultBaseUrl(SEEDANCE_BEARER_CHANNEL_TYPE), '')
+    assert.equal(getChannelTypeIcon(SEEDANCE_BEARER_CHANNEL_TYPE), 'Doubao')
     assert.equal(
-      getDefaultBaseUrl(K23_CHANNEL_TYPE),
-      'https://ai.k23.cn/seedance'
+      getKeyPromptForType(SEEDANCE_BEARER_CHANNEL_TYPE),
+      'Enter API key for this channel'
     )
-    assert.equal(getChannelTypeIcon(K23_CHANNEL_TYPE), 'Doubao')
-    assert.equal(getKeyPromptForType(K23_CHANNEL_TYPE), 'Enter the K23 API key')
   })
 
   test('uses the default material ProjectName when the hidden field is empty', () => {
-    const form = { ...k23Form(), asset_project_name: '' }
+    const form = { ...seedanceBearerForm(), asset_project_name: '' }
 
     assert.equal(channelFormSchema.safeParse(form).success, true)
     assert.equal(
@@ -70,14 +72,14 @@ describe('K23 Seedance channel', () => {
   })
 
   test('uses the default unified material region when it is empty', () => {
-    const form = { ...k23Form(), asset_region: '' }
+    const form = { ...seedanceBearerForm(), asset_region: '' }
 
     assert.equal(channelFormSchema.safeParse(form).success, true)
     assert.equal(JSON.parse(buildSettingJSON(form)).asset_region, 'cn-beijing')
   })
 
   test('persists the normalized material ProjectName', () => {
-    const form = { ...k23Form(), asset_project_name: ' production ' }
+    const form = { ...seedanceBearerForm(), asset_project_name: ' production ' }
 
     assert.equal(channelFormSchema.safeParse(form).success, true)
     assert.equal(
@@ -86,10 +88,25 @@ describe('K23 Seedance channel', () => {
     )
   })
 
+  test('persists an optional material base URL', () => {
+    const shared = seedanceBearerForm()
+    assert.equal(JSON.parse(buildSettingJSON(shared)).asset_base_url, '')
+
+    const dedicated = {
+      ...seedanceBearerForm(),
+      asset_base_url: ' https://material.example.com/assets/ ',
+    }
+    assert.equal(channelFormSchema.safeParse(dedicated).success, true)
+    assert.equal(
+      JSON.parse(buildSettingJSON(dedicated)).asset_base_url,
+      'https://material.example.com/assets'
+    )
+  })
+
   test('restores the default ProjectName for existing channels without one', () => {
     const channel = {
-      name: 'K23 Seedance',
-      type: K23_CHANNEL_TYPE,
+      name: 'Seedance',
+      type: SEEDANCE_BEARER_CHANNEL_TYPE,
       status: 1,
       models: 'doubao-seedance-2-5-260628',
       group: 'default',
@@ -105,10 +122,14 @@ describe('K23 Seedance channel', () => {
 
   test('rejects multi-key credentials, insecure URLs, and invalid projects', () => {
     const invalidForms = [
-      { ...k23Form(), multi_key_mode: 'batch' as const },
-      { ...k23Form(), key: 'sk-one|sk-two' },
-      { ...k23Form(), base_url: 'http://ai.k23.cn/seedance' },
-      { ...k23Form(), asset_project_name: 'project\nother' },
+      { ...seedanceBearerForm(), multi_key_mode: 'batch' as const },
+      { ...seedanceBearerForm(), key: 'sk-one|sk-two' },
+      { ...seedanceBearerForm(), base_url: 'http://video.example.com/api/v3' },
+      {
+        ...seedanceBearerForm(),
+        asset_base_url: 'http://material.example.com',
+      },
+      { ...seedanceBearerForm(), asset_project_name: 'project\nother' },
     ]
 
     for (const form of invalidForms) {

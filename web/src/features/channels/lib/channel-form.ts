@@ -697,14 +697,14 @@ export const channelFormSchema = z
         addRequiredIssue(
           ctx,
           'multi_key_mode',
-          'K23 Seedance channels only support single credential mode'
+          'Seedance Bearer channels only support single credential mode'
         )
       }
       if (/[|\r\n]/.test(data.key || '')) {
         addRequiredIssue(
           ctx,
           'key',
-          'K23 API key cannot contain separators or line breaks'
+          'API key cannot contain separators or line breaks'
         )
       }
       const assetRegion = data.asset_region?.trim() || ''
@@ -719,7 +719,14 @@ export const channelFormSchema = z
         addRequiredIssue(
           ctx,
           'base_url',
-          'K23 Base URL must be a valid HTTPS URL'
+          'Video API Base URL must be a valid HTTPS URL'
+        )
+      }
+      if (!isOptionalHTTPSBaseURL(data.asset_base_url)) {
+        addRequiredIssue(
+          ctx,
+          'asset_base_url',
+          'Material Base URL must be a valid HTTPS URL'
         )
       }
       const projectName = data.asset_project_name?.trim() || ''
@@ -1114,6 +1121,7 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     )
   }
   if (formData.type === 10025) {
+    settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)
     settingObj.asset_region = formData.asset_region?.trim() || 'cn-beijing'
     settingObj.asset_project_name =
       formData.asset_project_name?.trim() || 'default'

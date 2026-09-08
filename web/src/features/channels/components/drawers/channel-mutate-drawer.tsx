@@ -1369,10 +1369,7 @@ export function ChannelMutateDrawer({
       }
     }
 
-    if (currentType === SEEDANCE_CHANNEL_TYPES.k23Seedance) {
-      if (!form.getValues('base_url')) {
-        form.setValue('base_url', 'https://ai.k23.cn/seedance')
-      }
+    if (currentType === SEEDANCE_CHANNEL_TYPES.seedanceBearer) {
       if (!form.getValues('asset_project_name')) {
         form.setValue('asset_project_name', 'default')
       }
