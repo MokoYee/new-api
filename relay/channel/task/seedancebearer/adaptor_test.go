@@ -87,7 +87,7 @@ func TestSeedanceBearerTaskValidationPassesProviderFieldsToUpstream(t *testing.T
 		"model":"doubao-seedance-2-5-260628",
 		"content":[{"type":"text","text":"x"}],
 		"callback_url":"https://client.example.com/callback",
-		"safety_identifier":{"user_id":"user-hash"},
+		"safety_identifier":"a value the provider may interpret",
 		"duration":1,
 		"resolution":"future-resolution",
 		"ratio":"future-ratio",
@@ -97,16 +97,9 @@ func TestSeedanceBearerTaskValidationPassesProviderFieldsToUpstream(t *testing.T
 		"execution_expires_after":1,
 		"priority":99,
 		"seed":-999,
-		"tools":{"type":"future-tool"}
+		"tools":[{"type":"future-tool"}]
 	}`
 	require.Nil(t, newSeedanceBearerTaskAdaptor().ValidateRequestAndSetAction(newSeedanceBearerTaskContext(body), &relaycommon.RelayInfo{}))
-}
-
-func TestSeedanceBearerMatchesDocumentedModelFamilies(t *testing.T) {
-	adapter := newSeedanceBearerTaskAdaptor()
-	assert.True(t, adapter.MatchesTaskModel("doubao-seedance-2-5-260628"))
-	assert.True(t, adapter.MatchesTaskModel("minimax-h3"))
-	assert.False(t, adapter.MatchesTaskModel("unrelated-video-model"))
 }
 
 func TestSeedanceBearerPrepareBillingRequestKeepsSeedanceBearerDurationSafetyBound(t *testing.T) {

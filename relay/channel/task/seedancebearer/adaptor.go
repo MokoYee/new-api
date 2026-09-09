@@ -3,7 +3,6 @@ package seedancebearer
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -49,19 +48,21 @@ type contentItem struct {
 }
 
 type submitRequest struct {
-	Model                 string          `json:"model"`
-	Content               []contentItem   `json:"content"`
-	Duration              *int            `json:"duration,omitempty"`
-	Resolution            *string         `json:"resolution,omitempty"`
-	Ratio                 *string         `json:"ratio,omitempty"`
-	Seed                  *int64          `json:"seed,omitempty"`
-	OmniReferenceTaskType *string         `json:"omni_reference_task_type,omitempty"`
-	OutputFormat          *string         `json:"output_format,omitempty"`
-	ExecutionExpiresAfter *int            `json:"execution_expires_after,omitempty"`
-	Priority              *int            `json:"priority,omitempty"`
-	SafetyIdentifier      json.RawMessage `json:"safety_identifier,omitempty"`
-	BitrateMode           *string         `json:"bitrate_mode,omitempty"`
-	Tools                 json.RawMessage `json:"tools,omitempty"`
+	Model                 string        `json:"model"`
+	Content               []contentItem `json:"content"`
+	Duration              *int          `json:"duration,omitempty"`
+	Resolution            *string       `json:"resolution,omitempty"`
+	Ratio                 *string       `json:"ratio,omitempty"`
+	Seed                  *int64        `json:"seed,omitempty"`
+	OmniReferenceTaskType *string       `json:"omni_reference_task_type,omitempty"`
+	OutputFormat          *string       `json:"output_format,omitempty"`
+	ExecutionExpiresAfter *int          `json:"execution_expires_after,omitempty"`
+	Priority              *int          `json:"priority,omitempty"`
+	SafetyIdentifier      *string       `json:"safety_identifier,omitempty"`
+	BitrateMode           *string       `json:"bitrate_mode,omitempty"`
+	Tools                 []struct {
+		Type string `json:"type"`
+	} `json:"tools,omitempty"`
 }
 
 func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
@@ -361,8 +362,7 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 }
 
 func (a *TaskAdaptor) MatchesTaskModel(modelName string) bool {
-	modelName = strings.ToLower(strings.TrimSpace(modelName))
-	return strings.HasPrefix(modelName, "doubao-seedance-") || strings.HasPrefix(modelName, "minimax-h3")
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(modelName)), "doubao-seedance-")
 }
 
 func (a *TaskAdaptor) GetModelList() []string { return ModelList }
