@@ -30,6 +30,7 @@ import { createInstance } from 'i18next'
 import { I18nextProvider } from 'react-i18next'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { api } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { LogUsernameFilterCombobox } from '../log-username-filter-combobox'
@@ -48,8 +49,9 @@ vi.mock('../../../users/api', async (importOriginal) => ({
 const queryClients: QueryClient[] = []
 
 async function renderUsernameFilter(props?: {
-  dataScope?: 'all' | 'managed'
+  dataScope?: 'all' | 'managed' | 'analytics'
   container?: HTMLElement
+  onValueChange?: (value: string | undefined) => void
 }) {
   const i18n = createInstance()
   await i18n.init({
@@ -74,7 +76,7 @@ async function renderUsernameFilter(props?: {
       <I18nextProvider i18n={i18n}>
         <LogUsernameFilterCombobox
           dataScope={props?.dataScope}
-          onValueChange={() => undefined}
+          onValueChange={props?.onValueChange ?? (() => undefined)}
         />
       </I18nextProvider>
     </QueryClientProvider>,
@@ -132,6 +134,7 @@ describe('username filter search', () => {
     for (const queryClient of queryClients.splice(0)) queryClient.clear()
     vi.useRealTimers()
     vi.clearAllMocks()
+    vi.restoreAllMocks()
     useAuthStore.getState().auth.setUser(null)
   })
 
@@ -153,6 +156,32 @@ describe('username filter search', () => {
       p: 1,
       page_size: 20,
     })
+  })
+
+  test('uses minimal username options for a user with extended analytics access', async () => {
+    useAuthStore.getState().auth.setUser({
+      id: 41,
+      username: 'analyst',
+      role: 1,
+      permissions: { analytics_scope: true },
+    })
+    const get = vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: [{ id: 42, username: 'alice', display_name: 'Alice' }],
+      },
+    })
+    await renderUsernameFilter({ dataScope: 'analytics' })
+    const user = userEvent.setup()
+    const input = await openUsernameFilter(user)
+    expect(get).not.toHaveBeenCalled()
+    await user.type(input, 'alice')
+    expect(await screen.findByText('alice')).toBeVisible()
+    expect(get).toHaveBeenCalledWith('/api/usage-stats/user-options', {
+      params: { keyword: 'alice' },
+    })
+    expect(usersApiMocks.searchUsers).not.toHaveBeenCalled()
+    expect(usersApiMocks.getAgentManagedUsers).not.toHaveBeenCalled()
   })
 
   test('waits for input method composition to finish before querying', async () => {
@@ -227,5 +256,36 @@ describe('username filter search', () => {
       )
       expect(popup?.closest('[data-slot="drawer-content"]')).toBe(drawer)
     })
+  })
+
+  test('selects a statistics username inside a mobile filter drawer', async () => {
+    const drawer = document.createElement('div')
+    drawer.dataset.slot = 'drawer-content'
+    const container = document.createElement('div')
+    drawer.append(container)
+    document.body.append(drawer)
+    const onChange = vi.fn()
+    vi.spyOn(api, 'get').mockResolvedValue({
+      data: {
+        success: true,
+        data: [{ id: 42, username: 'alice', display_name: 'Alice' }],
+      },
+    })
+    const user = userEvent.setup()
+    await renderUsernameFilter({
+      container,
+      dataScope: 'analytics',
+      onValueChange: onChange,
+    })
+    const input = await openUsernameFilter(user)
+    await user.type(input, 'alice')
+    const option = await screen.findByRole('option', { name: 'alice' })
+    expect(drawer.contains(option)).toBe(true)
+    await user.click(option)
+    expect(onChange).toHaveBeenCalledWith('alice')
+    expect(screen.getByRole('combobox', { name: 'Username' })).toHaveAttribute(
+      'aria-expanded',
+      'false'
+    )
   })
 })

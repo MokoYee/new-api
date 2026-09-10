@@ -43,7 +43,11 @@ const label = "View other accounts' audit logs"
 const description =
   'View audit records from user and admin roles. Root records are always excluded.'
 
-function renderPermissions(viewerRole: number, allowed?: boolean) {
+function renderPermissions(
+  viewerRole: number,
+  allowed?: boolean,
+  editedUser: User = target
+) {
   useAuthStore
     .getState()
     .auth.setUser({ id: 1, username: 'operator', role: viewerRole })
@@ -78,7 +82,7 @@ function renderPermissions(viewerRole: number, allowed?: boolean) {
       data: {
         success: true,
         data: {
-          ...target,
+          ...editedUser,
           admin_permissions:
             allowed === undefined ? {} : { audit: { read: allowed } },
         },
@@ -94,7 +98,7 @@ function renderPermissions(viewerRole: number, allowed?: boolean) {
         <UsersMutateDrawer
           open
           onOpenChange={() => undefined}
-          currentRow={target}
+          currentRow={editedUser}
         />
       </UsersProvider>
     </QueryClientProvider>
@@ -143,3 +147,40 @@ it('admin cannot edit the audit permission even when the catalog is available', 
     screen.queryByRole('checkbox', { name: new RegExp(label) })
   ).not.toBeInTheDocument()
 })
+
+it.each(['', 'all'])(
+  'saves extended usage permission without changing the user role (previous=%s)',
+  async (scope) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    renderPermissions(10, undefined, {
+      ...target,
+      role: 1,
+      analytics_scope: scope,
+    })
+    await screen.findByDisplayValue('Managed admin')
+    expect(
+      screen.getByRole('heading', { name: 'Extended Permissions' })
+    ).toBeVisible()
+    expect(screen.getByText('Usage Statistics')).toBeVisible()
+    const checkbox = screen.getByRole('checkbox', {
+      name: "View all users' usage statistics",
+    })
+    await waitFor(() =>
+      expect(checkbox).toHaveAttribute('aria-checked', String(scope === 'all'))
+    )
+    await userEvent.click(checkbox)
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/user/',
+        expect.objectContaining({
+          id: 2,
+          analytics_scope: scope === 'all' ? '' : 'all',
+        })
+      )
+    )
+    expect(put.mock.calls[0][1]).not.toHaveProperty('admin_permissions')
+  }
+)

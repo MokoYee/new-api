@@ -17,9 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { afterAll, test } from 'vitest'
 
 import { Window } from 'happy-dom'
+import { afterAll, test } from 'vitest'
 
 import type { SeedanceTaskLog } from '../../types'
 
@@ -316,6 +316,69 @@ test('exposes cost and discount as hideable Seedance columns', async () => {
 
   assert.equal(hideableColumnIds.includes('cost'), true)
   assert.equal(hideableColumnIds.includes('discount'), true)
+  await act(async () => root.unmount())
+  container.remove()
+})
+
+test('keeps the user column hideable for admin and managed Seedance views', async () => {
+  const taskLog: SeedanceTaskLog = {
+    id: 3,
+    user_id: 1,
+    username: 'customer',
+    group: 'default',
+    token_id: 1,
+    token_name: 'test',
+    submit_time: 100,
+    task_id: 'system-task',
+    status: 'SUCCESS',
+    model: 'doubao-seedance-2-0',
+    group_ratio: 1,
+    pre_consumed_quota: 100,
+    total_tokens: 100,
+    completion_tokens: 100,
+  }
+  const columnIds: string[][] = []
+
+  function Preview(props: { admin: boolean; user: boolean }) {
+    const columns = useSeedanceLogsColumns(props.admin, props.user)
+    const table = useReactTable({
+      data: [taskLog],
+      columns,
+      getCoreRowModel: getCoreRowModel(),
+    })
+    columnIds.push(
+      table
+        .getAllColumns()
+        .filter((column) => column.getCanHide())
+        .map((column) => column.id)
+    )
+    return null
+  }
+
+  const container = document.createElement('div')
+  document.body.append(container)
+  const root = createRoot(container)
+  await act(async () => {
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <UsageLogsProvider>
+          <Preview admin user />
+        </UsageLogsProvider>
+      </I18nextProvider>
+    )
+  })
+  await act(async () => {
+    root.render(
+      <I18nextProvider i18n={i18n}>
+        <UsageLogsProvider>
+          <Preview admin={false} user />
+        </UsageLogsProvider>
+      </I18nextProvider>
+    )
+  })
+
+  assert.equal(columnIds[0]?.includes('username'), true)
+  assert.equal(columnIds[1]?.includes('username'), true)
   await act(async () => root.unmount())
   container.remove()
 })

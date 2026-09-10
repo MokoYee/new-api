@@ -45,7 +45,14 @@ import {
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   Sheet,
   SheetClose,
@@ -540,33 +547,46 @@ export function UsersMutateDrawer({
                       </FormItem>
                     )}
                   />
+                </SideDrawerSection>
+              )}
 
-                  {selectedRole === ROLE.USER && (
+              {isUpdate && selectedRole === ROLE.USER && (
+                <SideDrawerSection>
+                  <h3 className='text-sm font-medium'>
+                    {t('Extended Permissions')}
+                  </h3>
+                  <div className='space-y-2'>
+                    <h4 className='text-sm font-medium'>
+                      {t('Usage Statistics')}
+                    </h4>
                     <FormField
                       control={form.control}
                       name='analytics_scope'
                       render={({ field }) => (
-                        <FormItem className='flex flex-row items-center justify-between rounded-lg border p-3'>
-                          <div className='space-y-0.5'>
+                        <FormItem className='flex items-start gap-3'>
+                          <FormControl>
+                            <Checkbox
+                              checked={Boolean(field.value)}
+                              onCheckedChange={(checked) =>
+                                field.onChange(checked === true)
+                              }
+                            />
+                          </FormControl>
+                          <div className='min-w-0 space-y-1'>
                             <FormLabel>
-                              {t('Extended Usage Statistics')}
+                              {t("View all users' usage statistics")}
                             </FormLabel>
                             <FormDescription>
                               {t(
-                                'Allow this user to view organization-wide usage statistics.'
+                                "View and export all users' usage statistics. This does not grant access to user management or other users' usage logs."
                               )}
                             </FormDescription>
+                            <FormMessage />
                           </div>
-                          <FormControl>
-                            <Switch
-                              checked={Boolean(field.value)}
-                              onCheckedChange={field.onChange}
-                            />
-                          </FormControl>
                         </FormItem>
                       )}
                     />
-                  )}
+                  </div>
                 </SideDrawerSection>
               )}
 

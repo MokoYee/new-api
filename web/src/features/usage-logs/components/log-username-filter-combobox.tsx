@@ -40,11 +40,12 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getAgentManagedUsers, searchUsers } from '../../users/api'
+import { getUsageStatsUserOptions } from '../api'
 
 type LogUsernameFilterComboboxProps = {
   value?: string
   onValueChange: (value: string | undefined) => void
-  dataScope?: 'all' | 'managed'
+  dataScope?: 'all' | 'managed' | 'analytics'
 }
 
 const usernameSearchDebounceMs = 400
@@ -88,8 +89,16 @@ export function LogUsernameFilterCombobox(
     keyword === currentKeyword &&
     (dataScope === 'managed' || keyword.length > 0)
   const { data } = useQuery({
-    queryKey: ['log-username-options', dataScope, keyword],
+    queryKey: [
+      'log-username-options',
+      currentUser?.id,
+      currentUser?.role,
+      currentUser?.permissions?.analytics_scope,
+      dataScope,
+      keyword,
+    ],
     queryFn: async () => {
+      if (dataScope === 'analytics') return getUsageStatsUserOptions(keyword)
       const result =
         dataScope === 'managed'
           ? await getAgentManagedUsers({ keyword, p: 1, page_size: 20 })
@@ -99,6 +108,7 @@ export function LogUsernameFilterCombobox(
     },
     enabled: shouldQuery,
     staleTime: 60 * 1000,
+    retry: false,
   })
 
   const usernameOptions = useMemo(() => {

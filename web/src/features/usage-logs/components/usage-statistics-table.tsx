@@ -695,7 +695,7 @@ export function UsageStatisticsTable() {
   const usernameFilter = reportConfig.showUsernameFilter ? (
     <LogsFilterField>
       <LogUsernameFilterCombobox
-        dataScope={isAgent ? 'managed' : 'all'}
+        dataScope={isAgent ? 'managed' : 'analytics'}
         value={filters.username}
         onValueChange={(value) =>
           setFilters((prev) => ({ ...prev, username: value || '' }))

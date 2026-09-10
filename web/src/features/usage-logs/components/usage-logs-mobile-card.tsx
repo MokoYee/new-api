@@ -210,6 +210,13 @@ function SeedanceLogsCard<TData>({
             className='col-span-2'
           />
         )}
+        {cells.has('username') && (
+          <SummaryField
+            label={t('User')}
+            cell={cells.get('username')}
+            className='col-span-2'
+          />
+        )}
         <SummaryField
           label={t('Task ID')}
           cell={cells.get('task_id')}

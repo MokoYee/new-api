@@ -163,6 +163,7 @@ export function useSeedanceLogsColumns(
 
   if (showAdminFields && showUserFields) {
     columns.push({
+      id: 'username',
       accessorKey: 'username',
       header: t('User'),
       cell: ({ row }) => row.original.username || '-',
@@ -201,6 +202,7 @@ export function useSeedanceLogsColumns(
 
   if (showUserFields && !showAdminFields) {
     columns.push({
+      id: 'username',
       accessorKey: 'username',
       header: t('User'),
       cell: ({ row }) => row.original.username || '-',

@@ -20,21 +20,8 @@ import { api, type ApiRequestConfig } from '@/lib/api'
 
 import { buildQueryParams } from './lib/query-params'
 import { parseTaskArtifactsResponse } from './lib/task-artifacts'
-import type { TaskArtifactsResponse } from './types'
-
-const taskArtifactRequestConfig = {
-  skipBusinessError: true,
-  skipErrorHandler: true,
-} satisfies ApiRequestConfig
-
-export async function getTaskArtifacts(taskId: string) {
-  const response = await api.get<TaskArtifactsResponse>(
-    `/api/task/${encodeURIComponent(taskId)}/artifacts`,
-    taskArtifactRequestConfig
-  )
-  return parseTaskArtifactsResponse(response.data)
-}
 import type {
+  TaskArtifactsResponse,
   GetLogsParams,
   GetLogsResponse,
   GetLogStatsParams,
@@ -55,6 +42,19 @@ import type {
   GetSeedanceTaskLogsParams,
   GetSeedanceTaskLogsResponse,
 } from './types'
+
+const taskArtifactRequestConfig = {
+  skipBusinessError: true,
+  skipErrorHandler: true,
+} satisfies ApiRequestConfig
+
+export async function getTaskArtifacts(taskId: string) {
+  const response = await api.get<TaskArtifactsResponse>(
+    `/api/task/${encodeURIComponent(taskId)}/artifacts`,
+    taskArtifactRequestConfig
+  )
+  return parseTaskArtifactsResponse(response.data)
+}
 
 // ============================================================================
 // Generic API Helpers
@@ -197,6 +197,26 @@ export async function getMaterialLogDetail(
 // ============================================================================
 // Usage Statistics API
 // ============================================================================
+
+export interface UsageStatsUserOption {
+  id: number
+  username: string
+  display_name: string
+}
+
+export async function getUsageStatsUserOptions(
+  keyword: string
+): Promise<UsageStatsUserOption[]> {
+  const res = await api.get<{
+    success: boolean
+    data?: UsageStatsUserOption[]
+    message?: string
+  }>('/api/usage-stats/user-options', { params: { keyword } })
+  if (!res.data.success) {
+    throw new Error(res.data.message || 'Failed to load users')
+  }
+  return res.data.data ?? []
+}
 
 function usageStatsEndpoint(
   reportType: UsageStatsReportType,

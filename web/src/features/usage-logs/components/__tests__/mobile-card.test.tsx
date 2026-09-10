@@ -28,6 +28,7 @@ import { expect, it, vi } from 'vitest'
 
 import { usageLogSchema, type UsageLog } from '../../data/schema'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
+import { useSeedanceLogsColumns } from '../columns/seedance-logs-columns'
 import { UsageLogsMobileList } from '../usage-logs-mobile-card'
 import { UsageLogsProvider, useUsageLogsContext } from '../usage-logs-provider'
 
@@ -96,6 +97,39 @@ function renderLogs(props: Parameters<typeof Fixture>[0] = {}) {
       </UsageLogsProvider>
     </QueryClientProvider>
   )
+}
+
+const seedanceLog = {
+  id: 9,
+  user_id: 2,
+  username: 'seedance-customer',
+  group: 'default',
+  token_id: 3,
+  token_name: 'seedance-token',
+  submit_time: 1788840000,
+  finish_time: 1788840005,
+  task_id: 'cgt-mobile-seedance',
+  status: 'SUCCESS',
+  model: 'doubao-seedance-2-0',
+  resolution: '720p',
+  duration: 5,
+  group_ratio: 1,
+  pre_consumed_quota: 100,
+  actual_quota: 100,
+  quota_delta: 0,
+  total_tokens: 100,
+  completion_tokens: 100,
+}
+
+function SeedanceFixture(props: { visibility?: VisibilityState }) {
+  const columns = useSeedanceLogsColumns(true, true)
+  const table = useReactTable({
+    data: [seedanceLog],
+    columns,
+    state: { columnVisibility: props.visibility ?? {} },
+    getCoreRowModel: getCoreRowModel(),
+  })
+  return <UsageLogsMobileList table={table} logCategory='seedance' />
 }
 
 it('opens long channel text on tap and copies the complete value', async () => {
@@ -266,4 +300,20 @@ it('shows loading placeholders without displaying stale log fields', () => {
   expect(
     screen.queryByRole('button', { name: /^Model:/ })
   ).not.toBeInTheDocument()
+})
+
+it('shows the Seedance user on mobile and removes it when the user column is hidden', () => {
+  const { rerender } = render(
+    <UsageLogsProvider>
+      <SeedanceFixture />
+    </UsageLogsProvider>
+  )
+  expect(screen.getByText('seedance-customer')).toBeVisible()
+
+  rerender(
+    <UsageLogsProvider>
+      <SeedanceFixture visibility={{ username: false }} />
+    </UsageLogsProvider>
+  )
+  expect(screen.queryByText('seedance-customer')).not.toBeInTheDocument()
 })
