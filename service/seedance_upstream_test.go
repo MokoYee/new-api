@@ -45,14 +45,14 @@ type seedanceUpstreamTaskAdaptor struct {
 
 func (a *seedanceUpstreamTaskAdaptor) Init(*relaycommon.RelayInfo) {}
 
-func (a *seedanceUpstreamTaskAdaptor) FetchTask(string, string, map[string]any, string) (*http.Response, error) {
+func (a *seedanceUpstreamTaskAdaptor) FetchTask(string, string, *model.Task, string) (*http.Response, error) {
 	return &http.Response{
 		StatusCode: a.statusCode,
 		Body:       io.NopCloser(strings.NewReader(a.body)),
 	}, nil
 }
 
-func (*seedanceUpstreamTaskAdaptor) ParseTaskResult([]byte) (*relaycommon.TaskInfo, error) {
+func (*seedanceUpstreamTaskAdaptor) ParseTaskResult(*model.Task, *http.Response, []byte) (*relaycommon.TaskInfo, error) {
 	return nil, nil
 }
 

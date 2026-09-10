@@ -17,9 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { after, test } from 'node:test'
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Window } from 'happy-dom'
+import { afterAll, test } from 'vitest'
 
 import type { UsageLog } from '../../data/schema'
 
@@ -122,9 +123,15 @@ test('keeps task settlement amounts out of the log list preview', async () => {
 
   await act(async () => {
     root.render(
-      <I18nextProvider i18n={i18n}>
-        <DetailsPreview log={log} />
-      </I18nextProvider>
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <I18nextProvider i18n={i18n}>
+          <DetailsPreview log={log} />
+        </I18nextProvider>
+      </QueryClientProvider>
     )
   })
 
@@ -174,10 +181,16 @@ test('keeps the original type label in time and shows task billing in details', 
 
   await act(async () => {
     root.render(
-      <I18nextProvider i18n={i18n}>
-        <ColumnPreview log={log} columnId='created_at' />
-        <ColumnPreview log={log} columnId='content' />
-      </I18nextProvider>
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <I18nextProvider i18n={i18n}>
+          <ColumnPreview log={log} columnId='created_at' />
+          <ColumnPreview log={log} columnId='content' />
+        </I18nextProvider>
+      </QueryClientProvider>
     )
   })
 
@@ -188,6 +201,6 @@ test('keeps the original type label in time and shows task billing in details', 
   container.remove()
 })
 
-after(() => {
+afterAll(() => {
   domWindow.close()
 })

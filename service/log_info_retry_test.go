@@ -21,7 +21,7 @@ func TestGenerateTextOtherInfoIncludesRecoveredRetrySummary(t *testing.T) {
 	}
 
 	other := GenerateTextOtherInfo(c, info, 1, 1, 1, 0, 0, 0, 1)
-	adminInfo := other["admin_info"].(map[string]interface{})
+	adminInfo := other.Snapshot()["admin_info"].(map[string]interface{})
 	retryInfo := adminInfo["retry"].(map[string]interface{})
 
 	require.Equal(t, "recovered_success", retryInfo["outcome"])

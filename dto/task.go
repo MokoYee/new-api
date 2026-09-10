@@ -39,26 +39,60 @@ type TaskDto struct {
 	TaskID    string `json:"task_id"`
 	RequestID string `json:"request_id,omitempty"`
 	// UpstreamTaskID 仅由管理员任务日志接口填充，不得进入普通用户响应。
-	UpstreamTaskID string          `json:"upstream_task_id,omitempty"`
-	Platform       string          `json:"platform"`
-	Model          string          `json:"model,omitempty"`
-	UserId         int             `json:"user_id"`
-	Group          string          `json:"group"`
-	ChannelId      int             `json:"channel_id,omitempty"`
-	ChannelName    string          `json:"channel_name,omitempty"` // 仅由管理员任务日志接口填充，不得进入普通用户响应。
-	Quota          int             `json:"quota"`
-	Action         string          `json:"action"`
-	Status         string          `json:"status"`
-	FailReason     string          `json:"fail_reason"`
-	ResultURL      string          `json:"result_url,omitempty"` // 任务结果 URL（视频地址等）
-	SubmitTime     int64           `json:"submit_time"`
-	StartTime      int64           `json:"start_time"`
-	FinishTime     int64           `json:"finish_time"`
-	Duration       int             `json:"duration,omitempty"`
-	Progress       string          `json:"progress"`
-	Properties     any             `json:"properties"`
-	Username       string          `json:"username,omitempty"`
-	Data           json.RawMessage `json:"data,omitempty"`
+	UpstreamTaskID       string          `json:"upstream_task_id,omitempty"`
+	Platform             string          `json:"platform"`
+	Model                string          `json:"model,omitempty"`
+	UserId               int             `json:"user_id"`
+	Group                string          `json:"group"`
+	ChannelId            int             `json:"channel_id,omitempty"`
+	ChannelName          string          `json:"channel_name,omitempty"` // 仅由管理员任务日志接口填充，不得进入普通用户响应。
+	Quota                int             `json:"quota"`
+	Action               string          `json:"action"`
+	Status               string          `json:"status"`
+	FailReason           string          `json:"fail_reason"`
+	ResultURL            string          `json:"result_url,omitempty"` // 任务结果 URL（视频地址等）
+	LegacyVideoAvailable bool            `json:"legacy_video_available,omitempty"`
+	SubmitTime           int64           `json:"submit_time"`
+	StartTime            int64           `json:"start_time"`
+	FinishTime           int64           `json:"finish_time"`
+	Duration             int             `json:"duration,omitempty"`
+	Progress             string          `json:"progress"`
+	Properties           any             `json:"properties"`
+	Username             string          `json:"username,omitempty"`
+	Data                 json.RawMessage `json:"data,omitempty"`
+	AdminInfo            *TaskAdminInfo  `json:"admin_info,omitempty"`
+	RootInfo             *TaskRootInfo   `json:"root_info,omitempty"`
+}
+
+type TaskPluginInfo struct {
+	Key     string                `json:"key"`
+	Name    string                `json:"name"`
+	Version string                `json:"version,omitempty"`
+	Author  *TaskPluginAuthorInfo `json:"author,omitempty"`
+}
+
+type TaskPluginAuthorInfo struct {
+	Name string `json:"name"`
+	URL  string `json:"url,omitempty"`
+}
+
+type TaskPluginRuntimeInfo struct {
+	Key        string `json:"key"`
+	Version    string `json:"version"`
+	APIVersion int    `json:"api_version"`
+	Generation uint64 `json:"generation"`
+}
+
+type TaskAdminInfo struct {
+	RequestID   string          `json:"request_id,omitempty"`
+	RequestPath string          `json:"request_path,omitempty"`
+	TaskPlugin  *TaskPluginInfo `json:"task_plugin,omitempty"`
+}
+
+type TaskRootInfo struct {
+	TaskPlugin     *TaskPluginRuntimeInfo `json:"task_plugin,omitempty"`
+	UpstreamTaskID string                 `json:"upstream_task_id,omitempty"`
+	NodeName       string                 `json:"node_name,omitempty"`
 }
 
 // SeedanceTaskLogDto 是 Seedance 专用任务视图的稳定公开契约。

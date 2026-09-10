@@ -4,17 +4,18 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service/authz"
 
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -22,19 +23,27 @@ import (
 
 func setupManageUserTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
+	require.NoError(t, i18n.Init())
 	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousRedisEnabled := common.RedisEnabled
 	previousMainDatabaseType, previousLogDatabaseType := common.MainDatabaseType(), common.LogDatabaseType()
+	dialect := os.Getenv("TEST_MANAGE_USER_DIALECT")
+	if dialect == "" {
+		dialect = "sqlite"
+	}
+	databaseTypes := map[string]common.DatabaseType{
+		"sqlite": common.DatabaseTypeSQLite, "mysql": common.DatabaseTypeMySQL, "postgres": common.DatabaseTypePostgreSQL,
+	}
+	require.Contains(t, databaseTypes, dialect)
+	dsn := os.Getenv("TEST_" + strings.ToUpper(dialect) + "_DSN")
+	db, _ := newAuditTestDatabase(t, dialect, dsn)
+	logDB := db
+	if os.Getenv("TEST_MANAGE_USER_SEPARATE_LOG_DB") == "1" {
+		logDB, _ = newAuditTestDatabase(t, dialect, dsn)
+	}
+	model.DB, model.LOG_DB = db, logDB
 	common.RedisEnabled = false
-	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
-
-	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
-	require.NoError(t, err)
-	model.DB, model.LOG_DB = db, db
-	require.NoError(t, db.AutoMigrate(
-		&model.User{}, &model.UserSession{}, &model.Log{}, &model.CasbinRule{}, &model.AuthzRole{},
-	))
+	common.SetDatabaseTypes(databaseTypes[dialect], databaseTypes[dialect])
 
 	t.Cleanup(func() {
 		model.DB, model.LOG_DB = previousDB, previousLogDB
@@ -44,7 +53,22 @@ func setupManageUserTestDB(t *testing.T) *gorm.DB {
 		if err == nil {
 			_ = sqlDB.Close()
 		}
+		if logDB != db {
+			sqlLogDB, err := logDB.DB()
+			if err == nil {
+				_ = sqlLogDB.Close()
+			}
+		}
 	})
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.CasbinRule{}, &model.AuthzRole{}))
+	require.NoError(t, logDB.AutoMigrate(&model.Log{}, &model.AuditLog{}))
+	versionQuery := "SELECT version()"
+	if dialect == "sqlite" {
+		versionQuery = "SELECT sqlite_version()"
+	}
+	var version string
+	require.NoError(t, db.Raw(versionQuery).Scan(&version).Error)
+	t.Logf("database: %s %s, separate log database: %v", dialect, version, logDB != db)
 	return db
 }
 
@@ -62,6 +86,7 @@ func performManageUserRequestAsRole(t *testing.T, role int, body string) *httpte
 	c.Set("id", 9999)
 	c.Set("role", role)
 	c.Set("username", "root-operator")
+	c.Set(common.RequestIdKey, "quota-test-request")
 	ManageUser(c)
 	return recorder
 }
@@ -331,11 +356,11 @@ func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
 			require.NoError(t, db.First(&updated, user.Id).Error)
 			assert.Equal(t, testCase.expectedQuota, updated.Quota)
 
-			var auditLogs []model.Log
-			require.NoError(t, db.Where("user_id = ?", user.Id).Find(&auditLogs).Error)
+			var auditLogs []model.AuditLog
+			require.NoError(t, model.LOG_DB.Where("user_id = ?", user.Id).Find(&auditLogs).Error)
 			require.Len(t, auditLogs, 1)
 			auditLog := auditLogs[0]
-			assert.Equal(t, model.LogTypeManage, auditLog.Type)
+			assert.Equal(t, model.AuditCategoryOperation, auditLog.Category)
 			assert.Equal(t, user.Username, auditLog.Username)
 			assert.Contains(t, auditLog.Content, testCase.expectedContent)
 			if testCase.note == "" {
@@ -344,7 +369,9 @@ func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
 				assert.Contains(t, auditLog.Content, "Note: "+testCase.note)
 			}
 
-			other, err := common.StrToMap(auditLog.Other)
+			otherBytes, err := common.Marshal(auditLog.Other)
+			require.NoError(t, err)
+			other, err := common.StrToMap(string(otherBytes))
 			require.NoError(t, err)
 			op, ok := other["op"].(map[string]interface{})
 			require.True(t, ok)
@@ -360,15 +387,8 @@ func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, "root-operator", adminInfo["admin_username"])
 
-			userLogs, total, err := model.GetUserLogs(user.Id, model.LogTypeManage, 0, 0, "", "", 0, 10, "", "", "")
-			require.NoError(t, err)
-			assert.Equal(t, int64(1), total)
-			require.Len(t, userLogs, 1)
-			assert.Empty(t, userLogs[0].Ip)
-			userOther, err := common.StrToMap(userLogs[0].Other)
-			require.NoError(t, err)
-			assert.NotContains(t, userOther, "admin_info")
-			assert.Contains(t, userOther, "op")
+			assert.Equal(t, "192.0.2.1", auditLog.Ip)
+			assert.NotEmpty(t, auditLog.RequestId)
 		})
 	}
 }

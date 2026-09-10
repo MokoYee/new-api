@@ -32,28 +32,20 @@ import { DEFAULT_TOKEN_UNIT } from '../constants'
 import {
   getDynamicDisplayGroupRatio,
   getDynamicPricingSummary,
+  isUnconfiguredTaskUsageModel,
 } from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
 import { isTokenBasedModel } from '../lib/model-helpers'
-import {
-  formatPrice,
-  formatRequestPrice,
-  stripTrailingZeros,
-} from '../lib/price'
-import type { PricingModel, TokenUnit } from '../types'
+import { formatPrice, stripTrailingZeros } from '../lib/price'
+import type { PricingModel } from '../types'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
+import { ModelPriceCell, type ModelPriceCellOptions } from './model-price-cell'
 
 // ----------------------------------------------------------------------------
 // Pricing Table Columns
 // ----------------------------------------------------------------------------
 
-export interface PricingColumnsOptions {
-  tokenUnit?: TokenUnit
-  priceRate?: number
-  usdExchangeRate?: number
-  showRechargePrice?: boolean
-  selectedGroup?: string
-}
+export type PricingColumnsOptions = ModelPriceCellOptions
 
 export function usePricingColumns(
   options: PricingColumnsOptions = {}
@@ -125,137 +117,44 @@ export function usePricingColumns(
           ),
         })
 
-        if (dynamicSummary) {
-          if (dynamicSummary.isSpecialExpression) {
-            return (
-              <div className='max-w-full min-w-0'>
-                <div className='text-xs font-medium text-amber-700 dark:text-amber-300'>
-                  {t('Special billing expression')}
-                </div>
-                <div className='text-muted-foreground text-[11px]'>
-                  {t('Unable to parse structured pricing')}
-                </div>
-                <code className='text-muted-foreground/70 mt-1 line-clamp-2 block font-mono text-[10px] leading-relaxed break-all'>
-                  {dynamicSummary.rawExpression}
-                </code>
-              </div>
-            )
-          }
-
-          if (dynamicSummary.pricingUnit !== 'token') {
-            return (
-              <div className='max-w-full min-w-0 space-y-0.5'>
-                {dynamicSummary.entries.map((entry) => (
-                  <div
-                    key={entry.key}
-                    className='flex min-w-0 items-baseline justify-between gap-2'
-                    title={t(entry.label)}
-                  >
-                    <span className='text-muted-foreground truncate text-[10px]'>
-                      {t(entry.shortLabel)}
-                    </span>
-                    <span className='shrink-0 font-mono text-xs tabular-nums'>
-                      {stripTrailingZeros(entry.formatted)}
-                    </span>
-                  </div>
-                ))}
-                <div className='text-muted-foreground/50 text-right text-[10px]'>
-                  /{' '}
-                  {t(
-                    dynamicSummary.pricingUnit === 'second' ? 'Second' : 'Image'
-                  )}
-                </div>
-              </div>
-            )
-          }
-
-          const primaryEntries = dynamicSummary.primaryEntries.slice(0, 2)
-          if (primaryEntries.length === 0) {
-            return (
-              <span className='text-muted-foreground text-xs'>
-                {t('Dynamic Pricing')}
-              </span>
-            )
-          }
-
+        if (!dynamicSummary || dynamicSummary.pricingUnit === 'token') {
+          return <ModelPriceCell model={model} options={options} />
+        }
+        if (dynamicSummary.isSpecialExpression) {
           return (
             <div className='max-w-full min-w-0'>
-              <span className='font-mono text-sm tabular-nums'>
-                {primaryEntries.map((entry, index) => (
-                  <span key={entry.key}>
-                    {index > 0 && (
-                      <span className='text-muted-foreground/40 mx-1'>/</span>
-                    )}
-                    {stripTrailingZeros(entry.formatted)}
-                  </span>
-                ))}
-              </span>
-              <div className='text-muted-foreground/50 text-[10px]'>
-                / {tokenUnitLabel} tokens
-                {dynamicSummary.tierCount > 1 &&
-                  ` · ${t('{{count}} tiers', {
-                    count: dynamicSummary.tierCount,
-                  })}`}
+              <div className='text-xs font-medium text-amber-700 dark:text-amber-300'>
+                {t('Special billing expression')}
               </div>
+              <div className='text-muted-foreground text-[11px]'>
+                {t('Unable to parse structured pricing')}
+              </div>
+              <code className='text-muted-foreground/70 mt-1 line-clamp-2 block font-mono text-[10px] leading-relaxed break-all'>
+                {dynamicSummary.rawExpression}
+              </code>
             </div>
           )
         }
-
-        const isTokenBased = isTokenBasedModel(model)
-
-        if (isTokenBased) {
-          const inputPrice = stripTrailingZeros(
-            formatPrice(
-              model,
-              'input',
-              tokenUnit,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              selectedGroup
-            )
-          )
-          const outputPrice = stripTrailingZeros(
-            formatPrice(
-              model,
-              'output',
-              tokenUnit,
-              showRechargePrice,
-              priceRate,
-              usdExchangeRate,
-              selectedGroup
-            )
-          )
-
-          return (
-            <div className='max-w-full min-w-0'>
-              <span className='font-mono text-sm tabular-nums'>
-                {inputPrice}
-                <span className='text-muted-foreground/40 mx-1'>/</span>
-                {outputPrice}
-              </span>
-              <div className='text-muted-foreground/50 text-[10px]'>
-                / {tokenUnitLabel} tokens
-              </div>
-            </div>
-          )
-        }
-
-        const price = stripTrailingZeros(
-          formatRequestPrice(
-            model,
-            showRechargePrice,
-            priceRate,
-            usdExchangeRate,
-            selectedGroup
-          )
-        )
 
         return (
-          <div className='max-w-full min-w-0'>
-            <span className='font-mono text-sm tabular-nums'>{price}</span>
-            <div className='text-muted-foreground/50 text-[10px]'>
-              / {t('request')}
+          <div className='max-w-full min-w-0 space-y-0.5'>
+            {dynamicSummary.entries.map((entry) => (
+              <div
+                key={entry.key}
+                className='flex min-w-0 items-baseline justify-between gap-2'
+                title={t(entry.label)}
+              >
+                <span className='text-muted-foreground truncate text-[10px]'>
+                  {t(entry.shortLabel)}
+                </span>
+                <span className='shrink-0 font-mono text-xs tabular-nums'>
+                  {stripTrailingZeros(entry.formatted)}
+                </span>
+              </div>
+            ))}
+            <div className='text-muted-foreground/50 text-right text-[10px]'>
+              /{' '}
+              {t(dynamicSummary.pricingUnit === 'second' ? 'Second' : 'Image')}
             </div>
           </div>
         )
@@ -307,6 +206,10 @@ export function usePricingColumns(
               </div>
             </div>
           )
+        }
+
+        if (isUnconfiguredTaskUsageModel(model)) {
+          return <span className='text-muted-foreground/30 text-xs'>—</span>
         }
 
         const isTokenBased = isTokenBasedModel(model)

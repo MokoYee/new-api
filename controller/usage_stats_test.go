@@ -143,7 +143,7 @@ func TestParseUsageStatsGroupByKeepsDetailDefault(t *testing.T) {
 
 func TestRecordUsageStatsAuditCreatesManageLogWithDateRange(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.AuditLog{}))
 
 	user := &model.User{
 		Username: "stats-auditor",
@@ -168,9 +168,9 @@ func TestRecordUsageStatsAuditCreatesManageLogWithDateRange(t *testing.T) {
 		"scope": "all",
 	})
 
-	var auditLog model.Log
-	require.NoError(t, db.Order("id DESC").First(&auditLog).Error)
-	assert.Equal(t, model.LogTypeManage, auditLog.Type)
+	var auditLog model.AuditLog
+	require.NoError(t, model.LOG_DB.Order("id DESC").First(&auditLog).Error)
+	assert.Equal(t, model.AuditCategoryOperation, auditLog.Category)
 	assert.Equal(t, user.Id, auditLog.UserId)
 	assert.Equal(t, user.Username, auditLog.Username)
 	assert.Equal(t, "203.0.113.10", auditLog.Ip)
@@ -187,7 +187,9 @@ func TestRecordUsageStatsAuditCreatesManageLogWithDateRange(t *testing.T) {
 			} `json:"params"`
 		} `json:"op"`
 	}
-	require.NoError(t, common.UnmarshalJsonStr(auditLog.Other, &other))
+	otherBytes, err := common.Marshal(auditLog.Other)
+	require.NoError(t, err)
+	require.NoError(t, common.UnmarshalJsonStr(string(otherBytes), &other))
 	assert.Equal(t, "usage_stats.export.user", other.Op.Action)
 	assert.Equal(t, "2026-07-01", other.Op.Params.StartDate)
 	assert.Equal(t, "2026-07-20", other.Op.Params.EndDate)

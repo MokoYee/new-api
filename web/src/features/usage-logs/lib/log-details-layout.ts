@@ -24,6 +24,7 @@ import {
 import {
   tryParsePerSecondVideoPricingConfig,
   tryParseSeedreamPricingConfig,
+  tryParseVideoPricingConfig,
 } from '@/features/pricing/lib/tier-expr'
 
 export function getLogDetailsWidthClass(
@@ -34,7 +35,17 @@ export function getLogDetailsWidthClass(
 
   if (
     tryParseSeedreamPricingConfig(billingExpr) ||
+    tryParseVideoPricingConfig(billingExpr) ||
     tryParsePerSecondVideoPricingConfig(billingExpr)
+  ) {
+    return 'sm:max-w-2xl'
+  }
+
+  // Output-only video tiers still render a resolution matrix even when the
+  // expression has no input-video branch.
+  if (
+    billingExpr.includes('param("resolution")') &&
+    billingExpr.includes('tier(')
   ) {
     return 'sm:max-w-2xl'
   }

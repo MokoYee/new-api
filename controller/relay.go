@@ -484,9 +484,11 @@ func captureAttemptSnapshot(c *gin.Context, channel *model.Channel, retryParam *
 	if c != nil {
 		snapshot.MultiKeyIndex = common.GetContextKeyInt(c, constant.ContextKeyChannelMultiKeyIndex)
 		snapshot.UsedChannels = append([]string(nil), c.GetStringSlice("use_channel")...)
-		affinityInfo := make(map[string]interface{})
-		service.AppendChannelAffinityAdminInfo(c, affinityInfo)
-		snapshot.ChannelAffinity = affinityInfo["channel_affinity"]
+		affinityOther := model.NewLogOther()
+		service.AppendChannelAffinityAdminInfo(c, affinityOther)
+		if adminInfo, ok := affinityOther.Snapshot()["admin_info"].(map[string]any); ok {
+			snapshot.ChannelAffinity = adminInfo["channel_affinity"]
+		}
 	}
 	return snapshot
 }
@@ -584,18 +586,18 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		tokenId := c.GetInt("token_id")
 		userGroup := c.GetString("group")
 		channelId := channelError.ChannelId
-		other := make(map[string]interface{})
+		other := model.NewLogOther()
 		if c.Request != nil && c.Request.URL != nil {
-			other["request_path"] = c.Request.URL.Path
+			other.SetPublic("request_path", c.Request.URL.Path)
 		}
-		other["error_type"] = err.GetErrorType()
-		other["error_code"] = err.GetErrorCode()
-		other["status_code"] = err.StatusCode
-		other["upstream_status_code"] = decision.UpstreamStatusCode
-		other["channel_id"] = channelId
-		other["channel_name"] = channelError.ChannelName
-		other["channel_type"] = channelError.ChannelType
-		adminInfo := make(map[string]interface{})
+		other.SetPublic("error_type", err.GetErrorType())
+		other.SetPublic("error_code", err.GetErrorCode())
+		other.SetPublic("status_code", err.StatusCode)
+		other.SetPublic("upstream_status_code", decision.UpstreamStatusCode)
+		adminInfo := make(map[string]any)
+		adminInfo["channel_id"] = channelId
+		adminInfo["channel_name"] = channelError.ChannelName
+		adminInfo["channel_type"] = channelError.ChannelType
 		if attempt != nil {
 			adminInfo["use_channel"] = attempt.UsedChannels
 		} else {
@@ -609,7 +611,13 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		if attempt != nil && attempt.ChannelAffinity != nil {
 			adminInfo["channel_affinity"] = attempt.ChannelAffinity
 		} else {
-			service.AppendChannelAffinityAdminInfo(c, adminInfo)
+			affinityOther := model.NewLogOther()
+			service.AppendChannelAffinityAdminInfo(c, affinityOther)
+			if affinityInfo, ok := affinityOther.Snapshot()["admin_info"].(map[string]any); ok {
+				if value, exists := affinityInfo["channel_affinity"]; exists {
+					adminInfo["channel_affinity"] = value
+				}
+			}
 		}
 		// 仅当上游原始状态码为 4xx + 开关开启时，记录请求体/请求头/上游响应体到 admin_info
 		// （仅管理员可见）。用 GetUpstreamStatusCode 而非 err.StatusCode：后者可能已被
@@ -628,7 +636,7 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 			}
 			adminInfo["error_detail"] = detail
 		}
-		other["admin_info"] = adminInfo
+		other.MergeAdmin(adminInfo)
 		startTime := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
 		if startTime.IsZero() {
 			startTime = time.Now()
@@ -839,6 +847,10 @@ func RelayTaskFetch(c *gin.Context) {
 }
 
 func RelayTask(c *gin.Context) {
+	if taskPluginRequestUsesNativeLifecycle(c) {
+		relayTaskPluginNative(c)
+		return
+	}
 	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatTask, nil, nil)
 	if err != nil {
 		if relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) {
@@ -1129,6 +1141,10 @@ func RelayTask(c *gin.Context) {
 				} else {
 					c.JSON(http.StatusOK, officialVideoTaskCreatedResponse(task))
 				}
+			} else if response, ok := result.ClientResponse.([]byte); ok && len(response) > 0 {
+				// 旧 Go 适配器历史上在 DoResponse 中直接写客户端响应；
+				// 兼容桥将其捕获后，在任务落库和结算完成后恢复输出。
+				c.Data(http.StatusOK, "application/json; charset=utf-8", response)
 			}
 		}
 	}
@@ -1431,7 +1447,7 @@ func decideTaskRetry(c *gin.Context, info *relaycommon.RelayInfo, taskErr *taskd
 		Elapsed:            elapsed,
 		MaxElapsed:         maxElapsed,
 		AffinityLocked:     c != nil && service.ShouldSkipRetryAfterChannelAffinityFailure(c),
-		SpecificChannel:    hasSpecificChannel(c) || (info != nil && info.LockedChannel != nil),
+		SpecificChannel:    hasSpecificChannel(c) || channelConstraintsSuppressRetry(c),
 		LocalError:         taskErr != nil && taskErr.LocalError,
 		HasHTTPResponse:    statusCode >= 100 && statusCode <= 599,
 		UpstreamStatusCode: statusCode,

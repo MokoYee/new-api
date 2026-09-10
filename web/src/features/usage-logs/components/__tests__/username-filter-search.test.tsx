@@ -16,331 +16,199 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
-  afterAll,
-  beforeEach,
-  describe,
-  expect,
-  jest,
-  mock,
-  test,
-} from 'bun:test'
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { createInstance } from 'i18next'
+import { I18nextProvider } from 'react-i18next'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-import { Window } from 'happy-dom'
+import { useAuthStore } from '@/stores/auth-store'
 
-const searchCalls: string[] = []
-const managedSearchCalls: string[] = []
-const usersApi = await import('../../../users/api')
+import { LogUsernameFilterCombobox } from '../log-username-filter-combobox'
 
-mock.module('../../../users/api', () => ({
-  ...usersApi,
-  searchUsers: async (params: { keyword: string }) => {
-    searchCalls.push(params.keyword)
-    return {
-      success: true,
-      data: {
-        items: [
-          {
-            username: params.keyword,
-            display_name: params.keyword,
-          },
-        ],
-      },
-    }
-  },
-  getAgentManagedUsers: async (params: { keyword: string }) => {
-    managedSearchCalls.push(params.keyword)
-    const username = params.keyword || 'managed-user'
-    return {
-      success: true,
-      data: {
-        items: [
-          {
-            username,
-            display_name:
-              username === 'managed-user' ? 'Managed User' : username,
-          },
-        ],
-      },
-    }
-  },
+const usersApiMocks = vi.hoisted(() => ({
+  searchUsers: vi.fn(),
+  getAgentManagedUsers: vi.fn(),
 }))
 
-const domWindow = new Window()
-const domGlobals = [
-  'window',
-  'document',
-  'navigator',
-  'HTMLElement',
-  'HTMLButtonElement',
-  'HTMLInputElement',
-  'SVGElement',
-  'Node',
-  'Element',
-  'Event',
-  'CompositionEvent',
-  'PointerEvent',
-  'CustomEvent',
-  'MutationObserver',
-  'ResizeObserver',
-  'requestAnimationFrame',
-  'cancelAnimationFrame',
-  'getComputedStyle',
-] as const
+vi.mock('../../../users/api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../users/api')>()),
+  searchUsers: usersApiMocks.searchUsers,
+  getAgentManagedUsers: usersApiMocks.getAgentManagedUsers,
+}))
 
-for (const key of domGlobals) {
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    value: domWindow[key],
-  })
-}
+const queryClients: QueryClient[] = []
 
-const reactTestGlobals = globalThis as typeof globalThis & {
-  IS_REACT_ACT_ENVIRONMENT?: boolean
-}
-reactTestGlobals.IS_REACT_ACT_ENVIRONMENT = true
-
-const { act } = await import('react')
-const { createRoot } = await import('react-dom/client')
-const { QueryClient, QueryClientProvider } =
-  await import('@tanstack/react-query')
-const { createInstance } = await import('i18next')
-const { I18nextProvider, initReactI18next } = await import('react-i18next')
-const { LogUsernameFilterCombobox } =
-  await import('../log-username-filter-combobox')
-
-const i18n = createInstance()
-await i18n.use(initReactI18next).init({
-  lng: 'en',
-  resources: {
-    en: {
-      translation: {
-        Username: 'Username',
-        'Search usernames...': 'Search usernames...',
-        'No users found': 'No users found',
-        'All Users': 'All Users',
+async function renderUsernameFilter(props?: {
+  dataScope?: 'all' | 'managed'
+  container?: HTMLElement
+}) {
+  const i18n = createInstance()
+  await i18n.init({
+    lng: 'en',
+    resources: {
+      en: {
+        translation: {
+          Username: 'Username',
+          'Search usernames...': 'Search usernames...',
+          'No users found': 'No users found',
+          'All Users': 'All Users',
+        },
       },
     },
-  },
-})
-
-function changeInputValue(input: HTMLInputElement, value: string) {
-  const valueSetter = Object.getOwnPropertyDescriptor(
-    domWindow.HTMLInputElement.prototype,
-    'value'
-  )?.set
-  expect(valueSetter).toBeDefined()
-  valueSetter?.call(input, value)
-  input.dispatchEvent(
-    new domWindow.Event('input', { bubbles: true }) as unknown as Event
+  })
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  queryClients.push(queryClient)
+  const view = render(
+    <QueryClientProvider client={queryClient}>
+      <I18nextProvider i18n={i18n}>
+        <LogUsernameFilterCombobox
+          dataScope={props?.dataScope}
+          onValueChange={() => undefined}
+        />
+      </I18nextProvider>
+    </QueryClientProvider>,
+    props?.container ? { container: props.container } : undefined
   )
+  return view
+}
+
+async function openUsernameFilter(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(screen.getByRole('combobox', { name: 'Username' }))
+  return screen.findByPlaceholderText('Search usernames...')
+}
+
+function openUsernameFilterWithFakeTimers() {
+  fireEvent.click(screen.getByRole('combobox', { name: 'Username' }))
+  return screen.getByPlaceholderText('Search usernames...')
 }
 
 describe('username filter search', () => {
   beforeEach(() => {
-    searchCalls.length = 0
-    managedSearchCalls.length = 0
-    document.body.replaceChildren()
+    usersApiMocks.searchUsers.mockImplementation(
+      async (params: { keyword: string }) => ({
+        success: true,
+        data: {
+          items: [
+            {
+              username: params.keyword,
+              display_name: params.keyword,
+            },
+          ],
+        },
+      })
+    )
+    usersApiMocks.getAgentManagedUsers.mockImplementation(
+      async (params: { keyword: string }) => {
+        const username = params.keyword || 'managed-user'
+        return {
+          success: true,
+          data: {
+            items: [
+              {
+                username,
+                display_name:
+                  username === 'managed-user' ? 'Managed User' : username,
+              },
+            ],
+          },
+        }
+      }
+    )
   })
 
-  afterAll(() => {
-    jest.useRealTimers()
-    domWindow.close()
+  afterEach(() => {
+    cleanup()
+    for (const queryClient of queryClients.splice(0)) queryClient.clear()
+    vi.useRealTimers()
+    vi.clearAllMocks()
+    useAuthStore.getState().auth.setUser(null)
   })
 
   test('queries only the final keyword after continuous input settles', async () => {
-    jest.useFakeTimers()
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await renderUsernameFilter()
+    const input = openUsernameFilterWithFakeTimers()
+
+    fireEvent.change(input, { target: { value: 'j' } })
+    fireEvent.change(input, { target: { value: 'ji' } })
+    fireEvent.change(input, { target: { value: 'jiyao' } })
+    await act(async () => vi.advanceTimersByTimeAsync(399))
+    expect(usersApiMocks.searchUsers).not.toHaveBeenCalled()
+
+    await act(async () => vi.advanceTimersByTimeAsync(1))
+    expect(usersApiMocks.searchUsers).toHaveBeenCalledTimes(1)
+    expect(usersApiMocks.searchUsers).toHaveBeenCalledWith({
+      keyword: 'jiyao',
+      p: 1,
+      page_size: 20,
     })
-
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <I18nextProvider i18n={i18n}>
-            <LogUsernameFilterCombobox onValueChange={() => undefined} />
-          </I18nextProvider>
-        </QueryClientProvider>
-      )
-    })
-
-    const trigger = container.querySelector<HTMLButtonElement>(
-      'button[role="combobox"]'
-    )
-    expect(trigger).not.toBeNull()
-    await act(async () => trigger?.click())
-
-    const input = document.querySelector<HTMLInputElement>(
-      'input[placeholder="Search usernames..."]'
-    )
-    expect(input).not.toBeNull()
-
-    await act(async () => {
-      if (!input) return
-      changeInputValue(input, 'j')
-      changeInputValue(input, 'ji')
-      changeInputValue(input, 'jiyao')
-      jest.advanceTimersByTime(399)
-    })
-    expect(searchCalls).toEqual([])
-
-    await act(async () => {
-      jest.advanceTimersByTime(1)
-      await Promise.resolve()
-    })
-    expect(searchCalls).toEqual(['jiyao'])
-    expect(document.body.textContent?.includes('jiyao (jiyao)')).toBe(false)
-
-    await act(async () => root.unmount())
-    queryClient.clear()
-    jest.useRealTimers()
   })
 
   test('waits for input method composition to finish before querying', async () => {
-    jest.useFakeTimers()
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await renderUsernameFilter()
+    const input = openUsernameFilterWithFakeTimers()
 
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <I18nextProvider i18n={i18n}>
-            <LogUsernameFilterCombobox onValueChange={() => undefined} />
-          </I18nextProvider>
-        </QueryClientProvider>
-      )
-    })
+    fireEvent.compositionStart(input)
+    fireEvent.change(input, { target: { value: 'jiyao' } })
+    await act(async () => vi.advanceTimersByTimeAsync(800))
+    expect(usersApiMocks.searchUsers).not.toHaveBeenCalled()
 
-    const trigger = container.querySelector<HTMLButtonElement>(
-      'button[role="combobox"]'
-    )
-    await act(async () => trigger?.click())
-    const input = document.querySelector<HTMLInputElement>(
-      'input[placeholder="Search usernames..."]'
-    )
-    expect(input).not.toBeNull()
-
-    await act(async () => {
-      if (!input) return
-      input.dispatchEvent(
-        new domWindow.CompositionEvent('compositionstart', {
-          bubbles: true,
-        }) as unknown as Event
-      )
-      changeInputValue(input, 'ji')
-      changeInputValue(input, 'jiyao')
-      jest.advanceTimersByTime(800)
+    fireEvent.change(input, { target: { value: '嘉瑶' } })
+    fireEvent.compositionEnd(input)
+    await act(async () => vi.advanceTimersByTimeAsync(400))
+    expect(usersApiMocks.searchUsers).toHaveBeenCalledTimes(1)
+    expect(usersApiMocks.searchUsers).toHaveBeenCalledWith({
+      keyword: '嘉瑶',
+      p: 1,
+      page_size: 20,
     })
-    expect(searchCalls).toEqual([])
-
-    await act(async () => {
-      if (!input) return
-      changeInputValue(input, '嘉瑶')
-      input.dispatchEvent(
-        new domWindow.CompositionEvent('compositionend', {
-          bubbles: true,
-        }) as unknown as Event
-      )
-    })
-    await act(async () => {
-      jest.advanceTimersByTime(400)
-      await Promise.resolve()
-    })
-    expect(searchCalls).toEqual(['嘉瑶'])
-
-    await act(async () => root.unmount())
-    queryClient.clear()
-    jest.useRealTimers()
   })
 
   test('uses the managed-user endpoint for an agent scope', async () => {
-    jest.useFakeTimers()
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await renderUsernameFilter({ dataScope: 'managed' })
+    const input = openUsernameFilterWithFakeTimers()
+
+    fireEvent.change(input, { target: { value: 'alice' } })
+    await act(async () => vi.advanceTimersByTimeAsync(400))
+
+    expect(usersApiMocks.getAgentManagedUsers).toHaveBeenNthCalledWith(1, {
+      keyword: '',
+      p: 1,
+      page_size: 20,
     })
-
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <I18nextProvider i18n={i18n}>
-            <LogUsernameFilterCombobox
-              dataScope='managed'
-              onValueChange={() => undefined}
-            />
-          </I18nextProvider>
-        </QueryClientProvider>
-      )
+    expect(usersApiMocks.getAgentManagedUsers).toHaveBeenNthCalledWith(2, {
+      keyword: 'alice',
+      p: 1,
+      page_size: 20,
     })
-
-    const trigger = container.querySelector<HTMLButtonElement>(
-      'button[role="combobox"]'
-    )
-    await act(async () => trigger?.click())
-    const input = document.querySelector<HTMLInputElement>(
-      'input[placeholder="Search usernames..."]'
-    )
-    expect(input).not.toBeNull()
-
-    await act(async () => {
-      if (!input) return
-      changeInputValue(input, 'alice')
-      jest.advanceTimersByTime(400)
-      await Promise.resolve()
-    })
-
-    expect(managedSearchCalls).toEqual(['', 'alice'])
-    expect(searchCalls).toEqual([])
-
-    await act(async () => root.unmount())
-    queryClient.clear()
-    jest.useRealTimers()
+    expect(usersApiMocks.searchUsers).not.toHaveBeenCalled()
   })
 
   test('loads managed users when an agent opens the filter without a keyword', async () => {
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
+    const user = userEvent.setup()
+    await renderUsernameFilter({ dataScope: 'managed' })
+    await openUsernameFilter(user)
+
+    expect(await screen.findByText('managed-user (Managed User)')).toBeVisible()
+    expect(usersApiMocks.getAgentManagedUsers).toHaveBeenCalledWith({
+      keyword: '',
+      p: 1,
+      page_size: 20,
     })
-
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <I18nextProvider i18n={i18n}>
-            <LogUsernameFilterCombobox
-              dataScope='managed'
-              onValueChange={() => undefined}
-            />
-          </I18nextProvider>
-        </QueryClientProvider>
-      )
-    })
-
-    const trigger = container.querySelector<HTMLButtonElement>(
-      'button[role="combobox"]'
-    )
-    await act(async () => {
-      trigger?.click()
-      await Promise.resolve()
-    })
-
-    expect(managedSearchCalls).toEqual([''])
-    expect(document.body.textContent).toContain('managed-user (Managed User)')
-    expect(searchCalls).toEqual([])
-
-    await act(async () => root.unmount())
-    queryClient.clear()
+    expect(usersApiMocks.searchUsers).not.toHaveBeenCalled()
   })
 
   test('keeps the options popup inside a mobile filter drawer', async () => {
@@ -349,33 +217,15 @@ describe('username filter search', () => {
     const container = document.createElement('div')
     drawer.append(container)
     document.body.append(drawer)
-    const root = createRoot(container)
-    const queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false } },
-    })
+    const user = userEvent.setup()
+    await renderUsernameFilter({ container })
 
-    await act(async () => {
-      root.render(
-        <QueryClientProvider client={queryClient}>
-          <I18nextProvider i18n={i18n}>
-            <LogUsernameFilterCombobox onValueChange={() => undefined} />
-          </I18nextProvider>
-        </QueryClientProvider>
+    await openUsernameFilter(user)
+    await waitFor(() => {
+      const popup = document.querySelector<HTMLElement>(
+        '[data-slot="popover-content"]'
       )
+      expect(popup?.closest('[data-slot="drawer-content"]')).toBe(drawer)
     })
-
-    const trigger = container.querySelector<HTMLButtonElement>(
-      'button[role="combobox"]'
-    )
-    await act(async () => trigger?.click())
-
-    const popup = document.querySelector<HTMLElement>(
-      '[data-slot="popover-content"]'
-    )
-    expect(popup).not.toBeNull()
-    expect(popup?.closest('[data-slot="drawer-content"]')).toBe(drawer)
-
-    await act(async () => root.unmount())
-    queryClient.clear()
   })
 })

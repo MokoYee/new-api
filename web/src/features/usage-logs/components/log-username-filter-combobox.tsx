@@ -187,6 +187,7 @@ export function LogUsernameFilterCombobox(
             type='button'
             variant='outline'
             role='combobox'
+            aria-label={props.value || t('Username')}
             aria-expanded={open}
             className='border-input bg-background hover:bg-accent hover:text-accent-foreground data-popup-open:border-ring data-popup-open:ring-ring/20 h-8 w-full justify-between gap-2 px-3 text-sm font-normal shadow-xs data-popup-open:ring-[3px]'
           />

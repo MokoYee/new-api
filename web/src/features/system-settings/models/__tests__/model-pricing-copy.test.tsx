@@ -17,9 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { after, afterEach, describe, test } from 'node:test'
 
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Window } from 'happy-dom'
+import { afterAll, afterEach, describe, test } from 'vitest'
 
 import { copyModelPricingData } from '../model-pricing-copy'
 
@@ -110,16 +111,30 @@ async function renderCopiedPricingEditor(allowNameEdit: boolean) {
   await act(async () => {
     renderedRoot?.render(
       <I18nextProvider i18n={i18n}>
-        <ModelPricingEditorPanel
-          ref={editorRef}
-          editData={{
-            name: 'source-model-copy',
-            ratio: '1',
-            billingMode: 'per-token',
-          }}
-          allowNameEdit={allowNameEdit}
-          existingModelNames={['source-model', 'source-model-copy']}
-        />
+        <QueryClientProvider
+          client={(() => {
+            const client = new QueryClient({
+              defaultOptions: { queries: { retry: false } },
+            })
+            client.setQueryData(['status'], null)
+            client.setQueryData(['pricing', 'anonymous'], {
+              data: [],
+              vendors: [],
+            })
+            return client
+          })()}
+        >
+          <ModelPricingEditorPanel
+            ref={editorRef}
+            editData={{
+              name: 'source-model-copy',
+              ratio: '1',
+              billingMode: 'per-token',
+            }}
+            allowNameEdit={allowNameEdit}
+            existingModelNames={['source-model', 'source-model-copy']}
+          />
+        </QueryClientProvider>
       </I18nextProvider>
     )
   })
@@ -172,7 +187,7 @@ afterEach(async () => {
   renderedHost = null
 })
 
-after(() => {
+afterAll(() => {
   domWindow.close()
 })
 

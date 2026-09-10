@@ -68,10 +68,15 @@ func sumScopedUsedQuota(ctx context.Context, logType int, startTimestamp int64, 
 	rpmTpmQuery = rpmTpmQuery.
 		Where("type = ?", LogTypeConsume).
 		Where("created_at >= ?", time.Now().Add(-60*time.Second).Unix())
-	if err = rpmTpmQuery.Scan(&stat).Error; err != nil {
+	// 不要直接 Scan 到 stat：当前 RPM/TPM 查询不返回 quota，GORM 会把
+	// 已经计算好的额度字段清零，导致前端总额显示为 0。
+	var recent Stat
+	if err = rpmTpmQuery.Scan(&recent).Error; err != nil {
 		common.SysError("failed to query log rpm/tpm stat: " + err.Error())
 		return stat, errors.New("查询统计数据失败")
 	}
+	stat.Rpm = recent.Rpm
+	stat.Tpm = recent.Tpm
 	return stat, nil
 }
 

@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { after, describe, test } from 'node:test'
+import { afterAll, describe, test } from 'vitest'
 
 import { Window } from 'happy-dom'
 
@@ -165,7 +165,7 @@ async function selectEditorMode(container: ParentNode, label: string) {
 }
 
 describe('Seedream pricing editor mode switching', () => {
-  after(() => {
+  afterAll(() => {
     domWindow.close()
   })
 

@@ -87,7 +87,6 @@ var seedanceTaskPlatforms = []constant.TaskPlatform{
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVVDance)),
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeECloudDance)),
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeBytePlusDance)),
-	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeHCAtom)),
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSeedanceBearer)),
 }
 

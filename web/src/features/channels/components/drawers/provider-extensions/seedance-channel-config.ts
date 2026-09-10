@@ -21,7 +21,6 @@ export const SEEDANCE_CHANNEL_TYPES = {
   vvDance: 10021,
   eCloudDance: 10022,
   bytePlusDance: 10023,
-  hcAtom: 10024,
   seedanceBearer: 10025,
 } as const
 
@@ -97,20 +96,6 @@ const SEEDANCE_CHANNEL_EDITOR_CONFIGS: Record<
     requiresAssetPoolId: false,
     usesCustomEndpointFields: true,
     usesCustomCredentialFields: true,
-    keepsAssetFieldsEditableWhenSensitiveLocked: false,
-    hidesAddMode: true,
-  },
-  [SEEDANCE_CHANNEL_TYPES.hcAtom]: {
-    supportsMultiKeyAddMode: false,
-    usesCompositeCredential: false,
-    requiresApiSecret: false,
-    requiresMaterialCredential: false,
-    requiresAssetBaseUrl: false,
-    requiresAssetRegion: false,
-    requiresAssetProjectName: false,
-    requiresAssetPoolId: false,
-    usesCustomEndpointFields: false,
-    usesCustomCredentialFields: false,
     keepsAssetFieldsEditableWhenSensitiveLocked: false,
     hidesAddMode: true,
   },

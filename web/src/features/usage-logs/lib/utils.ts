@@ -48,6 +48,8 @@ import type {
   GetSeedanceTaskLogsParams,
 } from '../types'
 
+export { buildQueryParams } from './query-params'
+
 // ============================================================================
 // Type Checkers & Utilities
 // ============================================================================

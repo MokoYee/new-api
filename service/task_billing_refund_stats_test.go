@@ -45,7 +45,7 @@ func setChannelUsedQuota(t *testing.T, channelID int, usedQuota int64) {
 	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelID).Update("used_quota", usedQuota).Error)
 }
 
-func getChannelUsedQuota(t *testing.T, channelID int) int64 {
+func getRefundChannelUsedQuota(t *testing.T, channelID int) int64 {
 	t.Helper()
 	var channel model.Channel
 	require.NoError(t, model.DB.Select("used_quota").Where("id = ?", channelID).First(&channel).Error)
@@ -82,7 +82,7 @@ func TestRecalculateTaskQuotaRefundPreservesUsageTotals(t *testing.T) {
 	assert.Equal(t, actualQuota, getUserUsedQuota(t, userID))
 	assert.Equal(t, grantedQuota, getUserQuota(t, userID)+getUserUsedQuota(t, userID))
 	assert.Equal(t, 1, getUserRequestCount(t, userID))
-	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
+	assert.Equal(t, int64(actualQuota), getRefundChannelUsedQuota(t, channelID))
 	assert.Equal(t, grantedQuota-actualQuota, getTokenRemainQuota(t, tokenID))
 	assert.Equal(t, actualQuota, getTokenUsedQuota(t, tokenID))
 
@@ -114,7 +114,7 @@ func TestRefundTaskQuotaPreservesGrantedQuotaAndRequestCount(t *testing.T) {
 	assert.Equal(t, grantedQuota, getUserQuota(t, userID))
 	assert.Zero(t, getUserUsedQuota(t, userID))
 	assert.Equal(t, 1, getUserRequestCount(t, userID))
-	assert.Zero(t, getChannelUsedQuota(t, channelID))
+	assert.Zero(t, getRefundChannelUsedQuota(t, channelID))
 	assert.Equal(t, 5_000, getTokenRemainQuota(t, tokenID))
 	assert.Zero(t, getTokenUsedQuota(t, tokenID))
 }
@@ -128,7 +128,7 @@ func TestRefundTaskUsedQuotaDoesNotPartiallyUpdateWithoutUser(t *testing.T) {
 
 	err := model.RefundTaskUsedQuota(missingUserID, channelID, refundQuota)
 	require.Error(t, err)
-	assert.Equal(t, int64(usedQuota), getChannelUsedQuota(t, channelID))
+	assert.Equal(t, int64(usedQuota), getRefundChannelUsedQuota(t, channelID))
 }
 
 func TestRefundTaskUsedQuotaAllowsDeletedChannel(t *testing.T) {

@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { describe, expect, test } from 'bun:test'
+import { describe, expect, test } from 'vitest'
 
 import {
   MAX_VIDEO_MATERIAL_RPM,
@@ -34,7 +34,7 @@ describe('user material upload rate limit form', () => {
         username: 'material-user',
         video_material_rpm: value,
       })
-      expect(result.success).toBeTrue()
+      expect(result.success).toBe(true)
     }
 
     for (const value of [-1, 1.5, MAX_VIDEO_MATERIAL_RPM + 1]) {
@@ -43,7 +43,7 @@ describe('user material upload rate limit form', () => {
         username: 'material-user',
         video_material_rpm: value,
       })
-      expect(result.success).toBeFalse()
+      expect(result.success).toBe(false)
     }
   })
 

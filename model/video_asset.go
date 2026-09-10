@@ -20,7 +20,6 @@ const (
 	VideoAssetProviderTurboVideo     = "turbo_video"
 	VideoAssetProviderECloudDance    = "ecloud_dance"
 	VideoAssetProviderBytePlusDance  = "byteplus_dance"
-	VideoAssetProviderHCAtom         = "hc_atom"
 	VideoAssetProviderSeedanceBearer = "seedance_bearer"
 	VideoAssetStatusCompleted        = "completed"
 	VideoAssetStatusStale            = "stale"

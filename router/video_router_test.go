@@ -159,7 +159,6 @@ func TestUnifiedMaterialAndSharedVideoRoutesRemainRegistered(t *testing.T) {
 		http.MethodPost + " /api/v3/":                                   "controller.ProxyVideoMaterialVolcArk",
 		http.MethodPost + " /api/v3/contents/generations/tasks":         "controller.RelayTask",
 		http.MethodGet + " /api/v3/contents/generations/tasks/:task_id": "controller.RelayTaskFetch",
-		http.MethodPost + " /v1/video/generations":                      "controller.RelayTask",
 		http.MethodGet + " /v1/video/generations/:task_id":              "controller.RelayTaskFetch",
 	}
 	for _, route := range engine.Routes() {
@@ -172,4 +171,9 @@ func TestUnifiedMaterialAndSharedVideoRoutesRemainRegistered(t *testing.T) {
 		delete(wanted, key)
 	}
 	assert.Empty(t, wanted)
+	for _, route := range engine.Routes() {
+		if route.Path == "/v1/video/generations" {
+			assert.NotEqual(t, http.MethodPost, route.Method)
+		}
+	}
 }

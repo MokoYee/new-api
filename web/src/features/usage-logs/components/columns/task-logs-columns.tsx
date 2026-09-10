@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import type { ColumnDef } from '@tanstack/react-table'
 import { Music } from 'lucide-react'
 /* eslint-disable react-refresh/only-export-components */
-import { useState, useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { StatusBadge } from '@/components/status-badge'
@@ -37,6 +37,8 @@ import {
 } from '../dialogs/audio-preview-dialog'
 import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
 import { ModelBadge } from '../model-badge'
+import { PluginAuthorLink } from '../plugin-author-link'
+import { TaskArtifactsCell } from '../task-artifacts'
 import { TaskCostDisplay } from '../task-cost-display'
 import { useUsageLogsContext } from '../usage-logs-provider'
 import {
@@ -81,8 +83,10 @@ function AudioPreviewCell({ log }: { log: TaskLog }) {
   const clips = useMemo(() => {
     const data = parseTaskData(log.data)
     return data.filter(
-      (c) =>
-        c && typeof c === 'object' && (c as Record<string, unknown>).audio_url
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        (item as Record<string, unknown>).audio_url
     )
   }, [log.data])
 
@@ -193,6 +197,38 @@ export function useTaskLogsColumns(
           >
             {content}
           </button>
+        )
+      },
+    })
+  }
+
+  if (showAdminFields) {
+    columns.push({
+      id: 'plugin',
+      header: t('Plugin'),
+      accessorFn: (row) => row.admin_info?.task_plugin?.key ?? '',
+      cell: ({ row }) => {
+        const plugin = row.original.admin_info?.task_plugin
+        if (!plugin) {
+          return <span className='text-muted-foreground/60 text-xs'>-</span>
+        }
+        return (
+          <div className='flex max-w-[170px] flex-col gap-0.5'>
+            <span className='truncate text-xs font-medium'>
+              {plugin.name || plugin.key}
+            </span>
+            <span className='text-muted-foreground truncate font-mono text-[11px]'>
+              {plugin.key}
+              {plugin.version ? ` @ ${plugin.version}` : ''}
+            </span>
+            {plugin.author ? (
+              <PluginAuthorLink
+                author={plugin.author}
+                showUrl
+                className='text-muted-foreground text-[11px]'
+              />
+            ) : null}
+          </div>
         )
       },
     })
@@ -331,6 +367,15 @@ export function useTaskLogsColumns(
       },
     },
     createProgressColumn<TaskLog>({ headerLabel: t('Progress') }),
+    {
+      id: 'artifacts',
+      header: t('Artifacts'),
+      cell: ({ row }) => (
+        <TaskArtifactsCell key={row.original.task_id} log={row.original} />
+      ),
+      size: 120,
+      maxSize: 140,
+    },
     {
       accessorKey: 'fail_reason',
       header: t('Details'),

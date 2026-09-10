@@ -16,39 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import assert from 'node:assert/strict'
-import { after, describe, test } from 'node:test'
+import { render, screen } from '@testing-library/react'
+import { describe, expect, test } from 'vitest'
 
-import { Window } from 'happy-dom'
-
-const domWindow = new Window()
-const domGlobals = [
-  'window',
-  'document',
-  'navigator',
-  'HTMLElement',
-  'HTMLButtonElement',
-  'SVGElement',
-  'Node',
-  'Element',
-  'Event',
-  'CustomEvent',
-  'MutationObserver',
-  'ResizeObserver',
-  'requestAnimationFrame',
-  'cancelAnimationFrame',
-  'getComputedStyle',
-] as const
-
-for (const key of domGlobals) {
-  Object.defineProperty(globalThis, key, {
-    configurable: true,
-    value: domWindow[key],
-  })
-}
-
-const { act } = await import('react')
-const { createRoot } = await import('react-dom/client')
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { TooltipProvider } = await import('@/components/ui/tooltip')
@@ -69,11 +39,6 @@ await i18n.use(initReactI18next).init({
     },
   },
 })
-
-const reactTestGlobals = globalThis as typeof globalThis & {
-  IS_REACT_ACT_ENVIRONMENT?: boolean
-}
-reactTestGlobals.IS_REACT_ACT_ENVIRONMENT = true
 
 function CellHarness(props: {
   group: string
@@ -96,119 +61,48 @@ function CellHarness(props: {
 }
 
 describe('API key group table cell', () => {
-  after(() => {
-    domWindow.close()
+  test('keeps the group and compact localized multiplier together with one subtle flowing edge', () => {
+    const { container } = render(
+      <CellHarness group='auto' ratio='自动' crossGroupRetry />
+    )
+    const group = screen.getByText('Cross-group')
+    const multiplier = screen
+      .getByText('Auto')
+      .closest<HTMLElement>('[data-slot="badge"]')
+    expect(group).toBeInTheDocument()
+    expect(multiplier).toHaveClass('h-5', 'min-w-12', 'rounded-md')
+    expect(multiplier).not.toHaveTextContent('Ratio')
+    expect(container).not.toHaveTextContent('自动')
+    expect(container.querySelector('[data-auto-group-frame]')).toBeNull()
+    const flow = container.querySelector('[data-auto-group-flow-border]')
+    expect(flow).toHaveClass('auto-group-flow-border-subtle')
+    expect(flow).toHaveAttribute('aria-hidden', 'true')
+    expect(group.closest('[data-api-key-group-cell]')).toContainElement(
+      multiplier
+    )
   })
 
-  test('renders an unclipped localized Auto ratio when API data uses a nonlocalized string', async () => {
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-
-    await act(async () =>
-      root.render(
-        <CellHarness
-          group='auto'
-          ratio='自动'
-          crossGroupRetry
-          shouldReduceMotion={false}
-        />
-      )
-    )
-
-    const badgeCell = container.querySelector<HTMLElement>(
-      '[data-api-key-group-cell="auto"]'
-    )
-    assert.ok(badgeCell)
-    assert.equal(badgeCell.classList.contains('overflow-visible'), true)
-    assert.equal(badgeCell.classList.contains('overflow-hidden'), false)
-
-    const ratio = container.querySelector<HTMLElement>(
-      '[data-auto-group-effect="ratio"]'
-    )
-    assert.ok(ratio)
-    assert.equal(ratio.textContent, 'Auto Ratio')
-    assert.equal(ratio.textContent?.includes('x'), false)
-    assert.equal(container.textContent?.includes('自动'), false)
-    assert.equal(container.textContent?.includes('Cross-group'), true)
-
-    const crossGroupBadge = [
-      ...container.querySelectorAll<HTMLElement>('[data-slot="status-badge"]'),
-    ].find((badge) => badge.textContent === 'Cross-group')
-    assert.ok(crossGroupBadge)
-
-    await act(async () => root.unmount())
-    container.remove()
+  test('does not invent a multiplier while automatic ratio data is unavailable', () => {
+    render(<CellHarness group='auto' />)
+    expect(screen.getByText('Cross-group')).toBeInTheDocument()
+    expect(screen.queryByText('Auto')).not.toBeInTheDocument()
   })
 
-  test('keeps the ratio frame static when reduced motion is enabled', async () => {
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-
-    await act(async () =>
-      root.render(<CellHarness group='auto' ratio='Auto' shouldReduceMotion />)
-    )
-
-    assert.equal(
-      container.querySelectorAll('[data-auto-group-frame]').length,
-      1
-    )
-    assert.equal(
-      container.querySelectorAll('[data-auto-group-flow-border]').length,
-      0
-    )
-
-    await act(async () => root.unmount())
-    container.remove()
+  test.each([
+    [0.8, 'bg-info/10', 'text-info', 'border-info/30'],
+    [1, 'bg-muted', 'text-muted-foreground', 'border-muted-foreground/30'],
+    [3, 'bg-warning/10', 'text-warning', 'border-warning/30'],
+  ])('preserves normal group ratio presentation', (ratio) => {
+    render(<CellHarness group='default' ratio={ratio} />)
+    expect(screen.getByText(`${ratio}x`)).toBeInTheDocument()
+    expect(screen.queryByText('Auto')).not.toBeInTheDocument()
   })
 
-  test('omits the ratio badge when ratio data is unavailable', async () => {
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-
-    await act(async () =>
-      root.render(<CellHarness group='auto' shouldReduceMotion={false} />)
+  test('keeps the automatic tag visible but static when reduced motion is requested', () => {
+    const { container } = render(
+      <CellHarness group='auto' ratio='Auto' shouldReduceMotion />
     )
-
-    assert.equal(
-      container.querySelector('[data-auto-group-effect="ratio"]'),
-      null
-    )
-    assert.equal(container.textContent?.includes('Cross-group'), true)
-    assert.equal(container.textContent?.includes('Ratio'), false)
-
-    await act(async () => root.unmount())
-    container.remove()
-  })
-
-  test('narrows normal group ratios to numbers and never applies Auto rings', async () => {
-    const container = document.createElement('div')
-    document.body.append(container)
-    const root = createRoot(container)
-
-    await act(async () =>
-      root.render(
-        <CellHarness group='vip' ratio='自动' shouldReduceMotion={false} />
-      )
-    )
-
-    assert.equal(container.textContent?.includes('vip'), true)
-    assert.equal(container.textContent?.includes('自动'), false)
-    assert.equal(container.querySelector('[data-auto-group-frame]'), null)
-    assert.equal(container.querySelector('[data-auto-group-flow-border]'), null)
-
-    await act(async () =>
-      root.render(
-        <CellHarness group='vip' ratio={3} shouldReduceMotion={false} />
-      )
-    )
-
-    assert.equal(container.textContent?.includes('3x'), true)
-    assert.equal(container.querySelector('[data-auto-group-frame]'), null)
-
-    await act(async () => root.unmount())
-    container.remove()
+    expect(screen.getByText('Auto')).toBeInTheDocument()
+    expect(container.querySelector('[data-auto-group-flow-border]')).toBeNull()
   })
 })

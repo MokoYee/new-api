@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -25,7 +26,7 @@ func setupUserUpdateControllerTestDB(t *testing.T) *gorm.DB {
 	dsn := fmt.Sprintf("file:user-update-controller-%s?mode=memory&cache=shared", t.Name())
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Log{}, &model.AuditLog{}))
 
 	originalDB := model.DB
 	originalLogDB := model.LOG_DB
@@ -217,27 +218,20 @@ func TestUpdateUserRollsBackBasicFieldsWhenCustomFieldUpdateFails(t *testing.T) 
 }
 
 func TestUpdateSelfRollsBackPasswordWhenResetFlagUpdateFails(t *testing.T) {
-	db := setupUserUpdateControllerTestDB(t)
-	oldPasswordHash, err := common.Password2Hash("OldPassword123")
-	require.NoError(t, err)
-	user := model.User{
-		Username:              "self-user",
-		Password:              oldPasswordHash,
-		DisplayName:           "Before",
-		Role:                  common.RoleCommonUser,
-		Status:                common.UserStatusEnabled,
-		Group:                 "default",
-		PasswordResetRequired: true,
-	}
-	require.NoError(t, db.Create(&user).Error)
+	user, identity := setupSecurityEnrollmentTest(t)
+	db := model.DB
+	require.NoError(t, db.Model(user).Updates(map[string]any{"display_name": "Before", "password_reset_required": true}).Error)
+	proof := issueSecurityEnrollmentProof(t, identity, service.VerificationOperation{Scope: service.VerificationScopePasswordChange}, service.VerificationMethodPassword)
 
 	const callbackName = "test:reject_self_password_reset_update"
+	injected := false
 	require.NoError(t, db.Callback().Update().Before("gorm:update").Register(callbackName, func(tx *gorm.DB) {
 		updates, ok := tx.Statement.Dest.(map[string]interface{})
 		if !ok {
 			return
 		}
 		if _, exists := updates["password_reset_required"]; exists {
+			injected = true
 			tx.AddError(errors.New("injected password reset flag failure"))
 		}
 	}))
@@ -248,26 +242,22 @@ func TestUpdateSelfRollsBackPasswordWhenResetFlagUpdateFails(t *testing.T) {
 	body, err := common.Marshal(map[string]interface{}{
 		"username":          user.Username,
 		"display_name":      "After",
-		"original_password": "OldPassword123",
+		"original_password": "enrollment-password",
 		"password":          "NewPassword123",
 	})
 	require.NoError(t, err)
-	recorder := httptest.NewRecorder()
-	ctx, _ := gin.CreateTestContext(recorder)
-	ctx.Request = httptest.NewRequest(http.MethodPut, "/api/user/self", bytes.NewReader(body))
-	ctx.Request.Header.Set("Content-Type", "application/json")
-	ctx.Set("id", user.Id)
-
-	UpdateSelf(ctx)
+	recorder := securityEnrollmentRequest(http.MethodPut, "/api/user/self", string(body), proof, identity, UpdateSelf)
 
 	var response map[string]interface{}
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
-	require.Equal(t, http.StatusOK, recorder.Code)
+	require.True(t, injected, "安全证明通过后必须实际进入密码更新事务")
+	require.Equal(t, http.StatusInternalServerError, recorder.Code)
 	assert.Equal(t, false, response["success"])
 	var stored model.User
 	require.NoError(t, db.First(&stored, user.Id).Error)
 	assert.Equal(t, "Before", stored.DisplayName)
 	assert.True(t, stored.PasswordResetRequired)
-	assert.True(t, common.ValidatePasswordAndHash("OldPassword123", stored.Password))
+	assert.Equal(t, user.AuthVersion, stored.AuthVersion)
+	assert.True(t, common.ValidatePasswordAndHash("enrollment-password", stored.Password))
 	assert.False(t, common.ValidatePasswordAndHash("NewPassword123", stored.Password))
 }

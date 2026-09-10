@@ -2,7 +2,9 @@ package model
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/url"
 	"sort"
@@ -13,6 +15,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
@@ -82,6 +85,11 @@ func InitOptionMap() {
 	common.OptionMap["DisplayTokenStatEnabled"] = strconv.FormatBool(common.DisplayTokenStatEnabled)
 	common.OptionMap["DrawingEnabled"] = strconv.FormatBool(common.DrawingEnabled)
 	common.OptionMap["TaskEnabled"] = strconv.FormatBool(common.TaskEnabled)
+	common.OptionMap["TaskPluginEnabled"] = strconv.FormatBool(constant.TaskPluginEnabled)
+	jsplugin.DefaultRegistry.SetEnabled(constant.TaskPluginEnabled)
+	common.OptionMap[setting.TaskPluginMarketplaceSourcesKey] = setting.TaskPluginMarketplaceSources2JsonString()
+	common.OptionMap[setting.TaskPluginDisabledFactoryKeysKey] = "[]"
+	jsplugin.DefaultRegistry.SetDisabledFactoryKeys(nil)
 	common.OptionMap["DataExportEnabled"] = strconv.FormatBool(common.DataExportEnabled)
 	common.OptionMap["ChannelDisableThreshold"] = strconv.FormatFloat(common.ChannelDisableThreshold, 'f', -1, 64)
 	common.OptionMap["EmailDomainRestrictionEnabled"] = strconv.FormatBool(common.EmailDomainRestrictionEnabled)
@@ -218,9 +226,7 @@ func InitOptionMap() {
 
 	// 自动添加所有注册的模型配置
 	modelConfigs := config.GlobalConfig.ExportAllConfigs()
-	for k, v := range modelConfigs {
-		common.OptionMap[k] = v
-	}
+	maps.Copy(common.OptionMap, modelConfigs)
 
 	common.OptionMapRWMutex.Unlock()
 	if err := loadOptionsFromDatabase(); err != nil {
@@ -390,7 +396,7 @@ func UpdateOptionsBulk(values map[string]string) error {
 		return fmt.Errorf("billing mode and billing expression must be updated together")
 	}
 	if hasBillingMode {
-		if err := billing_setting.ValidateConfigJSON(billingModeJSON, billingExprJSON); err != nil {
+		if err := validateModelPricingOptionsJSON(billingModeJSON, billingExprJSON); err != nil {
 			return err
 		}
 	}
@@ -448,8 +454,36 @@ func UpdateOptionsBulk(values map[string]string) error {
 }
 
 func updateBillingOption(key, value string) error {
+	var entries map[string]string
+	if err := common.UnmarshalJsonStr(value, &entries); err != nil {
+		return fmt.Errorf("parse billing option: %w", err)
+	}
+	if entries == nil {
+		return errors.New("billing option must be a JSON object")
+	}
+	// 先完成不依赖数据库的表达式校验，避免坏请求在读取旧配置前触发
+	// 数据库事务，也保证测试环境或数据库暂不可用时不会 panic。
+	if key == billingExprOptionKey {
+		for modelName, expression := range entries {
+			if err := ValidateModelPricing(modelName, PricingValues{
+				billingExprOptionKey: expression,
+			}); err != nil {
+				return err
+			}
+		}
+	}
 	var billingModeJSON string
 	var billingExprJSON string
+	keyColumn := commonKeyCol
+	if keyColumn == "" {
+		// 部分嵌入式调用会直接使用已初始化的 DB，而不会经过 InitDB；
+		// 仍需为 MySQL/SQLite 的保留字 key 提供安全列名。
+		if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+			keyColumn = `"key"`
+		} else {
+			keyColumn = "`key`"
+		}
+	}
 	err := DB.Transaction(func(tx *gorm.DB) error {
 		for _, optionKey := range []string{billingModeOptionKey, billingExprOptionKey} {
 			option := Option{Key: optionKey, Value: "{}"}
@@ -460,8 +494,8 @@ func updateBillingOption(key, value string) error {
 
 		var options []Option
 		if err := lockForUpdate(tx).
-			Where(commonKeyCol+" IN ?", []string{billingModeOptionKey, billingExprOptionKey}).
-			Order(commonKeyCol + " ASC").
+			Where(keyColumn+" IN ?", []string{billingModeOptionKey, billingExprOptionKey}).
+			Order(keyColumn + " ASC").
 			Find(&options).Error; err != nil {
 			return err
 		}
@@ -484,10 +518,10 @@ func updateBillingOption(key, value string) error {
 		} else {
 			billingExprJSON = value
 		}
-		if err := billing_setting.ValidateConfigJSON(billingModeJSON, billingExprJSON); err != nil {
+		if err := validateModelPricingOptionsJSON(billingModeJSON, billingExprJSON); err != nil {
 			return err
 		}
-		return tx.Model(&Option{}).Where(commonKeyCol+" = ?", key).Update("value", value).Error
+		return tx.Model(&Option{}).Where(keyColumn+" = ?", key).Update("value", value).Error
 	})
 	if err != nil {
 		return err
@@ -631,6 +665,9 @@ func updateOptionMap(key string, value string) (err error) {
 			common.DrawingEnabled = boolValue
 		case "TaskEnabled":
 			common.TaskEnabled = boolValue
+		case "TaskPluginEnabled":
+			constant.TaskPluginEnabled = boolValue
+			jsplugin.DefaultRegistry.SetEnabled(boolValue)
 		case "DataExportEnabled":
 			common.DataExportEnabled = boolValue
 		case "DefaultCollapseSidebar":
@@ -674,6 +711,9 @@ func updateOptionMap(key string, value string) (err error) {
 		case "ExposeRatioEnabled":
 			ratio_setting.SetExposeRatioEnabled(boolValue)
 		}
+	}
+	if key == setting.TaskPluginDisabledFactoryKeysKey {
+		jsplugin.DefaultRegistry.SetDisabledFactoryKeys(setting.ParseTaskPluginDisabledFactoryKeys(value))
 	}
 	switch key {
 	case "EmailDomainWhitelist":

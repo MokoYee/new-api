@@ -77,7 +77,7 @@ export function LogModelFilterCombobox(props: LogModelFilterComboboxProps) {
   })
 
   const modelOptions = useMemo(() => {
-    const options = new Set(data || [])
+    const options = new Set(Array.isArray(data) ? data : [])
     if (props.value) options.add(props.value)
     return [...options].sort(compareLogModelOptions)
   }, [data, props.value])
@@ -116,6 +116,7 @@ export function LogModelFilterCombobox(props: LogModelFilterComboboxProps) {
               type='button'
               variant='outline'
               role='combobox'
+              aria-label={props.value || t('Model Name')}
               aria-expanded={open}
               className='border-input bg-background hover:bg-accent hover:text-accent-foreground data-popup-open:border-ring data-popup-open:ring-ring/20 h-8 w-full justify-between gap-2 px-3 text-sm font-normal shadow-xs data-popup-open:ring-[3px]'
             />

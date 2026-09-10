@@ -34,7 +34,9 @@ func SetVideoRouter(router *gin.Engine) {
 	videoV1Router.Use(middleware.VideoProxyLog("task"))
 	videoV1Router.Use(middleware.TokenAuth(), middleware.Distribute())
 	{
-		videoV1Router.POST("/video/generations", controller.RelayTask)
+		// Legacy read compatibility: keep the historical response envelope while
+		// reusing the local task lookup in RelayTaskFetch. The old POST creation
+		// endpoint remains retired.
 		videoV1Router.GET("/video/generations/:task_id", controller.RelayTaskFetch)
 		videoV1Router.POST("/videos/:video_id/remix", controller.RelayTask)
 	}

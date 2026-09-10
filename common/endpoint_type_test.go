@@ -23,7 +23,6 @@ func TestGetEndpointTypesByChannelTypeSeedanceChannels(t *testing.T) {
 		{name: "vvdance", channelType: constant.ChannelTypeVVDance},
 		{name: "ecloud dance", channelType: constant.ChannelTypeECloudDance},
 		{name: "byteplus dance", channelType: constant.ChannelTypeBytePlusDance},
-		{name: "hc atom", channelType: constant.ChannelTypeHCAtom},
 		{name: "seedanceBearer seedance", channelType: constant.ChannelTypeSeedanceBearer},
 	}
 

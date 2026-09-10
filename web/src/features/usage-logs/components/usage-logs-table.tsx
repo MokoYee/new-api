@@ -160,6 +160,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       pagination.pageSize,
       columnFilters,
       searchParams,
+      scope.viewAccess,
       t,
     ],
     queryFn: async () => {
@@ -180,7 +181,11 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       return result.data || DEFAULT_LOGS_DATA
     },
     placeholderData: (previousData, previousQuery) => {
-      if (previousQuery?.queryKey[1] === logCategory) {
+      if (
+        previousQuery?.queryKey[1] === logCategory &&
+        previousQuery.queryKey[2] === dataScope &&
+        previousQuery.queryKey[7] === scope.viewAccess
+      ) {
         return previousData
       }
       return undefined
@@ -191,7 +196,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const columns = useColumnsByCategory(
     logCategory,
     showAdminFields,
-    showUserFields
+    showUserFields,
+    scope.isRootView
   )
   const isLoadingData = isLoading || (isFetching && !data)
 
@@ -234,6 +240,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   return (
     <DataTablePage
       table={table}
+      compactPagination={isMobile && isCommon}
       columns={columns as ColumnDef<Record<string, unknown>>[]}
       isLoading={isLoadingData}
       isFetching={isFetching}

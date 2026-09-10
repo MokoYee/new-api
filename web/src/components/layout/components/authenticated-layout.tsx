@@ -21,7 +21,7 @@ import { SkipToMain } from '@/components/skip-to-main'
 import { SidebarInset, SidebarProvider } from '@/components/ui/sidebar'
 import { LayoutProvider } from '@/context/layout-provider'
 import { SearchProvider } from '@/context/search-provider'
-import { ChangePasswordDialog } from '@/features/profile/components/dialogs/change-password-dialog'
+import { ChangePasswordDialog } from '@/features/security/components/dialogs/change-password-dialog'
 import { getSelf } from '@/lib/api'
 import { getCookie } from '@/lib/cookies'
 import { cn } from '@/lib/utils'
@@ -75,7 +75,8 @@ export function AuthenticatedLayout(props: AuthenticatedLayoutProps) {
             onOpenChange={() => undefined}
             username={user?.username ?? ''}
             forceChange
-            onPasswordChanged={refreshUserAfterPasswordChange}
+            hasPassword={user?.has_password}
+            onSuccess={refreshUserAfterPasswordChange}
           />
         </SidebarProvider>
       </SearchProvider>

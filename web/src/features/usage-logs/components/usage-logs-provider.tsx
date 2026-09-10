@@ -29,6 +29,14 @@ import type {
 } from '../types'
 
 export type LogsViewScope = LogsDataScope
+export type LogsViewAccess = 'self' | 'managed' | 'admin' | 'root'
+
+export function resolveLogsViewAccess(role: number, scope: LogsViewScope): LogsViewAccess {
+  if (scope === 'self') return 'self'
+  if (role >= ROLE.SUPER_ADMIN) return 'root'
+  if (role >= ROLE.ADMIN) return 'admin'
+  return role === ROLE.AGENT ? 'managed' : 'self'
+}
 
 interface UsageLogsContextValue {
   viewMode: UsageLogsViewMode
@@ -131,6 +139,8 @@ export function useLogsViewScope() {
 
   return {
     canManageScope: isAdmin || isAgent,
+    isRootView: dataScope === 'all' && role === ROLE.SUPER_ADMIN,
+    viewAccess: resolveLogsViewAccess(role, dataScope),
     isAdmin,
     isAgent,
     viewScope: dataScope,

@@ -58,6 +58,7 @@ const (
 	ChannelTypeAdvancedCustom = 58
 	ChannelTypeSub2API        = 59
 	ChannelTypeNewAPI         = 60
+	ChannelTypeTaskPlugin     = 61
 	ChannelTypeDummy          // this one is only for count, do not add any channel after this
 
 	ChannelTypeGenericVideo   = 10001
@@ -65,7 +66,6 @@ const (
 	ChannelTypeVVDance        = 10021
 	ChannelTypeECloudDance    = 10022
 	ChannelTypeBytePlusDance  = 10023
-	ChannelTypeHCAtom         = 10024
 	ChannelTypeSeedanceBearer = 10025
 )
 
@@ -131,8 +131,13 @@ var ChannelBaseURLs = map[int]string{
 	ChannelTypeVVDance:        "",
 	ChannelTypeECloudDance:    "",
 	ChannelTypeBytePlusDance:  "https://ark.ap-southeast.bytepluses.com/api/v3",
-	ChannelTypeHCAtom:         "",
 	ChannelTypeSeedanceBearer: "",
+}
+
+// GetChannelBaseURL returns the built-in base URL for a channel type.
+// Custom channel records continue to override it through Channel.BaseURL.
+func GetChannelBaseURL(channelType int) string {
+	return ChannelBaseURLs[channelType]
 }
 
 var ChannelTypeNames = map[int]string{
@@ -193,12 +198,12 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeAdvancedCustom: "Advanced Custom",
 	ChannelTypeSub2API:        "Sub2API",
 	ChannelTypeNewAPI:         "New API",
+	ChannelTypeTaskPlugin:     "Task Plugin",
 	ChannelTypeGenericVideo:   "GenericVideo",
 	ChannelTypeTurboVideo:     "TurboVideo",
 	ChannelTypeVVDance:        "VVDance",
 	ChannelTypeECloudDance:    "ECloudDance",
 	ChannelTypeBytePlusDance:  "Ark Seedance",
-	ChannelTypeHCAtom:         "HC Atom",
 	ChannelTypeSeedanceBearer: "Seedance",
 }
 

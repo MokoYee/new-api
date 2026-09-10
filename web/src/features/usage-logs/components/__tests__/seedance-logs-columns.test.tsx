@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { after, test } from 'node:test'
+import { afterAll, test } from 'vitest'
 
 import { Window } from 'happy-dom'
 
@@ -350,4 +350,4 @@ test('renders the Seedance total token count without thousands separators', asyn
   container.remove()
 })
 
-after(() => domWindow.close())
+afterAll(() => domWindow.close())

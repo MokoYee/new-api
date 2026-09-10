@@ -35,8 +35,8 @@ type AliParameters struct {
 
 type AliChatRequest struct {
 	Model      string        `json:"model"`
-	Input      AliInput      `json:"input,omitempty"`
-	Parameters AliParameters `json:"parameters,omitempty"`
+	Input      AliInput      `json:"input"`
+	Parameters AliParameters `json:"parameters"`
 }
 
 type AliEmbeddingRequest struct {
@@ -102,7 +102,7 @@ type AliOutput struct {
 			Role             string            `json:"role,omitempty"`
 			Content          []AliMediaContent `json:"content,omitempty"`
 			ReasoningContent string            `json:"reasoning_content,omitempty"`
-		} `json:"message,omitempty"`
+		} `json:"message"`
 	} `json:"choices,omitempty"`
 }
 
@@ -172,7 +172,7 @@ type AliResponse struct {
 type AliImageRequest struct {
 	Model          string             `json:"model"`
 	Input          any                `json:"input"`
-	Parameters     AliImageParameters `json:"parameters,omitempty"`
+	Parameters     AliImageParameters `json:"parameters"`
 	ResponseFormat string             `json:"response_format,omitempty"`
 }
 
@@ -229,7 +229,7 @@ type AliRerankInput struct {
 type AliRerankRequest struct {
 	Model      string              `json:"model"`
 	Input      AliRerankInput      `json:"input"`
-	Parameters AliRerankParameters `json:"parameters,omitempty"`
+	Parameters AliRerankParameters `json:"parameters"`
 }
 
 type AliRerankResponse struct {

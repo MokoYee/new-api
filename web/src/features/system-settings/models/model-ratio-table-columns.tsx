@@ -32,6 +32,8 @@ import {
   type ModelRow,
 } from './model-pricing-snapshots'
 
+export const TASK_PRICING_MODE_FILTER = 'tiered_expr_task'
+
 const filterBySelectedValues = (
   rowValue: unknown,
   filterValue: unknown
@@ -46,6 +48,7 @@ type BuildModelRatioColumnsOptions = {
   onCopy: (model: ModelRow) => void
   copyDisabled?: boolean
   deleteDisabled?: boolean
+  taskModelNames?: Set<string>
   t: (key: string) => string
 }
 
@@ -55,6 +58,7 @@ export function buildModelRatioColumns({
   onCopy,
   copyDisabled,
   deleteDisabled,
+  taskModelNames,
   t,
 }: BuildModelRatioColumnsOptions): ColumnDef<ModelRow>[] {
   return [
@@ -123,8 +127,17 @@ export function buildModelRatioColumns({
           className='-ml-1.5 px-0'
         />
       ),
-      filterFn: (row, id, value) =>
-        filterBySelectedValues(row.getValue(id), value),
+      filterFn: (row, id, value) => {
+        if (filterBySelectedValues(row.getValue(id), value)) return true
+        if (!Array.isArray(value) || !value.includes(TASK_PRICING_MODE_FILTER)) {
+          return false
+        }
+        return (
+          Boolean(taskModelNames?.has(row.original.name)) &&
+          row.original.billingMode === 'tiered_expr' &&
+          Boolean(row.original.billingExpr)
+        )
+      },
       meta: { label: t('Mode') },
     },
     {

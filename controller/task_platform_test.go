@@ -23,7 +23,6 @@ func TestPublicTaskPlatformHidesSeedanceAdapterType(t *testing.T) {
 		{name: "domestic adapter", channelType: constant.ChannelTypeVVDance},
 		{name: "cloud adapter", channelType: constant.ChannelTypeECloudDance},
 		{name: "byteplus adapter", channelType: constant.ChannelTypeBytePlusDance},
-		{name: "hc atom adapter", channelType: constant.ChannelTypeHCAtom},
 		{name: "seedanceBearer adapter", channelType: constant.ChannelTypeSeedanceBearer},
 	}
 

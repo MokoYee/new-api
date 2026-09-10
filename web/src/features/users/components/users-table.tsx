@@ -115,7 +115,7 @@ export function UsersTable() {
   })
   const groupOptions = useMemo(
     () =>
-      [...(groupsData?.data || [])]
+      (Array.isArray(groupsData?.data) ? [...groupsData.data] : [])
         .sort((left, right) => left.localeCompare(right))
         .map((group) => ({ value: group, label: group })),
     [groupsData?.data]

@@ -159,10 +159,7 @@ func GetSeedanceTaskUpstreamDetail(ctx context.Context, taskID string) (*Seedanc
 	}
 	info.ChannelMeta.ApiKey = key
 	adaptor.Init(info)
-	response, err := adaptor.FetchTask(baseURL, key, map[string]any{
-		"task_id": task.GetUpstreamTaskID(),
-		"action":  task.Action,
-	}, channel.GetSetting().Proxy)
+	response, err := adaptor.FetchTask(baseURL, key, task, channel.GetSetting().Proxy)
 	if err != nil {
 		return nil, &SeedanceUpstreamError{StatusCode: http.StatusBadGateway, Message: "upstream task query failed: " + err.Error(), Resource: "task", ResourceID: task.TaskID, ChannelID: task.ChannelId}
 	}

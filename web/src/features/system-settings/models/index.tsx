@@ -77,6 +77,7 @@ const defaultModelSettings: ModelSettings = {
   'retry_policy_setting.max_elapsed_seconds': 300,
   'monitor_setting.auto_test_channel_enabled': false,
   'monitor_setting.auto_test_channel_minutes': 10,
+  'monitor_setting.channel_test_concurrency': 1,
   'monitor_setting.channel_test_mode': 'scheduled_all',
   'channel_affinity_setting.enabled': false,
   'channel_affinity_setting.switch_on_success': true,

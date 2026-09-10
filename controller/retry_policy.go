@@ -160,7 +160,7 @@ func decideRelayRetry(c *gin.Context, info *relaycommon.RelayInfo, err *types.Ne
 		Elapsed:             elapsed,
 		MaxElapsed:          maxElapsed,
 		AffinityLocked:      c != nil && service.ShouldSkipRetryAfterChannelAffinityFailure(c),
-		SpecificChannel:     hasSpecificChannel(c),
+		SpecificChannel:     hasSpecificChannel(c) || channelConstraintsSuppressRetry(c),
 		LocalError:          localError,
 		HasHTTPResponse:     hasHTTPResponse,
 		UpstreamStatusCode:  statusCode,
@@ -196,6 +196,10 @@ func hasSpecificChannel(c *gin.Context) bool {
 	}
 	_, ok := c.Get("specific_channel_id")
 	return ok
+}
+
+func channelConstraintsSuppressRetry(c *gin.Context) bool {
+	return c != nil && service.GetChannelConstraints(c).SuppressesRetry()
 }
 
 func retrySafetyEnabled() bool {

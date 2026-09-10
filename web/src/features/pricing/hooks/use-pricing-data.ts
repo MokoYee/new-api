@@ -24,7 +24,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { getPricing } from '../api'
 
-export function usePricingData() {
+export function usePricingData(enabled = true) {
   const { status } = useStatus()
   const authScope = useAuthStore((state) => state.auth.user?.id ?? 'anonymous')
 
@@ -32,6 +32,7 @@ export function usePricingData() {
     queryKey: ['pricing', authScope],
     queryFn: getPricing,
     staleTime: 5 * 60 * 1000,
+    enabled,
   })
 
   // Ensure rates never reach zero to prevent division errors
