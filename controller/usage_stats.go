@@ -112,6 +112,16 @@ type usageSelfTotals struct {
 	FirstResponseTimeSum int64 `json:"first_response_time_sum"`
 }
 
+// GetUsageStatsUserOptions 复用统计授权，仅向筛选框投影最小用户信息。
+func GetUsageStatsUserOptions(c *gin.Context) {
+	options, err := model.SearchUsageStatsUserOptions(c.Request.Context(), c.Query("keyword"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, options)
+}
+
 func GetUsageChannelStats(c *gin.Context) {
 	query, err := parseUsageStatsQuery(c, false)
 	if err != nil {
