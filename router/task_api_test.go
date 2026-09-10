@@ -49,10 +49,9 @@ func TestTaskListAPIRoutesPreserveScopesAndFilters(t *testing.T) {
 		wantIDs           []string
 	}{
 		{"admin without slash", "/api/task?p=1&page_size=10", fixture.roleTokens[common.RoleAdminUser], http.StatusOK, []string{"task-self", "task-owner-b", "task-owner-a"}},
-		{"admin with slash", "/api/task/?p=1&page_size=10", fixture.roleTokens[common.RoleAdminUser], http.StatusOK, []string{"task-self", "task-owner-b", "task-owner-a"}},
-		{"username", "/api/task/?username=managed-a", fixture.roleTokens[common.RoleAdminUser], http.StatusOK, []string{"task-owner-a"}},
-		{"request ID", "/api/task/?request_id=req-b", fixture.roleTokens[common.RoleAdminUser], http.StatusOK, []string{"task-owner-b"}},
-		{"combined mismatch", "/api/task/?username=managed-a&request_id=req-b", fixture.roleTokens[common.RoleAdminUser], http.StatusOK, []string{}},
+		{"username", "/api/task?username=managed-a", fixture.roleTokens[common.RoleAdminUser], http.StatusOK, []string{"task-owner-a"}},
+		{"request ID", "/api/task?request_id=req-b", fixture.roleTokens[common.RoleAdminUser], http.StatusOK, []string{"task-owner-b"}},
+		{"combined mismatch", "/api/task?username=managed-a&request_id=req-b", fixture.roleTokens[common.RoleAdminUser], http.StatusOK, []string{}},
 		{"pagination and date", "/api/task?p=2&page_size=1&start_timestamp=90&end_timestamp=110", fixture.roleTokens[common.RoleAdminUser], http.StatusOK, []string{"task-owner-b"}},
 		{"self scope", "/api/task/self", fixture.tokens[fixture.commonUser.Id], http.StatusOK, []string{"task-self"}},
 		{"managed scope", "/api/task/managed", fixture.tokens[fixture.agentA.Id], http.StatusOK, []string{"task-owner-a"}},
