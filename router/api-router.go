@@ -407,7 +407,10 @@ func SetApiRouter(router *gin.Engine) {
 		{
 			taskRoute.GET("/self", middleware.UserAuth(), controller.GetUserTask)
 			taskRoute.GET("/managed", middleware.AgentAuth(), controller.GetManagedTask)
+			// 面板使用无尾斜杠路径，直接注册以免依赖网关的重定向处理。
+			taskRoute.GET("", middleware.AdminAuth(), controller.GetAllTask)
 			taskRoute.GET("/", middleware.AdminAuth(), controller.GetAllTask)
+			taskRoute.GET("/:task_id/artifacts", middleware.UserAuth(), controller.GetDashboardTaskArtifacts)
 		}
 		seedanceTaskLogRoute := apiRouter.Group("/seedance-task-log")
 		{

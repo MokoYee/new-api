@@ -168,6 +168,28 @@ test('quota saturation remains first and only billing adds to the counter', () =
   expect(preview.textContent).toBe('Quota clamped+1')
 })
 
+test.each([false, true])('shows recorded rc23 tier prices for task=%s', (isTask) => {
+  const expression = 'len <= 272000 ? tier("standard", p * 2 + c * 12 + cr * 0.2 + cc * 2.5) : len > 272000 ? tier("long_context", p * 4 + c * 18 + cr * 0.4 + cc * 5) : p * 0 + c * 0'
+  const preview = renderPreview({
+    is_task: isTask,
+    billing_mode: 'tiered_expr',
+    expr_b64: btoa(expression),
+    matched_tier: 'standard',
+  })
+  expect(preview).toHaveTextContent('standard · $2 / $12/M')
+  expect(preview).not.toHaveTextContent('No matching results')
+})
+
+test('keeps the recorded tier visible when its unit prices cannot be parsed', () => {
+  const preview = renderPreview({
+    billing_mode: 'tiered_expr',
+    expr_b64: btoa('tier("standard", max(p * 2 + c * 12, 100))'),
+    matched_tier: 'standard',
+  })
+  expect(preview).toHaveTextContent('Dynamic Pricing · standard')
+  expect(preview).not.toHaveTextContent('No matching results')
+})
+
 test.each([true, false])(
   'plugin information in the opened dialog respects admin=%s',
   async (isAdmin) => {
@@ -272,6 +294,8 @@ test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
       expr_b64: Buffer.from(expression).toString('base64'),
       matched_tier: scenario === 'unknown tier' ? 'old' : 'music',
     })
-    expect(preview.textContent).toBe('Dynamic Pricing · No matching results')
+    expect(preview.textContent).toBe(
+      `Dynamic Pricing · ${scenario === 'unknown tier' ? 'old' : 'music'}`
+    )
   }
 )

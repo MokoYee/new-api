@@ -342,7 +342,16 @@ export function parseTiersFromExpr(exprStr: string): ParsedTier[] {
       tiers.push({ ...prices, label: m[2], conditions })
       end = tierRe.lastIndex
     }
-    if (body.slice(end).trim() || tiers.at(-1)?.conditions.length) return []
+    const remainder = body.slice(end).trim()
+    if (tiers.at(-1)?.conditions.length) {
+      // rc23 可视化表单会生成未命名的线性兜底项，展示时保留它的真实单价。
+      if (!remainder.startsWith(':')) return []
+      const prices = parseTierBody(unwrapOuterParens(remainder.slice(1).trim()))
+      if (!prices) return []
+      tiers.push({ ...prices, label: '', conditions: [] })
+    } else if (remainder) {
+      return []
+    }
     return tiers
   } catch {
     return []
