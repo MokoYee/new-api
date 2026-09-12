@@ -24,6 +24,7 @@ import {
   MJ_TASK_TYPE_MAPPINGS,
   MJ_STATUS_MAPPINGS,
   MJ_SUBMIT_RESULT_MAPPINGS,
+  TASK_ACTIONS,
   TASK_ACTION_MAPPINGS,
   TASK_STATUS_MAPPINGS,
   TASK_PLATFORM_MAPPINGS,
@@ -59,6 +60,32 @@ export const mjSubmitResultMapper = createStatusMapper(
  * Task action type mapper
  */
 export const taskActionMapper = createStatusMapper(TASK_ACTION_MAPPINGS)
+
+const TASK_ACTION_ALIASES: Record<string, string> = {
+  [TASK_ACTIONS.GENERATE]: 'image_to_video',
+  [TASK_ACTIONS.TEXT_GENERATE]: 'text_to_video',
+  [TASK_ACTIONS.FIRST_TAIL_GENERATE]: 'first_tail_to_video',
+  [TASK_ACTIONS.REFERENCE_GENERATE]: 'reference_to_video',
+  [TASK_ACTIONS.REMIX_GENERATE]: 'remix',
+}
+
+/**
+ * Normalize old persisted task actions to the official rc36 vocabulary.
+ * Old records remain readable while new DTOs can use canonical action names.
+ */
+export function normalizeTaskAction(action: string): string {
+  return TASK_ACTION_ALIASES[action] ?? action
+}
+
+export function isVideoTaskAction(action: string): boolean {
+  return [
+    'image_to_video',
+    'text_to_video',
+    'first_tail_to_video',
+    'reference_to_video',
+    'remix',
+  ].includes(normalizeTaskAction(action))
+}
 
 /**
  * Task status mapper

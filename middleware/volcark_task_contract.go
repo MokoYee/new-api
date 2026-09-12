@@ -65,6 +65,8 @@ func VolcArkTaskContract() gin.HandlerFunc {
 		originalWriter := c.Writer
 		capture := &volcArkTaskResponseWriter{ResponseWriter: originalWriter}
 		c.Writer = capture
+		// 异常退出时交还真实响应器，避免全局兜底写进未刷出的临时缓冲区。
+		defer func() { c.Writer = originalWriter }()
 		c.Next()
 		c.Writer = originalWriter
 

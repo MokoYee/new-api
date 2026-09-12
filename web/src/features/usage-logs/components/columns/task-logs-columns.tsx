@@ -28,8 +28,13 @@ import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { TASK_ACTIONS, TASK_STATUS } from '../../constants'
-import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
+import { TASK_STATUS } from '../../constants'
+import {
+  isVideoTaskAction,
+  normalizeTaskAction,
+  taskActionMapper,
+  taskStatusMapper,
+} from '../../lib/mappers'
 import type { TaskLog } from '../../types'
 import {
   AudioPreviewDialog,
@@ -317,7 +322,8 @@ export function useTaskLogsColumns(
               </div>
             ) : null}
             <span className='text-muted-foreground/60 truncate text-[11px]'>
-              {t(platformLabel)} · {t(taskActionMapper.getLabel(log.action))}
+              {t(platformLabel)} ·{' '}
+              {t(taskActionMapper.getLabel(normalizeTaskAction(log.action)))}
             </span>
           </div>
         )
@@ -401,12 +407,7 @@ export function useTaskLogsColumns(
           }
         }
 
-        const isVideoTask =
-          log.action === TASK_ACTIONS.GENERATE ||
-          log.action === TASK_ACTIONS.TEXT_GENERATE ||
-          log.action === TASK_ACTIONS.FIRST_TAIL_GENERATE ||
-          log.action === TASK_ACTIONS.REFERENCE_GENERATE ||
-          log.action === TASK_ACTIONS.REMIX_GENERATE
+        const isVideoTask = isVideoTaskAction(log.action)
         const isSuccess = status === TASK_STATUS.SUCCESS
         const videoUrl = resolveTaskVideoPreviewURL(log)
 

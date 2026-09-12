@@ -26,7 +26,11 @@ import { Label } from '@/components/ui/label'
 import { formatLogQuota, formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
-import { taskActionMapper, taskStatusMapper } from '../../lib/mappers'
+import {
+  normalizeTaskAction,
+  taskActionMapper,
+  taskStatusMapper,
+} from '../../lib/mappers'
 import { resolveTaskDetailAccess } from '../../lib/task-details'
 import type { TaskLog } from '../../types'
 import { PluginAuthorLink } from '../plugin-author-link'
@@ -119,7 +123,9 @@ export function TaskDetailsDialog(props: TaskDetailsDialogProps) {
           <DetailRow label={t('Platform')} value={props.log.platform} mono />
           <DetailRow
             label={t('Action')}
-            value={t(taskActionMapper.getLabel(props.log.action))}
+            value={t(
+              taskActionMapper.getLabel(normalizeTaskAction(props.log.action))
+            )}
           />
           <DetailRow
             label={t('Progress')}

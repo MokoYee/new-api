@@ -393,10 +393,11 @@ func finalizeGatewayTelemetry(c *gin.Context, info *relaycommon.RelayInfo, relay
 }
 
 func finishSuccessfulTelemetryAttempt(attempts []GatewayTelemetryAttempt, info *relaycommon.RelayInfo, requestStartedAt, finishedAt time.Time) []GatewayTelemetryAttempt {
-	if len(attempts) == 0 && info != nil && info.ChannelId > 0 {
+	channelID := info.GetChannelID()
+	if len(attempts) == 0 && channelID > 0 {
 		attempts = append(attempts, GatewayTelemetryAttempt{
 			AttemptIndex:        0,
-			ChannelID:           info.ChannelId,
+			ChannelID:           channelID,
 			StartedAt:           requestStartedAt.UnixMilli(),
 			ChannelAttemptCount: 1,
 		})
@@ -406,13 +407,13 @@ func finishSuccessfulTelemetryAttempt(attempts []GatewayTelemetryAttempt, info *
 	}
 	last := &attempts[len(attempts)-1]
 	if last.ErrorCode != "" || last.UpstreamStatusCode >= 400 || last.ClientStatusCode >= 400 {
-		if info == nil || info.ChannelId <= 0 || info.ChannelId == last.ChannelID {
+		if channelID <= 0 || channelID == last.ChannelID {
 			return attempts
 		}
 		attempts = append(attempts, GatewayTelemetryAttempt{
 			AttemptIndex:        last.AttemptIndex + 1,
 			RetryRound:          last.RetryRound + 1,
-			ChannelID:           info.ChannelId,
+			ChannelID:           channelID,
 			StartedAt:           finishedAt.UnixMilli(),
 			ChannelAttemptCount: 1,
 		})
@@ -524,10 +525,11 @@ func buildGatewayTelemetryRecord(c *gin.Context, state *gatewayTelemetryState, i
 		}
 	}
 	if info != nil && finalChannelID == 0 {
-		finalChannelID = info.ChannelId
-		initialChannelID = info.ChannelId
-		if info.ChannelId > 0 {
-			route = append(route, info.ChannelId)
+		// 预扣失败会早于 InitChannelMeta，不能直接读取嵌入指针上的 ChannelId。
+		finalChannelID = info.GetChannelID()
+		initialChannelID = finalChannelID
+		if finalChannelID > 0 {
+			route = append(route, finalChannelID)
 		}
 	}
 

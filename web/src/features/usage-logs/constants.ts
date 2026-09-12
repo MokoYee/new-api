@@ -304,6 +304,14 @@ export const TASK_ACTION_MAPPINGS: Record<string, StatusMapping> = {
     label: 'Video Remix',
     variant: 'blue',
   },
+  image_to_video: { label: 'Image to Video', variant: 'blue' },
+  text_to_video: { label: 'Text to Video', variant: 'blue' },
+  first_tail_to_video: {
+    label: 'First/Last Frame to Video',
+    variant: 'blue',
+  },
+  reference_to_video: { label: 'Reference Video', variant: 'blue' },
+  remix: { label: 'Video Remix', variant: 'blue' },
 }
 
 /**
@@ -344,7 +352,7 @@ export const LOG_CATEGORY_LABELS: Record<LogCategory, string> = {
   drawing: 'Drawing',
   task: 'Task',
   material: 'Material Logs',
-	seedance: 'Seedance Logs',
+  seedance: 'Seedance Logs',
 }
 
 // ============================================================================
