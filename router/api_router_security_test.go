@@ -125,6 +125,66 @@ func TestLegacyUserGroupsRouteRejectsAnonymousRequests(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
+// 覆盖实际前端使用的读取/保存方法，防止控制器存在却未注册到生产路由。
+func TestModelPricingRoutesRequireRootAndReachConfigHandlers(t *testing.T) {
+	fixture := setupAgentRouteSecurityFixture(t)
+	previousMaster := common.IsMasterNode
+	common.IsMasterNode = false
+	t.Cleanup(func() { common.IsMasterNode = previousMaster })
+	t.Setenv("LOG_SQL_DSN", "")
+	// 初始化模型层的方言列名，测试同样经过生产初始化入口。
+	require.NoError(t, model.InitLogDB())
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}, &model.AuditLog{}))
+	require.NoError(t, model.DB.Create(&model.Option{Key: "ModelPrice", Value: `{"route-pricing-model":0.25}`}).Error)
+	const target = "/api/option/model_pricing"
+	for _, method := range []string{http.MethodGet, http.MethodPatch, http.MethodPut} {
+		for _, tc := range []struct {
+			name, token string
+			status      int
+		}{
+			{"anonymous", "", http.StatusUnauthorized},
+			{"user", fixture.roleTokens[common.RoleCommonUser], http.StatusForbidden},
+			{"agent", fixture.roleTokens[common.RoleAgentUser], http.StatusForbidden},
+			{"admin", fixture.roleTokens[common.RoleAdminUser], http.StatusForbidden},
+		} {
+			t.Run(method+"/"+tc.name, func(t *testing.T) {
+				response := performSecurityJSONRequest(fixture.engine, tc.token, method, target, `{}`)
+				assert.Equal(t, tc.status, response.Code, response.Body.String())
+			})
+		}
+	}
+	rootToken := fixture.roleTokens[common.RoleRootUser]
+	response := performSecurityRequest(fixture.engine, rootToken, target+"?model=route-pricing-model")
+	require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	assert.Contains(t, response.Header().Get("Cache-Control"), "no-store")
+	var result struct {
+		Success bool                       `json:"success"`
+		Data    model.ModelPricingSnapshot `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+	require.True(t, result.Success)
+	require.Len(t, result.Data.Entries, 1)
+	assert.Equal(t, "route-pricing-model", result.Data.Entries[0].ModelName)
+	assert.Equal(t, 0.25, result.Data.Entries[0].Configured["ModelPrice"])
+	assert.NotEmpty(t, result.Data.Entries[0].Version)
+	assert.NotEmpty(t, result.Data.Options)
+
+	// PATCH 必须进入按模型版本校验的保存处理器，不能误用全量 PUT 的报文契约。
+	response = performSecurityJSONRequest(fixture.engine, rootToken, http.MethodPatch, target,
+		`{"changes":[{"model_name":"route-pricing-model","expected_version":"stale","pricing":{"ModelPrice":0.5}}]}`)
+	require.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), "model pricing changed")
+	var stored model.Option
+	require.NoError(t, model.DB.Where("key = ?", "ModelPrice").First(&stored).Error)
+	assert.JSONEq(t, `{"route-pricing-model":0.25}`, stored.Value)
+
+	response = performSecurityJSONRequest(fixture.engine, rootToken, http.MethodPatch, target, `{}`)
+	assert.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	response = performSecurityJSONRequest(fixture.engine, rootToken, http.MethodPut, target, `{}`)
+	assert.Equal(t, http.StatusBadRequest, response.Code, response.Body.String())
+	assert.Contains(t, response.Body.String(), "缺少公开倍率配置")
+}
+
 func TestAnonymousPerfMetricsResponseDisablesSharedCaching(t *testing.T) {
 	engine := newSecurityTestAPIRouter()
 
