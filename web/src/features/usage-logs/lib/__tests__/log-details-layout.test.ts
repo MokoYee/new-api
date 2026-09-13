@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
+
 import { describe, test } from 'vitest'
 
 import { getLogDetailsWidthClass } from '../log-details-layout'
@@ -46,13 +47,13 @@ describe('log details dialog width', () => {
     )
   })
 
-  test('reserves the wide dialog for tiered price tables', () => {
+  test('caps multi-column tier tables at a medium dialog width', () => {
     assert.equal(
       getLogDetailsWidthClass(
         true,
         'len <= 200000 ? tier("standard", p * 3 + c * 15) : tier("long", p * 6 + c * 22.5)'
       ),
-      'sm:max-w-4xl lg:max-w-5xl'
+      'sm:max-w-2xl'
     )
   })
 

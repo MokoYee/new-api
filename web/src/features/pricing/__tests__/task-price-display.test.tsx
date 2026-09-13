@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, render, screen, cleanup } from '@testing-library/react'
+import { act, render, screen, cleanup, within } from '@testing-library/react'
 import i18next from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -26,6 +26,7 @@ import { api } from '@/lib/api'
 import { DynamicPricingBreakdown } from '../components/dynamic-pricing-breakdown'
 import { ModelCard } from '../components/model-card'
 import { ModelDetailsContent } from '../components/model-details'
+import { ModelPriceCell } from '../components/model-price-cell'
 import { getTaskPricingDisplayTiers } from '../lib/task-matrix-display'
 import {
   hasSimpleTaskPricing,
@@ -60,12 +61,124 @@ const model: PricingModel = {
   },
 }
 const clients: QueryClient[] = []
+const legacyVideoExpression =
+  'param("resolution") == "4k" ? (param("input_has_video") == true ? tier("4k_video", c * 2.353) : tier("4k", c * 3.824)) : param("resolution") == "1080p" ? (param("input_has_video") == true ? tier("1080p_video", c * 4.559) : tier("1080p", c * 7.5)) : param("input_has_video") == true ? tier("480p_720p_video", c * 4.118) : tier("480p_720p", c * 6.765)'
 afterEach(async () => {
   cleanup()
   clients.forEach((client) => client.clear())
   clients.length = 0
   vi.restoreAllMocks()
   await i18next.changeLanguage('en')
+})
+
+const legacyVideoSchemas: (BillingUsageSchema | undefined)[] = [
+  undefined,
+  {},
+  { tokens: { type: 'number', unit: 'token' } },
+]
+it.each(legacyVideoSchemas)(
+  'renders legacy video base and group matrices with schema %j',
+  (schema) => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    clients.push(client)
+    render(
+      <QueryClientProvider client={client}>
+        <ModelDetailsContent
+          model={{
+            ...model,
+            model_name: 'seedance-2-5',
+            billing_expr: legacyVideoExpression,
+            billing_usage_schema: schema,
+            enable_groups: ['discount', 'free'],
+          }}
+          groupRatio={{ discount: 0.5, free: 0 }}
+          usableGroup={{
+            discount: { desc: '', ratio: 0.5 },
+            free: { desc: '', ratio: 0 },
+          }}
+          endpointMap={{}}
+          autoGroups={[]}
+          priceRate={1}
+          usdExchangeRate={7}
+          tokenUnit='M'
+        />
+      </QueryClientProvider>
+    )
+    expect(
+      screen.queryByText('Special billing expression')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(legacyVideoExpression)).not.toBeInTheDocument()
+    const matrices = screen.getAllByRole('table', {
+      name: 'Video pricing matrix',
+    })
+    expect(matrices).toHaveLength(3)
+    expect(within(matrices[0]).getByText('$7.5')).toBeVisible()
+    expect(within(matrices[1]).getByText('$3.75')).toBeVisible()
+    expect(within(matrices[2]).getAllByText('$0')).toHaveLength(6)
+    expect(within(matrices[0]).getByText('480p_720p')).toBeVisible()
+  }
+)
+
+it('highlights only the recorded video price and preserves multiplier outcomes with schema metadata', () => {
+  render(
+    <DynamicPricingBreakdown
+      compact
+      billingExpr={legacyVideoExpression}
+      usageSchema={{}}
+      matchedTierLabel='480p_720p'
+      requestRules={[
+        {
+          cond: 'param("service_tier") == "fast"',
+          multiplier: 2,
+          matched: true,
+        },
+        {
+          cond: 'param("service_tier") == "priority"',
+          multiplier: 2,
+          matched: false,
+        },
+      ]}
+    />
+  )
+  const matrix = screen.getByRole('table', { name: 'Video pricing matrix' })
+  const matchedPrice = within(matrix).getByText('Matched').closest('td')
+  expect(matchedPrice).toHaveTextContent('$6.765')
+  expect(within(matrix).getAllByText('Matched')).toHaveLength(1)
+  const rules = screen.getAllByRole('listitem')
+  expect(rules[0]).toHaveTextContent('Matched')
+  expect(rules[1]).toHaveTextContent('Not matched')
+})
+
+it('keeps video K-unit prices and recharge conversion consistent across summaries and matrices', () => {
+  const videoModel: PricingModel = {
+    ...model,
+    billing_expr: legacyVideoExpression,
+    billing_usage_schema: {},
+  }
+  const options = {
+    tokenUnit: 'K' as const,
+    showRechargePrice: true,
+    priceRate: 2,
+    usdExchangeRate: 4,
+  }
+  const { container } = render(
+    <ModelPriceCell model={videoModel} options={options} />
+  )
+  expect(container).toHaveTextContent('1K')
+  expect(container).not.toHaveTextContent('1M token')
+  expect(container).toHaveTextContent('0.001912')
+  render(
+    <DynamicPricingBreakdown
+      billingExpr={legacyVideoExpression}
+      usageSchema={{}}
+      taskPriceOptions={options}
+    />
+  )
+  const table = screen.getByRole('table', { name: 'Video pricing matrix' })
+  expect(within(table).getByText('$0.00375')).toBeVisible()
 })
 
 it('shows one standard task price and a localized group price without duplicate tiers', async () => {

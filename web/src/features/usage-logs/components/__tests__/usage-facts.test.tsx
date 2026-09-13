@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import i18next from 'i18next'
 import { afterEach, beforeAll, describe, expect, test } from 'vitest'
 
@@ -64,14 +64,18 @@ function makeLog(other: LogOtherData): UsageLog {
   }
 }
 
-function renderDetails(other: LogOtherData): QueryClient {
+function renderDetails(
+  other: LogOtherData,
+  isAdmin = false,
+  logOverrides: Partial<UsageLog> = {}
+): QueryClient {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   const freshAt = Date.now() + 60_000
   queryClient.setQueryData(['status'], {}, { updatedAt: freshAt })
   queryClient.setQueryData(
-    ['pricing'],
+    ['pricing', 'anonymous'],
     { data: [], vendors: [] },
     { updatedAt: freshAt }
   )
@@ -79,8 +83,8 @@ function renderDetails(other: LogOtherData): QueryClient {
   render(
     <QueryClientProvider client={queryClient}>
       <DetailsDialog
-        log={makeLog(other)}
-        isAdmin={false}
+        log={{ ...makeLog(other), ...logOverrides }}
+        isAdmin={isAdmin}
         isRoot={false}
         open
         onOpenChange={() => undefined}
@@ -151,6 +155,71 @@ describe('usage facts billing details', () => {
 
     expect(screen.getByText('Matched Tier')).toBeInTheDocument()
     expect(screen.queryByText(expression)).toBeNull()
+  })
+
+  test.each([
+    { event: 'precharge', type: 2, settlement: {} },
+    {
+      event: 'additional charge',
+      type: 2,
+      settlement: { pre_consumed_quota: 1000, actual_quota: 1500 },
+    },
+    {
+      event: 'refund',
+      type: 6,
+      settlement: { pre_consumed_quota: 1000, actual_quota: 500 },
+    },
+  ])(
+    'keeps $event business details while hiding unsupported source expressions',
+    ({ type, settlement }) => {
+      const expression = 'tier("custom", max(c * 7, 100))'
+      queryClients.push(
+        renderDetails(
+          {
+            is_task: true,
+            task_id: 'task-video-fixture',
+            billing_mode: 'tiered_expr',
+            expr_b64: btoa(expression),
+            matched_tier: 'custom',
+            ...settlement,
+          },
+          false,
+          { type }
+        )
+      )
+      expect(screen.queryByText(expression)).not.toBeInTheDocument()
+      expect(screen.getByText('task-video-fixture')).toBeVisible()
+      if (type === 2) expect(rowValue('Matched Tier')).toBe('custom')
+      if ('actual_quota' in settlement) {
+        expect(rowValue('Pre-consumed')).toBe('$0.002')
+        expect(rowValue('Actual cost')).toBe(type === 6 ? '$0.001' : '$0.003')
+        const settlementSection =
+          screen.getByText('Task settlement').parentElement
+        if (!settlementSection) {
+          throw new Error('Task settlement section is missing')
+        }
+        expect(
+          within(settlementSection).getByText(
+            type === 6 ? 'Refund' : 'Additional charge'
+          ).nextElementSibling
+        ).toHaveTextContent('$0.001')
+      }
+    }
+  )
+
+  test('retains unsupported source expressions for administrator audit', () => {
+    const expression = 'tier("custom", max(c * 7, 100))'
+    queryClients.push(
+      renderDetails(
+        {
+          billing_mode: 'tiered_expr',
+          expr_b64: btoa(expression),
+          matched_tier: 'custom',
+        },
+        true
+      )
+    )
+    expect(screen.getByText(expression)).toBeVisible()
   })
 
   test('does not render usage parameter rows when usage_facts is absent', () => {

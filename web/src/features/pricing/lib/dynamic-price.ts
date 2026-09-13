@@ -97,6 +97,7 @@ export type DynamicPricingSummary = {
   primaryEntries: DynamicPriceEntry[]
   secondaryEntries: DynamicPriceEntry[]
   isTaskUsage: boolean
+  videoPricing?: VideoPricingConfig
 }
 
 export function getTaskUsageQuantityUnitLabelKey(
@@ -421,6 +422,9 @@ function buildVideoPriceEntries(
   config: VideoPricingConfig,
   options: DynamicPriceOptions
 ): DynamicPriceEntry[] {
+  const outputVariable = BILLING_PRICING_VARS.find(
+    (variable) => variable.key === 'c'
+  )
   return config.rows.flatMap((row) => {
     const resolution = row.resolution || 'Other'
     return [
@@ -434,6 +438,7 @@ function buildVideoPriceEntries(
         formatted: formatDynamicUnitPrice(row.withVideoUnitCost, options),
         unit: 'token' as const,
         isPrimary: true,
+        variable: outputVariable,
       },
       {
         key: `video-${resolution}-without-video`,
@@ -445,6 +450,7 @@ function buildVideoPriceEntries(
         formatted: formatDynamicUnitPrice(row.withoutVideoUnitCost, options),
         unit: 'token' as const,
         isPrimary: true,
+        variable: outputVariable,
       },
     ]
   })
@@ -537,6 +543,7 @@ export function getDynamicPricingSummary(
       primaryEntries: entries,
       secondaryEntries: [],
       isTaskUsage: false,
+      videoPricing: videoConfig,
     }
   }
 

@@ -92,7 +92,10 @@ import type {
   PricingModel,
   TokenUnit,
 } from '../types'
-import { DynamicPricingBreakdown } from './dynamic-pricing-breakdown'
+import {
+  DynamicPricingBreakdown,
+  VideoPricingMatrix,
+} from './dynamic-pricing-breakdown'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelDetailsApi } from './model-details-api'
 import { ModelDetailsPerformance } from './model-details-performance'
@@ -1020,6 +1023,43 @@ function GroupPricingSection(props: {
       groupRatioMultiplier: 1,
     })
 
+    const videoPricing = fixedPricingSummary?.videoPricing
+    if (videoPricing) {
+      return (
+        <section className='max-w-full min-w-0'>
+          <SectionTitle>{t('Pricing by Group')}</SectionTitle>
+          <AutoGroupChain model={props.model} autoGroups={props.autoGroups} />
+          <div className='space-y-3'>
+            {availableGroups.map((group) => (
+              <div
+                key={group}
+                className='min-w-0 overflow-hidden rounded-lg border'
+              >
+                <div className='bg-muted/20 flex items-center justify-between gap-3 border-b px-3 py-2'>
+                  <GroupBadge group={group} size='sm' />
+                  <span className='text-muted-foreground font-mono text-xs'>
+                    {props.groupRatio[group] ?? 1}x
+                  </span>
+                </div>
+                <div className='p-2'>
+                  <VideoPricingMatrix
+                    rows={videoPricing.rows}
+                    priceOptions={{
+                      tokenUnit: props.tokenUnit,
+                      groupRatioMultiplier: props.groupRatio[group] ?? 1,
+                      showRechargePrice,
+                      priceRate: props.priceRate,
+                      usdExchangeRate: props.usdExchangeRate,
+                    }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )
+    }
+
     if (fixedPricingSummary && fixedPricingSummary.pricingUnit !== 'token') {
       const formattedPricesByGroup = new Map(
         availableGroups.map((group) => {
@@ -1461,22 +1501,24 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
 
           <section className='bg-card/60 space-y-5 rounded-xl border p-4 shadow-sm'>
             <SectionTitle>{t('Pricing')}</SectionTitle>
-            {(showBasePrices || dynamicSummary?.pricingUnit !== 'token') && (
-              <PriceSection
-                model={props.model}
-                priceRate={props.priceRate}
-                usdExchangeRate={props.usdExchangeRate}
-                tokenUnit={props.tokenUnit}
-                showRechargePrice={showRechargePrice}
-              />
-            )}
+            {!dynamicSummary?.videoPricing &&
+              (showBasePrices || dynamicSummary?.pricingUnit !== 'token') && (
+                <PriceSection
+                  model={props.model}
+                  priceRate={props.priceRate}
+                  usdExchangeRate={props.usdExchangeRate}
+                  tokenUnit={props.tokenUnit}
+                  showRechargePrice={showRechargePrice}
+                />
+              )}
             {isDynamic &&
-              !simpleTaskPricing &&
+              (Boolean(dynamicSummary?.videoPricing) || !simpleTaskPricing) &&
               dynamicSummary?.pricingUnit === 'token' && (
                 <DynamicPricingBreakdown
                   billingExpr={props.model.billing_expr}
                   usageSchema={props.model.billing_usage_schema}
                   taskPriceOptions={{
+                    tokenUnit: props.tokenUnit,
                     showRechargePrice,
                     priceRate: props.priceRate,
                     usdExchangeRate: props.usdExchangeRate,

@@ -34,6 +34,7 @@ import {
   MATCH_LT,
   MATCH_RANGE,
   SOURCE_TIME,
+  normalizeTierLabel,
   parseTiersFromExpr,
   requestRuleGroupsFromTrace,
   splitBillingExprAndRequestRules,
@@ -90,9 +91,11 @@ type DynamicPricingBreakdownProps = {
   /** 是否在无法解析结构化计费时显示原始表达式。 */
   showExpression?: boolean
   usageSchema?: BillingUsageSchema
-  taskPriceOptions?: Pick<
-    DynamicPriceOptions,
-    'showRechargePrice' | 'priceRate' | 'usdExchangeRate'
+  taskPriceOptions?: Partial<
+    Pick<
+      DynamicPriceOptions,
+      'showRechargePrice' | 'priceRate' | 'usdExchangeRate' | 'tokenUnit'
+    >
   >
   /**
    * Settlement usage facts from the consume log. Used to highlight the
@@ -114,41 +117,85 @@ type BreakdownPriceField = {
 
 export function VideoPricingMatrix(props: {
   rows: VideoPricingRow[]
-  taskPriceOptions?: Pick<
-    DynamicPriceOptions,
-    'showRechargePrice' | 'priceRate' | 'usdExchangeRate'
-  >
-  t: (key: string) => string
+  priceOptions?: DynamicPriceOptions
+  matchedTierLabel?: string | null
 }) {
+  const { t } = useTranslation()
+  const options = props.priceOptions ?? { tokenUnit: 'M' }
+  const matchedTier = normalizeTierLabel(props.matchedTierLabel ?? undefined)
   return (
-    <div className='grid max-w-full min-w-0 gap-1.5 overflow-hidden'>
-      <div className='text-muted-foreground grid min-w-0 grid-cols-3 gap-2 px-3 text-xs font-medium'>
-        <span>{props.t('Resolution')}</span>
-        <span className='break-words'>{props.t('With video')}</span>
-        <span className='break-words'>{props.t('Without video')}</span>
-      </div>
-      {props.rows.map((row) => (
-        <div
-          key={row.resolution || 'fallback'}
-          className='bg-muted/50 grid min-w-0 grid-cols-3 gap-2 rounded-md px-3 py-2 text-xs'
-        >
-          <span className='min-w-0 font-medium break-words'>
-            {row.resolution || props.t('Other cases')}
-          </span>
-          <span className='min-w-0 font-mono break-words tabular-nums'>
-            {formatDynamicUnitPrice(row.withVideoUnitCost, {
-              tokenUnit: 'M',
-              ...props.taskPriceOptions,
-            })}
-          </span>
-          <span className='min-w-0 font-mono break-words tabular-nums'>
-            {formatDynamicUnitPrice(row.withoutVideoUnitCost, {
-              tokenUnit: 'M',
-              ...props.taskPriceOptions,
-            })}
-          </span>
-        </div>
-      ))}
+    <div className='max-w-full min-w-0 space-y-1.5'>
+      <StaticDataTable
+        className='max-w-full min-w-0 rounded-none border-0'
+        tableProps={{ 'aria-label': t('Video pricing matrix') }}
+        tableClassName='table-fixed [&_tbody>tr]:h-10 [&_td]:text-xs [&_th]:text-xs'
+        headerRowClassName='hover:bg-transparent'
+        data={props.rows}
+        getRowKey={(_row, index) => index}
+        columns={[
+          {
+            id: 'resolution',
+            header: t('Resolution'),
+            className: 'whitespace-normal break-words',
+            cellClassName: 'whitespace-normal [overflow-wrap:anywhere]',
+            cell: (row) => (
+              <>
+                <span>{row.resolution || t('Other cases')}</span>
+                {!row.resolution && (
+                  <span className='text-muted-foreground block'>
+                    {row.withoutVideoTier}
+                  </span>
+                )}
+              </>
+            ),
+          },
+          ...(['with', 'without'] as const).map((input) => ({
+            id: input,
+            header: input === 'with' ? t('With video') : t('Without video'),
+            className: 'text-right whitespace-normal break-words',
+            cellClassName: (row: VideoPricingRow) =>
+              cn(
+                'text-right whitespace-normal [overflow-wrap:anywhere]',
+                matchedTier &&
+                  matchedTier ===
+                    normalizeTierLabel(
+                      input === 'with'
+                        ? row.withVideoTier
+                        : row.withoutVideoTier
+                    ) &&
+                  'bg-emerald-500/10'
+              ),
+            cell: (row: VideoPricingRow) => {
+              const tier =
+                input === 'with' ? row.withVideoTier : row.withoutVideoTier
+              const price =
+                input === 'with'
+                  ? row.withVideoUnitCost
+                  : row.withoutVideoUnitCost
+              const matched =
+                matchedTier !== '' && matchedTier === normalizeTierLabel(tier)
+              return (
+                <div className='flex min-w-0 flex-wrap items-center justify-end gap-1'>
+                  <span className='font-mono'>
+                    {formatDynamicUnitPrice(price, options)}
+                  </span>
+                  {matched && (
+                    <Badge
+                      variant='secondary'
+                      className='bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    >
+                      {t('Matched')}
+                    </Badge>
+                  )}
+                </div>
+              )
+            },
+          })),
+        ]}
+      />
+      <p className='text-muted-foreground text-xs'>
+        {t('Prices shown per')} {options.tokenUnit === 'K' ? '1K' : '1M'} tokens
+      </p>
     </div>
   )
 }
@@ -420,7 +467,8 @@ export function DynamicPricingBreakdown({
   const hasFixedPricing = hasImagePricing || hasPerSecondVideoPricing
   const hasTiers = tiers.length > 0 && !hasFixedPricing
   const hasRules = ruleGroups.length > 0
-  const videoConfig = !usageSchema ? tryParseVideoPricingConfig(expr) : null
+  // 素材视频的 param/c 表达式以语法识别，附带的插件用量元数据不能覆盖它。
+  const videoConfig = tryParseVideoPricingConfig(expr)
 
   if (!expr) return null
 
@@ -434,8 +482,8 @@ export function DynamicPricingBreakdown({
         )}
         <VideoPricingMatrix
           rows={videoConfig.rows}
-          taskPriceOptions={taskPriceOptions}
-          t={t}
+          priceOptions={{ tokenUnit: 'M', ...taskPriceOptions }}
+          matchedTierLabel={matchedTierLabel}
         />
         {hasRules && (
           <div className='mt-3'>
@@ -482,6 +530,11 @@ export function DynamicPricingBreakdown({
               {expr}
             </code>
           </>
+        )}
+        {!showExpression && (
+          <p className='text-muted-foreground text-xs'>
+            {t('Prices vary by usage tier and request conditions')}
+          </p>
         )}
       </section>
     )
@@ -545,7 +598,7 @@ export function DynamicPricingBreakdown({
   const mobileTierKeyOccurrences = new Map<string, number>()
 
   return (
-    <section className={cn('min-w-0', !compact && 'py-3 sm:py-4')}>
+    <section className={cn('min-w-0 max-w-full', !compact && 'py-3 sm:py-4')}>
       {!compact && !usageSchema && (
         <div className='mb-3 flex items-start gap-2 sm:mb-4'>
           <span className='mt-0.5 inline-flex size-6 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shadow-sm dark:bg-amber-500/20 dark:text-amber-300'>
@@ -705,7 +758,7 @@ export function DynamicPricingBreakdown({
             })}
           </div>
           <StaticDataTable
-            className='hidden rounded-none border-0 sm:block'
+            className='hidden max-w-full min-w-0 rounded-none border-0 sm:block'
             tableClassName={
               compact
                 ? '[&_tbody>tr]:h-10 [&_td]:text-xs [&_td_*]:text-xs [&_th]:text-xs [&_th_*]:text-xs'
