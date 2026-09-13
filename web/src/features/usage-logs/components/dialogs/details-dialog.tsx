@@ -1154,6 +1154,7 @@ export function DetailsDialog(props: DetailsDialogProps) {
           <DetailSection label={t('Dynamic Pricing')}>
             <DynamicPricingBreakdown
               compact
+              showExpression={props.isAdmin}
               billingExpr={billingExpr}
               matchedTierLabel={other.matched_tier}
               requestRules={other.request_rules}

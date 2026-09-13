@@ -435,7 +435,8 @@ export function tryParseVideoPricingConfig(
   exprStr: string | null | undefined
 ): VideoPricingConfig | null {
   if (!exprStr) return null
-  const body = stripExpressionVersion(exprStr)
+  const { billingExpr } = splitBillingExprAndRequestRules(exprStr)
+  const body = stripOuterParentheses(stripExpressionVersion(billingExpr))
   const rows: VideoPricingRow[] = []
   let remaining = body
 

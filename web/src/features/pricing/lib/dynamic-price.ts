@@ -44,8 +44,10 @@ import {
 import {
   tryParsePerSecondVideoPricingConfig,
   tryParseSeedreamPricingConfig,
+  tryParseVideoPricingConfig,
   type PerSecondVideoPricingConfig,
   type SeedreamPricingConfig,
+  type VideoPricingConfig,
 } from './tier-expr'
 
 export type DynamicPriceOptions = {
@@ -415,6 +417,39 @@ function buildPerSecondVideoPriceEntries(
   }))
 }
 
+function buildVideoPriceEntries(
+  config: VideoPricingConfig,
+  options: DynamicPriceOptions
+): DynamicPriceEntry[] {
+  return config.rows.flatMap((row) => {
+    const resolution = row.resolution || 'Other'
+    return [
+      {
+        key: `video-${resolution}-with-video`,
+        field: `video:${resolution}:with-video`,
+        label: `${resolution} · ${row.withVideoTier}`,
+        shortLabel: `${resolution} · ${row.withVideoTier}`,
+        labelKind: 'schema' as const,
+        value: row.withVideoUnitCost,
+        formatted: formatDynamicUnitPrice(row.withVideoUnitCost, options),
+        unit: 'token' as const,
+        isPrimary: true,
+      },
+      {
+        key: `video-${resolution}-without-video`,
+        field: `video:${resolution}:without-video`,
+        label: `${resolution} · ${row.withoutVideoTier}`,
+        shortLabel: `${resolution} · ${row.withoutVideoTier}`,
+        labelKind: 'schema' as const,
+        value: row.withoutVideoUnitCost,
+        formatted: formatDynamicUnitPrice(row.withoutVideoUnitCost, options),
+        unit: 'token' as const,
+        isPrimary: true,
+      },
+    ]
+  })
+}
+
 export function getPerSecondVideoDynamicPriceEntries(
   expression: string | null | undefined,
   options: DynamicPriceOptions
@@ -483,6 +518,24 @@ export function getDynamicPricingSummary(
       entries: fixedEntries,
       primaryEntries: fixedEntries.filter((entry) => entry.isPrimary),
       secondaryEntries: fixedEntries.filter((entry) => !entry.isPrimary),
+      isTaskUsage: false,
+    }
+  }
+
+  const videoConfig = tryParseVideoPricingConfig(rawExpression)
+  if (videoConfig) {
+    entries = buildVideoPriceEntries(videoConfig, options)
+    return {
+      tiers,
+      tier,
+      tierCount: videoConfig.rows.length,
+      hasRequestRules: hasDynamicRequestRules(model),
+      isSpecialExpression: false,
+      pricingUnit: 'token',
+      rawExpression,
+      entries,
+      primaryEntries: entries,
+      secondaryEntries: [],
       isTaskUsage: false,
     }
   }

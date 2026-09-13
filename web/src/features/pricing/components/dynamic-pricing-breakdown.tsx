@@ -46,16 +46,24 @@ import {
   type TierCondition,
 } from '../lib/billing-expr'
 import { isBreakdownTierMatched } from '../lib/breakdown-tier-match'
-import { getTaskPricingDisplayTiers } from '../lib/task-matrix-display'
-import { taskPriceLabel, taskPricingConditions } from '../lib/task-price-display'
-import type { BillingUsageSchema, BillingUsageUnit } from '../types'
 import {
+  formatDynamicUnitPrice,
   formatTaskUsageUnitPrice,
   type DynamicPriceLabelKind,
   type DynamicPriceOptions,
   getPerSecondVideoDynamicPriceEntries,
   getSeedreamDynamicPriceEntries,
 } from '../lib/dynamic-price'
+import { getTaskPricingDisplayTiers } from '../lib/task-matrix-display'
+import {
+  taskPriceLabel,
+  taskPricingConditions,
+} from '../lib/task-price-display'
+import {
+  tryParseVideoPricingConfig,
+  type VideoPricingRow,
+} from '../lib/tier-expr'
+import type { BillingUsageSchema, BillingUsageUnit } from '../types'
 
 type DynamicPricingBreakdownProps = {
   billingExpr: string | null | undefined
@@ -79,6 +87,8 @@ type DynamicPricingBreakdownProps = {
    * icon header and uses the dialog's small text sizes. Defaults to false.
    */
   compact?: boolean
+  /** 是否在无法解析结构化计费时显示原始表达式。 */
+  showExpression?: boolean
   usageSchema?: BillingUsageSchema
   taskPriceOptions?: Pick<
     DynamicPriceOptions,
@@ -100,6 +110,47 @@ type BreakdownPriceField = {
   labelKind: DynamicPriceLabelKind
   unit: BillingUsageUnit | 'request' | 'token'
   value: (tier: BreakdownTier) => number
+}
+
+export function VideoPricingMatrix(props: {
+  rows: VideoPricingRow[]
+  taskPriceOptions?: Pick<
+    DynamicPriceOptions,
+    'showRechargePrice' | 'priceRate' | 'usdExchangeRate'
+  >
+  t: (key: string) => string
+}) {
+  return (
+    <div className='grid max-w-full min-w-0 gap-1.5 overflow-hidden'>
+      <div className='text-muted-foreground grid min-w-0 grid-cols-3 gap-2 px-3 text-xs font-medium'>
+        <span>{props.t('Resolution')}</span>
+        <span className='break-words'>{props.t('With video')}</span>
+        <span className='break-words'>{props.t('Without video')}</span>
+      </div>
+      {props.rows.map((row) => (
+        <div
+          key={row.resolution || 'fallback'}
+          className='bg-muted/50 grid min-w-0 grid-cols-3 gap-2 rounded-md px-3 py-2 text-xs'
+        >
+          <span className='min-w-0 font-medium break-words'>
+            {row.resolution || props.t('Other cases')}
+          </span>
+          <span className='min-w-0 font-mono break-words tabular-nums'>
+            {formatDynamicUnitPrice(row.withVideoUnitCost, {
+              tokenUnit: 'M',
+              ...props.taskPriceOptions,
+            })}
+          </span>
+          <span className='min-w-0 font-mono break-words tabular-nums'>
+            {formatDynamicUnitPrice(row.withoutVideoUnitCost, {
+              tokenUnit: 'M',
+              ...props.taskPriceOptions,
+            })}
+          </span>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function breakdownPriceFieldLabel(
@@ -251,12 +302,71 @@ function nextOccurrenceKey(
   return `${baseKey}:${occurrence}`
 }
 
+function ConditionalMultiplierList(props: {
+  groups: RequestRuleGroup[]
+  compact: boolean
+  t: (key: string) => string
+}) {
+  const keyOccurrences = new Map<string, number>()
+  return (
+    <ul className='space-y-1.5'>
+      {props.groups.map((group) => {
+        const rowKey = nextOccurrenceKey(
+          `${JSON.stringify(group.conditions)}:${group.multiplier}`,
+          keyOccurrences
+        )
+        return (
+          <li
+            key={`group-${rowKey}`}
+            className={cn(
+              'flex min-w-0 items-center justify-between gap-3 rounded-md px-3 py-2',
+              group.matched === true
+                ? 'border border-emerald-500/30 bg-emerald-500/10'
+                : 'bg-muted/50'
+            )}
+          >
+            <span
+              className={cn(
+                'text-foreground min-w-0 break-all',
+                props.compact ? 'text-xs' : 'text-sm'
+              )}
+            >
+              {describeGroup(group, props.t)}
+            </span>
+            <span className='flex shrink-0 items-center gap-1.5'>
+              {group.matched !== undefined && (
+                <Badge
+                  variant='secondary'
+                  className={cn(
+                    group.matched
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                      : 'bg-muted text-muted-foreground'
+                  )}
+                >
+                  {props.t(group.matched ? 'Matched' : 'Not matched')}
+                </Badge>
+              )}
+              <Badge
+                variant='secondary'
+                className='bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300'
+              >
+                {group.multiplier}x
+              </Badge>
+            </span>
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 export function DynamicPricingBreakdown({
   billingExpr,
   matchedTierLabel,
   requestRules,
   hideCacheColumns = false,
   compact = false,
+  showExpression = true,
   usageSchema,
   taskPriceOptions,
   usageFacts,
@@ -302,19 +412,52 @@ export function DynamicPricingBreakdown({
   })
 
   const hasImagePricing = !usageSchema && imageEntries.length > 0
-  const hasPerSecondVideoPricing = !usageSchema && perSecondVideoEntries.length > 0
+  const hasPerSecondVideoPricing =
+    !usageSchema && perSecondVideoEntries.length > 0
   const fixedPriceEntries = hasPerSecondVideoPricing
     ? perSecondVideoEntries
     : imageEntries
   const hasFixedPricing = hasImagePricing || hasPerSecondVideoPricing
   const hasTiers = tiers.length > 0 && !hasFixedPricing
   const hasRules = ruleGroups.length > 0
+  const videoConfig = !usageSchema ? tryParseVideoPricingConfig(expr) : null
 
   if (!expr) return null
 
+  if (videoConfig) {
+    return (
+      <section className='max-w-full min-w-0 overflow-hidden'>
+        {!compact && (
+          <div className='text-foreground mb-2 text-sm font-semibold'>
+            {t('Video pricing matrix')}
+          </div>
+        )}
+        <VideoPricingMatrix
+          rows={videoConfig.rows}
+          taskPriceOptions={taskPriceOptions}
+          t={t}
+        />
+        {hasRules && (
+          <div className='mt-3'>
+            <div className='text-muted-foreground mb-1.5 text-xs font-medium'>
+              {t('Conditional multipliers')}
+            </div>
+            <ConditionalMultiplierList
+              groups={ruleGroups}
+              compact={compact}
+              t={t}
+            />
+          </div>
+        )}
+      </section>
+    )
+  }
+
   if (!hasTiers && !hasFixedPricing) {
     return (
-      <section className={cn('min-w-0', !compact && 'py-4')}>
+      <section
+        className={cn('min-w-0 max-w-full overflow-hidden', !compact && 'py-4')}
+      >
         {!compact && (
           <div className='mb-3 flex items-center gap-2'>
             <span className='inline-flex size-6 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shadow-sm dark:bg-amber-500/20 dark:text-amber-300'>
@@ -330,12 +473,16 @@ export function DynamicPricingBreakdown({
             </div>
           </div>
         )}
-        <div className='text-muted-foreground mb-1 text-[10px] font-medium tracking-wider uppercase'>
-          {t('Raw expression')}
-        </div>
-        <code className='text-muted-foreground block text-xs break-all'>
-          {expr}
-        </code>
+        {showExpression && (
+          <>
+            <div className='text-muted-foreground mb-1 text-[10px] font-medium tracking-wider uppercase'>
+              {t('Raw expression')}
+            </div>
+            <code className='text-muted-foreground block max-w-full overflow-x-auto text-xs break-all whitespace-pre-wrap'>
+              {expr}
+            </code>
+          </>
+        )}
       </section>
     )
   }
@@ -396,7 +543,6 @@ export function DynamicPricingBreakdown({
     }))
   })()
   const mobileTierKeyOccurrences = new Map<string, number>()
-  const requestRuleKeyOccurrences = new Map<string, number>()
 
   return (
     <section className={cn('min-w-0', !compact && 'py-3 sm:py-4')}>
@@ -472,8 +618,19 @@ export function DynamicPricingBreakdown({
           )}
           <div className='space-y-1.5 sm:hidden'>
             {tiers.map((tier) => {
-              const condSummary = formatBreakdownConditionSummary(tier, t, usageSchema, i18n.language, tiers.length)
-              const isMatched = isBreakdownTierMatched(tier, tiers, matchedTierLabel, usageFacts)
+              const condSummary = formatBreakdownConditionSummary(
+                tier,
+                t,
+                usageSchema,
+                i18n.language,
+                tiers.length
+              )
+              const isMatched = isBreakdownTierMatched(
+                tier,
+                tiers,
+                matchedTierLabel,
+                usageFacts
+              )
               const rowKey = nextOccurrenceKey(
                 JSON.stringify(tier),
                 mobileTierKeyOccurrences
@@ -669,35 +826,11 @@ export function DynamicPricingBreakdown({
           >
             {t('Conditional multipliers')}
           </div>
-          <ul className='space-y-1.5'>
-            {ruleGroups.map((group) => {
-              const rowKey = nextOccurrenceKey(
-                `${JSON.stringify(group.conditions)}:${group.multiplier}`,
-                requestRuleKeyOccurrences
-              )
-              return (
-                <li
-                  key={`group-${rowKey}`}
-                  className='bg-muted/50 flex items-center justify-between gap-3 rounded-md px-3 py-2'
-                >
-                  <span
-                    className={cn(
-                      'text-foreground break-all',
-                      compact ? 'text-xs' : 'text-sm'
-                    )}
-                  >
-                    {describeGroup(group, t)}
-                  </span>
-                  <Badge
-                    variant='secondary'
-                    className='shrink-0 bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300'
-                  >
-                    {group.multiplier}x
-                  </Badge>
-                </li>
-              )
-            })}
-          </ul>
+          <ConditionalMultiplierList
+            groups={ruleGroups}
+            compact={compact}
+            t={t}
+          />
         </div>
       )}
     </section>

@@ -53,6 +53,23 @@ const summaryOptions = {
 }
 
 describe('expression price summaries', () => {
+  test('recognizes the standard resolution and video-input matrix', () => {
+    const summary = getDynamicPricingSummary(
+      pricingModel({
+        billing_mode: 'tiered_expr',
+        billing_expr:
+          'param("resolution") == "4k" ? (param("input_has_video") == true ? tier("4k_video", c * 2.353) : tier("4k", c * 3.824)) : param("resolution") == "1080p" ? (param("input_has_video") == true ? tier("1080p_video", c * 4.559) : tier("1080p", c * 7.5)) : param("input_has_video") == true ? tier("480p_720p_video", c * 4.118) : tier("480p_720p", c * 6.765)',
+      }),
+      { tokenUnit: 'M' }
+    )
+
+    expect(summary?.isSpecialExpression).toBe(false)
+    expect(summary?.primaryEntries).toHaveLength(6)
+    expect(summary?.primaryEntries.map((entry) => entry.value)).toEqual([
+      2.353, 3.824, 4.559, 7.5, 4.118, 6.765,
+    ])
+  })
+
   test('preserves a versioned parenthesized base price and its request rule', () => {
     const summary = getDynamicPricingSummary(
       pricingModel({

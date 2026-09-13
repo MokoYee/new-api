@@ -137,6 +137,22 @@ describe('usage facts billing details', () => {
     ).toBeTruthy()
   })
 
+  test('hides the raw billing expression for ordinary users', () => {
+    const expression =
+      'param("resolution") == "4k" ? (param("input_has_video") == true ? tier("4k_video", c * 2.4) : tier("4k", c * 4)) : tier("default", c * 7)'
+    queryClients.push(
+      renderDetails({
+        is_task: true,
+        billing_mode: 'tiered_expr',
+        expr_b64: Buffer.from(expression, 'utf8').toString('base64'),
+        matched_tier: 'default',
+      })
+    )
+
+    expect(screen.getByText('Matched Tier')).toBeInTheDocument()
+    expect(screen.queryByText(expression)).toBeNull()
+  })
+
   test('does not render usage parameter rows when usage_facts is absent', () => {
     queryClients.push(
       renderDetails({

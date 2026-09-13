@@ -22,6 +22,9 @@ export const STATIC_I18N_KEYS = [
   'Account deletion',
   // Model management and metadata synchronization
   'No matching channels',
+  'Not matched',
+  'With video',
+  'Without video',
   'Metadata only',
   'Available channels: {{count}}',
   'No configured channel models match this metadata rule.',
