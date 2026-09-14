@@ -55,6 +55,9 @@ type Channel struct {
 
 	OtherSettings string `json:"settings" gorm:"column:settings"` // 其他设置，存储azure版本等不需要检索的信息，详见dto.ChannelOtherSettings
 
+	// 渠道退役后保留成本规则，普通查询和路由不再读取该记录。
+	DeletedAt gorm.DeletedAt `json:"-" gorm:"index"`
+
 	// cache info
 	Keys []string `json:"-" gorm:"-"`
 }
@@ -500,25 +503,35 @@ func BatchDeleteChannels(ids []int) (int64, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	// 使用事务 分批删除channel表和abilities表
-	tx := DB.Begin()
-	if tx.Error != nil {
-		return 0, tx.Error
-	}
+	return deleteChannels("id IN ?", ids)
+}
+
+// deleteChannels 锁定目标后原子地禁用、软删除渠道并移除分流能力。
+// 保留禁用状态可避免滚动发布时旧节点将软删除行重新纳入路由。
+func deleteChannels(condition string, args ...any) (int64, error) {
 	var deletedCount int64
-	for _, chunk := range lo.Chunk(ids, 200) {
-		result := tx.Where("id in (?)", chunk).Delete(&Channel{})
-		if result.Error != nil {
-			tx.Rollback()
-			return 0, result.Error
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		var ids []int
+		if err := lockForUpdate(tx.Model(&Channel{})).Where(condition, args...).Order("id").Pluck("id", &ids).Error; err != nil {
+			return err
 		}
-		deletedCount += result.RowsAffected
-		if err := tx.Where("channel_id in (?)", chunk).Delete(&Ability{}).Error; err != nil {
-			tx.Rollback()
-			return 0, err
+		for _, chunk := range lo.Chunk(ids, 200) {
+			if err := tx.Model(&Channel{}).Where("id IN ?", chunk).
+				Update("status", common.ChannelStatusManuallyDisabled).Error; err != nil {
+				return err
+			}
+			result := tx.Where("id IN ?", chunk).Delete(&Channel{})
+			if result.Error != nil {
+				return result.Error
+			}
+			deletedCount += result.RowsAffected
+			if err := tx.Where("channel_id IN ?", chunk).Delete(&Ability{}).Error; err != nil {
+				return err
+			}
 		}
-	}
-	if err := tx.Commit().Error; err != nil {
+		return nil
+	})
+	if err != nil {
 		return 0, err
 	}
 	return deletedCount, nil
@@ -642,12 +655,10 @@ func (channel *Channel) UpdateBalance(balance float64) {
 }
 
 func (channel *Channel) Delete() error {
-	var err error
-	err = DB.Delete(channel).Error
-	if err != nil {
-		return err
+	if channel.Id == 0 {
+		return gorm.ErrMissingWhereClause
 	}
-	err = channel.DeleteAbilities()
+	_, err := BatchDeleteChannels([]int{channel.Id})
 	return err
 }
 
@@ -918,13 +929,11 @@ func updateChannelUsedQuota(id int, quota int) {
 }
 
 func DeleteChannelByStatus(status int64) (int64, error) {
-	result := DB.Where("status = ?", status).Delete(&Channel{})
-	return result.RowsAffected, result.Error
+	return deleteChannels("status = ?", status)
 }
 
 func DeleteDisabledChannel() (int64, error) {
-	result := DB.Where("status = ? or status = ?", common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled).Delete(&Channel{})
-	return result.RowsAffected, result.Error
+	return deleteChannels("status IN ?", []int{common.ChannelStatusAutoDisabled, common.ChannelStatusManuallyDisabled})
 }
 
 func GetPaginatedTags(offset int, limit int) ([]*string, error) {
@@ -1107,10 +1116,24 @@ func GetChannelsByIds(ids []int) ([]*Channel, error) {
 	return channels, err
 }
 
-// GetChannelNamesByIds 批量读取渠道名称，供只需要展示标识的场景使用。
+// GetChannelNamesByIds 为历史记录回填名称；缓存缺失时批量读取含软删除的名称，
+// 不将已删除渠道或其凭证加入路由缓存。
 func GetChannelNamesByIds(ids []int) (map[int]string, error) {
 	channelNameByID := make(map[int]string, len(ids))
 	if len(ids) == 0 {
+		return channelNameByID, nil
+	}
+	missingIDs := make([]int, 0, len(ids))
+	for _, id := range ids {
+		if common.MemoryCacheEnabled {
+			if channel, err := CacheGetChannel(id); err == nil {
+				channelNameByID[id] = channel.Name
+				continue
+			}
+		}
+		missingIDs = append(missingIDs, id)
+	}
+	if len(missingIDs) == 0 {
 		return channelNameByID, nil
 	}
 
@@ -1118,9 +1141,9 @@ func GetChannelNamesByIds(ids []int) (map[int]string, error) {
 		ID   int    `gorm:"column:id"`
 		Name string `gorm:"column:name"`
 	}
-	err := DB.Model(&Channel{}).
+	err := DB.Unscoped().Model(&Channel{}).
 		Select("id", "name").
-		Where("id IN ?", ids).
+		Where("id IN ?", missingIDs).
 		Find(&channels).Error
 	if err != nil {
 		return nil, err

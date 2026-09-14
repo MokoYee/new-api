@@ -224,6 +224,36 @@ func TestDeleteChannelBatchReportsAndAuditsActualDeletedCount(t *testing.T) {
 	assert.Equal(t, float64(1), auditData.Operation.Params["count"])
 }
 
+func TestDeleteChannelSoftDeletesAndHidesChannel(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	require.NoError(t, db.AutoMigrate(&model.Log{}, &model.AuditLog{}))
+	channel := &model.Channel{
+		Name: "retained-history", Key: "test-key", Group: "default", Models: "history-model",
+	}
+	require.NoError(t, db.Create(channel).Error)
+	require.NoError(t, channel.AddAbilities(nil))
+
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Params = gin.Params{{Key: "id", Value: fmt.Sprintf("%d", channel.Id)}}
+	ctx.Request = httptest.NewRequest(http.MethodDelete, "/api/channel/"+fmt.Sprint(channel.Id), nil)
+
+	DeleteChannel(ctx)
+
+	assert.Contains(t, recorder.Body.String(), `"success":true`)
+	var hidden model.Channel
+	assert.Error(t, db.First(&hidden, channel.Id).Error)
+	var retained model.Channel
+	require.NoError(t, db.Unscoped().First(&retained, channel.Id).Error)
+	assert.True(t, retained.DeletedAt.Valid)
+	var abilityCount int64
+	require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ?", channel.Id).Count(&abilityCount).Error)
+	assert.Zero(t, abilityCount)
+	channelNames, err := model.GetChannelNamesByIds([]int{channel.Id})
+	require.NoError(t, err)
+	assert.Equal(t, "retained-history", channelNames[channel.Id])
+}
+
 func TestSettleTestQuotaUsesTieredBilling(t *testing.T) {
 	info := &relaycommon.RelayInfo{
 		TieredBillingSnapshot: &billingexpr.BillingSnapshot{
