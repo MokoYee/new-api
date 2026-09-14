@@ -31,7 +31,13 @@ type TaskAdaptor struct {
 	taskcommon.BaseBilling
 	apiKey        string
 	baseURL       string
+	taskPath      string
 	credentialErr error
+}
+
+// NewTaskAdaptor 供协议相同、路径不同的内部适配器复用任务转换；空路径保持原有接口。
+func NewTaskAdaptor(taskPath string) *TaskAdaptor {
+	return &TaskAdaptor{taskPath: taskPath}
 }
 
 type mediaURL struct {
@@ -165,6 +171,9 @@ func (a *TaskAdaptor) BuildRequestURL(*relaycommon.RelayInfo) (string, error) {
 	if a.credentialErr != nil {
 		return "", a.credentialErr
 	}
+	if a.taskPath != "" {
+		return a.baseURL + a.taskPath, nil
+	}
 	return a.baseURL + submitPath, nil
 }
 
@@ -255,6 +264,9 @@ func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy 
 		client = http.DefaultClient
 	}
 	target := baseURL + fmt.Sprintf(fetchPath, url.PathEscape(strings.TrimSpace(taskID)))
+	if a.taskPath != "" {
+		target = baseURL + a.taskPath + "/" + url.PathEscape(strings.TrimSpace(taskID))
+	}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err

@@ -36,6 +36,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/channel/siliconflow"
 	"github.com/QuantumNous/new-api/relay/channel/sub2api"
 	"github.com/QuantumNous/new-api/relay/channel/submodel"
+	taskaiping "github.com/QuantumNous/new-api/relay/channel/task/aiping"
 	taskali "github.com/QuantumNous/new-api/relay/channel/task/ali"
 	taskbyteplusdance "github.com/QuantumNous/new-api/relay/channel/task/byteplusdance"
 	taskdoubao "github.com/QuantumNous/new-api/relay/channel/task/doubao"
@@ -223,6 +224,8 @@ func GetLegacyTaskAdaptor(platform constant.TaskPlatform) channel.LegacyTaskAdap
 		return &taskbyteplusdance.TaskAdaptor{}
 	case constant.ChannelTypeSeedanceBearer:
 		return &taskseedancebearer.TaskAdaptor{}
+	case constant.ChannelTypeAIPing:
+		return &taskaiping.TaskAdaptor{}
 	default:
 		return nil
 	}

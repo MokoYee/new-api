@@ -351,7 +351,10 @@ function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
   )
 }
 
-function SeedanceBearerEndpointFields(props: { sensitiveLocked: boolean }) {
+function SeedanceBearerEndpointFields(props: {
+  sensitiveLocked: boolean
+  sharedEndpoint?: boolean
+}) {
   const { t } = useTranslation()
   const form = useFormContext<ChannelFormValues>()
 
@@ -371,36 +374,40 @@ function SeedanceBearerEndpointFields(props: { sensitiveLocked: boolean }) {
               />
             </FormControl>
             <FormDescription>
-              {t(
-                'Base URL for Seedance video tasks. Materials use this URL when Material Base URL is empty.'
-              )}
+              {props.sharedEndpoint
+                ? t('Base URL for video and material requests.')
+                : t(
+                    'Base URL for Seedance video tasks. Materials use this URL when Material Base URL is empty.'
+                  )}
             </FormDescription>
             <FormMessage />
           </FormItem>
         )}
       />
-      <FormField
-        control={form.control}
-        name='asset_base_url'
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel>{t('Material Base URL')}</FormLabel>
-            <FormControl>
-              <Input
-                placeholder={t('e.g., https://your-material-api.example.com')}
-                disabled={props.sensitiveLocked}
-                {...field}
-              />
-            </FormControl>
-            <FormDescription>
-              {t(
-                'Optional. Used for material library requests; when empty, the video API base URL is used.'
-              )}
-            </FormDescription>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
+      {!props.sharedEndpoint && (
+        <FormField
+          control={form.control}
+          name='asset_base_url'
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>{t('Material Base URL')}</FormLabel>
+              <FormControl>
+                <Input
+                  placeholder={t('e.g., https://your-material-api.example.com')}
+                  disabled={props.sensitiveLocked}
+                  {...field}
+                />
+              </FormControl>
+              <FormDescription>
+                {t(
+                  'Optional. Used for material library requests; when empty, the video API base URL is used.'
+                )}
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      )}
       <FormField
         control={form.control}
         name='asset_region'
@@ -408,7 +415,11 @@ function SeedanceBearerEndpointFields(props: { sensitiveLocked: boolean }) {
           <FormItem>
             <FormLabel>{t('Unified Material Region')}</FormLabel>
             <FormControl>
-              <Input placeholder='cn-beijing' {...field} />
+              <Input
+                placeholder='cn-beijing'
+                disabled={props.sharedEndpoint && props.sensitiveLocked}
+                {...field}
+              />
             </FormControl>
             <FormDescription>
               {t(
@@ -630,6 +641,14 @@ function MaterialBackedCredentialFields(props: SeedanceCredentialFieldsProps) {
 }
 
 export function SeedanceEndpointFields(props: SeedanceEndpointFieldsProps) {
+  if (props.channelType === SEEDANCE_CHANNEL_TYPES.aiPing) {
+    return (
+      <SeedanceBearerEndpointFields
+        sensitiveLocked={props.sensitiveLocked}
+        sharedEndpoint
+      />
+    )
+  }
   if (props.channelType === SEEDANCE_CHANNEL_TYPES.turboVideo) {
     return <TurboVideoEndpointFields sensitiveLocked={props.sensitiveLocked} />
   }

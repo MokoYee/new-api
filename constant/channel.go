@@ -67,6 +67,7 @@ const (
 	ChannelTypeECloudDance    = 10022
 	ChannelTypeBytePlusDance  = 10023
 	ChannelTypeSeedanceBearer = 10025
+	ChannelTypeAIPing         = 10026
 )
 
 var ChannelBaseURLs = map[int]string{
@@ -132,6 +133,7 @@ var ChannelBaseURLs = map[int]string{
 	ChannelTypeECloudDance:    "",
 	ChannelTypeBytePlusDance:  "https://ark.ap-southeast.bytepluses.com/api/v3",
 	ChannelTypeSeedanceBearer: "",
+	ChannelTypeAIPing:         "",
 }
 
 // GetChannelBaseURL returns the built-in base URL for a channel type.
@@ -205,6 +207,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeECloudDance:    "ECloudDance",
 	ChannelTypeBytePlusDance:  "Ark Seedance",
 	ChannelTypeSeedanceBearer: "Seedance",
+	ChannelTypeAIPing:         "AI-Ping",
 }
 
 func GetChannelTypeName(channelType int) string {

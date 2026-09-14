@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	aipingpkg "github.com/QuantumNous/new-api/pkg/aiping"
 	byteplusdancepkg "github.com/QuantumNous/new-api/pkg/byteplusdance"
 	eclouddancepkg "github.com/QuantumNous/new-api/pkg/eclouddance"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -578,6 +579,19 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 			return fmt.Errorf("Seedance Bearer 不支持多密钥模式")
 		}
 	}
+	if channel.Type == constant.ChannelTypeAIPing {
+		if _, err := aipingpkg.NormalizeBaseURL(channel.GetBaseURL()); err != nil {
+			return fmt.Errorf("AI-Ping 接入地址格式错误：%s", err.Error())
+		}
+		if isAdd || strings.TrimSpace(channel.Key) != "" {
+			if _, err := seedancebearerpkg.NormalizeAPIKey(channel.Key); err != nil {
+				return fmt.Errorf("AI-Ping 凭证格式错误：%s", err.Error())
+			}
+		}
+		if channel.ChannelInfo.IsMultiKey {
+			return fmt.Errorf("AI-Ping 不支持多密钥模式")
+		}
+	}
 
 	if channel.Type == constant.ChannelTypeNewAPI && strings.TrimSpace(channel.GetBaseURL()) == "" {
 		return fmt.Errorf("New API channel base URL cannot be empty")
@@ -793,7 +807,8 @@ func AddChannel(c *gin.Context) {
 	if (addChannelRequest.Channel.Type == constant.ChannelTypeVVDance ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeECloudDance ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeBytePlusDance ||
-		addChannelRequest.Channel.Type == constant.ChannelTypeSeedanceBearer) && addChannelRequest.Mode != "single" {
+		addChannelRequest.Channel.Type == constant.ChannelTypeSeedanceBearer ||
+		addChannelRequest.Channel.Type == constant.ChannelTypeAIPing) && addChannelRequest.Mode != "single" {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": constant.GetChannelTypeName(addChannelRequest.Channel.Type) + " 只支持单凭证创建模式",
@@ -1188,6 +1203,18 @@ func UpdateChannel(c *gin.Context) {
 		// 继承原类型，避免把未提交的 int 零值误判为渠道类型切换。
 		channel.Type = originChannel.Type
 	}
+	if channel.Type == constant.ChannelTypeAIPing {
+		if _, provided := requestData["base_url"]; provided {
+			if _, err := aipingpkg.NormalizeBaseURL(channel.GetBaseURL()); err != nil {
+				common.ApiError(c, err)
+				return
+			}
+		}
+		if err := channel.ValidateSettings(); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	}
 	if channel.Type == constant.ChannelTypeSeedanceBearer {
 		if _, baseURLProvided := requestData["base_url"]; baseURLProvided {
 			if channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "" {
@@ -1260,7 +1287,7 @@ func UpdateChannel(c *gin.Context) {
 	channel.ChannelInfo = originChannel.ChannelInfo
 	if (originChannel.Type == constant.ChannelTypeVVDance || originChannel.Type == constant.ChannelTypeECloudDance ||
 		originChannel.Type == constant.ChannelTypeBytePlusDance ||
-		originChannel.Type == constant.ChannelTypeSeedanceBearer) &&
+		originChannel.Type == constant.ChannelTypeSeedanceBearer || originChannel.Type == constant.ChannelTypeAIPing) &&
 		typeProvided &&
 		channel.Type != originChannel.Type &&
 		strings.TrimSpace(channel.Key) == "" {
@@ -1336,22 +1363,22 @@ func UpdateChannel(c *gin.Context) {
 			return
 		}
 	}
-	if channel.Type == constant.ChannelTypeSeedanceBearer {
+	if channel.Type == constant.ChannelTypeSeedanceBearer || channel.Type == constant.ChannelTypeAIPing {
 		hasKeyMode := channel.KeyMode != nil && strings.TrimSpace(*channel.KeyMode) != ""
 		hasMultiKeyMode := channel.MultiKeyMode != nil && strings.TrimSpace(*channel.MultiKeyMode) != "" && *channel.MultiKeyMode != "single"
 		if channel.ChannelInfo.IsMultiKey || hasKeyMode || hasMultiKeyMode {
-			c.JSON(http.StatusOK, gin.H{"success": false, "message": "Seedance Bearer 不支持多密钥或密钥追加模式"})
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": constant.GetChannelTypeName(channel.Type) + " 不支持多密钥或密钥追加模式"})
 			return
 		}
 		if strings.TrimSpace(channel.Key) == "" {
-			if originChannel.Type != constant.ChannelTypeSeedanceBearer {
-				c.JSON(http.StatusOK, gin.H{"success": false, "message": "切换为 Seedance Bearer 渠道时必须填写新的 API Key"})
+			if originChannel.Type != channel.Type {
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "切换为 " + constant.GetChannelTypeName(channel.Type) + " 渠道时必须填写新的 API Key"})
 				return
 			}
 			channel.Key = originChannel.Key
 		}
 		if _, err := seedancebearerpkg.NormalizeAPIKey(channel.Key); err != nil {
-			c.JSON(http.StatusOK, gin.H{"success": false, "message": "Seedance Bearer 凭证格式错误：" + err.Error()})
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": constant.GetChannelTypeName(channel.Type) + " 凭证格式错误：" + err.Error()})
 			return
 		}
 	}

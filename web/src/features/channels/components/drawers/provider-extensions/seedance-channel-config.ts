@@ -22,6 +22,7 @@ export const SEEDANCE_CHANNEL_TYPES = {
   eCloudDance: 10022,
   bytePlusDance: 10023,
   seedanceBearer: 10025,
+  aiPing: 10026,
 } as const
 
 type SeedanceChannelEditorConfig = {
@@ -43,6 +44,20 @@ const SEEDANCE_CHANNEL_EDITOR_CONFIGS: Record<
   number,
   SeedanceChannelEditorConfig
 > = {
+  [SEEDANCE_CHANNEL_TYPES.aiPing]: {
+    supportsMultiKeyAddMode: false,
+    usesCompositeCredential: false,
+    requiresApiSecret: false,
+    requiresMaterialCredential: false,
+    requiresAssetBaseUrl: false,
+    requiresAssetRegion: false,
+    requiresAssetProjectName: false,
+    requiresAssetPoolId: false,
+    usesCustomEndpointFields: true,
+    usesCustomCredentialFields: false,
+    keepsAssetFieldsEditableWhenSensitiveLocked: false,
+    hidesAddMode: true,
+  },
   [SEEDANCE_CHANNEL_TYPES.turboVideo]: {
     supportsMultiKeyAddMode: true,
     usesCompositeCredential: false,

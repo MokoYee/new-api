@@ -101,15 +101,42 @@ func InsertVideoAssetGroupMaterialBinding(binding *VideoAssetGroupMaterialBindin
 }
 
 func EnsureActiveVideoAssetGroupMaterialBinding(group *VideoAssetGroup, materialLibraryID int, libraryKey string, channelID int, provider, upstreamGroupID string) (*VideoAssetGroupMaterialBinding, error) {
+	if NormalizeVideoAssetGroupID(upstreamGroupID) == "" {
+		return nil, ErrVideoAssetGroupBindingInvalid
+	}
+	return ensureActiveVideoAssetGroupMaterialBinding(group, materialLibraryID, libraryKey, channelID, provider, upstreamGroupID)
+}
+
+// EnsureLocalVideoAssetGroupMaterialBinding 保存无上游实体的普通组绑定，认证组不能使用该路径。
+func EnsureLocalVideoAssetGroupMaterialBinding(group *VideoAssetGroup, materialLibraryID int, libraryKey string, channelID int, provider string) (*VideoAssetGroupMaterialBinding, error) {
+	if group == nil || group.GroupType != VideoAssetGroupTypeAIGC || group.Status != VideoAssetGroupStatusActive {
+		return nil, ErrVideoAssetGroupBindingInvalid
+	}
+	return ensureActiveVideoAssetGroupMaterialBinding(group, materialLibraryID, libraryKey, channelID, provider, "")
+}
+
+func ensureActiveVideoAssetGroupMaterialBinding(group *VideoAssetGroup, materialLibraryID int, libraryKey string, channelID int, provider, upstreamGroupID string) (*VideoAssetGroupMaterialBinding, error) {
 	libraryKey = strings.TrimSpace(libraryKey)
 	provider = strings.TrimSpace(provider)
 	upstreamGroupID = NormalizeVideoAssetGroupID(upstreamGroupID)
 	if group == nil || group.ID <= 0 || materialLibraryID <= 0 || libraryKey == "" || channelID <= 0 ||
-		provider == "" || upstreamGroupID == "" {
+		provider == "" {
 		return nil, ErrVideoAssetGroupBindingInvalid
 	}
 	var binding *VideoAssetGroupMaterialBinding
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		candidate := VideoAssetGroupMaterialBinding{
+			GroupID: group.ID, LibraryKey: libraryKey, MaterialLibraryID: materialLibraryID,
+			ChannelID: channelID, Provider: provider,
+			UpstreamGroupID: upstreamGroupID, Status: VideoAssetGroupBindingStatusActive,
+			CreatedAt: common.GetTimestamp(), UpdatedAt: common.GetTimestamp(),
+		}
+		if upstreamGroupID == "" {
+			// 本地组无需 RPC，先依靠唯一索引建行，避免并发首次创建时对空范围加锁。
+			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&candidate).Error; err != nil {
+				return err
+			}
+		}
 		var current VideoAssetGroupMaterialBinding
 		result := lockForUpdate(tx).Where("group_id = ? and library_key = ?", group.ID, libraryKey).Limit(1).Find(&current)
 		if result.Error != nil {
@@ -117,12 +144,6 @@ func EnsureActiveVideoAssetGroupMaterialBinding(group *VideoAssetGroup, material
 		}
 		now := common.GetTimestamp()
 		if result.RowsAffected == 0 {
-			candidate := VideoAssetGroupMaterialBinding{
-				GroupID: group.ID, LibraryKey: libraryKey, MaterialLibraryID: materialLibraryID,
-				ChannelID: channelID, Provider: provider,
-				UpstreamGroupID: upstreamGroupID, Status: VideoAssetGroupBindingStatusActive,
-				CreatedAt: now, UpdatedAt: now,
-			}
 			if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&candidate).Error; err != nil {
 				return err
 			}
@@ -135,6 +156,11 @@ func EnsureActiveVideoAssetGroupMaterialBinding(group *VideoAssetGroup, material
 		}
 		if current.LeaseUntil > now && current.LeaseOwner != "" {
 			return ErrVideoAssetGroupBindingConflict
+		}
+		if upstreamGroupID == "" && current.Status == VideoAssetGroupBindingStatusActive &&
+			current.MaterialLibraryID == materialLibraryID && current.ChannelID == channelID && current.Provider == provider {
+			binding = &current
+			return nil
 		}
 		if err := tx.Model(&VideoAssetGroupMaterialBinding{}).Where("id = ?", current.ID).Updates(map[string]any{
 			"material_library_id": materialLibraryID, "channel_id": channelID,

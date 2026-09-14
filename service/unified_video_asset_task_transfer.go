@@ -413,10 +413,22 @@ func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channe
 	if library == nil || library.record == nil {
 		return "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel is currently unavailable.", http.StatusConflict, nil)
 	}
-
 	binding, bindingFound, err := model.GetVideoAssetGroupMaterialBinding(group.ID, library.key)
 	if err != nil {
 		return "", unifiedVideoMaterialStorageError("asset_group_binding_lookup_failed", "The asset group binding could not be queried. Please try again later.", err)
+	}
+	if _, local := adapter.(videoMaterialLocalGroupProvider); local && group.GroupType == model.VideoAssetGroupTypeAIGC {
+		if group.Status != model.VideoAssetGroupStatusActive {
+			return "", newUnifiedVideoMaterialError("asset_group_not_active", "The asset group is not active.", http.StatusConflict, nil)
+		}
+		if bindingFound && binding.Status == model.VideoAssetGroupBindingStatusActive && binding.UpstreamGroupID == "" &&
+			binding.MaterialLibraryID == library.record.ID && binding.ChannelID == channel.Id && binding.Provider == adapter.Provider() {
+			return "", nil
+		}
+		if _, err := model.EnsureLocalVideoAssetGroupMaterialBinding(group, library.record.ID, library.key, channel.Id, adapter.Provider()); err != nil {
+			return "", unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", err)
+		}
+		return "", nil
 	}
 	if !bindingFound {
 		sourceChannel, sourceErr := model.GetChannelById(group.ChannelID, true)

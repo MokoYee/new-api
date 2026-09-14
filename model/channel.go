@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/pkg/seedancebearer"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 
@@ -1007,6 +1008,11 @@ func (channel *Channel) ValidateSettings() error {
 	if channel.Type == constant.ChannelTypeTurboVideo || channel.Type == constant.ChannelTypeECloudDance ||
 		channel.Type == constant.ChannelTypeBytePlusDance || channel.Type == constant.ChannelTypeSeedanceBearer {
 		if err := channelParams.Validate(); err != nil {
+			return err
+		}
+	}
+	if channel.Type == constant.ChannelTypeAIPing {
+		if _, err := seedancebearer.NormalizeRegion(channelParams.AssetRegion); err != nil {
 			return err
 		}
 	}

@@ -80,6 +80,13 @@ func videoMaterialLibraryChannelIDs(library *resolvedVideoMaterialLibrary, curre
 }
 
 func registerPrimaryVideoAssetGroupBinding(channel *model.Channel, adapter videoMaterialAdapter, group *model.VideoAssetGroup) (*model.VideoAssetGroupMaterialBinding, error) {
+	if _, local := adapter.(videoMaterialLocalGroupProvider); local && group != nil && group.GroupType == model.VideoAssetGroupTypeAIGC {
+		library, err := resolveVideoMaterialLibrary(channel, adapter)
+		if err != nil {
+			return nil, err
+		}
+		return model.EnsureLocalVideoAssetGroupMaterialBinding(group, library.record.ID, library.key, channel.Id, adapter.Provider())
+	}
 	if group == nil || strings.TrimSpace(group.UpstreamGroupID) == "" {
 		return nil, nil
 	}

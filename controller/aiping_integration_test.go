@@ -1,0 +1,305 @@
+package controller
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/model"
+	aipingpkg "github.com/QuantumNous/new-api/pkg/aiping"
+	"github.com/QuantumNous/new-api/relay"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// aipContext 显式建立调用方作用域，测试不会读取个人或生产凭证。
+func aipContext(token int, group string) *gin.Context {
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/", nil)
+	ctx.Set("id", 7)
+	ctx.Set("token_id", token)
+	common.SetContextKey(ctx, constant.ContextKeyUserQuota, 1)
+	common.SetContextKey(ctx, constant.ContextKeyUserGroup, group)
+	common.SetContextKey(ctx, constant.ContextKeyUsingGroup, group)
+	return ctx
+}
+
+func aipTestClient(t *testing.T, server *httptest.Server) {
+	t.Helper()
+	client, err := service.GetHttpClientWithProxy("")
+	require.NoError(t, err)
+	transport := client.Transport
+	client.Transport = server.Client().Transport
+	t.Cleanup(func() { client.Transport = transport })
+}
+
+func TestAIPingMaterialIntegration(t *testing.T) {
+	for _, engine := range []string{"sqlite", "mysql"} {
+		t.Run(engine, func(t *testing.T) {
+			dsn := os.Getenv("TEST_MYSQL_DSN")
+			if engine == "mysql" && dsn == "" {
+				t.Skip("TEST_MYSQL_DSN is not configured")
+			}
+			db := modelManagementDB(t, engine, dsn)
+			require.NoError(t, db.AutoMigrate(&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{}, &model.VideoAsset{}, &model.SeedancePublicAsset{}, &model.VideoVisualValidationSession{}))
+			var creates, remoteGroups, validationQueries, deletes atomic.Int32
+			var forbidden atomic.Bool
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				assert.Equal(t, "Bearer test-key", r.Header.Get("Authorization"))
+				isAIPing := r.URL.Path == aipingpkg.AssetPath
+				if !isAIPing {
+					assert.Equal(t, "/bearer/", r.URL.Path)
+				}
+				var request struct {
+					ID          string `json:"Id"`
+					GroupID     string `json:"GroupId"`
+					ProjectName string `json:"ProjectName"`
+					URL         string `json:"URL"`
+				}
+				require.NoError(t, common.DecodeJson(r.Body, &request))
+				assert.Equal(t, "default", request.ProjectName)
+				switch r.URL.Query().Get("Action") {
+				case "CreateAssetGroup":
+					assert.False(t, isAIPing, "AI-Ping 不能调用上游素材组接口")
+					remoteGroups.Add(1)
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"group-bearer"}}`)
+				case "CreateAsset":
+					id := creates.Add(1)
+					if isAIPing && request.GroupID != "" {
+						assert.Equal(t, "group-authenticated", request.GroupID)
+					}
+					_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{},"Result":{"Id":"asset-upstream-%d"}}`, id)
+				case "GetAsset":
+					if isAIPing && forbidden.Load() {
+						w.WriteHeader(403)
+						_, _ = io.WriteString(w, `{"code":403,"msg":"素材无权限或不存在","data":{"aiping_id":"private-trace"}}`)
+						return
+					}
+					_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{"Region":"cn-beijing"},"Result":{"Id":%q,"GroupId":"group-provider-internal","ProjectName":"tty0910","Status":"Active","AssetType":"Image","URL":"https://ark-media-asset.tos-cn-beijing.volces.com/actual.jpg"}}`, request.ID)
+				case "CreateVisualValidateSession":
+					_, _ = io.WriteString(w, `{"Result":{"BytedToken":"aiping-private-session-token","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=aiping-private-session-token"}}`)
+				case "GetVisualValidateResult":
+					validationQueries.Add(1)
+					_, _ = io.WriteString(w, `{"GroupId":"group-authenticated"}`)
+				case "DeleteAsset":
+					deletes.Add(1)
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{}}`)
+				default:
+					t.Errorf("unexpected upstream action: %s", r.URL.Query().Get("Action"))
+					w.WriteHeader(500)
+				}
+			}))
+			t.Cleanup(server.Close)
+			aipTestClient(t, server)
+			aiChannel := &model.Channel{Type: constant.ChannelTypeAIPing, Name: "aiping", Key: "test-key", BaseURL: common.GetPointer(server.URL + "/api/v1"), Group: "ai", Models: "doubao-seedance-2-0-260128"}
+			otherChannel := &model.Channel{Type: constant.ChannelTypeSeedanceBearer, Name: "bearer", Key: "test-key", BaseURL: common.GetPointer(server.URL + "/bearer"), Group: "other", Models: "doubao-seedance-2-0-260128"}
+			require.NoError(t, aiChannel.Insert())
+			require.NoError(t, otherChannel.Insert())
+			aiCtx := aipContext(700, "ai")
+			ungrouped, materialErr := service.CreateUnifiedVideoAsset(aiCtx, dto.VolcArkCreateAssetRequest{ProjectName: "ungrouped-project", URL: "https://source.example/ungrouped.jpg", AssetType: "Image"})
+			require.Nil(t, materialErr)
+			assert.Zero(t, ungrouped.Asset.GroupID)
+			assert.Equal(t, "ungrouped-project", ungrouped.Asset.ProjectName)
+			assert.Zero(t, remoteGroups.Load())
+			group, materialErr := service.CreateUnifiedVideoAssetGroup(aiCtx, dto.VolcArkCreateAssetGroupRequest{Name: "local-group", ProjectName: "customer-project"})
+			require.Nil(t, materialErr)
+			require.Empty(t, group.UpstreamGroupID)
+			require.Zero(t, remoteGroups.Load())
+			assetRecord, materialErr := service.CreateUnifiedVideoAsset(aiCtx, dto.VolcArkCreateAssetRequest{GroupID: group.PublicGroupID, ProjectName: "customer-project", URL: "https://source.example/image.jpg", AssetType: "Image"})
+			require.Nil(t, materialErr)
+			asset := assetRecord.Asset
+			_, materialErr = service.GetUnifiedVideoAsset(aiCtx, asset.PublicAssetID, "customer-project")
+			require.Nil(t, materialErr)
+			require.NoError(t, db.First(asset, asset.ID).Error)
+			assert.Equal(t, "customer-project", asset.ProjectName)
+			assert.Equal(t, group.ID, asset.GroupID)
+			require.NoError(t, db.First(group, group.ID).Error)
+			assert.Empty(t, group.UpstreamGroupID)
+			assert.Equal(t, "https://ark-media-asset.tos-cn-beijing.volces.com/actual.jpg", service.UnifiedVideoMaterialAssetPublicURL(asset))
+			_, materialErr = service.GetUnifiedVideoAsset(aipContext(701, "ai"), asset.PublicAssetID, "customer-project")
+			require.NotNil(t, materialErr)
+			assert.Equal(t, 404, materialErr.StatusCode)
+			_, materialErr = service.GetUnifiedVideoAsset(aiCtx, asset.PublicAssetID, "tty0910")
+			require.NotNil(t, materialErr)
+
+			// 本地组转往需要实体组的渠道时建组；原素材和本地组均不变。
+			before := creates.Load()
+			transferred, materialErr := service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 700, otherChannel.Id, []*model.VideoAsset{asset}, "transfer-out")
+			require.Nil(t, materialErr)
+			assert.NotEmpty(t, transferred[asset.PublicAssetID])
+			assert.Equal(t, before+1, creates.Load())
+			assert.EqualValues(t, 1, remoteGroups.Load())
+			_, materialErr = service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 700, otherChannel.Id, []*model.VideoAsset{asset}, "transfer-out-reuse")
+			require.Nil(t, materialErr)
+			assert.Equal(t, before+1, creates.Load())
+			require.NoError(t, db.First(asset, asset.ID).Error)
+			assert.Equal(t, aiChannel.Id, asset.ChannelID)
+
+			otherCtx := aipContext(700, "other")
+			remoteGroup, materialErr := service.CreateUnifiedVideoAssetGroup(otherCtx, dto.VolcArkCreateAssetGroupRequest{Name: "remote-group", ProjectName: "customer-project"})
+			require.Nil(t, materialErr)
+			remoteRecord, materialErr := service.CreateUnifiedVideoAsset(otherCtx, dto.VolcArkCreateAssetRequest{GroupID: remoteGroup.PublicGroupID, ProjectName: "customer-project", URL: "https://source.example/remote.jpg", AssetType: "Image"})
+			require.Nil(t, materialErr)
+			remoteAsset := remoteRecord.Asset
+			_, materialErr = service.GetUnifiedVideoAsset(otherCtx, remoteAsset.PublicAssetID, "customer-project")
+			require.Nil(t, materialErr)
+			require.NoError(t, db.First(remoteAsset, remoteAsset.ID).Error)
+			before = creates.Load()
+			groupsBefore := remoteGroups.Load()
+			_, materialErr = service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 700, aiChannel.Id, []*model.VideoAsset{remoteAsset}, "transfer-in")
+			require.Nil(t, materialErr)
+			assert.Equal(t, before+1, creates.Load())
+			assert.Equal(t, groupsBefore, remoteGroups.Load())
+			_, materialErr = service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 700, aiChannel.Id, []*model.VideoAsset{remoteAsset}, "transfer-in-reuse")
+			require.Nil(t, materialErr)
+			assert.Equal(t, before+1, creates.Load())
+			forbidden.Store(true)
+			_, materialErr = service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 700, aiChannel.Id, []*model.VideoAsset{remoteAsset}, "transfer-in-forbidden")
+			require.NotNil(t, materialErr)
+			assert.Equal(t, before+1, creates.Load(), "含混的 403 不能触发额外上传")
+			forbidden.Store(false)
+			_, materialErr = service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 8, 800, aiChannel.Id, []*model.VideoAsset{remoteAsset}, "wrong-user")
+			require.NotNil(t, materialErr)
+			assert.Equal(t, before+1, creates.Load())
+			publicErr := service.ValidateSeedancePublicAssetsForTask(context.Background(), aiChannel, []string{"asset-official-public"}, "public-check")
+			require.NotNil(t, publicErr)
+			assert.Equal(t, "public_asset_not_supported", publicErr.Code)
+
+			// 两步认证产生真实组绑定，但保留客户项目和平台组 ID。
+			session, materialErr := service.CreateUnifiedVideoVisualValidationSession(aiCtx, dto.VolcArkCreateVisualValidateSessionRequest{ProjectName: "customer-project", CallbackURL: "https://1.1.1.1/callback"})
+			require.Nil(t, materialErr)
+			validated, materialErr := service.GetUnifiedVideoVisualValidationResult(aiCtx, dto.VolcArkGetVisualValidateResultRequest{BytedToken: session.BytedToken, ProjectName: "customer-project"})
+			require.Nil(t, materialErr)
+			assert.NotEqual(t, "group-authenticated", validated.GroupID)
+			authGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(700, validated.GroupID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, "group-authenticated", authGroup.UpstreamGroupID)
+			assert.Equal(t, model.VideoAssetGroupTypeLivenessFace, authGroup.GroupType)
+			assert.Equal(t, "customer-project", authGroup.ProjectName)
+			_, materialErr = service.GetUnifiedVideoVisualValidationResult(aiCtx, dto.VolcArkGetVisualValidateResultRequest{BytedToken: session.BytedToken, ProjectName: "customer-project"})
+			require.Nil(t, materialErr)
+			assert.EqualValues(t, 1, validationQueries.Load())
+			_, materialErr = service.GetUnifiedVideoVisualValidationResult(aipContext(701, "ai"), dto.VolcArkGetVisualValidateResultRequest{BytedToken: session.BytedToken, ProjectName: "customer-project"})
+			require.NotNil(t, materialErr)
+			authRecord, materialErr := service.CreateUnifiedVideoAsset(aiCtx, dto.VolcArkCreateAssetRequest{GroupID: authGroup.PublicGroupID, ProjectName: "customer-project", URL: "https://source.example/authorized.jpg", AssetType: "Image"})
+			require.Nil(t, materialErr)
+			authAsset := authRecord.Asset
+			_, materialErr = service.GetUnifiedVideoAsset(aiCtx, authAsset.PublicAssetID, "customer-project")
+			require.Nil(t, materialErr)
+			require.NoError(t, db.First(authGroup, authGroup.ID).Error)
+			assert.Equal(t, "group-authenticated", authGroup.UpstreamGroupID)
+			require.NoError(t, db.First(authAsset, authAsset.ID).Error)
+			before = creates.Load()
+			_, materialErr = service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 700, otherChannel.Id, []*model.VideoAsset{authAsset}, "auth-group-transfer")
+			require.NotNil(t, materialErr)
+			assert.Equal(t, before, creates.Load(), "认证组不能作为普通组复制")
+
+			beforeDeletes := deletes.Load()
+			require.Nil(t, service.RequestUnifiedVideoAssetGroupCascadeDeletion(aiCtx, group.PublicGroupID, "customer-project"))
+			summary, err := service.RunVideoAssetGroupCleanupOnce(context.Background())
+			require.NoError(t, err)
+			assert.Equal(t, 1, summary.GroupsCompleted)
+			assert.Equal(t, beforeDeletes+1, deletes.Load(), "沿用现有组删除契约，删除主素材")
+			_, materialErr = service.GetUnifiedVideoAssetGroup(aiCtx, group.PublicGroupID, "customer-project")
+			require.NotNil(t, materialErr)
+			assert.Equal(t, 404, materialErr.StatusCode)
+			_, materialErr = service.GetUnifiedVideoAsset(aiCtx, asset.PublicAssetID, "customer-project")
+			require.NotNil(t, materialErr)
+			assert.Equal(t, 404, materialErr.StatusCode)
+		})
+	}
+}
+
+func TestAIPingTaskContract(t *testing.T) {
+	var reject atomic.Bool
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer test-key", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			if reject.Load() {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = io.WriteString(w, `{"code":403,"msg":"素材无权限或不存在","data":{"aiping_id":"internal-trace"}}`)
+				return
+			}
+			assert.Equal(t, aipingpkg.TaskPath, r.URL.Path)
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			assert.Contains(t, string(body), `"model":"Doubao-Seedance-2.0"`)
+			assert.Contains(t, string(body), `"generate_audio":false`)
+			_, _ = io.WriteString(w, `{"id":"cgt-upstream","aiping_id":"internal-trace"}`)
+			return
+		}
+		assert.Equal(t, aipingpkg.TaskPath+"/cgt-upstream", r.URL.Path)
+		_, _ = io.WriteString(w, `{"id":"cgt-upstream","status":"succeeded","content":{"video_url":"https://media.example/result.mp4"},"usage":{"completion_tokens":40594,"total_tokens":40594}}`)
+	}))
+	defer server.Close()
+	aipTestClient(t, server)
+	platform := constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeAIPing))
+	adaptor := relay.GetLegacyTaskAdaptor(platform)
+	require.NotNil(t, adaptor)
+	info := &relaycommon.RelayInfo{
+		OriginModelName: "doubao-seedance-2-0-260128",
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeAIPing, ChannelBaseUrl: server.URL + "/api/v1", ApiKey: "test-key", IsModelMapped: true, UpstreamModelName: "Doubao-Seedance-2.0"},
+		TaskRelayInfo:   &relaycommon.TaskRelayInfo{PublicTaskID: "cgt-platform"},
+	}
+	ctx := aipContext(700, "ai")
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(`{"model":"doubao-seedance-2-0-260128","content":[{"type":"text","text":"test"}],"generate_audio":false,"duration":4}`))
+	ctx.Request.Header.Set("Content-Type", "application/json")
+	adaptor.Init(info)
+	require.Nil(t, adaptor.ValidateRequestAndSetAction(ctx, info))
+	body, err := adaptor.BuildRequestBody(ctx, info)
+	require.NoError(t, err)
+	response, err := adaptor.DoRequest(ctx, info, body)
+	require.NoError(t, err)
+	id, clientData, taskErr := adaptor.DoResponse(ctx, response, info)
+	require.Nil(t, taskErr)
+	assert.Equal(t, "cgt-upstream", id)
+	assert.Contains(t, string(clientData), "cgt-platform")
+	assert.NotContains(t, string(clientData), "internal-trace")
+	response, err = adaptor.FetchTask(info.ChannelBaseUrl, info.ApiKey, map[string]any{"task_id": id}, "")
+	require.NoError(t, err)
+	defer response.Body.Close()
+	data, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	result, err := adaptor.ParseTaskResult(data)
+	require.NoError(t, err)
+	assert.Equal(t, model.TaskStatusSuccess, result.Status)
+	assert.Equal(t, 40594, result.CompletionTokens)
+	assert.True(t, model.IsSeedanceTaskPlatform(platform))
+	assert.Equal(t, "seedance", publicTaskPlatform(platform, info.OriginModelName))
+	for _, raw := range []string{`{"code":403,"msg":"素材无权限或不存在"}`, `{"status":"failed","error":{"code":"InputImageSensitiveContentDetected.PrivacyInformation","message":"rejected"}}`} {
+		result, err := adaptor.ParseTaskResult([]byte(raw))
+		require.NoError(t, err)
+		assert.Equal(t, model.TaskStatusFailure, result.Status)
+		assert.NotEmpty(t, result.Reason)
+	}
+	classifier := relay.GetTaskAdaptor(platform).(interface {
+		ConfirmedMissingVideoAssetBindings(*dto.TaskError, map[string]string) map[string]string
+	})
+	assert.Nil(t, classifier.ConfirmedMissingVideoAssetBindings(&dto.TaskError{Code: "fail_to_fetch_task", StatusCode: 403, Message: `{"code":403,"msg":"素材无权限或不存在"}`}, map[string]string{"asset-public": "asset-upstream"}))
+	reject.Store(true)
+	response, err = adaptor.DoRequest(ctx, info, strings.NewReader(`{}`))
+	require.NoError(t, err)
+	defer response.Body.Close()
+	data, err = io.ReadAll(response.Body)
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusForbidden, response.StatusCode)
+	assert.Contains(t, string(data), `"code":"HTTP_403"`)
+	assert.Contains(t, string(data), `"message":"素材无权限或不存在"`)
+	assert.NotContains(t, string(data), "internal-trace")
+}

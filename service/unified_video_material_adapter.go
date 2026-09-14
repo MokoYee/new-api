@@ -108,6 +108,12 @@ type videoMaterialGroupUpdater interface {
 	UpdateGroup(ctx context.Context, channel *model.Channel, upstreamGroupID string, input videoMaterialGroupInput) *videoMaterialAdapterError
 }
 
+// videoMaterialLocalGroupProvider 表示普通素材组由平台管理，不能伪造上游组 ID。
+// 真人认证组仍使用认证结果给出的真实上游绑定。
+type videoMaterialLocalGroupProvider interface {
+	localAssetGroups()
+}
+
 type videoMaterialAssetUpdater interface {
 	UpdateAsset(ctx context.Context, channel *model.Channel, upstreamAssetID, name string) *videoMaterialAdapterError
 }
@@ -204,6 +210,7 @@ var videoMaterialAdapterRegistry = []videoMaterialAdapterRegistration{
 	{ChannelType: constant.ChannelTypeECloudDance, Factory: func() videoMaterialAdapter { return ecloudDanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeBytePlusDance, Factory: func() videoMaterialAdapter { return bytePlusDanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeSeedanceBearer, Factory: func() videoMaterialAdapter { return seedanceBearerVideoMaterialAdapter{} }},
+	{ChannelType: constant.ChannelTypeAIPing, Factory: func() videoMaterialAdapter { return aipingVideoMaterialAdapter{} }},
 }
 
 // IsUnifiedVideoMaterialProvider 判断素材记录是否属于已注册的统一素材适配器。

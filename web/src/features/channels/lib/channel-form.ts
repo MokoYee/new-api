@@ -483,6 +483,7 @@ export const channelFormSchema = z
         10023,
         10024,
         10025,
+        10026,
       ].includes(data.type) &&
       !normalizeBaseUrl(data.base_url)
     ) {
@@ -703,12 +704,14 @@ export const channelFormSchema = z
       }
     }
 
-    if (data.type === 10025) {
+    if (data.type === 10025 || data.type === 10026) {
       if (data.multi_key_mode && data.multi_key_mode !== 'single') {
         addRequiredIssue(
           ctx,
           'multi_key_mode',
-          'Seedance Bearer channels only support single credential mode'
+          data.type === 10026
+            ? 'AI-Ping channels only support single credential mode'
+            : 'Seedance Bearer channels only support single credential mode'
         )
       }
       if (/[|\r\n]/.test(data.key || '')) {
@@ -733,7 +736,7 @@ export const channelFormSchema = z
           'Video API Base URL must be a valid HTTPS URL'
         )
       }
-      if (!isOptionalHTTPSBaseURL(data.asset_base_url)) {
+      if (data.type === 10025 && !isOptionalHTTPSBaseURL(data.asset_base_url)) {
         addRequiredIssue(
           ctx,
           'asset_base_url',
@@ -742,6 +745,7 @@ export const channelFormSchema = z
       }
       const projectName = data.asset_project_name?.trim() || ''
       if (
+        data.type === 10025 &&
         projectName &&
         ([...projectName].length > 255 || /[\r\n]/.test(projectName))
       ) {
@@ -1143,6 +1147,9 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     settingObj.asset_region = formData.asset_region?.trim() || 'cn-beijing'
     settingObj.asset_project_name =
       formData.asset_project_name?.trim() || 'default'
+  }
+  if (formData.type === 10026) {
+    settingObj.asset_region = formData.asset_region?.trim() || 'cn-beijing'
   }
 
   const protocol = normalizeHttpProtocol(formData.http_protocol)
