@@ -222,19 +222,7 @@ func ValidateModelPricing(name string, values PricingValues) error {
 			if !ok || strings.TrimSpace(expression) == "" {
 				return errors.New("billing expression is required")
 			}
-			generation := jsplugin.DefaultRegistry.Generation()
-			var err error
-			if plugin, ok := generation.GetByModel(name); ok {
-				err = billing_setting.SmokeTestTaskExpr(expression, plugin.Meta.UsageSchema)
-			} else if target, resolved := ResolveTaskModelAlias(generation, name); resolved {
-				if plugin, ok := generation.Get(target.PluginKey); ok {
-					err = billing_setting.SmokeTestTaskExpr(expression, plugin.Meta.UsageSchema)
-				} else {
-					err = billing_setting.SmokeTestExpr(expression)
-				}
-			} else {
-				err = billing_setting.SmokeTestExpr(expression)
-			}
+			err := validateBillingExpression(name, expression)
 			if err != nil {
 				return fmt.Errorf("model %s: %w", name, err)
 			}
@@ -253,6 +241,33 @@ func ValidateModelPricing(name string, values PricingValues) error {
 		}
 	}
 	return nil
+}
+
+// validateBillingExpression 同时兼容旧 Go 适配器和任务插件的计费表达式。
+// 同一个模型在统一入口和插件入口可能使用不同执行器，不能仅因模型已注册插件
+// 就拒绝旧的 param/fixed 表达式；两种表达式仍分别经过完整的运行时冒烟校验。
+func validateBillingExpression(name, expression string) error {
+	generation := jsplugin.DefaultRegistry.Generation()
+	plugin, hasPlugin := generation.GetByModel(name)
+	if !hasPlugin {
+		if target, resolved := ResolveTaskModelAlias(generation, name); resolved {
+			plugin, hasPlugin = generation.Get(target.PluginKey)
+		}
+	}
+	if !hasPlugin {
+		return billing_setting.SmokeTestExpr(expression)
+	}
+
+	pluginErr := billing_setting.SmokeTestTaskExpr(expression, plugin.Meta.UsageSchema)
+	if pluginErr == nil {
+		return nil
+	}
+	// 兼容仍由 Go 适配器执行的存量模型表达式。若两种语义都不通过，返回插件
+	// 校验错误，保留对未声明 usage 字段和非法结果的拒绝能力。
+	if err := billing_setting.SmokeTestExpr(expression); err == nil {
+		return nil
+	}
+	return pluginErr
 }
 
 // validateModelPricingOptionsJSON validates the legacy full-map pricing

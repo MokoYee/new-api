@@ -132,6 +132,38 @@ func TestPricingAliasCarriesPluginUsageSchemaAndTailExpr(t *testing.T) {
 	assert.Equal(t, "second", refreshed["alias-own-expr"].BillingUsageSchema["seconds"].Unit)
 }
 
+func TestValidateModelPricingAcceptsLegacyExpressionForPluginModel(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	const pluginKey = "pricing-validation-probe"
+	source := fmt.Sprintf(`
+export const meta = {
+  apiVersion: 1, key: %q, name: "Pricing Validation Probe", version: "1.0.0", author: {name: "Test"},
+  models: ["pricing-validation-model"], fetchMode: "per_task", usageSchema: {
+    seconds: {type: "number", unit: "second", description: "Duration."}
+  }
+};
+export function buildSubmitRequest() { return {}; }
+export function parseSubmitResponse() { return {}; }
+export function buildQueryRequest() { return {}; }
+export function parseTaskResult() { return {}; }
+`, pluginKey)
+	_, err := jsplugin.DefaultRegistry.Register(source, jsplugin.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { jsplugin.DefaultRegistry.Unregister(pluginKey) })
+
+	legacyExpression := `param("resolution") == "720p" ? fixed(param("duration") * 0.6) : fixed(param("duration") * 1)`
+	require.NoError(t, ValidateModelPricing("pricing-validation-model", PricingValues{
+		"billing_setting.billing_mode": "tiered_expr",
+		"billing_setting.billing_expr": legacyExpression,
+	}))
+
+	pluginExpression := `u("seconds") * 0.6`
+	require.NoError(t, ValidateModelPricing("pricing-validation-model", PricingValues{
+		"billing_setting.billing_mode": "tiered_expr",
+		"billing_setting.billing_expr": pluginExpression,
+	}))
+}
+
 func pricingByModel(pricings []Pricing) map[string]Pricing {
 	result := make(map[string]Pricing, len(pricings))
 	for _, pricing := range pricings {
