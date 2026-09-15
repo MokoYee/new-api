@@ -2158,7 +2158,6 @@ export function ChannelMutateDrawer({
                                         )}
                                         emptyText={t('No channel type found.')}
                                         className='pl-10'
-                                        allowCustomValue
                                         openOnFocus={false}
                                       />
                                     </div>

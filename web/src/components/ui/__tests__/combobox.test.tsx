@@ -190,3 +190,43 @@ describe('selected option icons', () => {
     expect(screen.queryByAltText('')).not.toBeInTheDocument()
   })
 })
+
+describe('numeric option labels', () => {
+  it('shows the selected label instead of its numeric value', () => {
+    render(
+      <Combobox
+        options={[
+          { value: '1', label: 'OpenAI' },
+          { value: '45', label: 'VolcEngine' },
+        ]}
+        value='45'
+        aria-label='Channel type'
+      />
+    )
+
+    expect(screen.getByRole('combobox', { name: 'Channel type' })).toHaveValue(
+      'VolcEngine'
+    )
+  })
+
+  it('emits the selected numeric option value', async () => {
+    const onValueChange = vi.fn()
+    render(
+      <Combobox
+        options={[
+          { value: '1', label: 'OpenAI' },
+          { value: '45', label: 'VolcEngine' },
+        ]}
+        value='45'
+        onValueChange={onValueChange}
+        aria-label='Channel type'
+      />
+    )
+
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Channel type' }))
+    await user.click(screen.getByRole('option', { name: 'OpenAI' }))
+
+    expect(onValueChange).toHaveBeenCalledWith('1')
+  })
+})
