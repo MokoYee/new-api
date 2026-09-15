@@ -7,8 +7,31 @@
     <meta name="google" content="notranslate" />
 
     <!-- Primary Meta Tags -->
-    <title>New API</title>
-    <meta name="title" content="New API" />
+    <title></title>
+    <meta name="title" content="" />
+    <!-- Apply the cached site name before the application bundle starts. -->
+    <script>
+      ;(() => {
+        try {
+          const readName = (key, path) => {
+            const raw = localStorage.getItem(key)
+            if (!raw) return ''
+            const value = JSON.parse(raw)
+            return String(path(value) || '').trim()
+          }
+          const name =
+            readName('status', (value) => value?.system_name) ||
+            readName('system-config-storage', (value) => value?.state?.config?.systemName)
+          if (name) {
+            document.title = name
+            const metaTitle = document.querySelector('meta[name="title"]')
+            metaTitle?.setAttribute('content', name)
+          }
+        } catch {
+          // Storage can be unavailable or contain an outdated value.
+        }
+      })()
+    </script>
     <meta
       name="description"
       content="Unified AI API gateway and admin dashboard."
