@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/service/tokenaudit"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
@@ -460,6 +461,7 @@ func TokenAuth() func(c *gin.Context) {
 			return
 		}
 
+		hadAuditCall := tokenaudit.CurrentCall(c) != nil
 		failure := setupAuthenticatedTokenContext(c, token, parts...)
 		if failure != nil {
 			if failure.code == "" {
@@ -471,6 +473,11 @@ func TokenAuth() func(c *gin.Context) {
 		}
 		if c.IsAborted() {
 			return
+		}
+
+		auditCall := tokenaudit.CurrentCall(c)
+		if !hadAuditCall && auditCall != nil {
+			defer auditCall.Finish()
 		}
 		c.Next()
 	}
@@ -532,6 +539,14 @@ func setupAuthenticatedTokenContext(c *gin.Context, token *model.Token, parts ..
 
 	if err := SetupContextForToken(c, token, parts...); err != nil && !c.IsAborted() {
 		return &tokenAuthFailure{statusCode: http.StatusInternalServerError, message: common.TranslateMessage(c, i18n.MsgDatabaseError)}
+	}
+	if c.GetString(RouteTagKey) == "relay" {
+		tokenaudit.DefaultManager().AttachCallIdentity(c, tokenaudit.CallMetadata{
+			UserID:    c.GetInt("id"),
+			TokenID:   token.Id,
+			TokenName: token.Name,
+			Group:     c.GetString(string(constant.ContextKeyUsingGroup)),
+		})
 	}
 	return nil
 }

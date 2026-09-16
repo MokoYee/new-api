@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/service/tokenaudit"
 	"github.com/gin-gonic/gin"
 )
 
@@ -13,7 +14,15 @@ const RouteTagKey = "route_tag"
 func RouteTag(tag string) gin.HandlerFunc {
 	return func(c *gin.Context) {
 		c.Set(RouteTagKey, tag)
+		if tag != "relay" {
+			c.Next()
+			return
+		}
+		call := tokenaudit.DefaultManager().BeginCall(c)
 		c.Next()
+		if call != nil {
+			call.Finish()
+		}
 	}
 }
 

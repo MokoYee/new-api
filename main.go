@@ -30,6 +30,7 @@ import (
 	"github.com/QuantumNous/new-api/router"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/service/tokenaudit"
 	_ "github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
@@ -182,6 +183,12 @@ func main() {
 		common.SysError(fmt.Sprintf("start pyroscope error : %v", err))
 	}
 
+	// Initialize the optional token evidence collector. It is deliberately
+	// independent from the NewAPI database and never participates in request
+	// handling with network I/O. Invalid or missing configuration is a no-op.
+	auditManager := tokenaudit.NewFromEnv()
+	tokenaudit.SetDefaultManager(auditManager)
+
 	// Initialize HTTP server
 	server := gin.New()
 	if err := middleware.ConfigureTrustedProxies(server); err != nil {
@@ -235,6 +242,11 @@ func main() {
 	if err := srv.Shutdown(ctx); err != nil {
 		common.SysError(fmt.Sprintf("server forced to shutdown: %v", err))
 	}
+	auditCtx, auditCancel := context.WithTimeout(context.Background(), auditManager.ShutdownTimeout())
+	if err := auditManager.Close(auditCtx); err != nil {
+		common.SysError(fmt.Sprintf("token audit queue drain failed: %v", err))
+	}
+	auditCancel()
 	telemetryDrainTimeout := time.Duration(common.GetEnvOrDefault("GATEWAY_TELEMETRY_SHUTDOWN_TIMEOUT_SECONDS", 5)) * time.Second
 	telemetryCtx, telemetryCancel := context.WithTimeout(context.Background(), telemetryDrainTimeout)
 	if err := service.ShutdownGatewayTelemetry(telemetryCtx); err != nil {

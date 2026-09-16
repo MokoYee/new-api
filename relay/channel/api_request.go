@@ -12,12 +12,14 @@ import (
 	"time"
 
 	common2 "github.com/QuantumNous/new-api/common"
+	rootconstant "github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/service/tokenaudit"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/bytedance/gopkg/util/gopool"
@@ -46,6 +48,19 @@ func ApplyUpstreamBodyMetadata(req *http.Request, body io.Reader) {
 	if req.GetBody == nil {
 		req.GetBody = replayable.NewReader
 	}
+}
+
+func upstreamAuditMetadata(c *gin.Context, info *common.RelayInfo) tokenaudit.UpstreamMetadata {
+	metadata := tokenaudit.UpstreamMetadata{}
+	if info != nil {
+		metadata.Provider = rootconstant.GetChannelTypeName(info.ChannelType)
+		metadata.ChannelID = info.ChannelId
+		metadata.ChannelType = info.ChannelType
+	}
+	if c != nil {
+		metadata.ChannelName = c.GetString("channel_name")
+	}
+	return metadata
 }
 
 func SetupApiRequestHeader(info *common.RelayInfo, c *gin.Context, req *http.Header) {
@@ -532,7 +547,12 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		}
 	}
 
-	resp, err := relayClient.Do(req)
+	var resp *http.Response
+	if auditManager := tokenaudit.DefaultManager(); auditManager != nil && auditManager.Enabled() {
+		resp, err = tokenaudit.DoRequestWithClient(c, &relayClient, req, upstreamAuditMetadata(c, info))
+	} else {
+		resp, err = relayClient.Do(req)
+	}
 	if err != nil {
 		if req.Body != nil {
 			_ = req.Body.Close()

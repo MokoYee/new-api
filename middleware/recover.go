@@ -10,14 +10,20 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/service/tokenaudit"
 	"github.com/gin-gonic/gin"
 )
 
 // RelayPanicRecover 为全局异常保留内部诊断，客户端只收到通用错误和请求 ID。
 func RelayPanicRecover() gin.HandlerFunc {
 	// 关闭 Gin 的请求转储，避免异常日志额外记录请求头；保留其断连检测。
-	return gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, err any) {
+	recovery := gin.CustomRecoveryWithWriter(nil, func(c *gin.Context, err any) {
 		logger.LogError(c, fmt.Sprintf("panic detected: %v\n%s", err, debug.Stack()))
+		if c.Writer.Written() {
+			if call := tokenaudit.CurrentCall(c); call != nil {
+				call.MarkResponseIncomplete()
+			}
+		}
 		c.Abort()
 		// 状态码或流内容已经发送时不能重写，也不能追加第二段 JSON。
 		if c.Writer.Written() || (c.Request != nil && c.Request.Context().Err() != nil) {
@@ -47,4 +53,10 @@ func RelayPanicRecover() gin.HandlerFunc {
 			"error": gin.H{"message": message, "type": "new_api_panic"},
 		})
 	})
+	return func(c *gin.Context) {
+		recovery(c)
+		if call := tokenaudit.CurrentCall(c); call != nil {
+			call.Finish()
+		}
+	}
 }
