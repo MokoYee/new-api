@@ -1,6 +1,7 @@
 package ali
 
 var ModelList = []string{
+	ASRStreamingModel,
 	"qwen-turbo",
 	"qwen-plus",
 	"qwen-max",

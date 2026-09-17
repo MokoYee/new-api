@@ -59,6 +59,10 @@ func SetRelayRouter(router *gin.Engine) {
 		})
 	}
 
+	aliASRRouter := router.Group("/api-ws/v1")
+	aliASRRouter.Use(middleware.RouteTag("relay"), middleware.SystemPerformanceCheck(), middleware.TokenAuth())
+	aliASRRouter.GET("/inference", controller.RelayAliASR)
+
 	playgroundRouter := router.Group("/pg")
 	playgroundRouter.Use(middleware.RouteTag("relay"))
 	playgroundRouter.Use(middleware.SystemPerformanceCheck())

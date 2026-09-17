@@ -2,6 +2,7 @@ package middleware
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net/http"
@@ -175,22 +176,7 @@ func ModelRequestRateLimit() func(c *gin.Context) {
 		}
 
 		// 计算限流参数
-		duration := rateLimitDurationSeconds(setting.ModelRequestRateLimitDurationMinutes)
-		totalMaxCount := setting.ModelRequestRateLimitCount
-		successMaxCount := setting.ModelRequestRateLimitSuccessCount
-
-		// 获取分组
-		group := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
-		if group == "" {
-			group = common.GetContextKeyString(c, constant.ContextKeyUserGroup)
-		}
-
-		//获取分组的限流配置
-		groupTotalCount, groupSuccessCount, found := setting.GetGroupRateLimit(group)
-		if found {
-			totalMaxCount = groupTotalCount
-			successMaxCount = groupSuccessCount
-		}
+		duration, totalMaxCount, successMaxCount := modelRequestLimits(c)
 
 		// 根据存储类型选择并执行限流处理器
 		if common.RedisEnabled {
@@ -199,6 +185,68 @@ func ModelRequestRateLimit() func(c *gin.Context) {
 			memoryRateLimitHandler(duration, totalMaxCount, successMaxCount)(c)
 		}
 	}
+}
+
+// ErrModelTaskRateLimited 表示长连接中的任务已触达现有模型请求限流。
+var ErrModelTaskRateLimited = errors.New("model request rate limit exceeded")
+
+// BeginModelTaskRateLimit 与 HTTP 请求共用限流配置和计数，但不向已升级的连接写 HTTP 响应。
+// 返回的回调仅在任务成功结束时调用一次，复用连接的每个任务均需单独检查。
+func BeginModelTaskRateLimit(c *gin.Context) (recordSuccess func(), err error) {
+	if !setting.ModelRequestRateLimitEnabled {
+		return nil, nil
+	}
+	duration, totalMaxCount, successMaxCount := modelRequestLimits(c)
+	userID := strconv.Itoa(c.GetInt("id"))
+	if common.RedisEnabled {
+		ctx, rdb := c.Request.Context(), common.RDB
+		successKey := fmt.Sprintf("rateLimit:%s:%s", ModelRequestRateLimitSuccessCountMark, userID)
+		allowed, err := checkRedisRateLimit(ctx, rdb, successKey, successMaxCount, duration)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, ErrModelTaskRateLimited
+		}
+		if totalMaxCount > 0 {
+			allowed, err = limiter.New(ctx, rdb).Allow(ctx, "rateLimit:"+userID,
+				limiter.WithCapacity(rateLimitCapacity(totalMaxCount, duration)),
+				limiter.WithRate(int64(totalMaxCount)), limiter.WithRequested(duration))
+			if err != nil {
+				return nil, err
+			}
+			if !allowed {
+				return nil, ErrModelTaskRateLimited
+			}
+		}
+		return func() { recordRedisRequest(ctx, rdb, successKey, successMaxCount) }, nil
+	}
+	inMemoryRateLimiter.Init(time.Duration(setting.ModelRequestRateLimitDurationMinutes) * time.Minute)
+	if totalMaxCount > 0 && !inMemoryRateLimiter.Request(ModelRequestRateLimitCountMark+userID, totalMaxCount, duration) {
+		return nil, ErrModelTaskRateLimited
+	}
+	successKey := ModelRequestRateLimitSuccessCountMark + userID
+	if successMaxCount > 0 && !inMemoryRateLimiter.Request(successKey+"_check", successMaxCount, duration) {
+		return nil, ErrModelTaskRateLimited
+	}
+	return func() {
+		if successMaxCount > 0 {
+			inMemoryRateLimiter.Request(successKey, successMaxCount, duration)
+		}
+	}, nil
+}
+
+func modelRequestLimits(c *gin.Context) (duration int64, totalMaxCount, successMaxCount int) {
+	duration = rateLimitDurationSeconds(setting.ModelRequestRateLimitDurationMinutes)
+	totalMaxCount, successMaxCount = setting.ModelRequestRateLimitCount, setting.ModelRequestRateLimitSuccessCount
+	group := common.GetContextKeyString(c, constant.ContextKeyTokenGroup)
+	if group == "" {
+		group = common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+	}
+	if groupTotal, groupSuccess, found := setting.GetGroupRateLimit(group); found {
+		totalMaxCount, successMaxCount = groupTotal, groupSuccess
+	}
+	return
 }
 
 func rateLimitDurationSeconds(durationMinutes int) int64 {

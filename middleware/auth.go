@@ -489,6 +489,19 @@ type tokenAuthFailure struct {
 	code       types.ErrorCode
 }
 
+// RefreshTokenAuth 在长连接的新任务开始前复用令牌、IP、用户状态和分组检查。
+func RefreshTokenAuth(c *gin.Context) (*model.Token, error) {
+	token, err := model.ValidateUserToken(common.GetContextKeyString(c, constant.ContextKeyTokenKey))
+	if err != nil {
+		return nil, err
+	}
+	common.SetContextKey(c, constant.ContextKeyTokenAutoGroups, []string(nil))
+	if failure := setupAuthenticatedTokenContext(c, token); failure != nil {
+		return nil, errors.New(failure.message)
+	}
+	return token, nil
+}
+
 // setupAuthenticatedTokenContext 统一完成令牌认证后的权限校验与上下文装配。
 // Bearer 与 Ark AK/SK 必须复用同一路径，避免两种凭证产生不同的额度、IP 或分组语义。
 func setupAuthenticatedTokenContext(c *gin.Context, token *model.Token, parts ...string) *tokenAuthFailure {
