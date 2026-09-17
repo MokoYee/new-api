@@ -2,16 +2,9 @@ name: Publish Docker image
 
 on:
   push:
-    branches:
-      - "botapi-v*"
     tags:
-      - "v*"
-  workflow_dispatch:
-    inputs:
-      source_ref:
-        description: "Branch, tag, or commit SHA to build"
-        required: false
-        type: string
+      - "botapi-v[0-9]*-v[0-9]*"
+      - "v[0-9]*"
 
 env:
   IMAGE_NAME: ghcr.io/botsmart-ai/new-api
@@ -19,6 +12,7 @@ env:
 jobs:
   prepare:
     name: Prepare image tags
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
     runs-on: ubuntu-latest
 
     permissions:
@@ -36,50 +30,28 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 0
-          ref: ${{ github.event.inputs.source_ref || github.ref }}
+          ref: ${{ github.sha }}
           token: ${{ secrets.BOTSMART_CI_PAT }}
 
       - name: Resolve image tags
         id: version
         env:
-          SOURCE_REF_INPUT: ${{ github.event.inputs.source_ref || '' }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 
-          SOURCE_REF="${SOURCE_REF_INPUT}"
-          if [ -z "${SOURCE_REF}" ]; then
-            SOURCE_REF="${GITHUB_REF_NAME}"
+          # 发布标签原样作为镜像版本；拒绝不合法名称，不能静默改名或截断。
+          if [[ ! "${RELEASE_TAG}" =~ ^(botapi-v[0-9][A-Za-z0-9_.-]*-v[1-9][0-9]*|v[0-9][A-Za-z0-9_.-]*)$ ]] || [ "${#RELEASE_TAG}" -gt 112 ]; then
+            echo "Invalid release tag. Use botapi-v1.0.0-rc36-v1 (maximum 112 characters)." >&2
+            exit 1
           fi
 
-          REF_KIND="${GITHUB_REF_TYPE:-branch}"
-          RAW_REF="${SOURCE_REF#refs/heads/}"
-          RAW_REF="${RAW_REF#refs/tags/}"
-
-          if git show-ref --verify --quiet "refs/tags/${RAW_REF}"; then
-            REF_KIND="tag"
-          fi
-
+          BASE_TAG="${RELEASE_TAG}"
           SHORT_SHA="$(git rev-parse --short=8 HEAD)"
-          if printf '%s' "${RAW_REF}" | grep -Eq '^[0-9a-f]{7,40}$'; then
-            RAW_REF="commit-${SHORT_SHA}"
-            REF_KIND="commit"
-          fi
-
-          BASE_TAG="$(printf '%s' "${RAW_REF}" | sed -E 's#[^A-Za-z0-9_.-]+#-#g; s#^-+##; s#-+$##')"
-          if [ -z "${BASE_TAG}" ]; then
-            BASE_TAG="commit-${SHORT_SHA}"
-          fi
-          if [ "${#BASE_TAG}" -gt 95 ]; then
-            BASE_TAG="$(printf '%s' "${BASE_TAG}" | cut -c1-95)-${SHORT_SHA}"
-          fi
-
           BUILD_TIMESTAMP="$(TZ=Asia/Shanghai date +'%Y%m%d%H%M%S')"
           TIMESTAMP_TAG="${BASE_TAG}-${BUILD_TIMESTAMP}"
           SHA_TAG="${BASE_TAG}-${SHORT_SHA}"
           VERSION_TAG="${BASE_TAG}"
-          if [ "${REF_KIND}" != "tag" ]; then
-            VERSION_TAG="${TIMESTAMP_TAG}"
-          fi
 
           echo "base_tag=${BASE_TAG}" >> "${GITHUB_OUTPUT}"
           echo "timestamp_tag=${TIMESTAMP_TAG}" >> "${GITHUB_OUTPUT}"
@@ -114,7 +86,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           fetch-depth: 1
-          ref: ${{ github.event.inputs.source_ref || github.ref }}
+          ref: ${{ github.sha }}
           token: ${{ secrets.BOTSMART_CI_PAT }}
 
       - name: Write VERSION
@@ -214,7 +186,8 @@ jobs:
           const pages = JSON.parse(fs.readFileSync('versions.json', 'utf8'));
           const versions = pages.flat();
           const timestampPattern = /(?:^|-)(\d{8}-?\d{6})(?:-amd64)?$/;
-          const releasePattern = /^v\d/;
+          // 同时保护旧版 v 标签和按分支命名的正式版本，不能作为临时构建删除。
+          const releasePattern = /^(?:v\d|botapi-v\d[A-Za-z0-9_.-]*-v[1-9]\d*$)/;
           const groups = new Map();
 
           for (const version of versions) {
