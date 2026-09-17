@@ -35,6 +35,11 @@ func ValidateSeedancePublicAssetsForTaskWithParams(ctx context.Context, channel 
 	if channel == nil || channel.Id <= 0 || len(assetIDs) == 0 || len(assetIDs) > maxUnifiedVideoAssetRepairsPerTask {
 		return invalidUnifiedVideoMaterialRequest(fmt.Errorf("invalid public asset validation request"))
 	}
+	// 公共素材验证属于任务内的独立查询阶段，复用上游日志并关联原任务请求 ID。
+	ctx = withUnifiedVideoMaterialUpstreamStage(ctx, "VerifyPublicAsset")
+	if requestID = strings.TrimSpace(requestID); requestID != "" {
+		ctx = context.WithValue(ctx, common.RequestIdKey, requestID)
+	}
 	adapter := videoMaterialAdapterForChannel(channel)
 	verifier, supported := adapter.(videoMaterialPublicAssetVerifier)
 	if adapter == nil || !supported {
@@ -106,6 +111,10 @@ func validateSeedancePublicAssetForTask(
 		return unifiedVideoMaterialStorageError("public_asset_private_check_failed", "The official public asset could not be verified. Please try again later.", err)
 	}
 	if private {
+		logger.LogInfo(ctx, fmt.Sprintf(
+			"seedance_public_asset_rejected request_id=%q channel_id=%d asset_id=%q reason=%q",
+			requestID, channel.Id, assetID, "known_private_asset",
+		))
 		return seedancePublicAssetTaskNotFoundError(assetID, assetParam, requestID, nil)
 	}
 
@@ -158,6 +167,7 @@ func seedancePublicAssetCacheResult(ctx context.Context, materialLibraryID int, 
 	if asset == nil || asset.ValidationExpiresAt <= now {
 		return nil, false
 	}
+	var cacheErr *UnifiedVideoMaterialError
 	switch asset.Status {
 	case model.SeedancePublicAssetStatusActive:
 		if asset.LastUsedAt < now-86400 {
@@ -165,14 +175,18 @@ func seedancePublicAssetCacheResult(ctx context.Context, materialLibraryID int, 
 				logger.LogWarn(ctx, fmt.Sprintf("seedance public asset touch failed material_library_id=%d asset_id=%q error=%q", materialLibraryID, assetID, err.Error()))
 			}
 		}
-		return nil, true
 	case model.SeedancePublicAssetStatusInvalid:
-		return seedancePublicAssetTaskNotFoundError(assetID, assetParam, requestID, nil), true
+		cacheErr = seedancePublicAssetTaskNotFoundError(assetID, assetParam, requestID, nil)
 	case model.SeedancePublicAssetStatusError:
-		return newUnifiedVideoMaterialError("public_asset_verification_failed", "The official public asset could not be verified. Please try again later.", http.StatusBadGateway, nil), true
+		cacheErr = newUnifiedVideoMaterialError("public_asset_verification_failed", "The official public asset could not be verified. Please try again later.", http.StatusBadGateway, nil)
 	default:
 		return nil, false
 	}
+	logger.LogInfo(ctx, fmt.Sprintf(
+		"seedance_public_asset_cache_hit request_id=%q material_library_id=%d asset_id=%q status=%q validation_expires_at=%d",
+		requestID, materialLibraryID, assetID, asset.Status, asset.ValidationExpiresAt,
+	))
+	return cacheErr, true
 }
 
 func waitForSeedancePublicAssetVerification(ctx context.Context, deadline time.Time) *UnifiedVideoMaterialError {
