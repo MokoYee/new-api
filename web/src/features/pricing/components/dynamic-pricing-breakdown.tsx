@@ -64,6 +64,7 @@ import {
   tryParseVideoPricingConfig,
   type VideoPricingRow,
 } from '../lib/tier-expr'
+import { timeTierConditionText, timeTierLabel } from '../lib/time-tier-display'
 import type { BillingUsageSchema, BillingUsageUnit } from '../types'
 
 type DynamicPricingBreakdownProps = {
@@ -267,6 +268,9 @@ function formatBreakdownConditionSummary(
   tierCount: number
 ): string {
   if (!isTaskBreakdownTier(tier)) {
+    if (tier.timeCondition) {
+      return timeTierConditionText(tier.timeCondition, t, language)
+    }
     return formatConditionSummary(tier.conditions, t)
   }
   return (
@@ -582,7 +586,10 @@ export function DynamicPricingBreakdown({
       return tiers.some(
         (tier) =>
           !isTaskBreakdownTier(tier) &&
-          Number(tier[variable.field as string as keyof ParsedTier] || 0) > 0
+          (Number(tier[variable.field as string as keyof ParsedTier] || 0) >
+            0 ||
+            (tier.timeCondition &&
+              Object.hasOwn(tier, variable.field as string)))
       )
     }).map((variable, index) => ({
       id: variable.field ?? `price-${index}`,
@@ -702,7 +709,7 @@ export function DynamicPricingBreakdown({
                         variant='secondary'
                         className='bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
                       >
-                        {tier.label || t('Default')}
+                        {timeTierLabel(tier, t)}
                       </Badge>
                     )}
                     {isMatched && (
@@ -738,7 +745,10 @@ export function DynamicPricingBreakdown({
                               compact ? 'text-xs' : 'text-sm font-semibold'
                             )}
                           >
-                            {value > 0
+                            {value > 0 ||
+                            (!isTaskBreakdownTier(tier) &&
+                              tier.timeCondition &&
+                              value === 0)
                               ? formatBreakdownPrice(
                                   value,
                                   field,
@@ -813,7 +823,7 @@ export function DynamicPricingBreakdown({
                             variant='secondary'
                             className='bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
                           >
-                            {tier.label || t('Default')}
+                            {timeTierLabel(tier, t)}
                           </Badge>
                         )}
                         {isMatched && (
@@ -847,7 +857,10 @@ export function DynamicPricingBreakdown({
                 ),
                 cell: (tier: BreakdownTier) => {
                   const value = field.value(tier)
-                  return value > 0 ? (
+                  return value > 0 ||
+                    (!isTaskBreakdownTier(tier) &&
+                      tier.timeCondition &&
+                      value === 0) ? (
                     <span className={cn(!compact && 'font-semibold')}>
                       {formatBreakdownPrice(
                         value,

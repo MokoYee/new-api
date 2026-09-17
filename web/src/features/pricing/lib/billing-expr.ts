@@ -247,8 +247,19 @@ export type TierCondition = {
 export type ParsedTier = {
   label: string
   conditions: TierCondition[]
+  timeCondition?: TimeTierCondition | 'otherwise'
   [field: string]: unknown
 }
+
+export type TimeTierCondition =
+  | {
+      kind: 'time'
+      timeFunc: 'hour' | 'weekday'
+      timezone: string
+      op: '<' | '<=' | '>' | '>=' | '==' | '!='
+      value: number
+    }
+  | { kind: 'and' | 'or'; left: TimeTierCondition; right: TimeTierCondition }
 
 export type TaskTierCondition = {
   field: string
@@ -306,6 +317,8 @@ export function parseTiersFromExpr(exprStr: string): ParsedTier[] {
   try {
     const versioned = stripExprVersion(exprStr.trim())
     const body = unwrapOuterParens(versioned.body)
+    const timeTiers = parseTimePricingTiers(body)
+    if (timeTiers) return timeTiers
     const condGroup =
       `((?:(?:p|c|len)\\s*(?:<|<=|>|>=)\\s*[\\d.eE+]+)` +
       `(?:\\s*&&\\s*(?:p|c|len)\\s*(?:<|<=|>|>=)\\s*[\\d.eE+]+)*)`
@@ -355,6 +368,89 @@ export function parseTiersFromExpr(exprStr: string): ParsedTier[] {
     return tiers
   } catch {
     return []
+  }
+}
+
+// 仅展示完整的时间二选一分档，不从未知条件或非线性计价中抽取局部价格。
+function parseTimePricingTiers(body: string): ParsedTier[] | null {
+  const question = findTaskTopLevelCharacter(body, '?')
+  if (question < 0) return null
+  const colon = findTaskTernaryColon(body, question)
+  if (colon < 0) return null
+  const condition = parseTimeTierCondition(body.slice(0, question))
+  if (!condition) return null
+  const tiers: ParsedTier[] = []
+  for (const branch of [
+    body.slice(question + 1, colon),
+    body.slice(colon + 1),
+  ]) {
+    const match = unwrapOuterParens(branch.trim()).match(
+      /^tier\("([^"\\]*)",\s*([^()]+)\)$/
+    )
+    if (!match) return null
+    const prices = parseTierBody(match[2])
+    if (!prices) return null
+    if (
+      tiers.length > 0 &&
+      BILLING_PRICING_VARS.some(
+        (variable) =>
+          variable.field &&
+          Object.hasOwn(prices, variable.field) !==
+            Object.hasOwn(tiers[0], variable.field)
+      )
+    ) {
+      return null
+    }
+    tiers.push({
+      ...prices,
+      label: match[1],
+      conditions: [],
+      timeCondition: tiers.length === 0 ? condition : 'otherwise',
+    })
+  }
+  return tiers
+}
+
+function parseTimeTierCondition(
+  expression: string,
+  depth = 0
+): TimeTierCondition | null {
+  if (depth > 16) return null
+  const body = unwrapOuterParens(expression.trim())
+  // 先拆低优先级的“或”，保留原始括号及短路条件的组合语义。
+  for (const operator of ['||', '&&'] as const) {
+    const index = findTaskTopLevelCharacter(body, operator[0])
+    if (index < 0) continue
+    if (body.slice(index, index + 2) !== operator) return null
+    const left = parseTimeTierCondition(body.slice(0, index), depth + 1)
+    const right = parseTimeTierCondition(body.slice(index + 2), depth + 1)
+    if (!left || !right) return null
+    return { kind: operator === '&&' ? 'and' : 'or', left, right }
+  }
+  const match = body.match(
+    /^(hour|weekday)\(\s*"([^"\\]+)"\s*\)\s*(<=|>=|==|!=|<|>)\s*(\d+)$/
+  )
+  if (!match) return null
+  const value = Number(match[4])
+  const maxValue = match[1] === 'hour' ? 23 : 6
+  // 允许 hour < 24 表示一天结束，但不把星期 7 错写成星期日。
+  if (
+    value > maxValue &&
+    !(match[1] === 'hour' && match[3] === '<' && value === 24)
+  ) {
+    return null
+  }
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: match[2] })
+  } catch {
+    return null
+  }
+  return {
+    kind: 'time',
+    timeFunc: match[1] as 'hour' | 'weekday',
+    timezone: match[2],
+    op: match[3] as '<' | '<=' | '>' | '>=' | '==' | '!=',
+    value,
   }
 }
 

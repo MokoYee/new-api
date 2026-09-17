@@ -122,6 +122,40 @@ it.each(legacyVideoSchemas)(
   }
 )
 
+it('hides unrecognized billing expressions from public model details', () => {
+  const expression =
+    'param("service_tier") == "fast" ? tier("fast", p * 0.2) : tier("standard", p * 0.1)'
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+
+  render(
+    <QueryClientProvider client={client}>
+      <ModelDetailsContent
+        model={{
+          ...model,
+          billing_expr: expression,
+          billing_usage_schema: undefined,
+        }}
+        groupRatio={{ default: 1 }}
+        usableGroup={{ default: { desc: '', ratio: 1 } }}
+        endpointMap={{}}
+        autoGroups={[]}
+        priceRate={1}
+        usdExchangeRate={7}
+        tokenUnit='M'
+      />
+    </QueryClientProvider>
+  )
+
+  expect(
+    screen.getAllByText('Special billing expression').length
+  ).toBeGreaterThan(0)
+  expect(screen.queryByText(expression)).not.toBeInTheDocument()
+})
+
 it('highlights only the recorded video price and preserves multiplier outcomes with schema metadata', () => {
   render(
     <DynamicPricingBreakdown

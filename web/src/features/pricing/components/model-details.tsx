@@ -86,6 +86,7 @@ import {
   taskPriceLabel,
   taskPricingConditions,
 } from '../lib/task-price-display'
+import { timeTierConditionText, timeTierLabel } from '../lib/time-tier-display'
 import type {
   ModelCapability,
   PriceType,
@@ -718,14 +719,6 @@ function PriceSection(props: {
             <p className='text-muted-foreground mt-1 text-xs'>
               {t('Unable to parse structured pricing')}
             </p>
-            <div className='mt-3'>
-              <div className='text-muted-foreground mb-1 text-[10px] font-medium tracking-wider uppercase'>
-                {t('Raw expression')}
-              </div>
-              <code className='text-muted-foreground bg-background/80 block max-h-28 overflow-auto rounded-md border px-2 py-1.5 font-mono text-xs break-all'>
-                {dynamicSummary.rawExpression}
-              </code>
-            </div>
           </div>
         </section>
       )
@@ -752,7 +745,7 @@ function PriceSection(props: {
                     <DynamicPriceEntryLabel entry={entry} />
                   </div>
                   <div className='text-foreground mt-1 font-mono text-base font-semibold tabular-nums'>
-                    {entry.formatted}
+                    {entry.formattedRange ?? entry.formatted}
                     <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
                       / {unitLabelKey ? t(unitLabelKey) : tokenUnitLabel}
                     </span>
@@ -780,7 +773,7 @@ function PriceSection(props: {
                       {t(entry.shortLabel)}
                     </span>
                     <span className='text-muted-foreground font-mono text-sm tabular-nums'>
-                      {entry.formatted}
+                      {entry.formattedRange ?? entry.formatted}
                       <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
                         / {unitLabelKey ? t(unitLabelKey) : tokenUnitLabel}
                       </span>
@@ -1144,14 +1137,6 @@ function GroupPricingSection(props: {
                 'Group prices cannot be expanded because this expression is not a standard tiered pricing expression.'
               )}
             </p>
-            <div className='mt-3'>
-              <div className='text-muted-foreground mb-1 text-[10px] font-medium tracking-wider uppercase'>
-                {t('Raw expression')}
-              </div>
-              <code className='text-muted-foreground bg-background/80 block max-h-28 overflow-auto rounded-md border px-2 py-1.5 font-mono text-xs break-all'>
-                {props.model.billing_expr}
-              </code>
-            </div>
           </div>
         </section>
       )
@@ -1172,7 +1157,7 @@ function GroupPricingSection(props: {
     })
     const formattedPricesByGroup = new Map(
       availableGroups.map((group) => {
-        const ratio = props.groupRatio[group] || 1
+        const ratio = props.groupRatio[group] ?? 1
         return [
           group,
           getDynamicFormattedPricesByTier(dynamicTiers, {
@@ -1193,7 +1178,7 @@ function GroupPricingSection(props: {
         <AutoGroupChain model={props.model} autoGroups={props.autoGroups} />
         <div className='space-y-3'>
           {availableGroups.map((group) => {
-            const ratio = props.groupRatio[group] || 1
+            const ratio = props.groupRatio[group] ?? 1
             const formattedPricesByTier =
               formattedPricesByGroup.get(group) ??
               new Map<DynamicPricingTier, Map<string, string>>()
@@ -1227,19 +1212,32 @@ function GroupPricingSection(props: {
                             cellClassName:
                               'text-muted-foreground py-2.5 whitespace-normal break-words',
                             cell: (tier: DynamicPricingTier) =>
-                              'unitPrices' in tier
-                                ? taskPricingConditions(
-                                    (tier as ParsedTaskTier).conditions,
-                                    props.model.billing_usage_schema,
-                                    i18n.language,
-                                    t
-                                  ) ||
-                                  t(
-                                    dynamicTiers.length > 1
-                                      ? 'Other cases'
-                                      : 'All requests'
-                                  )
-                                : tier.label || t('Default'),
+                              'unitPrices' in tier ? (
+                                taskPricingConditions(
+                                  (tier as ParsedTaskTier).conditions,
+                                  props.model.billing_usage_schema,
+                                  i18n.language,
+                                  t
+                                ) ||
+                                t(
+                                  dynamicTiers.length > 1
+                                    ? 'Other cases'
+                                    : 'All requests'
+                                )
+                              ) : (
+                                <>
+                                  <span>{timeTierLabel(tier, t)}</span>
+                                  {tier.timeCondition && (
+                                    <p className='mt-1 text-xs'>
+                                      {timeTierConditionText(
+                                        tier.timeCondition,
+                                        t,
+                                        i18n.language
+                                      )}
+                                    </p>
+                                  )}
+                                </>
+                              ),
                           },
                         ]),
                     ...priceFields.map((fieldEntry) => {
@@ -1516,6 +1514,7 @@ export function ModelDetailsContent(props: ModelDetailsContentProps) {
               dynamicSummary?.pricingUnit === 'token' && (
                 <DynamicPricingBreakdown
                   billingExpr={props.model.billing_expr}
+                  showExpression={false}
                   usageSchema={props.model.billing_usage_schema}
                   taskPriceOptions={{
                     tokenUnit: props.tokenUnit,

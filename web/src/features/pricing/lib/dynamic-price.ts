@@ -501,6 +501,19 @@ export function getDynamicPricingSummary(
         formattedRange: `${formatTaskUsageUnitPrice(range.min, options)} – ${formatTaskUsageUnitPrice(range.max, options)}`,
       }
     })
+  } else if (tiers.some((candidate) => 'timeCondition' in candidate)) {
+    entries = entries.map((entry) => {
+      const prices = tiers.map((candidate) =>
+        Number((candidate as ParsedTier)[entry.field])
+      )
+      const min = Math.min(...prices)
+      const max = Math.max(...prices)
+      if (min === max) return entry
+      return {
+        ...entry,
+        formattedRange: `${formatDynamicUnitPrice(min, options)} – ${formatDynamicUnitPrice(max, options)}`,
+      }
+    })
   }
   const rawExpression = model.billing_expr || ''
 

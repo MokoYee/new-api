@@ -129,9 +129,6 @@ export function usePricingColumns(
               <div className='text-muted-foreground text-[11px]'>
                 {t('Unable to parse structured pricing')}
               </div>
-              <code className='text-muted-foreground/70 mt-1 line-clamp-2 block font-mono text-[10px] leading-relaxed break-all'>
-                {dynamicSummary.rawExpression}
-              </code>
             </div>
           )
         }
@@ -199,7 +196,8 @@ export function usePricingColumns(
           return (
             <div className='max-w-full min-w-0'>
               <span className='font-mono text-sm tabular-nums'>
-                {stripTrailingZeros(cacheEntry.formatted)}
+                {cacheEntry.formattedRange ??
+                  stripTrailingZeros(cacheEntry.formatted)}
               </span>
               <div className='text-muted-foreground/50 text-[10px]'>
                 / {tokenUnitLabel}
