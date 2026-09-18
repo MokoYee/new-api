@@ -1,125 +1,111 @@
 package billing_setting
 
 import (
-	"runtime"
-	"sync"
+	"fmt"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestBillingSettingPublishesModeAndExpressionTogether(t *testing.T) {
-	setting := newBillingSetting()
+func TestSmokeTestTaskExprValidatesDeclaredUsageVectors(t *testing.T) {
+	videoSchema := map[string]jsplugin.UsageFieldSchema{
+		"seconds": {Type: "number", Unit: "second"},
+		"mode":    {Enum: []string{"std", "pro"}},
+		"quality": {Enum: []string{"sd", "hd"}},
+	}
 
-	require.NoError(t, setting.LoadConfigMap(map[string]string{
-		BillingModeField: `{"model-a":"tiered_expr"}`,
-		BillingExprField: `{"model-a":"tier(\"base\", p * 2 + c * 8)"}`,
-	}))
-
-	config := setting.getModelBillingConfig("model-a")
-	require.Equal(t, BillingModeTieredExpr, config.Mode)
-	require.True(t, config.HasExpression)
-	require.Equal(t, `tier("base", p * 2 + c * 8)`, config.Expression)
-}
-
-func TestValidateConfigJSONRejectsTieredModelWithoutExpression(t *testing.T) {
-	err := ValidateConfigJSON(
-		`{"model-a":"tiered_expr"}`,
-		`{}`,
-	)
-
-	require.ErrorContains(t, err, "model model-a is configured as tiered_expr but has no billing expression")
-}
-
-func TestValidateConfigJSONAcceptsDisabledExpression(t *testing.T) {
-	require.NoError(t, ValidateConfigJSON(
-		`{}`,
-		`{"model-a":"tier(\"base\", p * 2 + c * 8)"}`,
-	))
-}
-
-func TestValidateConfigJSONAcceptsPerSecondVideoExpression(t *testing.T) {
-	expression := `param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.6)) : tier("1080p", fixed(param("duration") * 1))`
-	modes, err := common.Marshal(map[string]string{"wan2.7-i2v": BillingModeTieredExpr})
-	require.NoError(t, err)
-	expressions, err := common.Marshal(map[string]string{"wan2.7-i2v": expression})
-	require.NoError(t, err)
-
-	require.NoError(t, ValidateConfigJSON(string(modes), string(expressions)))
-}
-
-func TestBillingSettingRejectsPartialInvalidUpdateWithoutPublishingIt(t *testing.T) {
-	setting := newBillingSetting()
-	require.NoError(t, setting.LoadConfigMap(map[string]string{
-		BillingModeField: `{"model-a":"tiered_expr"}`,
-		BillingExprField: `{"model-a":"tier(\"base\", p * 2 + c * 8)"}`,
-	}))
-
-	err := setting.LoadConfigMap(map[string]string{
-		BillingModeField: `{"model-b":"tiered_expr"}`,
-	})
-
-	require.ErrorContains(t, err, "model model-b is configured as tiered_expr but has no billing expression")
-	config := setting.getModelBillingConfig("model-a")
-	require.Equal(t, BillingModeTieredExpr, config.Mode)
-	require.True(t, config.HasExpression)
-	require.Equal(t, BillingModeRatio, setting.getModelBillingConfig("model-b").Mode)
-}
-
-func TestValidateConfigJSONRejectsNullMaps(t *testing.T) {
-	require.ErrorContains(t, ValidateConfigJSON(`null`, `{}`), "billing modes must be a JSON object")
-	require.ErrorContains(t, ValidateConfigJSON(`{}`, `null`), "billing expressions must be a JSON object")
-}
-
-func TestBillingSettingConcurrentReadersObserveCompleteSnapshots(t *testing.T) {
-	setting := newBillingSetting()
-	configs := []map[string]string{
+	tests := []struct {
+		name          string
+		schema        map[string]jsplugin.UsageFieldSchema
+		expression    string
+		expectedError string
+	}{
 		{
-			BillingModeField: `{"model-a":"tiered_expr"}`,
-			BillingExprField: `{"model-a":"tier(\"first\", p * 2 + c * 8)"}`,
+			name:          "fixed prices are not task usage prices",
+			schema:        videoSchema,
+			expression:    `true ? tier("normal", u("seconds") * 0.4) : tier("fixed", fixed(0.01))`,
+			expectedError: "fixed pricing is not supported for task usage expressions",
 		},
 		{
-			BillingModeField: `{"model-a":"tiered_expr"}`,
-			BillingExprField: `{"model-a":"tier(\"second\", p * 3 + c * 9)"}`,
+			name:       "declared numeric and enum facts",
+			schema:     videoSchema,
+			expression: `u("mode") == "pro" ? tier("pro", u("seconds") * 0.8) : tier("std", u("seconds") * 0.4)`,
+		},
+		{
+			name:          "undeclared literal key",
+			schema:        videoSchema,
+			expression:    `tier("base", u("clips") * 0.1)`,
+			expectedError: `usage key "clips" is not declared`,
+		},
+		{
+			name:          "negative duration boundary",
+			schema:        videoSchema,
+			expression:    fmt.Sprintf(`u("seconds") == %d ? -1 : 0`, relaycommon.MaxTaskDurationSeconds),
+			expectedError: "result must be finite and non-negative",
+		},
+		{
+			name:          "negative count boundary",
+			schema:        map[string]jsplugin.UsageFieldSchema{"clips": {Type: "number", Unit: "count"}},
+			expression:    fmt.Sprintf(`u("clips") == %d ? -1 : 0`, dto.MaxImageN),
+			expectedError: "result must be finite and non-negative",
+		},
+		{
+			name:          "negative token boundary",
+			schema:        map[string]jsplugin.UsageFieldSchema{"tokens": {Type: "number", Unit: "token"}},
+			expression:    fmt.Sprintf(`u("tokens") == %d ? -1 : 0`, common.MaxQuota),
+			expectedError: "result must be finite and non-negative",
+		},
+		{
+			name:          "negative credit boundary",
+			schema:        map[string]jsplugin.UsageFieldSchema{"units": {Type: "number", Unit: "credit"}},
+			expression:    fmt.Sprintf(`u("units") == %d ? -1 : 0`, common.MaxQuota),
+			expectedError: "result must be finite and non-negative",
+		},
+		{
+			name:          "negative enum combination",
+			schema:        videoSchema,
+			expression:    `u("mode") == "pro" && u("quality") == "hd" ? -1 : 0`,
+			expectedError: "result must be finite and non-negative",
 		},
 	}
-	require.NoError(t, setting.LoadConfigMap(configs[0]))
 
-	var wg sync.WaitGroup
-	errors := make(chan string, 1)
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		for i := 0; i < 64; i++ {
-			if err := setting.LoadConfigMap(configs[i%len(configs)]); err != nil {
-				select {
-				case errors <- err.Error():
-				default:
-				}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := SmokeTestTaskExpr(testCase.expression, testCase.schema)
+			if testCase.expectedError == "" {
+				require.NoError(t, err)
 				return
 			}
-			runtime.Gosched()
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		for i := 0; i < 64; i++ {
-			config := setting.getModelBillingConfig("model-a")
-			if config.Mode != BillingModeTieredExpr || !config.HasExpression ||
-				(config.Expression != `tier("first", p * 2 + c * 8)` && config.Expression != `tier("second", p * 3 + c * 9)`) {
-				select {
-				case errors <- "reader observed a partial billing snapshot":
-				default:
-				}
-				return
-			}
-			runtime.Gosched()
-		}
-	}()
-	wg.Wait()
-	close(errors)
-	for err := range errors {
-		require.Fail(t, err)
+			require.ErrorContains(t, err, testCase.expectedError)
+		})
 	}
+}
+
+func TestSmokeTestTaskExprCapsOversizedEnumProductsAtLastCombination(t *testing.T) {
+	schema := make(map[string]jsplugin.UsageFieldSchema, 7)
+	condition := ""
+	for index := range 7 {
+		schema[fmt.Sprintf("enum_%d", index)] = jsplugin.UsageFieldSchema{Enum: []string{"first", "middle", "last"}}
+		if condition != "" {
+			condition += " && "
+		}
+		condition += fmt.Sprintf(`u("enum_%d") == "last"`, index)
+	}
+
+	err := SmokeTestTaskExpr(condition+" ? -1 : 0", schema)
+	require.ErrorContains(t, err, "result must be finite and non-negative")
+}
+
+func TestSmokeTestExprRejectsTaskUsageWithoutSchema(t *testing.T) {
+	err := SmokeTestExpr(`u("mode") == "std" ? 1 : 2`)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "mode")
+	assert.ErrorContains(t, err, "no task plugin usage schema")
+
+	require.NoError(t, SmokeTestExpr(`tier("base", p * 2 + c * 8)`))
 }

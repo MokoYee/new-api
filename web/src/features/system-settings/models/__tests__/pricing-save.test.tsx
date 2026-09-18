@@ -49,6 +49,7 @@ const modelDefaults = {
   AudioCompletionRatio: '{}',
   BillingMode: '{"wan3.0-video":"tiered_expr"}',
   BillingExpr: JSON.stringify({ 'wan3.0-video': wanExpression }),
+  PluginBillingExpr: '{}',
   ExposeRatioEnabled: false,
 }
 const previousUser = useAuthStore.getState().auth.user
@@ -135,9 +136,13 @@ afterEach(() => {
 it('saves only the edited model without submitting unrelated legacy Wan pricing', async () => {
   const { patch, put } = setup()
   const user = userEvent.setup()
+  await waitFor(() => expect(client.isFetching()).toBe(0))
   const row = (await screen.findByText('seedance-test')).closest('tr')
   if (!row) throw new Error('Pricing row is missing')
   await user.click(within(row).getByRole('button', { name: 'Edit' }))
+  await user.click(
+    await screen.findByRole('tab', { name: 'Per-request (deprecated)' })
+  )
   fireEvent.change(screen.getByRole('textbox', { name: 'Fixed price' }), {
     target: { value: '0.25' },
   })
@@ -148,7 +153,10 @@ it('saves only the edited model without submitting unrelated legacy Wan pricing'
         {
           model_name: 'seedance-test',
           expected_version: 'seedance-v1',
-          pricing: { ModelPrice: 0.25 },
+          pricing: {
+            ModelPrice: 0.25,
+            'billing_setting.billing_mode': 'ratio',
+          },
         },
       ],
     })
@@ -188,9 +196,13 @@ it('keeps the edit after a version conflict and offers an explicit reload', asyn
     new Error('model pricing changed; reload before saving')
   )
   const user = userEvent.setup()
+  await waitFor(() => expect(client.isFetching()).toBe(0))
   const row = (await screen.findByText('seedance-test')).closest('tr')
   if (!row) throw new Error('Pricing row is missing')
   await user.click(within(row).getByRole('button', { name: 'Edit' }))
+  await user.click(
+    await screen.findByRole('tab', { name: 'Per-request (deprecated)' })
+  )
   fireEvent.change(screen.getByRole('textbox', { name: 'Fixed price' }), {
     target: { value: '0.25' },
   })

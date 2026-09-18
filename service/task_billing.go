@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"fmt"
+	"maps"
+	"math"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -600,4 +602,77 @@ func formatVideoTaskBillingDetails(resolution string, durationSeconds int, input
 		}
 	}
 	return fmt.Sprintf("分辨率 %s，%s，时长 %s", resolution, videoInput, duration)
+}
+
+// EvaluateTaskCompletionUsage evaluates actual facts against the frozen task
+// expression. It neither mutates the snapshot nor moves funds: synchronous
+// submission and polling have different persistence and settlement barriers.
+func EvaluateTaskCompletionUsage(snap *billingexpr.BillingSnapshot, facts map[string]any) (billingexpr.TieredResult, map[string]any, error) {
+	if snap == nil {
+		return billingexpr.TieredResult{}, nil, fmt.Errorf("task billing snapshot is missing")
+	}
+	usage := make(map[string]any, len(snap.UsageFacts)+len(facts))
+	maps.Copy(usage, snap.UsageFacts)
+	maps.Copy(usage, facts)
+	result, err := billingexpr.ComputeTieredQuotaWithRequest(snap, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: usage})
+	if err == nil && (result.ActualQuotaBeforeGroup < 0 || math.IsNaN(result.ActualQuotaBeforeGroup)) {
+		err = fmt.Errorf("task completion expression produced an invalid cost")
+	}
+	if err == nil && result.ActualQuotaAfterGroup == 0 && !billingexpr.IsExplicitZeroCostTier(snap.ExprString, result.MatchedTier) {
+		err = fmt.Errorf("task completion usage produced zero quota without an explicit free tier")
+	}
+	return result, usage, err
+}
+
+// settleTaskUsageFacts 使用插件终态返回的结构化用量结算任务。
+// 结算只替换本次日志所需的用量快照，冻结的价格表达式和原始预扣快照保持不变。
+func settleTaskUsageFacts(ctx context.Context, task *model.Task, taskResult *relaycommon.TaskInfo) {
+	if task == nil || taskResult == nil || task.Status == model.TaskStatusFailure {
+		return
+	}
+	billingContext := task.PrivateData.BillingContext
+	if billingContext == nil {
+		return
+	}
+	snapshot := billingContext.TieredBillingSnapshot
+	legacySnapshot := false
+	if snapshot == nil {
+		snapshot = billingContext.TieredSnapshot
+		legacySnapshot = snapshot != nil
+	}
+	if snapshot == nil || !snapshot.TaskUsageBilling {
+		return
+	}
+
+	result, usageFacts, err := EvaluateTaskCompletionUsage(snapshot, taskResult.UsageFacts)
+	if err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("任务 %s 插件用量表达式结算失败，保留预扣额度: %v", task.TaskID, err))
+		return
+	}
+	if result.Clamp != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("任务 %s 插件用量表达式结算额度发生饱和: %+v", task.TaskID, result.Clamp))
+	}
+	// 零费用已由共用求值入口校验，提交即完成和异步轮询执行同一保护规则。
+	allowZero := result.ActualQuotaAfterGroup == 0
+
+	settlementSnapshot := *snapshot
+	settlementSnapshot.UsageFacts = usageFacts
+	settlementSnapshot.EstimatedTier = result.MatchedTier
+	originalSnapshot := billingContext.TieredBillingSnapshot
+	originalLegacySnapshot := billingContext.TieredSnapshot
+	if legacySnapshot {
+		billingContext.TieredSnapshot = &settlementSnapshot
+	} else {
+		billingContext.TieredBillingSnapshot = &settlementSnapshot
+	}
+	if originalSnapshot != nil && originalLegacySnapshot != nil {
+		billingContext.TieredSnapshot = &settlementSnapshot
+	}
+	defer func() {
+		billingContext.TieredBillingSnapshot = originalSnapshot
+		billingContext.TieredSnapshot = originalLegacySnapshot
+	}()
+
+	reason := fmt.Sprintf("任务用量表达式结算，tier=%s", result.MatchedTier)
+	recalculateTaskQuota(ctx, task, result.ActualQuotaAfterGroup, reason, result.MatchedTier, allowZero, result.Clamp)
 }

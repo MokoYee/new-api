@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -85,12 +86,12 @@ func TestGPT6AstraBuiltinBilling(t *testing.T) {
 	})
 
 	for _, tc := range []struct {
-		name, mode, expr, ratios, prices, wantMode string
+		name, mode, expr, ratios, prices, wantMode, wantExpr string
 	}{
-		{"custom expression overrides legacy price", "tiered_expr", "p * 7", `{"gpt-6-astra":8}`, `{}`, "tiered_expr"},
-		{"implicit ratio mode", "", "", `{}`, `{}`, "ratio"},
-		{"existing free token price", "", "", `{"gpt-6-astra":0}`, `{}`, "ratio"},
-		{"existing per-call price", "", "", `{}`, `{"gpt-6-astra":0.1}`, "ratio"},
+		{"custom expression overrides legacy price", "tiered_expr", "p * 7", `{"gpt-6-astra":8}`, `{}`, "tiered_expr", ""},
+		{"implicit built-in expression mode", "", "", `{}`, `{}`, "tiered_expr", expression},
+		{"existing free token price", "", "", `{"gpt-6-astra":0}`, `{}`, "ratio", ""},
+		{"existing per-call price", "", "", `{}`, `{"gpt-6-astra":0.1}`, "ratio", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			modes := map[string]string{}
@@ -110,8 +111,54 @@ func TestGPT6AstraBuiltinBilling(t *testing.T) {
 			require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(tc.prices))
 			assert.Equal(t, tc.wantMode, billing_setting.GetBillingMode("gpt-6-astra"))
 			actual, ok := billing_setting.GetBillingExpr("gpt-6-astra")
-			assert.Equal(t, tc.expr, actual)
-			assert.Equal(t, tc.expr != "", ok)
+			wantExpr := tc.wantExpr
+			if wantExpr == "" {
+				wantExpr = tc.expr
+			}
+			assert.Equal(t, wantExpr, actual)
+			assert.Equal(t, wantExpr != "", ok)
+		})
+	}
+}
+
+func TestImageModelBuiltinPricesAndOverrides(t *testing.T) {
+	saved := map[string]string{}
+	require.NoError(t, config.GlobalConfig.SaveToDB(func(key, value string) error { saved[key] = value; return nil }))
+	savedRatios, savedPrices := ratio_setting.ModelRatio2JSONString(), ratio_setting.ModelPrice2JSONString()
+	t.Cleanup(func() {
+		require.NoError(t, config.GlobalConfig.LoadFromDB(saved))
+		require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(savedRatios))
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(savedPrices))
+	})
+	for _, name := range []string{"gpt-image-2", "gpt-image-2.5-sunburst", "gpt-image-2.5-flare"} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, billing_setting.ReplaceFromJSON(`{}`, `{}`))
+			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{}`))
+			require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{}`))
+			expression, ok := billing_setting.GetBillingExpr(name)
+			require.True(t, ok)
+			usage := &dto.Usage{PromptTokens: 1000, CompletionTokens: 100, PromptTokensDetails: dto.InputTokenDetails{
+				CachedTokens: 300, ImageTokens: 600, CachedTokensDetails: &dto.CachedTokenDetails{ImageTokens: common.GetPointer(200)},
+			}}
+			result, err := billingexpr.ComputeTieredQuota(&billingexpr.BillingSnapshot{ExprString: expression, ExprHash: billingexpr.ExprHashString(expression), GroupRatio: 1, QuotaPerUnit: 500000},
+				service.BuildTieredTokenParams(usage, false, billingexpr.UsedVars(expression)))
+			require.NoError(t, err)
+			assert.Equal(t, 4113, result.ActualQuotaAfterGroup)
+			encoded, err := common.Marshal(map[string]float64{name: 0})
+			require.NoError(t, err)
+			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(string(encoded)))
+			assert.Equal(t, "ratio", billing_setting.GetBillingMode(name))
+			require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{}`))
+			require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(string(encoded)))
+			assert.Equal(t, "ratio", billing_setting.GetBillingMode(name))
+			modes, err := common.Marshal(map[string]string{name: "tiered_expr"})
+			require.NoError(t, err)
+			expressions, err := common.Marshal(map[string]string{name: `tier("custom", p * 7)`})
+			require.NoError(t, err)
+			require.NoError(t, billing_setting.ReplaceFromJSON(string(modes), string(expressions)))
+			actual, ok := billing_setting.GetBillingExpr(name)
+			require.True(t, ok)
+			assert.Equal(t, `tier("custom", p * 7)`, actual)
 		})
 	}
 }

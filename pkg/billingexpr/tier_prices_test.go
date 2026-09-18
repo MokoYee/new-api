@@ -65,3 +65,25 @@ func TestExtractMatchedTierTokenPricesRejectsUnsupportedExpression(t *testing.T)
 		})
 	}
 }
+
+func TestIsExplicitZeroCostTier(t *testing.T) {
+	for _, tc := range []struct {
+		name, expression, tier string
+		want                   bool
+	}{
+		{"zero token price", `c < 100 ? tier("free", c * 0) : tier("paid", c * 2)`, "free", true},
+		{"zero usage price", `tier("free", 0 * u("units"))`, "free", true},
+		{"versioned free tier", `v1:tier("free", 0)`, "free", true},
+		{"constant division", `tier("free", 0 / 2)`, "free", true},
+		{"normal usage price", `tier("units", u("units") * 0.01)`, "units", false},
+		{"dynamic division", `tier("free", 0 / u("units"))`, "free", false},
+		{"free supplement is not free task", `u("units") * 0.01 + tier("free", 0)`, "free", false},
+		{"duplicate tier names", `u("free") ? tier("same", 0) : tier("same", u("units") * 0.01)`, "same", false},
+		{"unselected duplicate", `true ? tier("same", 0) : tier("same", u("units"))`, "same", false},
+		{"missing tier", `tier("missing", 0)`, "other", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, billingexpr.IsExplicitZeroCostTier(tc.expression, tc.tier))
+		})
+	}
+}

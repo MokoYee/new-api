@@ -34,6 +34,7 @@ import {
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
 import type { PerformanceGroup } from '@/features/performance-metrics/types'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -167,7 +168,8 @@ export function ModelDetailsPerformance(props: { model: PricingModel }) {
   const authScope = useAuthStore((state) => state.auth.user?.id ?? 'anonymous')
   const metricsQuery = useQuery({
     queryKey: ['perf-metrics', authScope, props.model.model_name],
-    queryFn: () => getPerfMetrics(props.model.model_name, 24),
+    queryFn: async () =>
+      requireServerSuccess(await getPerfMetrics(props.model.model_name, 24)),
     staleTime: 60 * 1000,
   })
   const groups = useMemo(

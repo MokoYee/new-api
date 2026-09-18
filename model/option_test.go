@@ -11,9 +11,44 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestMigrateDBStopsOnOptionPrimaryKeyFailure(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	previousDB := DB
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	t.Cleanup(func() {
+		DB = previousDB
+		common.SetDatabaseTypes(previousMain, previousLog)
+		initCol()
+		require.NoError(t, sqlDB.Close())
+	})
+	DB = db
+	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
+	initCol()
+	var version string
+	require.NoError(t, db.Raw("SELECT sqlite_version()").Scan(&version).Error)
+	t.Logf("SQLite %s", version)
+
+	// 同名视图令重建表创建失败，验证真实数据库错误会中止后续 AutoMigrate。
+	require.NoError(t, db.Exec("CREATE TABLE options (`key` text, `value` text)").Error)
+	require.NoError(t, db.Create(&Option{Key: "SystemName", Value: "existing-site"}).Error)
+	require.NoError(t, db.Exec("CREATE VIEW options_pk_tmp AS SELECT `key`, `value` FROM options").Error)
+	for range 2 {
+		require.ErrorContains(t, migrateDB(), "migrate options primary key:")
+		assert.False(t, db.Migrator().HasTable(&Channel{}), "迁移失败不得继续创建业务表")
+		var rows []Option
+		require.NoError(t, db.Find(&rows).Error)
+		assert.Equal(t, []Option{{Key: "SystemName", Value: "existing-site"}}, rows)
+	}
+}
 
 func TestUpdateOptionsBulkCommitsBillingPairTogether(t *testing.T) {
 	originalDB := DB
@@ -79,7 +114,7 @@ func TestUpdateOptionsBulkCommitsBillingPairTogether(t *testing.T) {
 
 	// 兼容缓存中的旧前端：先写不完整模式必须拒绝，先写表达式仍可安全完成两步更新。
 	err = UpdateOption(billingModeOptionKey, `{"model-b":"tiered_expr"}`)
-	require.ErrorContains(t, err, "model model-b is configured as tiered_expr but has no billing expression")
+	require.ErrorContains(t, err, "billing expression is required")
 	require.NoError(t, UpdateOption(billingExprOptionKey, `{"model-a":"tier(\"base\", p * 2 + c * 8)","model-b":"tier(\"base\", p * 3 + c * 9)"}`))
 	require.NoError(t, UpdateOption(billingModeOptionKey, `{"model-a":"tiered_expr","model-b":"tiered_expr"}`))
 	require.Equal(t, billing_setting.BillingModeTieredExpr, billing_setting.GetBillingMode("model-b"))

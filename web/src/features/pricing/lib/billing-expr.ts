@@ -22,13 +22,23 @@ For commercial licensing, please contact support@quantumnous.com
  * Parses the dynamic billing expression format so that the pricing breakdown
  * UI can be rendered from the same backend expressions.
  *
- * The grammar is intentionally narrow: we only support the shapes that the
- * server emits (tiered pricing + request-rule conditional multipliers), so
- * the regular expressions are exact rather than tolerant of arbitrary
- * expression syntax.
+ * Display adapters intentionally accept fewer shapes than the shared
+ * simulator. Existing ordered-tier, task-unit and request-rule contracts
+ * stay intact; executable custom expressions do not imply fixed unit prices.
  */
 
 import type { BillingUsageSchema } from '../types'
+import {
+  readTokenTierChain,
+  readTaskTierChain,
+  readTimeTokenPricing,
+  type TokenTier,
+} from './billing-expression/display'
+import { compileBillingExpression } from './billing-expression/parser'
+import {
+  splitExpressionAtTopLevel,
+  unwrapExpressionParens,
+} from './billing-expression/structure'
 
 // ---------------------------------------------------------------------------
 // Variable registry
@@ -89,6 +99,15 @@ export const BILLING_VARS: BillingVar[] = [
     tierField: 'cache_create_unit_cost',
     label: 'Cache create price',
     shortLabel: 'Cache Write',
+    side: 'input',
+    group: 'cache',
+  },
+  {
+    key: 'img_cr',
+    field: 'imageCachePrice',
+    tierField: 'image_cache_unit_cost',
+    label: 'Image cache input price',
+    shortLabel: 'Image Cache',
     side: 'input',
     group: 'cache',
   },
@@ -161,11 +180,6 @@ export const BILLING_CACHE_VAR_MAP = BILLING_EXTRA_VARS.map((v) => ({
   field: v.tierField as string,
   exprVar: v.key,
 }))
-
-const BILLING_VAR_REGEX = new RegExp(
-  `\\b(${BILLING_PRICING_VARS.map((v) => v.key).join('|')})\\s*\\*\\s*([\\d.eE+-]+)`,
-  'g'
-)
 
 // ---------------------------------------------------------------------------
 // Request rule constants
@@ -245,9 +259,12 @@ export type TierCondition = {
 }
 
 export type ParsedTier = {
+  timeCondition?: TimeTierCondition | 'otherwise'
+  billingUnit?: 'token' | 'request'
+  fixedPrice?: number
+  conditionText?: string
   label: string
   conditions: TierCondition[]
-  timeCondition?: TimeTierCondition | 'otherwise'
   [field: string]: unknown
 }
 
@@ -276,6 +293,11 @@ export type ParsedTaskTier = {
 // ---------------------------------------------------------------------------
 // Tier parser
 // ---------------------------------------------------------------------------
+
+const BILLING_VAR_REGEX = new RegExp(
+  `\\b(${BILLING_PRICING_VARS.map((v) => v.key).join('|')})\\s*\\*\\s*([\\d.eE+-]+)`,
+  'g'
+)
 
 function stripExprVersion(exprStr: string): { version: number; body: string } {
   if (!exprStr) return { version: 1, body: '' }
@@ -312,7 +334,7 @@ function parseTierBody(bodyStr: string): Record<string, number> | null {
   return tier
 }
 
-export function parseTiersFromExpr(exprStr: string): ParsedTier[] {
+function parseLegacyTiersFromExpr(exprStr: string): ParsedTier[] {
   if (!exprStr) return []
   try {
     const versioned = stripExprVersion(exprStr.trim())
@@ -690,7 +712,7 @@ function parseTaskTierCall(
   return { label, conditions, constant, unitPrices }
 }
 
-export function parseTaskTiersFromExpr(
+function parseLegacyTaskTiersFromExpr(
   exprStr: string,
   schema: BillingUsageSchema | null | undefined,
   includeBooleanConditions = false
@@ -734,6 +756,69 @@ export function parseTaskTiersFromExpr(
   }
 }
 
+function mapTokenTier(
+  tier: TokenTier & { conditionText?: string }
+): ParsedTier {
+  return {
+    label: tier.label,
+    ...(tier.imageCount ? { imageCount: true } : {}),
+    conditions: tier.conditions,
+    ...(tier.billingUnit === 'request'
+      ? { billingUnit: tier.billingUnit, fixedPrice: tier.fixedPrice }
+      : {}),
+    ...(tier.conditionText ? { conditionText: tier.conditionText } : {}),
+    ...Object.fromEntries(
+      Object.entries(tier.prices).map(([key, price]) => [
+        BILLING_VAR_KEY_TO_FIELD[key],
+        price,
+      ])
+    ),
+  }
+}
+
+export function parseTiersFromExpr(exprStr: string): ParsedTier[] {
+  if (!exprStr) return []
+  const legacy = parseLegacyTiersFromExpr(exprStr)
+  if (legacy.length) return legacy
+  if (
+    /\b(hour|weekday)\(/.test(exprStr) &&
+    !/\b(minute|month|day)\(/.test(exprStr) &&
+    !/\b(p|c|len)\s*(<|>)/.test(exprStr)
+  ) {
+    return []
+  }
+  const compiled = compileBillingExpression(exprStr)
+  if (compiled.status !== 'ready') return []
+  const canonical = readTokenTierChain(compiled.ast)
+  if (canonical) return canonical.map(mapTokenTier)
+  return readTimeTokenPricing(exprStr)?.tiers.map(mapTokenTier) ?? []
+}
+
+/** Current-time selection is exclusively for summaries; detail and log callers retain all rows. */
+export function getCurrentTimePricingTiers(
+  exprStr: string,
+  now: Date
+): ParsedTier[] | null {
+  return (
+    readTimeTokenPricing(exprStr, now)?.currentTiers.map(mapTokenTier) ?? null
+  )
+}
+
+export function parseTaskTiersFromExpr(
+  exprStr: string,
+  schema: BillingUsageSchema | null | undefined,
+  includeBooleanConditions = false
+): ParsedTaskTier[] {
+  if (!exprStr || !schema || Object.keys(schema).length === 0) return []
+  const { billingExpr } = splitBillingExprAndRequestRules(exprStr)
+  const compiled = compileBillingExpression(billingExpr)
+  if (compiled.status !== 'ready') return []
+  return (
+    readTaskTierChain(compiled.ast, schema, includeBooleanConditions) ??
+    parseLegacyTaskTiersFromExpr(billingExpr, schema, includeBooleanConditions)
+  )
+}
+
 export function normalizeTierLabel(label: string | undefined): string {
   if (!label) return ''
   return label
@@ -748,39 +833,11 @@ export function normalizeTierLabel(label: string | undefined): string {
 // ---------------------------------------------------------------------------
 
 function splitTopLevelMultiply(expr: string): string[] {
-  const parts: string[] = []
-  let start = 0
-  let depth = 0
-  for (let index = 0; index < expr.length; index += 1) {
-    const char = expr[index]
-    if (char === '(') depth += 1
-    if (char === ')') depth -= 1
-    if (depth === 0 && expr.slice(index, index + 3) === ' * ') {
-      parts.push(expr.slice(start, index).trim())
-      start = index + 3
-      index += 2
-    }
-  }
-  parts.push(expr.slice(start).trim())
-  return parts.filter(Boolean)
+  return splitExpressionAtTopLevel(expr, '*')
 }
 
 function splitTopLevelAnd(expr: string): string[] {
-  const parts: string[] = []
-  let start = 0
-  let depth = 0
-  for (let i = 0; i < expr.length; i += 1) {
-    const c = expr[i]
-    if (c === '(') depth += 1
-    if (c === ')') depth -= 1
-    if (depth === 0 && expr.slice(i, i + 4) === ' && ') {
-      parts.push(expr.slice(start, i).trim())
-      start = i + 4
-      i += 3
-    }
-  }
-  parts.push(expr.slice(start).trim())
-  return parts.filter(Boolean)
+  return splitExpressionAtTopLevel(expr, '&&')
 }
 
 function parseExprLiteral(raw: string): string | null {
@@ -1019,23 +1076,8 @@ export function tryParseRequestRuleExpr(
 // Combine / split billing expr and request rules
 // ---------------------------------------------------------------------------
 
-function hasFullOuterParens(expr: string): boolean {
-  if (!expr.startsWith('(') || !expr.endsWith(')')) return false
-  let depth = 0
-  for (let i = 0; i < expr.length; i += 1) {
-    if (expr[i] === '(') depth += 1
-    if (expr[i] === ')') depth -= 1
-    if (depth === 0 && i < expr.length - 1) return false
-  }
-  return depth === 0
-}
-
 function unwrapOuterParens(expr: string): string {
-  let current = (expr || '').trim()
-  while (hasFullOuterParens(current)) {
-    current = current.slice(1, -1).trim()
-  }
-  return current
+  return unwrapExpressionParens(expr)
 }
 
 export function splitBillingExprAndRequestRules(expr: string): {
@@ -1053,19 +1095,26 @@ export function splitBillingExprAndRequestRules(expr: string): {
 
   parts.forEach((part) => {
     const parsed = tryParseRequestRuleExpr(part)
-    if (parsed && parsed.length > 0) {
+    const compiled = compileBillingExpression(part)
+    const traced =
+      compiled.status === 'ready' &&
+      compiled.requestRules.some((rule) => rule.node === compiled.ast)
+    if ((parsed && parsed.length > 0) || traced) {
       ruleParts.push(part)
     } else {
       baseParts.push(part)
     }
   })
 
-  if (ruleParts.length === 0 || baseParts.length !== 1) {
+  const quantityParts = baseParts.filter(
+    (part) => unwrapOuterParens(part) === 'image_count'
+  )
+  if (ruleParts.length === 0 || baseParts.length - quantityParts.length !== 1) {
     return { billingExpr: trimmed, requestRuleExpr: '' }
   }
 
   return {
-    billingExpr: unwrapOuterParens(baseParts[0]),
+    billingExpr: baseParts.map(unwrapOuterParens).join(' * '),
     requestRuleExpr: ruleParts.join(' * '),
   }
 }

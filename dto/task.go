@@ -5,6 +5,8 @@ import (
 )
 
 type TaskError struct {
+	// NoRetry 防止上游已受理后再次提交同一个任务。
+	NoRetry   bool   `json:"-"`
 	Code      string `json:"code"`
 	Message   string `json:"message"`
 	Data      any    `json:"data"`

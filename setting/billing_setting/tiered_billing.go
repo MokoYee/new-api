@@ -15,20 +15,23 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/samber/lo"
 )
 
 const (
-	BillingModeRatio      = "ratio"
-	BillingModeTieredExpr = "tiered_expr"
-	BillingModeField      = "billing_mode"
-	BillingExprField      = "billing_expr"
-	maxTaskExprSmokeTests = 64
+	BillingModeRatio        = "ratio"
+	BillingModeTieredExpr   = "tiered_expr"
+	BillingModeField        = "billing_mode"
+	BillingExprField        = "billing_expr"
+	PluginBillingExprOption = "billing_setting.plugin_billing_expr"
+	maxTaskExprSmokeTests   = 64
 )
 
 type billingSnapshot struct {
-	billingMode map[string]string
-	billingExpr map[string]string
+	billingMode       map[string]string
+	billingExpr       map[string]string
+	pluginBillingExpr map[string]string
 }
 
 // BillingSetting 通过不可变快照保证模式与表达式始终以同一版本对请求可见。
@@ -48,8 +51,9 @@ var billingSetting = newBillingSetting()
 func newBillingSetting() *BillingSetting {
 	setting := &BillingSetting{}
 	setting.snapshot.Store(&billingSnapshot{
-		billingMode: map[string]string{},
-		billingExpr: map[string]string{},
+		billingMode:       map[string]string{},
+		billingExpr:       map[string]string{},
+		pluginBillingExpr: map[string]string{},
 	})
 	return setting
 }
@@ -63,8 +67,9 @@ func (s *BillingSetting) current() *billingSnapshot {
 		return snapshot
 	}
 	return &billingSnapshot{
-		billingMode: map[string]string{},
-		billingExpr: map[string]string{},
+		billingMode:       map[string]string{},
+		billingExpr:       map[string]string{},
+		pluginBillingExpr: map[string]string{},
 	}
 }
 
@@ -76,6 +81,14 @@ func (s *BillingSetting) LoadConfigMap(values map[string]string) error {
 	current := s.current()
 	nextModes := lo.Assign(current.billingMode)
 	nextExprs := lo.Assign(current.billingExpr)
+	nextPlugins := lo.Assign(current.pluginBillingExpr)
+	if raw, ok := values["plugin_billing_expr"]; ok {
+		parsed, err := parseStringMap(raw, "plugin billing expressions")
+		if err != nil {
+			return err
+		}
+		nextPlugins = parsed
+	}
 
 	_, hasMode := values[BillingModeField]
 	_, hasExpression := values[BillingExprField]
@@ -95,15 +108,16 @@ func (s *BillingSetting) LoadConfigMap(values map[string]string) error {
 	}
 	// 完整快照允许承载历史不完整业务数据，使对应模型保持显式失败；
 	// 单字段更新则必须与当前另一半组成有效配置，防止重新制造半套快照。
-	if !hasMode || !hasExpression {
+	if (hasMode || hasExpression) && (!hasMode || !hasExpression) {
 		if err := validateConfig(nextModes, nextExprs); err != nil {
 			return err
 		}
 	}
 
 	s.snapshot.Store(&billingSnapshot{
-		billingMode: nextModes,
-		billingExpr: nextExprs,
+		billingMode:       nextModes,
+		billingExpr:       nextExprs,
+		pluginBillingExpr: nextPlugins,
 	})
 	return nil
 }
@@ -119,9 +133,14 @@ func (s *BillingSetting) ExportConfigMap() (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("marshal billing expressions: %w", err)
 	}
+	pluginJSON, err := common.Marshal(snapshot.pluginBillingExpr)
+	if err != nil {
+		return nil, err
+	}
 	return map[string]string{
-		BillingModeField: string(modeJSON),
-		BillingExprField: string(exprJSON),
+		"plugin_billing_expr": string(pluginJSON),
+		BillingModeField:      string(modeJSON),
+		BillingExprField:      string(exprJSON),
 	}, nil
 }
 
@@ -154,6 +173,9 @@ func validateConfig(modes, expressions map[string]string) error {
 	for modelName, mode := range modes {
 		if strings.TrimSpace(modelName) == "" {
 			return fmt.Errorf("billing mode contains an empty model name")
+		}
+		if mode == BillingModeRatio {
+			continue
 		}
 		if mode != BillingModeTieredExpr {
 			return fmt.Errorf("model %s has unsupported billing mode %q", modelName, mode)
@@ -191,8 +213,9 @@ func ReplaceFromJSON(modeJSON, exprJSON string) error {
 	}
 	billingSetting.updateMu.Lock()
 	billingSetting.snapshot.Store(&billingSnapshot{
-		billingMode: modes,
-		billingExpr: expressions,
+		billingMode:       modes,
+		billingExpr:       expressions,
+		pluginBillingExpr: billingSetting.current().pluginBillingExpr,
 	})
 	billingSetting.updateMu.Unlock()
 	return nil
@@ -223,12 +246,25 @@ func GetModelBillingConfig(model string) ModelBillingConfig {
 }
 
 func (s *BillingSetting) getModelBillingConfig(model string) ModelBillingConfig {
-	snapshot := s.current()
+	return s.current().getModelBillingConfig(model)
+}
+
+func (snapshot *billingSnapshot) getModelBillingConfig(model string) ModelBillingConfig {
 	mode, ok := snapshot.billingMode[model]
 	if !ok {
 		mode = BillingModeRatio
 	}
 	expression, hasExpression := snapshot.billingExpr[model]
+	if !ok {
+		if _, builtin := builtinBillingExpr[model]; builtin && !ratio_setting.HasConfiguredModelRatio(model) {
+			if _, hasPrice := ratio_setting.GetModelPrice(model, false); !hasPrice {
+				mode = BillingModeTieredExpr
+			}
+		}
+	}
+	if !hasExpression && mode == BillingModeTieredExpr {
+		expression, hasExpression = builtinBillingExpr[model]
+	}
 	return ModelBillingConfig{
 		Mode:          mode,
 		Expression:    expression,
@@ -250,17 +286,84 @@ func GetBillingConfigCopies() (map[string]string, map[string]string) {
 	return lo.Assign(snapshot.billingMode), lo.Assign(snapshot.billingExpr)
 }
 
+func PluginBillingExprKey(pluginKey, model string) string {
+	return pluginKey + "::" + model
+}
+
+func SplitPluginBillingExprKey(key string) (plugin, model string, ok bool) {
+	plugin, model, ok = strings.Cut(key, "::")
+	if !ok || !jsplugin.ValidPluginKey(plugin) || strings.TrimSpace(model) == "" {
+		return "", "", false
+	}
+	return plugin, model, true
+}
+
+func GetPluginBillingExprCopy() map[string]string {
+	return maps.Clone(billingSetting.current().pluginBillingExpr)
+}
+
+func GetPluginBillingExpr(pluginKey, model string) (string, bool) {
+	expression, ok := billingSetting.current().pluginBillingExpr[PluginBillingExprKey(pluginKey, model)]
+	return expression, ok
+}
+
+// ResolveTaskBillingExpr selects the executing plugin's override before the
+// model expression, retaining the model alias fallback and explicit modes.
+func ResolveTaskBillingExpr(pluginKey, model, mappedModel string) (string, bool) {
+	snapshot := billingSetting.current()
+	if pluginKey != "" {
+		if expr, ok := snapshot.pluginBillingExpr[PluginBillingExprKey(pluginKey, model)]; ok {
+			return expr, true
+		}
+		if mappedModel != "" && mappedModel != model {
+			if expr, ok := snapshot.pluginBillingExpr[PluginBillingExprKey(pluginKey, mappedModel)]; ok {
+				return expr, true
+			}
+		}
+	}
+	if config := snapshot.getModelBillingConfig(model); config.Mode == BillingModeTieredExpr {
+		return config.Expression, config.HasExpression
+	}
+	if mappedModel != "" && mappedModel != model {
+		config := snapshot.getModelBillingConfig(mappedModel)
+		if config.Mode == BillingModeTieredExpr {
+			return config.Expression, config.HasExpression && strings.TrimSpace(config.Expression) != ""
+		}
+	}
+	return "", false
+}
+
+// TaskExprCompatible checks the schema contract even for usage references in
+// branches that the current request would not evaluate.
+func TaskExprCompatible(expression string, schema map[string]jsplugin.UsageFieldSchema) bool {
+	if strings.TrimSpace(expression) == "" {
+		return false
+	}
+	if _, err := billingexpr.CompileFromCache(expression); err != nil {
+		return false
+	}
+	for key := range billingexpr.UsedUsageKeys(expression) {
+		if _, exists := schema[key]; !exists {
+			return false
+		}
+	}
+	return !billingexpr.UsesFixedPricing(expression)
+}
+
 func GetPricingSyncData(base map[string]any) map[string]any {
 	extra := make(map[string]any, 2)
-	modes, expressions := GetBillingConfigCopies()
-	if len(modes) > 0 {
+	if modes := GetBillingModeCopy(); len(modes) > 0 {
 		extra[BillingModeField] = modes
 	}
-	if len(expressions) > 0 {
-		extra[BillingExprField] = expressions
+	if exprs := GetBillingExprCopy(); len(exprs) > 0 {
+		extra[BillingExprField] = exprs
 	}
 	return lo.Assign(base, extra)
 }
+
+// ---------------------------------------------------------------------------
+// Smoke test (called externally for validation before save)
+// ---------------------------------------------------------------------------
 
 func SmokeTestExpr(exprStr string) error {
 	return smokeTestExpr(exprStr)
@@ -285,51 +388,41 @@ func smokeTestExpr(exprStr string) error {
 		{P: 1000, C: 1000, Len: 1000},
 		{P: 100000, C: 100000, Len: 100000},
 		{P: 1000000, C: 1000000, Len: 1000000},
-		{InImg: 2},
-		{OutImg: 1},
-		{OutImg: 1, OutImgLarge: 1},
-		{InImg: 3, OutImg: 2, OutImgLarge: 1},
-	}
-	requests := []billingexpr.RequestInput{
-		{
-			Body: []byte(`{"resolution":"1080p","duration":5,"input_has_video":false}`),
-		},
-		{
-			Headers: map[string]string{
-				"anthropic-beta": "fast-mode-2026-02-01",
-			},
-			Body: []byte(`{"service_tier":"fast","resolution":"720p","duration":10,"input_has_video":true,"stream_options":{"include_usage":true},"messages":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21]}`),
-		},
+		{P: 300, C: 100, Len: 1000, CR: 100, Img: 400, ImgCR: 200},
+		{P: 800, C: 50, Len: 1000, AI: 200, AO: 50},
+		{Len: math.MaxInt32, ImgCR: math.MaxInt32},
 	}
 
-	for _, vector := range vectors {
-		for _, request := range requests {
-			result, _, err := billingexpr.RunExprWithRequest(exprStr, vector, request)
+	for _, v := range vectors {
+		for _, request := range billingExprSmokeRequests() {
+			result, _, err := billingexpr.RunExprWithRequest(exprStr, v, request)
 			if err != nil {
-				return fmt.Errorf("vector {p=%g, c=%g}: run failed: %w", vector.P, vector.C, err)
+				return fmt.Errorf("vector {p=%g, c=%g}: run failed: %w", v.P, v.C, err)
 			}
-			if math.IsNaN(result) || math.IsInf(result, 0) {
-				return fmt.Errorf("vector {p=%g, c=%g}: result must be finite", vector.P, vector.C)
-			}
-			if result < 0 {
-				return fmt.Errorf("vector {p=%g, c=%g}: result %f < 0", vector.P, vector.C, result)
+			if math.IsNaN(result) || math.IsInf(result, 0) || result < 0 {
+				return fmt.Errorf("vector {p=%g, c=%g}: result must be finite and non-negative, got %f", v.P, v.C, result)
 			}
 		}
 	}
 	return nil
 }
 
-// SmokeTestTaskExpr validates an expression against the usage fields declared
-// by a task plugin. Generic expressions continue to use SmokeTestExpr.
+// SmokeTestTaskExpr validates a task usage expression against the usage facts
+// declared by its plugin. Literal u() keys must be declared; dynamic calls are
+// still exercised by the generated runtime vectors when possible.
 func SmokeTestTaskExpr(exprStr string, schema map[string]jsplugin.UsageFieldSchema) error {
 	if _, err := billingexpr.CompileFromCache(exprStr); err != nil {
 		return err
+	}
+	if billingexpr.UsesFixedPricing(exprStr) {
+		return fmt.Errorf("fixed pricing is not supported for task usage expressions")
 	}
 	for key := range billingexpr.UsedUsageKeys(exprStr) {
 		if _, declared := schema[key]; !declared {
 			return fmt.Errorf("usage key %q is not declared by the task plugin", key)
 		}
 	}
+
 	for _, usage := range taskUsageSmokeVectors(schema) {
 		for _, request := range billingExprSmokeRequests() {
 			request.Usage = usage
@@ -379,15 +472,19 @@ func taskUsageSmokeVectors(schema map[string]jsplugin.UsageFieldSchema) []map[st
 		if field.Unit == "token" || field.Unit == "credit" {
 			limit = common.MaxQuota
 		}
-		dimensions = append(dimensions, usageSmokeDimension{name: name, values: []any{float64(0), float64(1), float64(limit)}})
+		dimensions = append(dimensions, usageSmokeDimension{
+			name:   name,
+			values: []any{float64(0), float64(1), float64(limit)},
+		})
 	}
 
 	if usageSmokeCombinationCount(dimensions, maxTaskExprSmokeTests) > maxTaskExprSmokeTests {
 		for index := range dimensions {
 			field := schema[dimensions[index].name]
-			if len(field.Enum) > 2 {
-				dimensions[index].values = []any{field.Enum[0], field.Enum[len(field.Enum)-1]}
+			if len(field.Enum) <= 2 {
+				continue
 			}
+			dimensions[index].values = []any{field.Enum[0], field.Enum[len(field.Enum)-1]}
 		}
 	}
 
@@ -411,7 +508,8 @@ func taskUsageSmokeVectors(schema map[string]jsplugin.UsageFieldSchema) []map[st
 	}
 	appendVectors(0, make(map[string]any, len(dimensions)))
 
-	if usageSmokeCombinationCount(dimensions, maxTaskExprSmokeTests) > maxTaskExprSmokeTests && len(vectors) > 0 {
+	combinationCount := usageSmokeCombinationCount(dimensions, maxTaskExprSmokeTests)
+	if combinationCount > maxTaskExprSmokeTests && len(vectors) > 0 {
 		last := make(map[string]any, len(dimensions))
 		for _, dimension := range dimensions {
 			last[dimension.name] = dimension.values[len(dimension.values)-1]
@@ -438,6 +536,11 @@ func usageSmokeCombinationCount(dimensions []usageSmokeDimension, stopAfter int)
 func billingExprSmokeRequests() []billingexpr.RequestInput {
 	return []billingexpr.RequestInput{
 		{},
-		{Headers: map[string]string{"anthropic-beta": "fast-mode-2026-02-01"}, Body: []byte(`{"service_tier":"fast","stream_options":{"include_usage":true},"messages":[1,2,3]}`)},
+		{
+			Headers: map[string]string{
+				"anthropic-beta": "fast-mode-2026-02-01",
+			},
+			Body: []byte(`{"service_tier":"fast","stream_options":{"include_usage":true},"messages":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21]}`),
+		},
 	}
 }

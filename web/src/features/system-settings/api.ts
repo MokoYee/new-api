@@ -25,9 +25,10 @@ import type {
   SystemOptionsResponse,
   SystemTaskListResponse,
   SystemTaskResponse,
-  UpdateModelPricingOptionsRequest,
   UpdateOptionRequest,
   UpdateOptionResponse,
+  UpdatePasskeyDomainsRequest,
+  UpdatePasskeyDomainsResponse,
   UpstreamChannelsResponse,
   UpstreamRatiosResponse,
 } from './types'
@@ -42,12 +43,16 @@ export async function updateSystemOption(request: UpdateOptionRequest) {
   return res.data
 }
 
-export async function updateModelPricingOptions(
-  request: UpdateModelPricingOptionsRequest
+export async function updatePasskeyDomains(
+  request: UpdatePasskeyDomainsRequest
 ) {
-  const res = await api.put<UpdateOptionResponse>(
-    '/api/option/model_pricing',
-    request
+  const res = await api.put<UpdatePasskeyDomainsResponse>(
+    '/api/option/passkey/domains',
+    request,
+    {
+      validateStatus: (status) =>
+        (status >= 200 && status < 300) || status === 409,
+    }
   )
   return res.data
 }

@@ -14,8 +14,10 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	taskdto "github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -292,7 +294,16 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		for key, ratio := range preconfiguredRatios {
 			info.PriceData.AddOtherRatio(key, ratio)
 		}
-		if estimatedRatios := adaptor.EstimateBilling(c, info); len(estimatedRatios) > 0 {
+		var estimatedRatios map[string]float64
+		if validated, ok := adaptor.(channel.TaskValidatedBillingProvider); ok {
+			estimatedRatios, err = validated.EstimateBillingValidated(c, info)
+			if err != nil {
+				return nil, service.TaskErrorWrapperLocal(err, "plugin_usage_invalid", http.StatusBadRequest)
+			}
+		} else {
+			estimatedRatios = adaptor.EstimateBilling(c, info)
+		}
+		if len(estimatedRatios) > 0 {
 			for key, ratio := range estimatedRatios {
 				info.PriceData.AddOtherRatio(key, ratio)
 			}
@@ -354,7 +365,21 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 
 	// 11. 提交后计费调整：让适配器根据上游实际返回调整 OtherRatios
 	finalQuota := info.PriceData.Quota
-	if info.TieredBillingSnapshot == nil {
+	if parsed.Immediate != nil && parsed.Immediate.Status == model.TaskStatusFailure {
+		finalQuota = 0
+	} else if snap := info.TieredBillingSnapshot; snap != nil {
+		if snap.TaskUsageBilling && parsed.Immediate != nil && parsed.Immediate.Status == model.TaskStatusSuccess && len(parsed.Immediate.UsageFacts) > 0 {
+			settlement, facts, err := service.EvaluateTaskCompletionUsage(snap, parsed.Immediate.UsageFacts)
+			if err != nil {
+				logger.LogWarn(c, fmt.Sprintf("task immediate usage settlement failed; retaining reserved quota: %v", err))
+			} else {
+				finalQuota = settlement.ActualQuotaAfterGroup
+				snap.UsageFacts = facts
+				snap.EstimatedTier = settlement.MatchedTier
+				noteTaskQuotaClamp(info, settlement.Clamp)
+			}
+		}
+	} else {
 		if adjustedRatios := adaptor.AdjustBillingOnSubmit(info, parsed.TaskData); len(adjustedRatios) > 0 {
 			if adjustedQuota, ok := recalcQuotaFromRatios(info, adjustedRatios); ok {
 				// 基于调整后的 ratios 重新计算 quota
@@ -364,6 +389,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 			}
 		}
 	}
+	info.PriceData.Quota = finalQuota
 	otherRatios := info.PriceData.OtherRatios()
 	if otherRatios == nil {
 		otherRatios = map[string]float64{}
@@ -393,18 +419,27 @@ func taskPriceDataPerCall(c *gin.Context, info *relaycommon.RelayInfo, adaptor c
 	if _, legacy := adaptor.(*legacyTaskAdaptorBridge); legacy {
 		return helper.ModelPriceHelperPerCall(c, info)
 	}
-	useTiered := billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeTieredExpr
-	expr, exists := billing_setting.GetBillingExpr(modelName)
-	if !useTiered && info.IsModelMapped {
-		if billing_setting.GetBillingMode(info.UpstreamModelName) == billing_setting.BillingModeTieredExpr {
-			if upstreamExpr, ok := billing_setting.GetBillingExpr(info.UpstreamModelName); ok && strings.TrimSpace(upstreamExpr) != "" {
-				expr, exists = upstreamExpr, true
-				useTiered = true
-			}
-		}
+	pluginKey := c.GetString("task_plugin_key")
+	pinnedValue, _ := c.Get(jsplugin.ContextKeyPinnedPlugin)
+	pinned, _ := pinnedValue.(jsplugin.PinnedPlugin)
+	if pinned.Plugin != nil {
+		pluginKey = pinned.Plugin.Meta.Key
 	}
+	expr, exists := billing_setting.ResolveTaskBillingExpr(pluginKey, modelName, info.UpstreamModelName)
+	useTiered := exists || billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeTieredExpr
 	if !useTiered {
 		return helper.ModelPriceHelperPerCall(c, info)
+	}
+	if billingexpr.UsesFixedPricing(expr) {
+		return types.PriceData{}, fmt.Errorf("fixed pricing is not supported for task usage expressions")
+	}
+	// 与官方一致，仅同名模型跨插件时强制检查各插件的用量契约。
+	// 单插件的存量表达式仍可使用未声明但实际返回的扩展用量字段。
+	if pinned.Plugin != nil && pinned.Generation != nil && (pinned.Generation.SharedModel(modelName) || pinned.Generation.SharedModel(info.UpstreamModelName)) {
+		schema, _ := pinned.Plugin.Meta.UsageForModel(info.UpstreamModelName)
+		if !billing_setting.TaskExprCompatible(expr, schema) {
+			return types.PriceData{}, fmt.Errorf("task model %s pricing is not configured for plugin %s", modelName, pluginKey)
+		}
 	}
 
 	var err error

@@ -74,7 +74,7 @@ func (s *BillingSession) reserveASRQuota(target int) error {
 			return ErrInsufficientWalletQuota
 		}
 		wallet.consumed += delta
-	} else if err := s.reserveFunding(delta); err != nil {
+	} else if err := s.reserveFunding(delta, true); err != nil {
 		return err
 	}
 	if err := PreConsumeTokenQuota(s.relayInfo, delta); err != nil {

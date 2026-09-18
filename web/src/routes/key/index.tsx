@@ -22,8 +22,8 @@ import { KeyLookup } from '@/features/key-lookup'
 import { getFreshKeyLookupAccess } from '@/lib/nav-modules'
 
 export const Route = createFileRoute('/key/')({
-  beforeLoad: async () => {
-    const access = await getFreshKeyLookupAccess()
+  beforeLoad: async ({ context }) => {
+    const access = await getFreshKeyLookupAccess(context.queryClient)
     if (!access.enabled) {
       throw redirect({ to: '/' })
     }

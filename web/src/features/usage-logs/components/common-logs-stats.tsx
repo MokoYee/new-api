@@ -22,6 +22,7 @@ import { useTranslation } from 'react-i18next'
 
 import { Skeleton } from '@/components/ui/skeleton'
 import { formatLogQuota } from '@/lib/format'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { getLogStats, getManagedLogStats, getUserLogStats } from '../api'
@@ -67,11 +68,11 @@ export function CommonLogsStats() {
 
       let result
       if (dataScope === 'all') {
-        result = await getLogStats(params)
+        result = requireServerSuccess(await getLogStats(params))
       } else if (dataScope === 'managed') {
-        result = await getManagedLogStats(params)
+        result = requireServerSuccess(await getManagedLogStats(params))
       } else {
-        result = await getUserLogStats(params)
+        result = requireServerSuccess(await getUserLogStats(params))
       }
 
       return result.success

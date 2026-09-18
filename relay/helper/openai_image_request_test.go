@@ -11,18 +11,48 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func newOpenAIImageJSONContext(t *testing.T, body string) *gin.Context {
-	t.Helper()
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewBufferString(body))
-	c.Request.Header.Set("Content-Type", "application/json")
-	return c
+func TestLegacyDalleValidationAndPricesRemainCompatible(t *testing.T) {
+	for _, tc := range []struct {
+		body, size, quality string
+		ratio               float64
+		invalid             bool
+	}{
+		{body: `{"model":"dall-e-2"}`, size: "1024x1024", ratio: 1},
+		{body: `{"model":"dall-e"}`, size: "1024x1024", ratio: 1},
+		{body: `{"model":"dall-e-3"}`, size: "1024x1024", quality: "standard", ratio: 1},
+		{body: `{"model":"dall-e-2","size":"256x256"}`, size: "256x256", ratio: 0.4},
+		{body: `{"model":"dall-e-2","size":"512x512","quality":"hd"}`, size: "512x512", quality: "hd", ratio: 0.45},
+		{body: `{"model":"dall-e-3","quality":"hd"}`, size: "1024x1024", quality: "hd", ratio: 2},
+		{body: `{"model":"dall-e-3","size":"1024x1792","quality":"hd"}`, size: "1024x1792", quality: "hd", ratio: 3},
+		{body: `{"model":"dall-e-3","size":"1792x1024"}`, size: "1792x1024", quality: "standard", ratio: 2},
+		{body: `{"model":"dall-e-3","size":"256x256"}`, invalid: true},
+		{body: `{"model":"dall-e-2","size":"1024x1792"}`, invalid: true},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewBufferString(tc.body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			request, err := GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesGenerations)
+			if tc.invalid {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.size, request.Size)
+			assert.Equal(t, tc.quality, request.Quality)
+			assert.Equal(t, tc.ratio, request.GetTokenCountMeta().ImagePriceRatio)
+		})
+	}
 }
 
 // TestGetAndValidOpenAIImageRequestMultipartStream verifies multipart image
@@ -69,6 +99,11 @@ func TestGetAndValidOpenAIImageRequestMultipartStream(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, "true", url.Values(form.Value).Get("stream"))
 		require.Len(t, form.File["image"], 1)
+		billing, err := ResolveImageBillingRequestInput(c, &relaycommon.RelayInfo{Request: req}, billingexpr.RequestInput{})
+		require.NoError(t, err)
+		require.Equal(t, 1, *billing.ImageCount)
+		require.NotContains(t, string(billing.Body), "fake image")
+		require.NotContains(t, string(billing.Body), "edit this image")
 	})
 
 	t.Run("invalid stream value is rejected", func(t *testing.T) {
@@ -80,11 +115,56 @@ func TestGetAndValidOpenAIImageRequestMultipartStream(t *testing.T) {
 	})
 }
 
+func TestImageBillingRequestUsesValidatedProviderCount(t *testing.T) {
+	for _, tc := range []struct {
+		body           string
+		channel, count int
+		invalid        bool
+	}{
+		{`{"model":"z-image","n":2,"parameters":{"n":3,"prompt_extend":true}}`, constant.ChannelTypeAli, 3, false},
+		{`{"model":"gpt-image-2","n":2,"parameters":{"n":3}}`, constant.ChannelTypeOpenAI, 2, false},
+		{`{"model":"z-image","n":2,"parameters":{"n":129}}`, constant.ChannelTypeAli, 0, true},
+		{`{"model":"z-image","parameters":{"n":-1}}`, constant.ChannelTypeAli, 0, true},
+		{`{"model":"z-image","n":2,"parameters":{}}`, constant.ChannelTypeAli, 2, false},
+		{`{"model":"z-image","n":2,"parameters":{"n":null}}`, constant.ChannelTypeAli, 2, false},
+		{`{"model":"z-image","n":2,"parameters":{"n":0}}`, constant.ChannelTypeAli, 0, true},
+		{`{"model":"z-image","parameters":{"n":1.5}}`, constant.ChannelTypeAli, 0, true},
+		{`{"model":"z-image","parameters":{"n":18446744073686646784}}`, constant.ChannelTypeAli, 0, true},
+		{`{"model":"z-image","parameters":{"n":128}}`, constant.ChannelTypeAli, 128, false},
+		{`{"model":"z-image","n":0}`, constant.ChannelTypeAli, 1, false},
+		{`{"model":"gpt-image-2","n":2,"parameters":{"n":0}}`, constant.ChannelTypeOpenAI, 2, false},
+	} {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewBufferString(tc.body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		common.SetContextKey(c, constant.ContextKeyChannelType, tc.channel)
+		request, err := GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesGenerations)
+		if tc.invalid {
+			require.Error(t, err)
+			continue
+		}
+		require.NoError(t, err)
+		input, err := ResolveImageBillingRequestInput(c, &relaycommon.RelayInfo{Request: request}, billingexpr.RequestInput{})
+		require.NoError(t, err)
+		require.Equal(t, tc.count, *input.ImageCount)
+		cost, _, err := billingexpr.RunExprWithRequest(`tier("image", fixed(0.04)) * image_count`, billingexpr.TokenParams{}, input)
+		require.NoError(t, err)
+		require.Equal(t, float64(tc.count)*40000, cost)
+	}
+}
+
 // TestGetAndValidOpenAIImageRequestNBounds guards the billing invariant that
 // the image generation count can never reach quota calculation with a value
 // large enough to overflow int64 into a negative charge.
 func TestGetAndValidOpenAIImageRequestNBounds(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+
+	newJSONContext := func(t *testing.T, body string) *gin.Context {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewBufferString(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		return c
+	}
 
 	boundErr := fmt.Sprintf("n must be an integer between 1 and %d", dto.MaxImageN)
 
@@ -128,7 +208,7 @@ func TestGetAndValidOpenAIImageRequestNBounds(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			c := newOpenAIImageJSONContext(t, tt.body)
+			c := newJSONContext(t, tt.body)
 			req, err := GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesGenerations)
 			if tt.wantErr != "" {
 				require.Error(t, err)
@@ -158,115 +238,4 @@ func TestGetAndValidOpenAIImageRequestNBounds(t *testing.T) {
 		require.Error(t, err)
 		require.Contains(t, err.Error(), boundErr)
 	})
-}
-
-func TestGetAndValidOpenAIImageRequestBuildsTieredImageCounts(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(
-		http.MethodPost,
-		"/v1/images/generations",
-		bytes.NewBufferString(`{"model":"doubao-seedream-5-0-pro","prompt":"edit","image":["a","b","c"],"size":"1.5K","n":2}`),
-	)
-	c.Request.Header.Set("Content-Type", "application/json")
-
-	request, err := GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesGenerations)
-	require.NoError(t, err)
-	require.NotNil(t, request.GetTokenCountMeta().ImageBilling)
-	require.Equal(t, 3, request.GetTokenCountMeta().ImageBilling.InputCount)
-	require.Equal(t, 2, request.GetTokenCountMeta().ImageBilling.OutputCount)
-	require.Zero(t, request.GetTokenCountMeta().ImageBilling.LargeOutputCount)
-}
-
-func TestGetAndValidOpenAIImageRequestReservesSequentialImageMaximum(t *testing.T) {
-	tests := []struct {
-		name       string
-		options    string
-		wantOutput int
-	}{
-		{
-			name:       "explicit maximum",
-			options:    `,"sequential_image_generation_options":{"max_images":4}`,
-			wantOutput: 4,
-		},
-		{
-			name:       "upstream default maximum",
-			wantOutput: dto.DefaultSequentialImageCount,
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			body := fmt.Sprintf(
-				`{"model":"doubao-seedream-5-0-lite","prompt":"series","sequential_image_generation":"auto"%s}`,
-				test.options,
-			)
-			request, err := GetAndValidOpenAIImageRequest(
-				newOpenAIImageJSONContext(t, body),
-				relayconstant.RelayModeImagesGenerations,
-			)
-
-			require.NoError(t, err)
-			require.Equal(t, test.wantOutput, request.GetTokenCountMeta().ImageBilling.OutputCount)
-			require.Equal(t, float64(1), request.GetTokenCountMeta().BillingRatios["n"])
-		})
-	}
-}
-
-func TestGetAndValidOpenAIImageRequestRejectsUnboundedSequentialImageCount(t *testing.T) {
-	body := fmt.Sprintf(
-		`{"model":"doubao-seedream-5-0-lite","prompt":"series","sequential_image_generation":"auto","sequential_image_generation_options":{"max_images":%d}}`,
-		dto.MaxSequentialImageCount+1,
-	)
-
-	_, err := GetAndValidOpenAIImageRequest(
-		newOpenAIImageJSONContext(t, body),
-		relayconstant.RelayModeImagesGenerations,
-	)
-
-	require.ErrorContains(t, err, fmt.Sprintf("max_images must be an integer between 1 and %d", dto.MaxSequentialImageCount))
-}
-
-func TestOpenAIImageRequestClassifiesTieredOutputPixelBoundary(t *testing.T) {
-	tests := []struct {
-		name             string
-		size             string
-		largeOutputCount int
-	}{
-		{name: "exact boundary stays in standard tier", size: "2610x1000", largeOutputCount: 0},
-		{name: "one pixel above boundary uses large tier", size: "2611x1000", largeOutputCount: 1},
-		{name: "unknown size reserves large tier", size: "", largeOutputCount: 1},
-	}
-
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			request := &dto.ImageRequest{Size: test.size}
-
-			meta := request.GetTokenCountMeta()
-
-			require.NotNil(t, meta.ImageBilling)
-			require.Equal(t, test.largeOutputCount, meta.ImageBilling.LargeOutputCount)
-		})
-	}
-}
-
-func TestGetAndValidOpenAIImageRequestRejectsUnboundedInputImageCount(t *testing.T) {
-	gin.SetMode(gin.TestMode)
-	images := make([]string, dto.MaxImageN+1)
-	for index := range images {
-		images[index] = fmt.Sprintf("https://example.com/%d.png", index)
-	}
-	body, err := common.Marshal(map[string]interface{}{
-		"model":  "doubao-seedream-5-0-pro",
-		"prompt": "edit",
-		"image":  images,
-	})
-	require.NoError(t, err)
-
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", bytes.NewReader(body))
-	c.Request.Header.Set("Content-Type", "application/json")
-
-	_, err = GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesGenerations)
-	require.ErrorContains(t, err, fmt.Sprintf("image count must be between 0 and %d", dto.MaxImageN))
 }

@@ -6,7 +6,79 @@ import (
 	"strings"
 
 	"github.com/expr-lang/expr/ast"
+	"github.com/expr-lang/expr/parser"
 )
+
+// IsExplicitZeroCostTier 只认可完整计价分支中可静态证明的免费档位。
+// WARNING: 用量为零不等于单价为零；重复档位名及无法确认的组合保持预扣。
+func IsExplicitZeroCostTier(exprString, matchedTier string) bool {
+	matchedTier = strings.TrimSpace(matchedTier)
+	if matchedTier == "" {
+		return false
+	}
+	exprString = strings.TrimSpace(exprString)
+	if _, err := CompileFromCache(exprString); err != nil {
+		return false
+	}
+	// 使用优化前的树保留所有同名档位，复用单一计价分支规则，避免把
+	// “按量收费 + 免费附加项”中的附加项误判为整笔任务免费。
+	_, body := ParseExprVersion(exprString)
+	tree, err := parser.Parse(body)
+	if err != nil || validateFixedPricingTree(tree.Node) != nil {
+		return false
+	}
+	var price ast.Node
+	count := 0
+	ast.Find(tree.Node, func(node ast.Node) bool {
+		call, ok := node.(*ast.CallNode)
+		if !ok || len(call.Arguments) != 2 {
+			return false
+		}
+		callee, ok := call.Callee.(*ast.IdentifierNode)
+		if !ok || callee.Value != "tier" {
+			return false
+		}
+		label, ok := call.Arguments[0].(*ast.StringNode)
+		if !ok || label.Value != matchedTier {
+			return false
+		}
+		count++
+		price = call.Arguments[1]
+		return false
+	})
+	return count == 1 && isStaticallyZero(price)
+}
+
+func isStaticallyZero(node ast.Node) bool {
+	if value, ok := requestRuleNumber(node); ok {
+		return value == 0
+	}
+	switch value := node.(type) {
+	case *ast.UnaryNode:
+		return value.Operator == "-" && isStaticallyZero(value.Node)
+	case *ast.BinaryNode:
+		leftZero := isStaticallyZero(value.Left)
+		rightZero := isStaticallyZero(value.Right)
+		switch value.Operator {
+		case "+", "-":
+			return leftZero && rightZero
+		case "*":
+			return leftZero || rightZero
+		case "/":
+			denominator, literal := requestRuleNumber(value.Right)
+			return leftZero && literal && denominator != 0 && !math.IsNaN(denominator) && !math.IsInf(denominator, 0)
+		default:
+			return false
+		}
+	case *ast.CallNode:
+		callee, ok := value.Callee.(*ast.IdentifierNode)
+		return ok && callee.Value == "fixed" && len(value.Arguments) == 1 && isStaticallyZero(value.Arguments[0])
+	case *ast.ConditionalNode:
+		return isStaticallyZero(value.Exp1) && isStaticallyZero(value.Exp2)
+	default:
+		return false
+	}
+}
 
 // MatchedTierTokenPrices 表示表达式中某个已命中档位的 Token 单价。
 // HasInputPrice/HasOutputPrice 用于区分“未配置”与合法的零价格。

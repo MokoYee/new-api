@@ -339,6 +339,9 @@ func migrateDB() error {
 	if err := migrateChannelGroupToLongVarchar(); err != nil {
 		return err
 	}
+	if err := migrateOptionPrimaryKey(DB); err != nil {
+		return fmt.Errorf("migrate options primary key: %w", err)
+	}
 
 	err := DB.AutoMigrate(
 		&Channel{},

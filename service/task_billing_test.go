@@ -1463,6 +1463,138 @@ func TestSettle_NonPerCallBilling_AppliesAdaptorAdjustment(t *testing.T) {
 	assert.Equal(t, model.LogTypeRefund, log.Type)
 }
 
+func TestSettle_PluginUsageFactsUsesTaskExpression(t *testing.T) {
+	truncate(t)
+	ctx := context.Background()
+
+	const userID, tokenID, channelID = 33, 33, 33
+	initialQuota := common.QuotaRound(10 * common.QuotaPerUnit)
+	preConsumedQuota := common.QuotaRound(4 * 0.01 * common.QuotaPerUnit)
+	actualQuota := common.QuotaRound(2 * 0.01 * common.QuotaPerUnit)
+	seedUser(t, userID, initialQuota)
+	seedToken(t, tokenID, userID, "sk-plugin-usage-facts", initialQuota)
+	seedChannel(t, channelID)
+
+	expression := `tier("units", u("units") * 0.01)`
+	task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
+	task.Status = model.TaskStatusSuccess
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{
+		TaskPlugin: &model.TaskPluginSnapshot{Key: "usage-facts-plugin", Name: "Usage Facts", Version: "1.0.0"},
+	}
+	task.PrivateData.BillingContext.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode:              "tiered_expr",
+		ExprString:               expression,
+		ExprHash:                 billingexpr.ExprHashString(expression),
+		GroupRatio:               1,
+		EstimatedTier:            "units",
+		EstimatedQuotaAfterGroup: preConsumedQuota,
+		QuotaPerUnit:             common.QuotaPerUnit,
+		ExprVersion:              1,
+		TaskUsageBilling:         true,
+		UsageFacts:               map[string]any{"units": float64(4)},
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+
+	adaptor := &mockAdaptor{adjustReturn: 999999}
+	settleTaskBillingOnComplete(ctx, adaptor, task, &relaycommon.TaskInfo{
+		Status:      model.TaskStatusSuccess,
+		TotalTokens: 999999,
+		UsageFacts:  map[string]any{"units": float64(2)},
+	})
+
+	assert.Equal(t, actualQuota, task.Quota)
+	assert.Zero(t, adaptor.adjustCalls, "插件 usage facts 结算不能回退到适配器调价")
+	assert.Equal(t, initialQuota+(preConsumedQuota-actualQuota), getUserQuota(t, userID))
+	assert.Equal(t, initialQuota+(preConsumedQuota-actualQuota), getTokenRemainQuota(t, tokenID))
+
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, model.LogTypeRefund, log.Type)
+	var other map[string]any
+	require.NoError(t, common.Unmarshal([]byte(log.Other), &other))
+	assert.Equal(t, float64(2), other["usage_facts"].(map[string]any)["units"])
+}
+
+func TestSettle_PluginZeroUsagePolicy(t *testing.T) {
+	const expression = `u("free") == true ? tier("free", u("units") * 0) : tier("paid", u("units") * 0.01)`
+	for _, tc := range []struct {
+		name   string
+		facts  map[string]any
+		refund bool
+		legacy bool
+	}{
+		{name: "zero usage keeps reservation", facts: map[string]any{"units": float64(0)}},
+		{name: "missing usage keeps reservation"},
+		{name: "invalid usage keeps reservation", facts: map[string]any{"units": nil}},
+		{name: "explicit free tier refunds", facts: map[string]any{"units": float64(0), "free": true}, refund: true},
+		{name: "legacy snapshot keeps reservation", facts: map[string]any{"units": float64(0)}, legacy: true},
+		{name: "legacy explicit free tier refunds", facts: map[string]any{"units": float64(0), "free": true}, refund: true, legacy: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			truncate(t)
+			const userID, tokenID, channelID = 34, 34, 34
+			const initialQuota, preConsumedQuota = 5_000_000, 20_000
+			seedUser(t, userID, initialQuota)
+			seedToken(t, tokenID, userID, "sk-plugin-zero-usage", initialQuota)
+			seedChannel(t, channelID)
+			seedChargedAccounting(t, userID, channelID, tokenID, preConsumedQuota, 1)
+
+			task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
+			task.Status = model.TaskStatusSuccess
+			task.RequestId = "req-plugin-zero-usage"
+			task.PrivateData.Execution = &model.TaskExecutionSnapshot{
+				TaskPlugin: &model.TaskPluginSnapshot{Key: "usage-facts-plugin", Name: "Usage Facts", Version: "1.0.0"},
+			}
+			snapshot := &billingexpr.BillingSnapshot{
+				BillingMode:              "tiered_expr",
+				ExprString:               expression,
+				ExprHash:                 billingexpr.ExprHashString(expression),
+				GroupRatio:               1,
+				EstimatedTier:            "paid",
+				EstimatedQuotaAfterGroup: preConsumedQuota,
+				QuotaPerUnit:             500_000,
+				TaskUsageBilling:         true,
+				UsageFacts:               map[string]any{"units": float64(4), "free": false},
+			}
+			if tc.legacy {
+				task.PrivateData.BillingContext.TieredSnapshot = snapshot
+			} else {
+				task.PrivateData.BillingContext.TieredBillingSnapshot = snapshot
+			}
+			require.NoError(t, model.DB.Create(task).Error)
+			adaptor := &mockAdaptor{adjustReturn: 999999}
+			settleTaskBillingOnComplete(context.Background(), adaptor, task, &relaycommon.TaskInfo{
+				Status: model.TaskStatusSuccess, UsageFacts: tc.facts,
+			})
+
+			refunded := 0
+			if tc.refund {
+				refunded = preConsumedQuota
+				log := getLastLog(t)
+				require.NotNil(t, log)
+				assert.Equal(t, model.LogTypeRefund, log.Type)
+				assert.Equal(t, refunded, log.Quota)
+				assert.Equal(t, task.RequestId, log.RequestId)
+				assert.Equal(t, int64(1), countLogs(t))
+			} else {
+				assert.Zero(t, countLogs(t))
+			}
+			assert.Zero(t, adaptor.adjustCalls)
+			assert.Equal(t, preConsumedQuota-refunded, task.Quota)
+			assert.Equal(t, task.Quota, getTaskQuota(t, task.ID))
+			assert.Equal(t, initialQuota+refunded, getUserQuota(t, userID))
+			assert.Equal(t, initialQuota+refunded, getTokenRemainQuota(t, tokenID))
+			usedQuota, requestCount := getUserUsageAccounting(t, userID)
+			assert.Equal(t, preConsumedQuota-refunded, usedQuota)
+			assert.Equal(t, 1, requestCount)
+			assert.Equal(t, int64(preConsumedQuota-refunded), getChannelUsedQuota(t, channelID))
+			assert.Equal(t, preConsumedQuota-refunded, getTokenUsedQuota(t, tokenID))
+			assert.Equal(t, "paid", snapshot.EstimatedTier)
+			assert.Equal(t, map[string]any{"units": float64(4), "free": false}, snapshot.UsageFacts)
+		})
+	}
+}
+
 func TestSettle_TieredVideoBillingUsesFrozenExpressionAndUpstreamTokens(t *testing.T) {
 	testCases := []struct {
 		name             string

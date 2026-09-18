@@ -244,7 +244,12 @@ func loadOptionsFromDatabase() error {
 	}
 	billingModeJSON := "{}"
 	billingExprJSON := "{}"
+	passkeyOptions := make(map[string]string)
 	for _, option := range options {
+		if IsPasskeyDomainOption(option.Key) {
+			passkeyOptions[option.Key] = option.Value
+			continue
+		}
 		switch option.Key {
 		case billingModeOptionKey:
 			billingModeJSON = option.Value
@@ -261,6 +266,7 @@ func loadOptionsFromDatabase() error {
 	if err := applyBillingOptions(billingModeJSON, billingExprJSON); err != nil {
 		return fmt.Errorf("update billing options: %w", err)
 	}
+	applyPasskeyDomainOptions(passkeyOptions)
 	return nil
 }
 
@@ -329,6 +335,10 @@ func validateCustomerServiceURL(value string) error {
 	return nil
 }
 
+func validateModelPricingOptionsJSON(modeJSON, exprJSON string) error {
+	return billing_setting.ValidateConfigJSON(modeJSON, exprJSON)
+}
+
 func SyncOptions(frequency int) {
 	for {
 		time.Sleep(time.Duration(frequency) * time.Second)
@@ -340,6 +350,13 @@ func SyncOptions(frequency int) {
 }
 
 func UpdateOption(key string, value string) error {
+	if IsPasskeyDomainOption(key) {
+		_, err := UpdatePasskeyDomainOptions(map[string]string{key: value}, false, "")
+		return err
+	}
+	if IsModelPricingOption(key) {
+		return UpdateModelPricingOptions(map[string]string{key: value})
+	}
 	if err := validateOptionValue(key, value); err != nil {
 		return err
 	}
@@ -384,6 +401,12 @@ func UpdateOption(key string, value string) error {
 func UpdateOptionsBulk(values map[string]string) error {
 	if len(values) == 0 {
 		return nil
+	}
+	for key := range values {
+		if IsPasskeyDomainOption(key) {
+			_, err := UpdatePasskeyDomainOptions(values, false, "")
+			return err
+		}
 	}
 	for k, v := range values {
 		if err := validateOptionValue(k, v); err != nil {

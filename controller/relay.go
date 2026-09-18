@@ -134,7 +134,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if common.IsRequestBodyTooLargeError(err) || errors.Is(err, common.ErrRequestBodyTooLarge) {
 			newAPIError = types.NewErrorWithStatusCode(err, types.ErrorCodeReadRequestBodyFailed, http.StatusRequestEntityTooLarge, types.ErrOptionWithSkipRetry())
 		} else {
-			newAPIError = types.NewError(err, types.ErrorCodeInvalidRequest)
+			newAPIError = types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
 		}
 		return
 	}
@@ -1001,7 +1001,7 @@ func RelayTask(c *gin.Context) {
 		if taskErr == nil {
 			break
 		}
-		if !taskErr.LocalError {
+		if !taskErr.LocalError && !taskErr.NoRetry {
 			if retry, repairErr := retryVideoAssetMapping(c, relayInfo, taskErr); repairErr != nil {
 				taskErr = repairErr
 				break
@@ -1430,6 +1430,10 @@ func normalizeUpstreamTaskError(taskErr *taskdto.TaskError, requestID string) *t
 }
 
 func decideTaskRetry(c *gin.Context, info *relaycommon.RelayInfo, taskErr *taskdto.TaskError, retryTimes int) RetryDecision {
+	// 插件已受理或已经返回流内容时，不得再次提交并产生重复任务。
+	if taskErr != nil && taskErr.NoRetry {
+		return RetryDecision{StopReason: RetryStopTaskAccepted, UpstreamStatusCode: taskErr.StatusCode}
+	}
 	safetyEnabled, payloadStarted, elapsed, maxElapsed := retryPolicySafetyInput(c, info)
 	statusCode := 0
 	if info != nil {

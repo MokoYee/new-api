@@ -39,18 +39,30 @@ export type UpdateOptionResponse = {
   message: string
 }
 
-export type UpdateModelPricingOptionsRequest = {
-  model_price: string
-  model_ratio: string
-  completion_ratio: string
-  cache_ratio: string
-  create_cache_ratio: string
-  image_ratio: string
-  audio_ratio: string
-  audio_completion_ratio: string
-  expose_ratio_enabled: boolean
-  billing_mode: string
-  billing_expr: string
+export interface PasskeyDomainChange {
+  rp_id: string
+  legacy_rp_ids: string
+  origins: string
+  previous_rp_id: string
+  effective_rp_id: string
+  removed_rp_ids: string[]
+  affected_credentials: number
+  unknown_credentials: number
+  confirmation_required: boolean
+  removal_confirmation: string
+}
+
+export interface UpdatePasskeyDomainsRequest {
+  rp_id: string
+  legacy_rp_ids: string
+  origins: string
+  preview: boolean
+  removal_confirmation?: string
+}
+
+export interface UpdatePasskeyDomainsResponse extends UpdateOptionResponse {
+  code?: string
+  data: PasskeyDomainChange
 }
 
 export type ConfirmPaymentComplianceResponse = {
@@ -180,16 +192,17 @@ export type AuthSettings = {
   WeChatServerToken: string
   WeChatAccountQRCodeImageURL: string
   TurnstileCheckEnabled: boolean
-  TurnstileKeyLookupEnabled: boolean
   TurnstileSiteKey: string
   TurnstileSecretKey: string
   'passkey.enabled': boolean
   'passkey.rp_display_name': string
   'passkey.rp_id': string
+  'passkey.legacy_rp_ids': string
   'passkey.origins': string
   'passkey.allow_insecure_origin': boolean
   'passkey.user_verification': 'required' | 'preferred' | 'discouraged'
   'passkey.attachment_preference': '' | 'platform' | 'cross-platform'
+  TurnstileKeyLookupEnabled: boolean
 }
 
 export type ContentSettings = {
@@ -243,6 +256,7 @@ export type ModelSettings = {
   ExposeRatioEnabled: boolean
   'billing_setting.billing_mode': string
   'billing_setting.billing_expr': string
+  'billing_setting.plugin_billing_expr': string
   'tool_price_setting.prices': string
   TopupGroupRatio: string
   GroupRatio: string
@@ -259,9 +273,6 @@ export type ModelSettings = {
   AutomaticDisableKeywords: string
   AutomaticDisableStatusCodes: string
   AutomaticRetryStatusCodes: string
-  AutomaticTaskRetryStatusCodes: string
-  'retry_policy_setting.safety_enabled': boolean
-  'retry_policy_setting.max_elapsed_seconds': number
   'monitor_setting.auto_test_channel_enabled': boolean
   'monitor_setting.auto_test_channel_minutes': number
   'monitor_setting.channel_test_concurrency': number
@@ -277,6 +288,9 @@ export type ModelSettings = {
   'channel_affinity_setting.rules': string
   'model_deployment.ionet.api_key': string
   'model_deployment.ionet.enabled': boolean
+  AutomaticTaskRetryStatusCodes: string
+  'retry_policy_setting.safety_enabled': boolean
+  'retry_policy_setting.max_elapsed_seconds': number
 }
 
 export type BillingSettings = {
@@ -305,6 +319,7 @@ export type BillingSettings = {
   ExposeRatioEnabled: boolean
   'billing_setting.billing_mode': string
   'billing_setting.billing_expr': string
+  'billing_setting.plugin_billing_expr': string
   'tool_price_setting.prices': string
   TopupGroupRatio: string
   GroupRatio: string
@@ -383,9 +398,6 @@ export type OperationsSettings = {
   WorkerValidKey: string
   WorkerAllowHttpImageRequestEnabled: boolean
   LogConsumeEnabled: boolean
-  ErrorLogEnabled: boolean
-  ErrorLogDetailEnabled: boolean
-  ErrorLogDetailMaxBytes: number
   'performance_setting.disk_cache_enabled': boolean
   'performance_setting.disk_cache_threshold_mb': number
   'performance_setting.disk_cache_max_size_mb': number
@@ -398,6 +410,9 @@ export type OperationsSettings = {
   'perf_metrics_setting.flush_interval': number
   'perf_metrics_setting.bucket_time': 'hour' | 'minute' | '5min'
   'perf_metrics_setting.retention_days': number
+  ErrorLogEnabled: boolean
+  ErrorLogDetailEnabled: boolean
+  ErrorLogDetailMaxBytes: number
   'response_cache_setting.enabled': boolean
   'response_cache_setting.rules': string
   'upstream_cache_control_setting.enabled': boolean

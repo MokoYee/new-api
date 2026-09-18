@@ -46,18 +46,21 @@ import {
   type RequestRuleTrace,
   type TierCondition,
 } from '../lib/billing-expr'
+import { formatBillingCondition } from '../lib/billing-expression/condition-display'
+import { compileBillingExpression } from '../lib/billing-expression/parser'
 import { isBreakdownTierMatched } from '../lib/breakdown-tier-match'
 import {
   formatDynamicUnitPrice,
+  getSeedreamDynamicPriceEntries,
+  getPerSecondVideoDynamicPriceEntries,
   formatTaskUsageUnitPrice,
   type DynamicPriceLabelKind,
   type DynamicPriceOptions,
-  getPerSecondVideoDynamicPriceEntries,
-  getSeedreamDynamicPriceEntries,
 } from '../lib/dynamic-price'
 import { getTaskPricingDisplayTiers } from '../lib/task-matrix-display'
 import {
   taskPriceLabel,
+  taskUsageUnitLabel,
   taskPricingConditions,
 } from '../lib/task-price-display'
 import {
@@ -68,6 +71,7 @@ import { timeTierConditionText, timeTierLabel } from '../lib/time-tier-display'
 import type { BillingUsageSchema, BillingUsageUnit } from '../types'
 
 type DynamicPricingBreakdownProps = {
+  showExpression?: boolean
   billingExpr: string | null | undefined
   /**
    * Label of the tier that fired for the current request. When provided,
@@ -75,6 +79,8 @@ type DynamicPricingBreakdownProps = {
    * the usage-log details dialog to show which tier the engine selected.
    */
   matchedTierLabel?: string | null
+  matchedBillingUnit?: 'token' | 'request'
+  matchedFixedPrice?: number
   /** Request-rule traces emitted by the settlement run. */
   requestRules?: RequestRuleTrace[] | null
   /**
@@ -89,14 +95,10 @@ type DynamicPricingBreakdownProps = {
    * icon header and uses the dialog's small text sizes. Defaults to false.
    */
   compact?: boolean
-  /** 是否在无法解析结构化计费时显示原始表达式。 */
-  showExpression?: boolean
   usageSchema?: BillingUsageSchema
-  taskPriceOptions?: Partial<
-    Pick<
-      DynamicPriceOptions,
-      'showRechargePrice' | 'priceRate' | 'usdExchangeRate' | 'tokenUnit'
-    >
+  taskPriceOptions?: Pick<
+    DynamicPriceOptions,
+    'showRechargePrice' | 'priceRate' | 'usdExchangeRate'
   >
   /**
    * Settlement usage facts from the consume log. Used to highlight the
@@ -112,8 +114,181 @@ type BreakdownPriceField = {
   id: string
   label: string
   labelKind: DynamicPriceLabelKind
-  unit: BillingUsageUnit | 'request' | 'token'
+  unit: BillingUsageUnit | 'request' | 'token' | 'image'
+  unitLabel?: string | Record<string, string>
+  showTokenUnit?: boolean
   value: (tier: BreakdownTier) => number
+}
+
+function breakdownPriceFieldLabel(
+  field: BreakdownPriceField,
+  t: (key: string) => string
+): ReactNode {
+  if (field.labelKind === 'schema') {
+    return <span className='break-words whitespace-normal'>{field.label}</span>
+  }
+  return field.showTokenUnit
+    ? `${t(field.label)} / ${t('1M token')}`
+    : t(field.label)
+}
+
+const VAR_LABELS: Record<string, string> = {
+  p: 'Input',
+  c: 'Output',
+  len: 'Full input length',
+}
+const OP_LABELS: Record<string, string> = {
+  '<': '<',
+  '<=': '≤',
+  '>': '>',
+  '>=': '≥',
+}
+const TIME_FUNC_LABELS: Record<string, string> = {
+  hour: 'Hour',
+  minute: 'Minute',
+  weekday: 'Weekday',
+  month: 'Month',
+  day: 'Day',
+}
+
+function formatTokenHint(value: string | number): string {
+  const n = Number(value)
+  if (!Number.isFinite(n) || n === 0) return ''
+  if (n >= 1_000_000) {
+    return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`
+  }
+  if (n >= 1000) {
+    return `${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}K`
+  }
+  return String(n)
+}
+
+function formatConditionSummary(
+  conditions: TierCondition[],
+  t: (key: string) => string
+): string {
+  return conditions
+    .map((c) => {
+      const varLabel = t(VAR_LABELS[c.var] || c.var)
+      const hint = formatTokenHint(c.value)
+      return `${varLabel} ${OP_LABELS[c.op] || c.op} ${hint || c.value}`
+    })
+    .filter(Boolean)
+    .join(' && ')
+}
+
+function isTaskBreakdownTier(tier: BreakdownTier): tier is ParsedTaskTier {
+  return 'unitPrices' in tier
+}
+
+function formatBreakdownConditionSummary(
+  tier: BreakdownTier,
+  t: (key: string) => string,
+  schema: BillingUsageSchema | undefined,
+  language: string,
+  tierCount: number
+): string {
+  if (!isTaskBreakdownTier(tier)) {
+    if (tier.timeCondition) {
+      return timeTierConditionText(tier.timeCondition, t, language)
+    }
+    if (tier.conditionText) {
+      return (
+        formatBillingCondition(tier.conditionText, t, language) ??
+        t(tier.conditionText)
+      )
+    }
+    return formatConditionSummary(tier.conditions, t)
+  }
+  return (
+    taskPricingConditions(tier.conditions, schema, language, t) ||
+    t(tierCount > 1 ? 'Other cases' : 'All requests')
+  )
+}
+
+function formatBreakdownPrice(
+  value: number,
+  field: BreakdownPriceField,
+  symbol: string,
+  rate: number,
+  t: (key: string) => string,
+  taskPriceOptions: DynamicPricingBreakdownProps['taskPriceOptions'],
+  language: string
+): string {
+  const amount =
+    field.labelKind === 'schema' ||
+    field.unit === 'request' ||
+    field.unit === 'image'
+      ? formatTaskUsageUnitPrice(value, { tokenUnit: 'M', ...taskPriceOptions })
+      : `${symbol}${(value * rate).toFixed(4)}`
+  if (field.unit === 'second') return `${amount}/${t('s')}`
+  if (field.unit === 'count') {
+    return `${amount}/${taskUsageUnitLabel(field, language, t('unit'))}`
+  }
+  if (field.unit === 'credit') return `${amount}/${t('credit')}`
+  if (field.unit === 'token' && field.labelKind === 'schema') {
+    return `${amount}/${t('1M token')}`
+  }
+  if (field.unit === 'request') return `${amount}/${t('request')}`
+  if (field.unit === 'image') return `${amount}/${t('image')}`
+  return amount
+}
+
+function describeCondition(
+  cond: RequestCondition,
+  t: (key: string) => string
+): string {
+  if (cond.source === SOURCE_TIME) {
+    const fn = t(TIME_FUNC_LABELS[cond.timeFunc] || cond.timeFunc)
+    const tz = cond.timezone || 'UTC'
+    if (cond.mode === MATCH_RANGE) {
+      return `${fn} ${cond.rangeStart}:00~${cond.rangeEnd}:00 (${tz})`
+    }
+    const opMap: Record<string, string> = {
+      [MATCH_EQ]: '=',
+      [MATCH_GTE]: '≥',
+      [MATCH_LT]: '<',
+    }
+    return `${fn} ${opMap[cond.mode] || '='} ${cond.value} (${tz})`
+  }
+  const src = cond.source === 'header' ? t('Header') : t('Body param')
+  const path = cond.path || ''
+  if (cond.mode === MATCH_EXISTS) return `${src} ${path} ${t('Exists')}`
+  if (cond.mode === MATCH_CONTAINS) {
+    return `${src} ${path} ${t('Contains')} "${cond.value}"`
+  }
+  const opMap: Record<string, string> = {
+    eq: '=',
+    gt: '>',
+    gte: '≥',
+    lt: '<',
+    lte: '≤',
+  }
+  return `${src} ${path} ${opMap[cond.mode] || '='} ${cond.value}`
+}
+
+function describeGroup(
+  group: RequestRuleGroup,
+  t: (key: string) => string,
+  locale: string
+): string {
+  if (group.conditionText) {
+    const formatted = formatBillingCondition(group.conditionText, t, locale)
+    if (formatted) return formatted
+  }
+  const description = (group.conditions || [])
+    .map((condition) => describeCondition(condition, t))
+    .join(' && ')
+  return description || group.conditionText || ''
+}
+
+function nextOccurrenceKey(
+  baseKey: string,
+  occurrences: Map<string, number>
+): string {
+  const occurrence = occurrences.get(baseKey) || 0
+  occurrences.set(baseKey, occurrence + 1)
+  return `${baseKey}:${occurrence}`
 }
 
 export function VideoPricingMatrix(props: {
@@ -201,163 +376,12 @@ export function VideoPricingMatrix(props: {
   )
 }
 
-function breakdownPriceFieldLabel(
-  field: BreakdownPriceField,
-  t: (key: string) => string
-): ReactNode {
-  if (field.labelKind === 'schema') {
-    return <span className='break-words whitespace-normal'>{field.label}</span>
-  }
-  return t(field.label)
-}
-
-const VAR_LABELS: Record<string, string> = {
-  p: 'Input',
-  c: 'Output',
-  len: 'Full input length',
-}
-const OP_LABELS: Record<string, string> = {
-  '<': '<',
-  '<=': '≤',
-  '>': '>',
-  '>=': '≥',
-}
-const TIME_FUNC_LABELS: Record<string, string> = {
-  hour: 'Hour',
-  minute: 'Minute',
-  weekday: 'Weekday',
-  month: 'Month',
-  day: 'Day',
-}
-
-function formatTokenHint(value: string | number): string {
-  const n = Number(value)
-  if (!Number.isFinite(n) || n === 0) return ''
-  if (n >= 1_000_000) {
-    return `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`
-  }
-  if (n >= 1000) {
-    return `${(n / 1000).toFixed(n % 1000 === 0 ? 0 : 1)}K`
-  }
-  return String(n)
-}
-
-function formatConditionSummary(
-  conditions: TierCondition[],
-  t: (key: string) => string
-): string {
-  return conditions
-    .map((c) => {
-      const varLabel = t(VAR_LABELS[c.var] || c.var)
-      const hint = formatTokenHint(c.value)
-      return `${varLabel} ${OP_LABELS[c.op] || c.op} ${hint || c.value}`
-    })
-    .filter(Boolean)
-    .join(' && ')
-}
-
-function isTaskBreakdownTier(tier: BreakdownTier): tier is ParsedTaskTier {
-  return 'unitPrices' in tier
-}
-
-function formatBreakdownConditionSummary(
-  tier: BreakdownTier,
-  t: (key: string) => string,
-  schema: BillingUsageSchema | undefined,
-  language: string,
-  tierCount: number
-): string {
-  if (!isTaskBreakdownTier(tier)) {
-    if (tier.timeCondition) {
-      return timeTierConditionText(tier.timeCondition, t, language)
-    }
-    return formatConditionSummary(tier.conditions, t)
-  }
-  return (
-    taskPricingConditions(tier.conditions, schema, language, t) ||
-    t(tierCount > 1 ? 'Other cases' : 'All requests')
-  )
-}
-
-function formatBreakdownPrice(
-  value: number,
-  field: BreakdownPriceField,
-  symbol: string,
-  rate: number,
-  t: (key: string) => string,
-  taskPriceOptions: DynamicPricingBreakdownProps['taskPriceOptions']
-): string {
-  const amount =
-    field.labelKind === 'schema' || field.unit === 'request'
-      ? formatTaskUsageUnitPrice(value, { tokenUnit: 'M', ...taskPriceOptions })
-      : `${symbol}${(value * rate).toFixed(4)}`
-  if (field.unit === 'second') return `${amount}/${t('s')}`
-  if (field.unit === 'count') return `${amount}/${t('unit')}`
-  if (field.unit === 'credit') return `${amount}/${t('credit')}`
-  if (field.unit === 'token' && field.labelKind === 'schema') {
-    return `${amount}/${t('1M token')}`
-  }
-  if (field.unit === 'request') return `${amount}/${t('request')}`
-  return amount
-}
-
-function describeCondition(
-  cond: RequestCondition,
-  t: (key: string) => string
-): string {
-  if (cond.source === SOURCE_TIME) {
-    const fn = t(TIME_FUNC_LABELS[cond.timeFunc] || cond.timeFunc)
-    const tz = cond.timezone || 'UTC'
-    if (cond.mode === MATCH_RANGE) {
-      return `${fn} ${cond.rangeStart}:00~${cond.rangeEnd}:00 (${tz})`
-    }
-    const opMap: Record<string, string> = {
-      [MATCH_EQ]: '=',
-      [MATCH_GTE]: '≥',
-      [MATCH_LT]: '<',
-    }
-    return `${fn} ${opMap[cond.mode] || '='} ${cond.value} (${tz})`
-  }
-  const src = cond.source === 'header' ? t('Header') : t('Body param')
-  const path = cond.path || ''
-  if (cond.mode === MATCH_EXISTS) return `${src} ${path} ${t('Exists')}`
-  if (cond.mode === MATCH_CONTAINS) {
-    return `${src} ${path} ${t('Contains')} "${cond.value}"`
-  }
-  const opMap: Record<string, string> = {
-    eq: '=',
-    gt: '>',
-    gte: '≥',
-    lt: '<',
-    lte: '≤',
-  }
-  return `${src} ${path} ${opMap[cond.mode] || '='} ${cond.value}`
-}
-
-function describeGroup(
-  group: RequestRuleGroup,
-  t: (key: string) => string
-): string {
-  const description = (group.conditions || [])
-    .map((condition) => describeCondition(condition, t))
-    .join(' && ')
-  return description || group.conditionText || ''
-}
-
-function nextOccurrenceKey(
-  baseKey: string,
-  occurrences: Map<string, number>
-): string {
-  const occurrence = occurrences.get(baseKey) || 0
-  occurrences.set(baseKey, occurrence + 1)
-  return `${baseKey}:${occurrence}`
-}
-
 function ConditionalMultiplierList(props: {
   groups: RequestRuleGroup[]
   compact: boolean
   t: (key: string) => string
 }) {
+  const { i18n } = useTranslation()
   const keyOccurrences = new Map<string, number>()
   return (
     <ul className='space-y-1.5'>
@@ -382,7 +406,7 @@ function ConditionalMultiplierList(props: {
                 props.compact ? 'text-xs' : 'text-sm'
               )}
             >
-              {describeGroup(group, props.t)}
+              {describeGroup(group, props.t, i18n.language)}
             </span>
             <span className='flex shrink-0 items-center gap-1.5'>
               {group.matched !== undefined && (
@@ -414,10 +438,12 @@ function ConditionalMultiplierList(props: {
 export function DynamicPricingBreakdown({
   billingExpr,
   matchedTierLabel,
+  matchedBillingUnit,
+  matchedFixedPrice,
   requestRules,
   hideCacheColumns = false,
   compact = false,
-  showExpression = true,
+  showExpression = false,
   usageSchema,
   taskPriceOptions,
   usageFacts,
@@ -444,38 +470,34 @@ export function DynamicPricingBreakdown({
     const parsedTiers = usageSchema
       ? getTaskPricingDisplayTiers(split.billingExpr, usageSchema)
       : parseTiersFromExpr(split.billingExpr)
-    const parsedRules =
+    let parsedRules =
       requestRules != null
         ? requestRuleGroupsFromTrace(requestRules)
         : tryParseRequestRuleExpr(split.requestRuleExpr || '')
+    if (!parsedRules && requestRules == null) {
+      const compiled = compileBillingExpression(expr)
+      if (compiled.status === 'ready') {
+        parsedRules = requestRuleGroupsFromTrace(
+          compiled.requestRules.map((rule) => ({
+            cond: expr.slice(rule.condition.start, rule.condition.end),
+            multiplier: rule.multiplier,
+            matched: false,
+          }))
+        )
+      }
+    }
     return {
       tiers: parsedTiers,
       ruleGroups: parsedRules || [],
     }
   }, [expr, usageSchema, requestRules])
-  const imageEntries = getSeedreamDynamicPriceEntries(expr, {
-    tokenUnit: 'M',
-    groupRatioMultiplier: 1,
-  })
-  const perSecondVideoEntries = getPerSecondVideoDynamicPriceEntries(expr, {
-    tokenUnit: 'M',
-    groupRatioMultiplier: 1,
-  })
 
-  const hasImagePricing = !usageSchema && imageEntries.length > 0
-  const hasPerSecondVideoPricing =
-    !usageSchema && perSecondVideoEntries.length > 0
-  const fixedPriceEntries = hasPerSecondVideoPricing
-    ? perSecondVideoEntries
-    : imageEntries
-  const hasFixedPricing = hasImagePricing || hasPerSecondVideoPricing
-  const hasTiers = tiers.length > 0 && !hasFixedPricing
+  const hasTiers = tiers.length > 0
   const hasRules = ruleGroups.length > 0
-  // 素材视频的 param/c 表达式以语法识别，附带的插件用量元数据不能覆盖它。
-  const videoConfig = tryParseVideoPricingConfig(expr)
 
   if (!expr) return null
 
+  const videoConfig = tryParseVideoPricingConfig(expr)
   if (videoConfig) {
     return (
       <section className='max-w-full min-w-0 overflow-hidden'>
@@ -505,11 +527,80 @@ export function DynamicPricingBreakdown({
     )
   }
 
-  if (!hasTiers && !hasFixedPricing) {
+  const perSecondVideoEntries = getPerSecondVideoDynamicPriceEntries(expr, {
+    tokenUnit: 'M',
+    ...taskPriceOptions,
+  })
+  const imageEntries = getSeedreamDynamicPriceEntries(expr, {
+    tokenUnit: 'M',
+    ...taskPriceOptions,
+  })
+  const hasPerSecondVideoPricing = perSecondVideoEntries.length > 0
+  const fixedPriceEntries = hasPerSecondVideoPricing
+    ? perSecondVideoEntries
+    : imageEntries
+  const hasFixedPricing = fixedPriceEntries.length > 0
+  if (hasFixedPricing) {
     return (
-      <section
-        className={cn('min-w-0 max-w-full overflow-hidden', !compact && 'py-4')}
-      >
+      <section className='max-w-full min-w-0 overflow-hidden'>
+        {!compact && (
+          <p className='text-muted-foreground text-xs'>
+            {t(
+              hasPerSecondVideoPricing
+                ? 'Base amount per second'
+                : 'Base amount per image'
+            )}
+          </p>
+        )}
+        {hasFixedPricing && (
+          <div className={cn(hasRules && 'mb-3 sm:mb-4')}>
+            <div
+              className={
+                compact
+                  ? 'text-muted-foreground mb-1.5 text-xs font-medium'
+                  : 'text-foreground mb-2 text-sm font-semibold'
+              }
+            >
+              {t(
+                hasPerSecondVideoPricing
+                  ? 'Video pricing matrix'
+                  : 'Image pricing matrix'
+              )}
+            </div>
+            <div className='grid gap-2 sm:grid-cols-2'>
+              {fixedPriceEntries.map((entry) => (
+                <div
+                  key={entry.key}
+                  className='bg-muted/20 rounded-md border p-2'
+                >
+                  <div className='text-muted-foreground text-xs'>
+                    {t(entry.label)}
+                  </div>
+                  <div className='mt-1 font-mono text-sm font-semibold tabular-nums'>
+                    {entry.formatted}
+                    <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
+                      / {t(hasPerSecondVideoPricing ? 'Second' : 'Image')}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+        {hasRules && (
+          <ConditionalMultiplierList
+            groups={ruleGroups}
+            compact={compact}
+            t={t}
+          />
+        )}
+      </section>
+    )
+  }
+
+  if (!hasTiers) {
+    return (
+      <section className={cn('min-w-0', !compact && 'py-4')}>
         {!compact && (
           <div className='mb-3 flex items-center gap-2'>
             <span className='inline-flex size-6 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shadow-sm dark:bg-amber-500/20 dark:text-amber-300'>
@@ -564,6 +655,7 @@ export function DynamicPricingBreakdown({
           label: taskPriceLabel(definition.description, field, i18n.language),
           labelKind: 'schema' as const,
           unit: definition.unit as BillingUsageUnit,
+          unitLabel: definition.unitLabel,
           value: (tier: BreakdownTier) =>
             isTaskBreakdownTier(tier) ? Number(tier.unitPrices[field] || 0) : 0,
         }))
@@ -581,17 +673,16 @@ export function DynamicPricingBreakdown({
       }
       return fields
     }
-    return BILLING_PRICING_VARS.filter((variable) => {
-      if (hideCacheColumns && variable.group === 'cache') return false
-      return tiers.some(
-        (tier) =>
-          !isTaskBreakdownTier(tier) &&
-          (Number(tier[variable.field as string as keyof ParsedTier] || 0) >
-            0 ||
-            (tier.timeCondition &&
-              Object.hasOwn(tier, variable.field as string)))
-      )
-    }).map((variable, index) => ({
+    const fields: BreakdownPriceField[] = BILLING_PRICING_VARS.filter(
+      (variable) => {
+        if (hideCacheColumns && variable.group === 'cache') return false
+        return tiers.some(
+          (tier) =>
+            !isTaskBreakdownTier(tier) &&
+            Number(tier[variable.field as string as keyof ParsedTier] || 0) > 0
+        )
+      }
+    ).map((variable, index) => ({
       id: variable.field ?? `price-${index}`,
       label: variable.shortLabel,
       labelKind: 'i18n' as const,
@@ -601,11 +692,38 @@ export function DynamicPricingBreakdown({
           ? 0
           : Number(tier[variable.field as string as keyof ParsedTier] || 0),
     }))
+    if (
+      tiers.some(
+        (tier) => !isTaskBreakdownTier(tier) && tier.billingUnit === 'request'
+      )
+    ) {
+      for (const field of fields) field.showTokenUnit = true
+      fields.push({
+        id: 'fixedPrice',
+        label: tiers.some(
+          (tier) => !isTaskBreakdownTier(tier) && tier.imageCount
+        )
+          ? 'Price per image'
+          : 'Price per request',
+        labelKind: 'i18n',
+        unit: tiers.some(
+          (tier) => !isTaskBreakdownTier(tier) && tier.imageCount
+        )
+          ? 'image'
+          : 'request',
+        value: (tier) =>
+          !isTaskBreakdownTier(tier) && tier.billingUnit === 'request'
+            ? Number(tier.fixedPrice)
+            : Number.NaN,
+      })
+    }
+    return fields
   })()
   const mobileTierKeyOccurrences = new Map<string, number>()
+  const requestRuleKeyOccurrences = new Map<string, number>()
 
   return (
-    <section className={cn('min-w-0 max-w-full', !compact && 'py-3 sm:py-4')}>
+    <section className={cn('min-w-0', !compact && 'py-3 sm:py-4')}>
       {!compact && !usageSchema && (
         <div className='mb-3 flex items-start gap-2 sm:mb-4'>
           <span className='mt-0.5 inline-flex size-6 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shadow-sm dark:bg-amber-500/20 dark:text-amber-300'>
@@ -613,52 +731,11 @@ export function DynamicPricingBreakdown({
           </span>
           <div>
             <div className='text-foreground text-base font-medium'>
-              {hasPerSecondVideoPricing && t('Video pricing matrix')}
-              {hasImagePricing && t('Image count pricing')}
-              {!hasFixedPricing && t('Dynamic Pricing')}
+              {t('Dynamic Pricing')}
             </div>
             <div className='text-muted-foreground text-xs'>
-              {hasPerSecondVideoPricing && t('Base amount per second')}
-              {hasImagePricing && t('Base amount per image')}
-              {!hasFixedPricing &&
-                t('Prices vary by usage tier and request conditions')}
+              {t('Prices vary by usage tier and request conditions')}
             </div>
-          </div>
-        </div>
-      )}
-
-      {hasFixedPricing && (
-        <div className={cn(hasRules && 'mb-3 sm:mb-4')}>
-          <div
-            className={
-              compact
-                ? 'text-muted-foreground mb-1.5 text-xs font-medium'
-                : 'text-foreground mb-2 text-sm font-semibold'
-            }
-          >
-            {t(
-              hasPerSecondVideoPricing
-                ? 'Video pricing matrix'
-                : 'Image pricing matrix'
-            )}
-          </div>
-          <div className='grid gap-2 sm:grid-cols-2'>
-            {fixedPriceEntries.map((entry) => (
-              <div
-                key={entry.key}
-                className='bg-muted/20 rounded-md border p-2'
-              >
-                <div className='text-muted-foreground text-xs'>
-                  {t(entry.label)}
-                </div>
-                <div className='mt-1 font-mono text-sm font-semibold tabular-nums'>
-                  {entry.formatted}
-                  <span className='text-muted-foreground/40 ml-1 text-xs font-normal'>
-                    / {t(hasPerSecondVideoPricing ? 'Second' : 'Image')}
-                  </span>
-                </div>
-              </div>
-            ))}
           </div>
         </div>
       )}
@@ -689,7 +766,9 @@ export function DynamicPricingBreakdown({
                 tier,
                 tiers,
                 matchedTierLabel,
-                usageFacts
+                usageFacts,
+                matchedBillingUnit,
+                matchedFixedPrice
               )
               const rowKey = nextOccurrenceKey(
                 JSON.stringify(tier),
@@ -709,7 +788,9 @@ export function DynamicPricingBreakdown({
                         variant='secondary'
                         className='bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
                       >
-                        {timeTierLabel(tier, t)}
+                        {isTaskBreakdownTier(tier)
+                          ? tier.label || t('Default')
+                          : timeTierLabel(tier, t)}
                       </Badge>
                     )}
                     {isMatched && (
@@ -747,15 +828,19 @@ export function DynamicPricingBreakdown({
                           >
                             {value > 0 ||
                             (!isTaskBreakdownTier(tier) &&
-                              tier.timeCondition &&
-                              value === 0)
+                              Boolean(tier.timeCondition) &&
+                              Number.isFinite(value)) ||
+                            ((field.unit === 'request' ||
+                              field.unit === 'image') &&
+                              Number.isFinite(value))
                               ? formatBreakdownPrice(
                                   value,
                                   field,
                                   symbol,
                                   rate,
                                   t,
-                                  taskPriceOptions
+                                  taskPriceOptions,
+                                  i18n.language
                                 )
                               : '-'}
                           </div>
@@ -768,7 +853,7 @@ export function DynamicPricingBreakdown({
             })}
           </div>
           <StaticDataTable
-            className='hidden max-w-full min-w-0 rounded-none border-0 sm:block'
+            className='hidden rounded-none border-0 sm:block'
             tableClassName={
               compact
                 ? '[&_tbody>tr]:h-10 [&_td]:text-xs [&_td_*]:text-xs [&_th]:text-xs [&_th_*]:text-xs'
@@ -782,7 +867,9 @@ export function DynamicPricingBreakdown({
                 tier,
                 tiers,
                 matchedTierLabel,
-                usageFacts
+                usageFacts,
+                matchedBillingUnit,
+                matchedFixedPrice
               )
               return cn(
                 isMatched &&
@@ -813,7 +900,9 @@ export function DynamicPricingBreakdown({
                     tier,
                     tiers,
                     matchedTierLabel,
-                    usageFacts
+                    usageFacts,
+                    matchedBillingUnit,
+                    matchedFixedPrice
                   )
                   return (
                     <>
@@ -823,7 +912,9 @@ export function DynamicPricingBreakdown({
                             variant='secondary'
                             className='bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-300'
                           >
-                            {timeTierLabel(tier, t)}
+                            {isTaskBreakdownTier(tier)
+                              ? tier.label || t('Default')
+                              : timeTierLabel(tier, t)}
                           </Badge>
                         )}
                         {isMatched && (
@@ -859,8 +950,10 @@ export function DynamicPricingBreakdown({
                   const value = field.value(tier)
                   return value > 0 ||
                     (!isTaskBreakdownTier(tier) &&
-                      tier.timeCondition &&
-                      value === 0) ? (
+                      Boolean(tier.timeCondition) &&
+                      Number.isFinite(value)) ||
+                    ((field.unit === 'request' || field.unit === 'image') &&
+                      Number.isFinite(value)) ? (
                     <span className={cn(!compact && 'font-semibold')}>
                       {formatBreakdownPrice(
                         value,
@@ -868,7 +961,8 @@ export function DynamicPricingBreakdown({
                         symbol,
                         rate,
                         t,
-                        taskPriceOptions
+                        taskPriceOptions,
+                        i18n.language
                       )}
                     </span>
                   ) : (
@@ -892,11 +986,43 @@ export function DynamicPricingBreakdown({
           >
             {t('Conditional multipliers')}
           </div>
-          <ConditionalMultiplierList
-            groups={ruleGroups}
-            compact={compact}
-            t={t}
-          />
+          <ul className='space-y-1.5'>
+            {ruleGroups.map((group) => {
+              const isMatched = group.matched === true
+              const rowKey = nextOccurrenceKey(
+                `${group.conditionText || JSON.stringify(group.conditions)}:${group.multiplier}`,
+                requestRuleKeyOccurrences
+              )
+              return (
+                <li
+                  key={`group-${rowKey}`}
+                  className={cn(
+                    'bg-muted/50 flex items-center justify-between gap-3 rounded-md border border-transparent px-3 py-2',
+                    isMatched && 'border-emerald-500/40 bg-emerald-500/10'
+                  )}
+                >
+                  <span
+                    className={cn(
+                      'text-foreground break-all',
+                      compact ? 'text-xs' : 'text-sm'
+                    )}
+                  >
+                    {describeGroup(group, t, i18n.language)}
+                  </span>
+                  <Badge
+                    variant='secondary'
+                    className={cn(
+                      'shrink-0 bg-orange-100 text-orange-700 dark:bg-orange-500/20 dark:text-orange-300',
+                      isMatched &&
+                        'bg-emerald-100 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
+                    )}
+                  >
+                    {group.multiplier}x{isMatched && ` · ${t('Matched')}`}
+                  </Badge>
+                </li>
+              )
+            })}
+          </ul>
         </div>
       )}
     </section>

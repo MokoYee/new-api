@@ -31,6 +31,7 @@ const (
 	RetryStopNoEligibleChannel    RetryStopReason = "no_eligible_channel"
 	RetryStopTaskSubmitAmbiguous  RetryStopReason = "task_submit_ambiguous_not_configured"
 	RetryStopVideoAssetRepaired   RetryStopReason = "video_asset_repair_retried"
+	RetryStopTaskAccepted         RetryStopReason = "task_already_accepted"
 )
 
 type RetryDecision struct {

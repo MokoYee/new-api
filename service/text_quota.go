@@ -45,22 +45,16 @@ type imageBillingLogInfo struct {
 	OutputSizes      []string `json:"output_sizes,omitempty"`
 }
 
-func appendImageBillingLogInfo(other any, usage *dto.Usage) {
+func appendImageBillingLogInfo(other map[string]any, usage *dto.Usage) {
 	if other == nil || usage == nil || usage.ImageBilling == nil {
 		return
 	}
 	details := usage.ImageBilling
-	value := imageBillingLogInfo{
+	other["image_billing"] = imageBillingLogInfo{
 		InputCount:       details.InputCount,
 		OutputCount:      details.OutputCount,
 		LargeOutputCount: details.LargeOutputCount,
 		OutputSizes:      append([]string(nil), details.OutputSizes...),
-	}
-	switch target := other.(type) {
-	case *model.LogOther:
-		target.SetPublic("image_billing", value)
-	case map[string]interface{}:
-		target["image_billing"] = value
 	}
 }
 
@@ -92,6 +86,7 @@ type textQuotaSummary struct {
 	AudioInputPrice        float64
 	ToolSurchargeItems     []ToolSurchargeItem
 	ToolCallSurchargeQuota decimal.Decimal
+	FixedPriceBilling      bool
 	HasImageBillingUsage   bool
 }
 
@@ -100,7 +95,7 @@ type textQuotaSummary struct {
 // surcharge (e.g. /v1/alpha/search returns no usage but bills one web_search
 // call), so token count alone is not sufficient to decide.
 func (s *textQuotaSummary) hasBillableUsage() bool {
-	return s.TotalTokens > 0 || s.HasImageBillingUsage || !s.ToolCallSurchargeQuota.IsZero()
+	return s.FixedPriceBilling || s.TotalTokens > 0 || s.HasImageBillingUsage || !s.ToolCallSurchargeQuota.IsZero()
 }
 
 func cacheWriteTokensTotal(summary textQuotaSummary) int {
@@ -284,14 +279,6 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	summary.PromptTokens = usage.PromptTokens
 	summary.CompletionTokens = usage.CompletionTokens
 	summary.TotalTokens = usage.PromptTokens + usage.CompletionTokens
-	if IsResponseCacheHit(ctx) {
-		if latencyMs := ctx.GetInt(responseCacheSyntheticLatencyKey); latencyMs > 0 {
-			minUseTimeSeconds := int64((latencyMs + 999) / 1000)
-			if summary.UseTimeSeconds < minUseTimeSeconds {
-				summary.UseTimeSeconds = minUseTimeSeconds
-			}
-		}
-	}
 	summary.CacheTokens = usage.PromptTokensDetails.CachedTokens
 	summary.CacheCreationTokens = usage.PromptTokensDetails.CacheCreationTokensTotal()
 	summary.CacheCreationTokens5m = usage.ClaudeCacheCreation5mTokens
@@ -430,13 +417,10 @@ func usageSemanticFromUsage(relayInfo *relaycommon.RelayInfo, usage *dto.Usage) 
 func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.Usage, extraContent []string) {
 	originUsage := usage
 	billingUsage := effectiveBillingUsage(usage)
-	CaptureUpstreamCacheControlRawUsage(ctx, billingUsage)
-	billingUsage = AdjustUpstreamCacheControlBillingUsage(ctx, billingUsage)
-	CaptureResponseCacheUsage(ctx, billingUsage)
 	if usage == nil {
 		extraContent = append(extraContent, "上游无计费信息")
 	}
-	if originUsage != nil && !IsResponseCacheHit(ctx) {
+	if originUsage != nil {
 		ObserveChannelAffinityUsageCacheByRelayFormat(ctx, billingUsage, relayInfo.GetFinalRequestRelayFormat())
 	}
 
@@ -444,17 +428,30 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	summary := calculateTextQuotaSummary(ctx, relayInfo, billingUsage)
 
 	var tieredResult *billingexpr.TieredResult
+	var tieredTokens billingexpr.TokenParams
 	tieredBillingApplied := false
-	if originUsage != nil {
+	snap := relayInfo.TieredBillingSnapshot
+	// Providers normally estimate missing usage before settlement. Preserve the
+	// same prompt estimate when a fixed-price expression reaches us without it;
+	// its conditions must still run and may select a token-priced fallback.
+	if billingUsage == nil && snap != nil && billingexpr.UsesFixedPricingByHash(snap.ExprString, snap.ExprHash) {
+		billingUsage = &dto.Usage{PromptTokens: summary.PromptTokens, CompletionTokens: summary.CompletionTokens, TotalTokens: summary.TotalTokens}
+	}
+	if billingUsage != nil {
 		var tieredUsedVars map[string]bool
 		if snap := relayInfo.TieredBillingSnapshot; snap != nil {
-			tieredUsedVars = billingexpr.UsedVars(snap.ExprString)
+			tieredUsedVars = billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash)
 		}
-		tieredOk, tieredQuota, tieredRes := TryTieredSettle(relayInfo, BuildTieredTokenParams(billingUsage, summary.IsClaudeUsageSemantic, tieredUsedVars))
+		tieredTokens = BuildTieredTokenParams(billingUsage, summary.IsClaudeUsageSemantic, tieredUsedVars)
+		tieredOk, tieredQuota, tieredRes := TryTieredSettle(relayInfo, tieredTokens)
 		if tieredOk {
 			tieredBillingApplied = true
 			tieredResult = tieredRes
 			summary.Quota = composeTieredTextQuota(relayInfo, summary, tieredQuota, tieredRes)
+			summary.FixedPriceBilling = isFixedPriceSettlement(relayInfo, tieredRes)
+			if summary.FixedPriceBilling {
+				summary.AudioInputPrice = 0
+			}
 		}
 	}
 
@@ -481,9 +478,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		logger.LogError(ctx, fmt.Sprintf("total tokens is 0, cannot consume quota, userId %d, channelId %d, tokenId %d, model %s， pre-consumed quota %d", relayInfo.UserId, relayInfo.ChannelId, relayInfo.TokenId, summary.ModelName, relayInfo.FinalPreConsumedQuota))
 	} else {
 		model.UpdateUserUsedQuotaAndRequestCount(relayInfo.UserId, summary.Quota)
-		if !IsResponseCacheHit(ctx) {
-			model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
-		}
+		model.UpdateChannelUsedQuota(relayInfo.ChannelId, summary.Quota)
 	}
 
 	if err := SettleBilling(ctx, relayInfo, summary.Quota); err != nil {
@@ -557,7 +552,11 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 	if tieredBillingApplied {
 		InjectTieredBillingInfo(other, relayInfo, tieredResult)
-		appendImageBillingLogInfo(other, billingUsage)
+		imageBilling := make(map[string]any)
+		appendImageBillingLogInfo(imageBilling, billingUsage)
+		if details, ok := imageBilling["image_billing"]; ok {
+			other.SetPublic("image_billing", details)
+		}
 	}
 
 	attachQuotaSaturation(ctx, relayInfo, other)
@@ -576,15 +575,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 		Group:            relayInfo.UsingGroup,
 		Other:            other,
 	})
-	CaptureGatewayTelemetryUsage(ctx, GatewayTelemetryUsage{
-		PromptTokens:     int64(summary.PromptTokens),
-		CompletionTokens: int64(summary.CompletionTokens),
-		CacheTokens:      int64(summary.CacheTokens),
-		QuotaUnits:       int64(summary.Quota),
+	gopool.Go(func() {
+		perfmetrics.RecordRelaySample(relayInfo, true, int64(summary.CompletionTokens))
 	})
-	if !IsResponseCacheHit(ctx) {
-		gopool.Go(func() {
-			perfmetrics.RecordRelaySample(relayInfo, true, int64(summary.CompletionTokens))
-		})
-	}
 }

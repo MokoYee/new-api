@@ -1506,6 +1506,18 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 	if task == nil || taskResult == nil {
 		return
 	}
+	// 官方 JS 任务的计费单位由 usage facts 表达式定义；不能落入
+	// Seedance/Ark 的视频时长或 completion token 兼容分支。
+	if isPluginTask(task) && task.PrivateData.BillingContext != nil {
+		if snapshot := task.PrivateData.BillingContext.TieredBillingSnapshot; snapshot != nil && snapshot.TaskUsageBilling {
+			settleTaskUsageFacts(ctx, task, taskResult)
+			return
+		}
+		if snapshot := task.PrivateData.BillingContext.TieredSnapshot; snapshot != nil && snapshot.TaskUsageBilling {
+			settleTaskUsageFacts(ctx, task, taskResult)
+			return
+		}
+	}
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.TieredBillingSnapshot != nil {
 		if bc.BillingUsageType == relaycommon.TaskBillingUsageTypeVideoDuration &&
 			taskResult.BillingDuration > 0 && strings.TrimSpace(taskResult.BillingResolution) != "" {

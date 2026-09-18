@@ -11,6 +11,9 @@ type RequestInput struct {
 	Headers map[string]string
 	Body    []byte
 	Usage   map[string]any
+	// ImageCount is a validated billing quantity, separate from the frozen
+	// request's n. Settlement can replace it with the actual returned count.
+	ImageCount *int
 }
 
 // TokenParams holds all token dimensions passed into an Expr evaluation.
@@ -24,12 +27,13 @@ type TokenParams struct {
 	CC          float64 // cache creation tokens (5-min TTL for Claude, generic for others)
 	CC1h        float64 // cache creation tokens — 1-hour TTL (Claude only)
 	Img         float64 // image input tokens
+	ImgCR       float64 // image cache read tokens, separated only when explicitly priced
 	ImgO        float64 // image output tokens
 	AI          float64 // audio input tokens
 	AO          float64 // audio output tokens
-	InImg       float64 // 输入图片张数
-	OutImg      float64 // 成功输出图片张数
-	OutImgLarge float64 // 实际像素数超过 2,610,000 的成功输出图片张数
+	InImg       float64 // validated input image count
+	OutImg      float64 // successful output image count
+	OutImgLarge float64 // successful large output image count
 }
 
 // RequestRuleTrace describes one request-dependent multiplier detected at compile time.
@@ -39,8 +43,18 @@ type RequestRuleTrace struct {
 	Matched    bool    `json:"matched"`
 }
 
+type BillingUnit string
+
+const (
+	BillingUnitToken   BillingUnit = "token"
+	BillingUnitRequest BillingUnit = "request"
+)
+
 // TraceResult holds side-channel info captured while an expression runs.
 type TraceResult struct {
+	ImageCount   *int               `json:"image_count,omitempty"`
+	BillingUnit  BillingUnit        `json:"billing_unit"`
+	FixedPrice   *float64           `json:"fixed_price,omitempty"`
 	MatchedTier  string             `json:"matched_tier"`
 	RequestRules []RequestRuleTrace `json:"request_rules,omitempty"`
 	Cost         float64            `json:"cost"`
@@ -51,29 +65,37 @@ type TraceResult struct {
 // auto-group retry and settlement. It is fully serializable and contains no
 // compiled program pointers.
 type BillingSnapshot struct {
-	BillingMode                string  `json:"billing_mode"`
-	ModelName                  string  `json:"model_name"`
-	ExprString                 string  `json:"expr_string"`
-	ExprHash                   string  `json:"expr_hash"`
-	GroupRatio                 float64 `json:"group_ratio"`
-	EstimatedPromptTokens      int     `json:"estimated_prompt_tokens"`
-	EstimatedCompletionTokens  int     `json:"estimated_completion_tokens"`
-	EstimatedInputImages       int     `json:"estimated_input_images,omitempty"`
-	EstimatedOutputImages      int     `json:"estimated_output_images,omitempty"`
-	EstimatedLargeOutputImages int     `json:"estimated_large_output_images,omitempty"`
-	EstimatedQuotaBeforeGroup  float64 `json:"estimated_quota_before_group"`
-	EstimatedQuotaAfterGroup   int     `json:"estimated_quota_after_group"`
-	EstimatedTier              string  `json:"estimated_tier"`
-	QuotaPerUnit               float64 `json:"quota_per_unit"`
-	ExprVersion                int     `json:"expr_version"`
-	// TaskUsageBilling 表示表达式结果已经是任务用量单位，不再按百万 Token 换算。
-	TaskUsageBilling bool `json:"task_usage_billing,omitempty"`
-	// UsageFacts 保存插件任务估算时使用的结构化用量事实，供结算审计复用。
-	UsageFacts map[string]any `json:"usage_facts,omitempty"`
+	EstimatedImageCount        *int           `json:"estimated_image_count,omitempty"`
+	EstimatedInputImages       int            `json:"estimated_input_images,omitempty"`
+	EstimatedOutputImages      int            `json:"estimated_output_images,omitempty"`
+	EstimatedLargeOutputImages int            `json:"estimated_large_output_images,omitempty"`
+	BillingMode                string         `json:"billing_mode"`
+	ModelName                  string         `json:"model_name"`
+	ExprString                 string         `json:"expr_string"`
+	ExprHash                   string         `json:"expr_hash"`
+	GroupRatio                 float64        `json:"group_ratio"`
+	EstimatedPromptTokens      int            `json:"estimated_prompt_tokens"`
+	EstimatedCompletionTokens  int            `json:"estimated_completion_tokens"`
+	EstimatedQuotaBeforeGroup  float64        `json:"estimated_quota_before_group"`
+	EstimatedQuotaAfterGroup   int            `json:"estimated_quota_after_group"`
+	EstimatedTier              string         `json:"estimated_tier"`
+	EstimatedBillingUnit       BillingUnit    `json:"estimated_billing_unit,omitempty"`
+	EstimatedFixedPrice        *float64       `json:"estimated_fixed_price,omitempty"`
+	QuotaPerUnit               float64        `json:"quota_per_unit"`
+	ExprVersion                int            `json:"expr_version"`
+	TaskUsageBilling           bool           `json:"task_usage_billing,omitempty"`
+	UsageFacts                 map[string]any `json:"usage_facts,omitempty"`
 }
 
 // TieredResult holds everything needed after running tiered settlement.
 type TieredResult struct {
+	// BillingTokens records the actual normalized inputs for successful token
+	// billing that explicitly references img_cr. Logs serialize these through
+	// the shared injection path, not as additional snapshot state.
+	BillingTokens          *TokenParams       `json:"-"`
+	ImageCount             *int               `json:"image_count,omitempty"`
+	BillingUnit            BillingUnit        `json:"billing_unit"`
+	FixedPrice             *float64           `json:"fixed_price,omitempty"`
 	ActualQuotaBeforeGroup float64            `json:"actual_quota_before_group"`
 	ActualQuotaAfterGroup  int                `json:"actual_quota_after_group"`
 	MatchedTier            string             `json:"matched_tier"`

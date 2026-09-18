@@ -28,16 +28,9 @@ import { GroupBadge } from '@/components/group-badge'
 import { StatusBadge } from '@/components/status-badge'
 import { getLobeIcon } from '@/lib/lobe-icon'
 
-import { DEFAULT_TOKEN_UNIT } from '../constants'
-import {
-  getDynamicDisplayGroupRatio,
-  getDynamicPricingSummary,
-  isUnconfiguredTaskUsageModel,
-} from '../lib/dynamic-price'
 import { parseTags } from '../lib/filters'
-import { isTokenBasedModel } from '../lib/model-helpers'
-import { formatPrice, stripTrailingZeros } from '../lib/price'
 import type { PricingModel } from '../types'
+import { CachedPriceCell } from './cached-price-cell'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelPriceCell, type ModelPriceCellOptions } from './model-price-cell'
 
@@ -51,15 +44,6 @@ export function usePricingColumns(
   options: PricingColumnsOptions = {}
 ): ColumnDef<PricingModel>[] {
   const { t } = useTranslation()
-  const {
-    tokenUnit = DEFAULT_TOKEN_UNIT,
-    priceRate = 1,
-    usdExchangeRate = 1,
-    showRechargePrice = false,
-    selectedGroup,
-  } = options
-
-  const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
 
   return [
     // Model column
@@ -104,58 +88,9 @@ export function usePricingColumns(
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('Price')} />
       ),
-      cell: ({ row }) => {
-        const model = row.original
-        const dynamicSummary = getDynamicPricingSummary(model, {
-          tokenUnit,
-          showRechargePrice,
-          priceRate,
-          usdExchangeRate,
-          groupRatioMultiplier: getDynamicDisplayGroupRatio(
-            model,
-            selectedGroup
-          ),
-        })
-
-        if (!dynamicSummary || dynamicSummary.pricingUnit === 'token') {
-          return <ModelPriceCell model={model} options={options} />
-        }
-        if (dynamicSummary.isSpecialExpression) {
-          return (
-            <div className='max-w-full min-w-0'>
-              <div className='text-xs font-medium text-amber-700 dark:text-amber-300'>
-                {t('Special billing expression')}
-              </div>
-              <div className='text-muted-foreground text-[11px]'>
-                {t('Unable to parse structured pricing')}
-              </div>
-            </div>
-          )
-        }
-
-        return (
-          <div className='max-w-full min-w-0 space-y-0.5'>
-            {dynamicSummary.entries.map((entry) => (
-              <div
-                key={entry.key}
-                className='flex min-w-0 items-baseline justify-between gap-2'
-                title={t(entry.label)}
-              >
-                <span className='text-muted-foreground truncate text-[10px]'>
-                  {t(entry.shortLabel)}
-                </span>
-                <span className='shrink-0 font-mono text-xs tabular-nums'>
-                  {stripTrailingZeros(entry.formatted)}
-                </span>
-              </div>
-            ))}
-            <div className='text-muted-foreground/50 text-right text-[10px]'>
-              /{' '}
-              {t(dynamicSummary.pricingUnit === 'second' ? 'Second' : 'Image')}
-            </div>
-          </div>
-        )
-      },
+      cell: ({ row }) => (
+        <ModelPriceCell model={row.original} options={options} />
+      ),
       size: 180,
       enableSorting: false,
     },
@@ -164,81 +99,9 @@ export function usePricingColumns(
     {
       id: 'cached_price',
       header: t('Cached'),
-      cell: ({ row }) => {
-        const model = row.original
-        const dynamicSummary = getDynamicPricingSummary(model, {
-          tokenUnit,
-          showRechargePrice,
-          priceRate,
-          usdExchangeRate,
-          groupRatioMultiplier: getDynamicDisplayGroupRatio(
-            model,
-            selectedGroup
-          ),
-        })
-
-        if (dynamicSummary) {
-          if (dynamicSummary.isSpecialExpression) {
-            return (
-              <span className='text-muted-foreground/50 text-xs'>
-                {t('Special billing expression')}
-              </span>
-            )
-          }
-
-          const cacheEntry = dynamicSummary.entries.find(
-            (entry) => entry.field === 'cacheReadPrice'
-          )
-          if (!cacheEntry) {
-            return <span className='text-muted-foreground/30 text-xs'>—</span>
-          }
-
-          return (
-            <div className='max-w-full min-w-0'>
-              <span className='font-mono text-sm tabular-nums'>
-                {cacheEntry.formattedRange ??
-                  stripTrailingZeros(cacheEntry.formatted)}
-              </span>
-              <div className='text-muted-foreground/50 text-[10px]'>
-                / {tokenUnitLabel}
-              </div>
-            </div>
-          )
-        }
-
-        if (isUnconfiguredTaskUsageModel(model)) {
-          return <span className='text-muted-foreground/30 text-xs'>—</span>
-        }
-
-        const isTokenBased = isTokenBasedModel(model)
-
-        if (!isTokenBased || model.cache_ratio == null) {
-          return <span className='text-muted-foreground/30 text-xs'>—</span>
-        }
-
-        const cachedPrice = stripTrailingZeros(
-          formatPrice(
-            model,
-            'cache',
-            tokenUnit,
-            showRechargePrice,
-            priceRate,
-            usdExchangeRate,
-            selectedGroup
-          )
-        )
-
-        return (
-          <div className='max-w-full min-w-0'>
-            <span className='font-mono text-sm tabular-nums'>
-              {cachedPrice}
-            </span>
-            <div className='text-muted-foreground/50 text-[10px]'>
-              / {tokenUnitLabel}
-            </div>
-          </div>
-        )
-      },
+      cell: ({ row }) => (
+        <CachedPriceCell model={row.original} options={options} />
+      ),
       size: 110,
       enableSorting: false,
     },

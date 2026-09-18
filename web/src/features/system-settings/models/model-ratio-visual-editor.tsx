@@ -47,8 +47,13 @@ import {
   useDataTable,
 } from '@/components/data-table'
 import { Button } from '@/components/ui/button'
+import { useModelPricing } from '@/features/model-pricing/api'
+import {
+  applyPricingDraft,
+  pricingOptions,
+} from '@/features/model-pricing/pricing'
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
-import { combineBillingExpr } from '@/features/pricing/lib/billing-expr'
+import { splitPluginBillingExprKey } from '@/features/pricing/lib/plugin-pricing'
 import { useMediaQuery } from '@/hooks'
 
 import { safeJsonParse } from '../utils/json-parser'
@@ -83,6 +88,7 @@ type ModelRatioVisualEditorProps = {
   savedAudioCompletionRatio: string
   savedBillingMode: string
   savedBillingExpr: string
+  savedPluginBillingExpr?: string
   modelPrice: string
   modelRatio: string
   cacheRatio: string
@@ -93,6 +99,7 @@ type ModelRatioVisualEditorProps = {
   audioCompletionRatio: string
   billingMode: string
   billingExpr: string
+  pluginBillingExpr?: string
   candidateModelNames?: string[]
   candidateModelsLoading?: boolean
   filterMode?: 'all' | 'unset'
@@ -128,6 +135,7 @@ function getEditablePricingData(model: ModelRow): ModelRatioData {
     audioCompletionRatio: editableModel.audioCompletionRatio,
     billingMode,
     billingExpr: editableModel.billingExpr,
+    pluginBillingExpr: editableModel.pluginBillingExpr,
     requestRuleExpr: editableModel.requestRuleExpr,
   }
 }
@@ -147,6 +155,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
     savedAudioCompletionRatio,
     savedBillingMode,
     savedBillingExpr,
+    savedPluginBillingExpr = '{}',
     modelPrice,
     modelRatio,
     cacheRatio,
@@ -157,6 +166,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
     audioCompletionRatio,
     billingMode,
     billingExpr,
+    pluginBillingExpr = '{}',
     candidateModelNames,
     candidateModelsLoading,
     filterMode = 'all',
@@ -175,12 +185,15 @@ const ModelRatioVisualEditorComponent = forwardRef<
   const [copySource, setCopySource] = useState<ModelRatioData | null>(null)
   const [copyDialogOpen, setCopyDialogOpen] = useState(false)
   const [editableCopyName, setEditableCopyName] = useState<string | null>(null)
+  const pricingConfig = useModelPricing(
+    editData?.name ? [editData.name] : [],
+    Boolean(editData?.name)
+  )
   const [sorting, setSorting] = useState<SortingState>([])
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const [globalFilter, setGlobalFilter] = useState('')
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({})
   const editorPanelRef = useRef<ModelPricingEditorPanelHandle>(null)
-  const pendingFocusNameRef = useRef<string | null>(null)
   const [pagination, setPagination] = useState<PaginationState>({
     pageIndex: 0,
     pageSize: 20,
@@ -250,6 +263,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       audioCompletionRatio: savedAudioCompletionRatio,
       billingMode: savedBillingMode,
       billingExpr: savedBillingExpr,
+      pluginBillingExpr: savedPluginBillingExpr,
     })
     const draftRows = buildModelSnapshots({
       modelPrice,
@@ -262,6 +276,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       audioCompletionRatio,
       billingMode,
       billingExpr,
+      pluginBillingExpr,
     })
 
     const savedByName = new Map(savedRows.map((row) => [row.name, row]))
@@ -305,6 +320,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
     savedAudioCompletionRatio,
     savedBillingMode,
     savedBillingExpr,
+    savedPluginBillingExpr,
     modelPrice,
     modelRatio,
     cacheRatio,
@@ -315,6 +331,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
     audioCompletionRatio,
     billingMode,
     billingExpr,
+    pluginBillingExpr,
   ])
 
   const modeCounts = useMemo(() => {
@@ -369,7 +386,6 @@ const ModelRatioVisualEditorComponent = forwardRef<
       setGlobalFilter((previous) => {
         const next = typeof updater === 'function' ? updater(previous) : updater
         if (next !== previous) {
-          setEditableCopyName(null)
           setEditData(null)
           setEditorOpen(false)
           setSheetOpen(false)
@@ -433,6 +449,19 @@ const ModelRatioVisualEditorComponent = forwardRef<
       delete audioCompletionMap[name]
       delete billingModeMap[name]
       delete billingExprMap[name]
+      const pluginExprMap = safeJsonParse<Record<string, string>>(
+        pluginBillingExpr,
+        { fallback: {} }
+      )
+      for (const variant of Object.keys(pluginExprMap)) {
+        if (splitPluginBillingExprKey(variant)?.[1] === name) {
+          delete pluginExprMap[variant]
+        }
+      }
+      onChange(
+        'billing_setting.plugin_billing_expr',
+        JSON.stringify(pluginExprMap)
+      )
 
       onChange('ModelPrice', JSON.stringify(priceMap, null, 2))
       onChange('ModelRatio', JSON.stringify(ratioMap, null, 2))
@@ -455,7 +484,6 @@ const ModelRatioVisualEditorComponent = forwardRef<
       )
 
       if (editData?.name === name) {
-        setEditableCopyName(null)
         setEditData(null)
         setEditorOpen(false)
         setSheetOpen(false)
@@ -472,6 +500,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       audioCompletionRatio,
       billingMode,
       billingExpr,
+      pluginBillingExpr,
       onChange,
       editData,
     ]
@@ -483,12 +512,11 @@ const ModelRatioVisualEditorComponent = forwardRef<
         onDelete: handleDelete,
         onEdit: handleEdit,
         onCopy: handleCopy,
-        copyDisabled: filterMode === 'unset',
         deleteDisabled: filterMode === 'unset',
         taskModelNames,
         t,
       }),
-    [handleEdit, handleCopy, handleDelete, filterMode, t]
+    [handleEdit, handleCopy, handleDelete, filterMode, t, taskModelNames]
   )
 
   const ensurePageInRange = useCallback((pageCount: number) => {
@@ -524,158 +552,43 @@ const ModelRatioVisualEditorComponent = forwardRef<
     },
   })
 
-  useEffect(() => {
-    const pendingName = pendingFocusNameRef.current
-    if (!pendingName) return
-    if (!models.some((model) => model.name === pendingName)) return
-
-    pendingFocusNameRef.current = null
-    const rowIndex = table
-      .getFilteredRowModel()
-      .rows.findIndex((row) => row.original.name === pendingName)
-    if (rowIndex < 0) return
-
-    const pageIndex = Math.floor(rowIndex / pagination.pageSize)
-    setPagination((previous) =>
-      previous.pageIndex === pageIndex ? previous : { ...previous, pageIndex }
-    )
-  }, [models, pagination.pageSize, table])
-
   const persistPricingData = useCallback(
     (
       data: ModelRatioData,
       targetNames: string[] = [data.name],
       removedNames: string[] = []
     ) => {
-      const priceMap = safeJsonParse<Record<string, number>>(modelPrice, {
-        fallback: {},
-        silent: true,
+      const options = pricingOptions({
+        ModelPrice: modelPrice,
+        ModelRatio: modelRatio,
+        CompletionRatio: completionRatio,
+        CacheRatio: cacheRatio,
+        CreateCacheRatio: createCacheRatio,
+        ImageRatio: imageRatio,
+        AudioRatio: audioRatio,
+        AudioCompletionRatio: audioCompletionRatio,
+        BillingMode: billingMode,
+        BillingExpr: billingExpr,
+        PluginBillingExpr: pluginBillingExpr,
       })
-      const ratioMap = safeJsonParse<Record<string, number>>(modelRatio, {
-        fallback: {},
-        silent: true,
-      })
-      const cacheMap = safeJsonParse<Record<string, number>>(cacheRatio, {
-        fallback: {},
-        silent: true,
-      })
-      const createCacheMap = safeJsonParse<Record<string, number>>(
-        createCacheRatio,
-        { fallback: {}, silent: true }
-      )
-      const completionMap = safeJsonParse<Record<string, number>>(
-        completionRatio,
-        { fallback: {}, silent: true }
-      )
-      const imageMap = safeJsonParse<Record<string, number>>(imageRatio, {
-        fallback: {},
-        silent: true,
-      })
-      const audioMap = safeJsonParse<Record<string, number>>(audioRatio, {
-        fallback: {},
-        silent: true,
-      })
-      const audioCompletionMap = safeJsonParse<Record<string, number>>(
-        audioCompletionRatio,
-        { fallback: {}, silent: true }
-      )
-      const billingModeMap = safeJsonParse<Record<string, string>>(
-        billingMode,
-        { fallback: {}, silent: true }
-      )
-      const billingExprMap = safeJsonParse<Record<string, string>>(
-        billingExpr,
-        { fallback: {}, silent: true }
-      )
-
-      const setIfPresent = (
-        target: Record<string, number>,
-        name: string,
-        value: string | undefined
-      ) => {
-        if (!value || value === '') return
-        const parsed = Number.parseFloat(value)
-        if (Number.isFinite(parsed)) target[name] = parsed
-      }
-
-      removedNames.forEach((name) => {
-        delete priceMap[name]
-        delete ratioMap[name]
-        delete cacheMap[name]
-        delete createCacheMap[name]
-        delete completionMap[name]
-        delete imageMap[name]
-        delete audioMap[name]
-        delete audioCompletionMap[name]
-        delete billingModeMap[name]
-        delete billingExprMap[name]
-      })
-
-      targetNames.forEach((name) => {
-        delete priceMap[name]
-        delete ratioMap[name]
-        delete cacheMap[name]
-        delete createCacheMap[name]
-        delete completionMap[name]
-        delete imageMap[name]
-        delete audioMap[name]
-        delete audioCompletionMap[name]
-        delete billingModeMap[name]
-        delete billingExprMap[name]
-
-        if (data.billingMode === 'tiered_expr') {
-          const combined = combineBillingExpr(
-            data.billingExpr || '',
-            data.requestRuleExpr || ''
-          )
-          if (combined) {
-            billingModeMap[name] = 'tiered_expr'
-            billingExprMap[name] = combined
+      const updated = applyPricingDraft(options, data, targetNames)
+      for (const [key, raw] of Object.entries(updated)) {
+        const values = safeJsonParse<Record<string, unknown>>(raw, {
+          fallback: {},
+        })
+        for (const name of removedNames) {
+          delete values[name]
+          if (key === 'billing_setting.plugin_billing_expr') {
+            for (const variant of Object.keys(values)) {
+              if (splitPluginBillingExprKey(variant)?.[1] === name) {
+                delete values[variant]
+              }
+            }
           }
-          // Always serialize ratio/price values for tiered_expr models so they
-          // serve as fallback during multi-instance sync delays. The backend's
-          // ModelPriceHelper checks billing_mode first, so these values are
-          // only consulted when billing_setting hasn't propagated yet.
-          setIfPresent(priceMap, name, data.price)
-          setIfPresent(ratioMap, name, data.ratio)
-          setIfPresent(cacheMap, name, data.cacheRatio)
-          setIfPresent(createCacheMap, name, data.createCacheRatio)
-          setIfPresent(completionMap, name, data.completionRatio)
-          setIfPresent(imageMap, name, data.imageRatio)
-          setIfPresent(audioMap, name, data.audioRatio)
-          setIfPresent(audioCompletionMap, name, data.audioCompletionRatio)
-        } else if (data.price && data.price !== '') {
-          setIfPresent(priceMap, name, data.price)
-        } else {
-          setIfPresent(ratioMap, name, data.ratio)
-          setIfPresent(cacheMap, name, data.cacheRatio)
-          setIfPresent(createCacheMap, name, data.createCacheRatio)
-          setIfPresent(completionMap, name, data.completionRatio)
-          setIfPresent(imageMap, name, data.imageRatio)
-          setIfPresent(audioMap, name, data.audioRatio)
-          setIfPresent(audioCompletionMap, name, data.audioCompletionRatio)
         }
-      })
-
-      onChange('ModelPrice', JSON.stringify(priceMap, null, 2))
-      onChange('ModelRatio', JSON.stringify(ratioMap, null, 2))
-      onChange('CacheRatio', JSON.stringify(cacheMap, null, 2))
-      onChange('CreateCacheRatio', JSON.stringify(createCacheMap, null, 2))
-      onChange('CompletionRatio', JSON.stringify(completionMap, null, 2))
-      onChange('ImageRatio', JSON.stringify(imageMap, null, 2))
-      onChange('AudioRatio', JSON.stringify(audioMap, null, 2))
-      onChange(
-        'AudioCompletionRatio',
-        JSON.stringify(audioCompletionMap, null, 2)
-      )
-      onChange(
-        'billing_setting.billing_mode',
-        JSON.stringify(billingModeMap, null, 2)
-      )
-      onChange(
-        'billing_setting.billing_expr',
-        JSON.stringify(billingExprMap, null, 2)
-      )
+        updated[key as keyof typeof updated] = JSON.stringify(values)
+      }
+      for (const [key, value] of Object.entries(updated)) onChange(key, value)
     },
     [
       modelPrice,
@@ -688,6 +601,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       audioCompletionRatio,
       billingMode,
       billingExpr,
+      pluginBillingExpr,
       onChange,
     ]
   )
@@ -695,16 +609,14 @@ const ModelRatioVisualEditorComponent = forwardRef<
   const handleCopyConfirm = useCallback(
     (name: string) => {
       if (!copySource) return
-
-      const copiedData = copyModelPricingData(copySource, name)
-      pendingFocusNameRef.current = copiedData.name
-      persistPricingData(copiedData)
-      setEditableCopyName(copiedData.name)
-      setEditData(copiedData)
+      const copied = copyModelPricingData(copySource, name)
+      persistPricingData(copied)
+      setEditableCopyName(name)
+      setEditData(copied)
       setEditorOpen(true)
       if (isMobile) setSheetOpen(true)
     },
-    [copySource, isMobile, persistPricingData]
+    [copySource, persistPricingData, isMobile]
   )
 
   const handleBatchCopy = useCallback(async () => {
@@ -732,14 +644,9 @@ const ModelRatioVisualEditorComponent = forwardRef<
 
     // Persist to the source model too, so targets never carry pricing the
     // source itself would lose if the editor draft were abandoned.
-    const targetNameSet = new Set([sourceData.name, ...targetNames])
-    const removedNames: string[] = []
-    if (editableCopyName && editableCopyName !== sourceData.name) {
-      targetNameSet.delete(editableCopyName)
-      removedNames.push(editableCopyName)
-    }
-    persistPricingData(sourceData, [...targetNameSet], removedNames)
-    setEditableCopyName(null)
+    persistPricingData(sourceData, [
+      ...new Set([sourceData.name, ...targetNames]),
+    ])
     table.resetRowSelection()
     toast.success(
       t('Applied {{name}} pricing to {{count}} models', {
@@ -747,7 +654,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
         count: targetNames.length,
       })
     )
-  }, [editData, editableCopyName, editorOpen, persistPricingData, t, table])
+  }, [editData, editorOpen, persistPricingData, t, table])
 
   useImperativeHandle(
     ref,
@@ -756,25 +663,22 @@ const ModelRatioVisualEditorComponent = forwardRef<
         if (!editorOpen || !editorPanelRef.current) return true
         const data = await editorPanelRef.current.commitDraft()
         if (!data) return false
-        const removedNames =
+        persistPricingData(
+          data,
+          [data.name],
           editableCopyName && editableCopyName !== data.name
             ? [editableCopyName]
             : []
-        if (editableCopyName) pendingFocusNameRef.current = data.name
-        persistPricingData(data, [data.name], removedNames)
+        )
         setEditableCopyName(null)
         setEditData(data)
         return true
       },
     }),
-    [editableCopyName, editorOpen, persistPricingData]
+    [editorOpen, persistPricingData, editableCopyName]
   )
 
   const hasRows = table.getRowModel().rows.length > 0
-  const existingModelNames = useMemo(
-    () => models.map((model) => model.name),
-    [models]
-  )
 
   let emptyStateText = t('No models configured. Use Add model to get started.')
   if (table.getState().globalFilter) {
@@ -803,12 +707,12 @@ const ModelRatioVisualEditorComponent = forwardRef<
                 title: t('Mode'),
                 options: [
                   {
-                    label: 'Per-token',
+                    label: 'Per-token (deprecated)',
                     value: 'per-token',
                     count: modeCounts['per-token'],
                   },
                   {
-                    label: 'Per-request',
+                    label: 'Per-request (deprecated)',
                     value: 'per-request',
                     count: modeCounts['per-request'],
                   },
@@ -880,8 +784,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
                       : getCellClassName(columnId)
                   }
                   onClick={(event) => {
-                    const target = event.target as Element
-                    // Portal 菜单仍在 React 事件树中，但其 DOM 节点位于表格行之外。
+                    const target = event.target as HTMLElement
                     if (
                       !event.currentTarget.contains(target) ||
                       target.closest(
@@ -906,7 +809,17 @@ const ModelRatioVisualEditorComponent = forwardRef<
               ref={editorPanelRef}
               editData={editData}
               allowNameEdit={editableCopyName !== null}
-              existingModelNames={existingModelNames}
+              existingModelNames={models.map((model) => model.name)}
+              pluginVariants={
+                pricingConfig.data?.entries.find(
+                  (entry) => entry.model_name === editData?.name
+                )?.plugin_variants
+              }
+              usageSchema={
+                pricingConfig.data?.entries.find(
+                  (entry) => entry.model_name === editData?.name
+                )?.usage_schema
+              }
               onSave={onSave}
               isSaving={isSaving}
               className='h-full min-h-0'
@@ -948,16 +861,25 @@ const ModelRatioVisualEditorComponent = forwardRef<
           onOpenChange={setSheetOpen}
           editData={editData}
           allowNameEdit={editableCopyName !== null}
-          existingModelNames={existingModelNames}
+          existingModelNames={models.map((model) => model.name)}
+          pluginVariants={
+            pricingConfig.data?.entries.find(
+              (entry) => entry.model_name === editData?.name
+            )?.plugin_variants
+          }
+          usageSchema={
+            pricingConfig.data?.entries.find(
+              (entry) => entry.model_name === editData?.name
+            )?.usage_schema
+          }
           onSave={onSave}
           isSaving={isSaving}
         />
       )}
-
       <ModelPricingCopyDialog
         open={copyDialogOpen}
         sourceName={copySource?.name ?? ''}
-        existingModelNames={existingModelNames}
+        existingModelNames={models.map((model) => model.name)}
         onOpenChange={setCopyDialogOpen}
         onCopy={handleCopyConfirm}
       />
@@ -981,6 +903,7 @@ export const ModelRatioVisualEditor = memo(
         nextProps.savedAudioCompletionRatio &&
       prevProps.savedBillingMode === nextProps.savedBillingMode &&
       prevProps.savedBillingExpr === nextProps.savedBillingExpr &&
+      prevProps.savedPluginBillingExpr === nextProps.savedPluginBillingExpr &&
       prevProps.modelPrice === nextProps.modelPrice &&
       prevProps.modelRatio === nextProps.modelRatio &&
       prevProps.cacheRatio === nextProps.cacheRatio &&
@@ -991,6 +914,7 @@ export const ModelRatioVisualEditor = memo(
       prevProps.audioCompletionRatio === nextProps.audioCompletionRatio &&
       prevProps.billingMode === nextProps.billingMode &&
       prevProps.billingExpr === nextProps.billingExpr &&
+      prevProps.pluginBillingExpr === nextProps.pluginBillingExpr &&
       prevProps.candidateModelNames === nextProps.candidateModelNames &&
       prevProps.candidateModelsLoading === nextProps.candidateModelsLoading &&
       prevProps.filterMode === nextProps.filterMode &&

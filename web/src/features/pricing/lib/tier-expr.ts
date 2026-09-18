@@ -19,38 +19,16 @@ For commercial licensing, please contact support@quantumnous.com
 import {
   BILLING_CACHE_VAR_MAP,
   splitBillingExprAndRequestRules,
-} from './billing-expr.ts'
+} from './billing-expr'
+import { compileBillingExpression } from './billing-expression/parser'
+import { evaluateBillingExpression } from './billing-expression/runtime'
+import type {
+  BillingSimulationContext,
+  TokenVariable,
+} from './billing-expression/types'
 
 export const CACHE_MODE_TIMED = 'timed'
 export const CACHE_MODE_GENERIC = 'generic'
-export type CacheMode = typeof CACHE_MODE_TIMED | typeof CACHE_MODE_GENERIC
-
-export type TierConditionInput = {
-  var: 'p' | 'c' | 'len'
-  op: '<' | '<=' | '>' | '>='
-  value: number | string
-}
-
-export type VisualTier = {
-  label: string
-  conditions: TierConditionInput[]
-  input_unit_cost: number
-  output_unit_cost: number
-  cache_mode: CacheMode
-  cache_read_unit_cost?: number
-  cache_create_unit_cost?: number
-  cache_create_1h_unit_cost?: number
-  image_unit_cost?: number
-  image_output_unit_cost?: number
-  audio_input_unit_cost?: number
-  audio_output_unit_cost?: number
-  [field: string]: unknown
-}
-
-export type VisualConfig = {
-  tiers: VisualTier[]
-}
-
 export type VideoPricingRow = {
   resolution: string | null
   withVideoTier: string
@@ -85,7 +63,37 @@ export type SeedreamPricingConfig =
       outputImagePrice: number
     }
 
-export function getTierCacheMode(
+export type CacheMode = typeof CACHE_MODE_TIMED | typeof CACHE_MODE_GENERIC
+
+export type TierConditionInput = {
+  var: 'p' | 'c' | 'len'
+  op: '<' | '<=' | '>' | '>='
+  value: number | string
+}
+
+export type VisualTier = {
+  billing_unit?: 'token' | 'request'
+  fixed_price?: string
+  label: string
+  conditions: TierConditionInput[]
+  input_unit_cost: number
+  output_unit_cost: number
+  cache_mode: CacheMode
+  cache_read_unit_cost?: number
+  cache_create_unit_cost?: number
+  cache_create_1h_unit_cost?: number
+  image_unit_cost?: number
+  image_output_unit_cost?: number
+  audio_input_unit_cost?: number
+  audio_output_unit_cost?: number
+  [field: string]: unknown
+}
+
+export type VisualConfig = {
+  tiers: VisualTier[]
+}
+
+function getTierCacheMode(
   tier: Partial<VisualTier> | null | undefined
 ): CacheMode {
   if (tier?.cache_mode === CACHE_MODE_TIMED) return CACHE_MODE_TIMED
@@ -95,9 +103,7 @@ export function getTierCacheMode(
     : CACHE_MODE_GENERIC
 }
 
-export function normalizeVisualTier(
-  tier: Partial<VisualTier> = {}
-): VisualTier {
+function normalizeVisualTier(tier: Partial<VisualTier> = {}): VisualTier {
   return {
     label: tier.label ?? '',
     input_unit_cost: Number(tier.input_unit_cost) || 0,
@@ -129,7 +135,7 @@ export function createDefaultVisualConfig(): VisualConfig {
   }
 }
 
-export function normalizeVisualConfig(
+function normalizeVisualConfig(
   config: VisualConfig | null | undefined
 ): VisualConfig {
   if (!config || !Array.isArray(config.tiers) || config.tiers.length === 0) {
@@ -150,6 +156,7 @@ function buildConditionStr(conditions: TierConditionInput[]): string {
 }
 
 function buildTierBodyExpr(tier: VisualTier): string {
+  if (tier.billing_unit === 'request') return `fixed(${tier.fixed_price ?? ''})`
   const parts: string[] = []
   const ic = Number(tier.input_unit_cost) || 0
   const oc = Number(tier.output_unit_cost) || 0
@@ -280,6 +287,106 @@ export function tryParseVisualConfig(
     return cfg
   } catch {
     return null
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Local cost evaluator (for the estimator preview)
+// ---------------------------------------------------------------------------
+
+const ESTIMATOR_VARS = [
+  { var: 'cr', stateKey: 'cacheReadTokens' },
+  { var: 'cc', stateKey: 'cacheCreateTokens' },
+  { var: 'cc1h', stateKey: 'cacheCreate1hTokens' },
+  { var: 'img', stateKey: 'imageTokens' },
+  { var: 'img_cr', stateKey: 'imageCacheTokens' },
+  { var: 'img_o', stateKey: 'imageOutputTokens' },
+  { var: 'ai', stateKey: 'audioInputTokens' },
+  { var: 'ao', stateKey: 'audioOutputTokens' },
+] as const
+
+export type ExtraTokenValues = Record<
+  Exclude<(typeof ESTIMATOR_VARS)[number]['stateKey'], 'imageCacheTokens'>,
+  number
+> & { imageCacheTokens?: number }
+
+export type ImageCountValues = {
+  inputImages: number
+  outputImages: number
+  largeOutputImages: number
+}
+
+export type EvalResult = {
+  cost: number
+  matchedTier: string
+  error: string | null
+  billingUnit?: 'token' | 'request'
+}
+
+export function evalExprLocally(
+  exprStr: string,
+  promptTokens: number,
+  completionTokens: number,
+  extraTokenValues: ExtraTokenValues,
+  contextOrParams: BillingSimulationContext | Record<string, unknown> = {},
+  imageCounts?: ImageCountValues
+): EvalResult {
+  if (!exprStr.trim()) return { cost: 0, matchedTier: '', error: null }
+  const isContext = ['tokens', 'request', 'usage', 'now', 'imageCount'].some(
+    (key) => Object.hasOwn(contextOrParams, key)
+  )
+  const context: BillingSimulationContext = isContext
+    ? (contextOrParams as BillingSimulationContext)
+    : { request: { body: contextOrParams }, now: new Date() }
+  const result = evaluateBillingExpression(exprStr, {
+    ...context,
+    tokens: {
+      ...buildEstimatorTokens(promptTokens, completionTokens, extraTokenValues),
+      ...context?.tokens,
+      ...(imageCounts
+        ? {
+            in_img: imageCounts.inputImages,
+            out_img: imageCounts.outputImages,
+            out_img_large: imageCounts.largeOutputImages,
+          }
+        : {}),
+    },
+  })
+  if (result.status !== 'success') {
+    return { cost: 0, matchedTier: '', error: result.diagnostic.detail }
+  }
+  return {
+    cost: result.cost,
+    matchedTier: result.matchedTier,
+    error: null,
+    ...(result.billingUnit === 'request'
+      ? { billingUnit: result.billingUnit }
+      : {}),
+  }
+}
+
+export function buildEstimatorTokens(
+  promptTokens: number,
+  completionTokens: number,
+  extraTokenValues: ExtraTokenValues
+): Partial<Record<TokenVariable, number>> {
+  return {
+    p: promptTokens,
+    c: completionTokens,
+    len:
+      promptTokens +
+      extraTokenValues.cacheReadTokens +
+      (extraTokenValues.imageCacheTokens ?? 0) +
+      extraTokenValues.imageTokens +
+      extraTokenValues.audioInputTokens +
+      extraTokenValues.cacheCreateTokens +
+      extraTokenValues.cacheCreate1hTokens,
+    ...Object.fromEntries(
+      ESTIMATOR_VARS.map((field) => [
+        field.var,
+        extraTokenValues[field.stateKey] ?? 0,
+      ])
+    ),
   }
 }
 
@@ -590,170 +697,9 @@ export function tryParseSeedreamPricingConfig(
   }
 }
 
-// ---------------------------------------------------------------------------
-// Local cost evaluator (for the estimator preview)
-// ---------------------------------------------------------------------------
-
-const ESTIMATOR_VARS = [
-  { var: 'cr', stateKey: 'cacheReadTokens' },
-  { var: 'cc', stateKey: 'cacheCreateTokens' },
-  { var: 'cc1h', stateKey: 'cacheCreate1hTokens' },
-  { var: 'img', stateKey: 'imageTokens' },
-  { var: 'img_o', stateKey: 'imageOutputTokens' },
-  { var: 'ai', stateKey: 'audioInputTokens' },
-  { var: 'ao', stateKey: 'audioOutputTokens' },
-] as const
-
-export type ExtraTokenValues = Record<
-  (typeof ESTIMATOR_VARS)[number]['stateKey'],
-  number
->
-
-export type ImageCountValues = {
-  inputImages: number
-  outputImages: number
-  largeOutputImages: number
-}
-
-export type EvalResult = {
-  cost: number
-  matchedTier: string
-  error: string | null
-}
-
-type TimePart = 'hour' | 'minute' | 'month' | 'day' | 'weekday'
-
-const WEEKDAY_INDEX: Record<string, number> = {
-  Sun: 0,
-  Mon: 1,
-  Tue: 2,
-  Wed: 3,
-  Thu: 4,
-  Fri: 5,
-  Sat: 6,
-}
-
-function normalizeEstimatorTimeZone(timeZone: unknown): string {
-  if (typeof timeZone !== 'string') return 'UTC'
-  const normalized = timeZone.trim()
-  if (!normalized) return 'UTC'
-  try {
-    // 与后端 time.LoadLocation 的失败回退保持一致，避免预览器因时区配置中断。
-    new Intl.DateTimeFormat('en-US', { timeZone: normalized }).format()
-    return normalized
-  } catch {
-    return 'UTC'
-  }
-}
-
-function getEstimatorTimePart(timeZone: unknown, part: TimePart): number {
-  const resolvedTimeZone = normalizeEstimatorTimeZone(timeZone)
-  const date = new Date()
-  const options: Intl.DateTimeFormatOptions = {
-    timeZone: resolvedTimeZone,
-  }
-
-  if (part === 'hour') {
-    options.hour = 'numeric'
-    options.hourCycle = 'h23'
-  } else if (part === 'minute') {
-    options.minute = 'numeric'
-  } else if (part === 'month') {
-    options.month = 'numeric'
-  } else if (part === 'day') {
-    options.day = 'numeric'
-  } else {
-    options.weekday = 'short'
-  }
-
-  const value = new Intl.DateTimeFormat('en-US', options)
-    .formatToParts(date)
-    .find((item) => item.type === part)?.value
-  if (part === 'weekday') return WEEKDAY_INDEX[value ?? ''] ?? 0
-  return Number(value) || 0
-}
-
-export function evalExprLocally(
-  exprStr: string,
-  promptTokens: number,
-  completionTokens: number,
-  extraTokenValues: ExtraTokenValues,
-  requestParams: Record<string, unknown> = {},
-  imageCountValues: ImageCountValues = {
-    inputImages: 0,
-    outputImages: 0,
-    largeOutputImages: 0,
-  }
-): EvalResult {
-  try {
-    if (!exprStr || !exprStr.trim()) {
-      return { cost: 0, matchedTier: '', error: null }
-    }
-    let matchedTier = ''
-    const tierFn = (name: string, value: number) => {
-      matchedTier = name
-      return value
-    }
-    const cacheReadTokens = extraTokenValues.cacheReadTokens || 0
-    const cacheCreateTokens = extraTokenValues.cacheCreateTokens || 0
-    const cacheCreate1hTokens = extraTokenValues.cacheCreate1hTokens || 0
-    const len =
-      promptTokens + cacheReadTokens + cacheCreateTokens + cacheCreate1hTokens
-    const param = (path: string): unknown => {
-      const segments = path.trim().split('.').filter(Boolean)
-      let value: unknown = requestParams
-      for (const segment of segments) {
-        if (!value || typeof value !== 'object') return null
-        value = (value as Record<string, unknown>)[segment]
-      }
-      return value ?? null
-    }
-    const env: Record<string, unknown> = {
-      p: promptTokens,
-      c: completionTokens,
-      len,
-      tier: tierFn,
-      param,
-      has: (source: unknown, substring: string) =>
-        source != null &&
-        substring !== '' &&
-        String(source).includes(substring),
-      nil: null,
-      max: Math.max,
-      min: Math.min,
-      abs: Math.abs,
-      ceil: Math.ceil,
-      floor: Math.floor,
-      hour: (timeZone: unknown) => getEstimatorTimePart(timeZone, 'hour'),
-      minute: (timeZone: unknown) => getEstimatorTimePart(timeZone, 'minute'),
-      weekday: (timeZone: unknown) => getEstimatorTimePart(timeZone, 'weekday'),
-      month: (timeZone: unknown) => getEstimatorTimePart(timeZone, 'month'),
-      day: (timeZone: unknown) => getEstimatorTimePart(timeZone, 'day'),
-      in_img: imageCountValues.inputImages,
-      out_img: imageCountValues.outputImages,
-      out_img_large: imageCountValues.largeOutputImages,
-      fixed: (value: number) => value * 1_000_000,
-    }
-    for (const field of ESTIMATOR_VARS) {
-      env[field.var] = extraTokenValues[field.stateKey] || 0
-    }
-    const executableExpr = stripExpressionVersion(exprStr)
-    const fn = new Function(
-      ...Object.keys(env),
-      `"use strict"; return (${executableExpr});`
-    )
-    const cost = Number(fn(...Object.values(env))) || 0
-    return { cost, matchedTier, error: null }
-  } catch (e) {
-    const message = e instanceof Error ? e.message : String(e)
-    return { cost: 0, matchedTier: '', error: message }
-  }
-}
-
 export function exprUsesExtraVars(exprStr: string): boolean {
   if (!exprStr) return false
-  const varNames = ESTIMATOR_VARS.map((f) => f.var).join('|')
-  return new RegExp(`\\b(${varNames})\\b`).test(exprStr)
+  const compiled = compileBillingExpression(exprStr)
+  if (compiled.status !== 'ready') return false
+  return ESTIMATOR_VARS.some((field) => compiled.variables.has(field.var))
 }
-
-export const ESTIMATOR_EXTRA_FIELDS = ESTIMATOR_VARS
