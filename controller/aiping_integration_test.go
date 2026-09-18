@@ -23,6 +23,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 // aipContext 显式建立调用方作用域，测试不会读取个人或生产凭证。
@@ -55,12 +56,13 @@ func TestAIPingMaterialIntegration(t *testing.T) {
 			}
 			db := modelManagementDB(t, engine, dsn)
 			require.NoError(t, db.AutoMigrate(&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{}, &model.VideoAsset{}, &model.SeedancePublicAsset{}, &model.VideoVisualValidationSession{}))
-			var creates, remoteGroups, validationQueries, deletes atomic.Int32
-			var forbidden atomic.Bool
+			var creates, remoteGroups, validationQueries, deletes, visualCreates, visualQueries, visualDeletes, updates atomic.Int32
+			var forbidden, rejectVisual atomic.Bool
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				assert.Equal(t, "Bearer test-key", r.Header.Get("Authorization"))
-				isAIPing := r.URL.Path == aipingpkg.AssetPath
+				isVisual := r.URL.Path == aipingpkg.VisualPath
+				isAIPing := r.URL.Path == aipingpkg.AssetPath || isVisual
 				if !isAIPing {
 					assert.Equal(t, "/bearer/", r.URL.Path)
 				}
@@ -70,32 +72,72 @@ func TestAIPingMaterialIntegration(t *testing.T) {
 					ProjectName string `json:"ProjectName"`
 					URL         string `json:"URL"`
 				}
-				require.NoError(t, common.DecodeJson(r.Body, &request))
-				assert.Equal(t, "default", request.ProjectName)
-				switch r.URL.Query().Get("Action") {
+				body, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				require.NoError(t, common.Unmarshal(body, &request))
+				if isVisual {
+					assert.False(t, gjson.GetBytes(body, "ProjectName").Exists())
+				} else {
+					assert.Equal(t, "default", request.ProjectName)
+				}
+				action := r.URL.Query().Get("Action")
+				switch action {
 				case "CreateAssetGroup":
 					assert.False(t, isAIPing, "AI-Ping 不能调用上游素材组接口")
 					remoteGroups.Add(1)
 					_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"group-bearer"}}`)
 				case "CreateAsset":
+					assert.False(t, isVisual)
 					id := creates.Add(1)
-					if isAIPing && request.GroupID != "" {
-						assert.Equal(t, "group-authenticated", request.GroupID)
+					if isAIPing {
+						assert.Empty(t, request.GroupID)
 					}
-					_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{},"Result":{"Id":"asset-upstream-%d"}}`, id)
+					_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{"Action":"CreateAsset"},"Result":{"Id":"asset-upstream-%d"}}`, id)
 				case "GetAsset":
+					assert.False(t, isVisual)
 					if isAIPing && forbidden.Load() {
 						w.WriteHeader(403)
 						_, _ = io.WriteString(w, `{"code":403,"msg":"素材无权限或不存在","data":{"aiping_id":"private-trace"}}`)
 						return
 					}
-					_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{"Region":"cn-beijing"},"Result":{"Id":%q,"GroupId":"group-provider-internal","ProjectName":"tty0910","Status":"Active","AssetType":"Image","URL":"https://ark-media-asset.tos-cn-beijing.volces.com/actual.jpg"}}`, request.ID)
+					_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{"Action":"GetAsset","Region":"cn-beijing"},"Result":{"Id":%q,"GroupId":"group-provider-internal","ProjectName":"tty0910","Status":"Active","AssetType":"Image","URL":"https://ark-media-asset.tos-cn-beijing.volces.com/actual.jpg"}}`, request.ID)
 				case "CreateVisualValidateSession":
+					assert.True(t, isVisual)
+					assert.JSONEq(t, `{"CallbackURL":"https://1.1.1.1/callback"}`, string(body))
 					_, _ = io.WriteString(w, `{"Result":{"BytedToken":"aiping-private-session-token","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=aiping-private-session-token"}}`)
 				case "GetVisualValidateResult":
+					assert.True(t, isVisual)
+					assert.JSONEq(t, `{"BytedToken":"aiping-private-session-token"}`, string(body))
 					validationQueries.Add(1)
-					_, _ = io.WriteString(w, `{"GroupId":"group-authenticated"}`)
+					_, _ = io.WriteString(w, `{"Result":{"GroupId":"group-authenticated"}}`)
+				case "CreateVisualAsset":
+					assert.True(t, isVisual)
+					assert.Equal(t, "group-authenticated", gjson.GetBytes(body, "GroupID").String())
+					assert.False(t, gjson.GetBytes(body, "GroupId").Exists())
+					assert.NotEmpty(t, gjson.GetBytes(body, "Name").String())
+					visualCreates.Add(1)
+					if rejectVisual.Load() {
+						w.WriteHeader(http.StatusBadRequest)
+						_, _ = io.WriteString(w, `{"ResponseMetadata":{"Action":"CreateVisualAsset","Error":{"Code":"validation_error","Message":"visual asset validation failed"}}}`)
+						return
+					}
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{"Action":"CreateVisualAsset"},"Result":{"Id":"asset-visual-upstream","Status":"Processing"}}`)
+				case "GetVisualAsset":
+					assert.True(t, isVisual)
+					assert.JSONEq(t, `{"Id":"asset-visual-upstream"}`, string(body))
+					visualQueries.Add(1)
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{"Action":"GetVisualAsset","Region":"cn-beijing"},"Result":{"Id":"asset-visual-upstream","GroupId":"group-provider-internal","ProjectName":"tty0910","Status":"Active","AssetType":"Image","URL":"https://ark-media-asset.tos-cn-beijing.volces.com/visual.jpg"}}`)
+				case "DeleteVisualAsset":
+					assert.True(t, isVisual)
+					assert.JSONEq(t, `{"Id":"asset-visual-upstream"}`, string(body))
+					visualDeletes.Add(1)
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{"Action":"DeleteVisualAsset"}}`)
+				case "UpdateAsset":
+					assert.False(t, isVisual)
+					updates.Add(1)
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{"Action":"UpdateAsset"}}`)
 				case "DeleteAsset":
+					assert.False(t, isVisual)
 					deletes.Add(1)
 					_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{}}`)
 				default:
@@ -172,9 +214,15 @@ func TestAIPingMaterialIntegration(t *testing.T) {
 			require.NotNil(t, materialErr)
 			assert.Equal(t, before+1, creates.Load(), "含混的 403 不能触发额外上传")
 			forbidden.Store(false)
+			// 跨 Token 补传后的查询必须使用目标绑定快照，不能按源组所有者路由。
+			_, materialErr = service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 701, aiChannel.Id, []*model.VideoAsset{remoteAsset}, "transfer-in-other-token")
+			require.Nil(t, materialErr)
+			_, materialErr = service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 701, aiChannel.Id, []*model.VideoAsset{remoteAsset}, "transfer-in-other-token-reuse")
+			require.Nil(t, materialErr)
+			before = creates.Load()
 			_, materialErr = service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 8, 800, aiChannel.Id, []*model.VideoAsset{remoteAsset}, "wrong-user")
 			require.NotNil(t, materialErr)
-			assert.Equal(t, before+1, creates.Load())
+			assert.Equal(t, before, creates.Load())
 			publicErr := service.ValidateSeedancePublicAssetsForTask(context.Background(), aiChannel, []string{"asset-official-public"}, "public-check")
 			require.NotNil(t, publicErr)
 			assert.Equal(t, "public_asset_not_supported", publicErr.Code)
@@ -199,15 +247,64 @@ func TestAIPingMaterialIntegration(t *testing.T) {
 			authRecord, materialErr := service.CreateUnifiedVideoAsset(aiCtx, dto.VolcArkCreateAssetRequest{GroupID: authGroup.PublicGroupID, ProjectName: "customer-project", URL: "https://source.example/authorized.jpg", AssetType: "Image"})
 			require.Nil(t, materialErr)
 			authAsset := authRecord.Asset
+			assert.EqualValues(t, 1, visualCreates.Load())
+			assert.NotEqual(t, "asset-visual-upstream", authAsset.PublicAssetID)
+			require.Nil(t, service.RefreshPendingUnifiedVideoAssetsForTask(context.Background(), []*model.VideoAsset{authAsset}))
 			_, materialErr = service.GetUnifiedVideoAsset(aiCtx, authAsset.PublicAssetID, "customer-project")
 			require.Nil(t, materialErr)
 			require.NoError(t, db.First(authGroup, authGroup.ID).Error)
 			assert.Equal(t, "group-authenticated", authGroup.UpstreamGroupID)
 			require.NoError(t, db.First(authAsset, authAsset.ID).Error)
+			assert.Equal(t, model.VideoAssetStatusCompleted, authAsset.Status)
+			assert.Equal(t, "customer-project", authAsset.ProjectName)
+			assert.Equal(t, authGroup.ID, authAsset.GroupID)
+			assert.Equal(t, "https://ark-media-asset.tos-cn-beijing.volces.com/visual.jpg", service.UnifiedVideoMaterialAssetPublicURL(authAsset))
+			_, materialErr = service.GetUnifiedVideoAsset(aipContext(701, "ai"), authAsset.PublicAssetID, "customer-project")
+			require.NotNil(t, materialErr)
+			assert.Equal(t, http.StatusNotFound, materialErr.StatusCode)
+
+			// 缺少 Action 的历史快照仍按本地认证组识别，保持原有 Token 隔离。
+			require.NoError(t, db.Model(authAsset).Update("raw_response", `{}`).Error)
+			_, materialErr = service.GetUnifiedVideoAsset(aiCtx, authAsset.PublicAssetID, "customer-project")
+			require.Nil(t, materialErr)
+			require.NoError(t, db.First(authAsset, authAsset.ID).Error)
+			assert.Positive(t, visualQueries.Load())
+
+			_, materialErr = service.UpdateUnifiedVideoAsset(aiCtx, dto.VolcArkUpdateAssetRequest{ID: asset.PublicAssetID, ProjectName: "customer-project", Name: common.GetPointer("ordinary-renamed")})
+			require.Nil(t, materialErr)
+			assert.EqualValues(t, 1, updates.Load())
+			renamed, materialErr := service.UpdateUnifiedVideoAsset(aiCtx, dto.VolcArkUpdateAssetRequest{ID: authAsset.PublicAssetID, ProjectName: "customer-project", Name: common.GetPointer("visual-renamed")})
+			require.Nil(t, materialErr)
+			assert.Equal(t, "visual-renamed", renamed.Asset.DisplayName)
+			assert.EqualValues(t, 1, updates.Load(), "真人素材改名只更新本地，不调用未提供的上游 Action")
+			items, total, _, _, materialErr := service.ListUnifiedVideoAssets(aiCtx, dto.VolcArkListAssetsRequest{
+				ProjectName: "customer-project", Filter: dto.VolcArkAssetFilter{GroupType: model.VideoAssetGroupTypeLivenessFace},
+			})
+			require.Nil(t, materialErr)
+			assert.EqualValues(t, 1, total)
+			require.Len(t, items, 1)
+			assert.Equal(t, authAsset.PublicAssetID, items[0].Asset.PublicAssetID)
+
+			for _, requestID := range []string{"visual-other-token", "visual-other-token-reuse"} {
+				_, materialErr = service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 701, aiChannel.Id, []*model.VideoAsset{authAsset}, requestID)
+				require.Nil(t, materialErr)
+			}
+			assert.EqualValues(t, 1, visualCreates.Load(), "同一有效素材库内复用已认证素材，不重复创建")
 			before = creates.Load()
 			_, materialErr = service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 700, otherChannel.Id, []*model.VideoAsset{authAsset}, "auth-group-transfer")
 			require.NotNil(t, materialErr)
 			assert.Equal(t, before, creates.Load(), "认证组不能作为普通组复制")
+			require.Nil(t, service.DeleteUnifiedVideoAsset(aiCtx, authAsset.PublicAssetID, "customer-project"))
+			require.Nil(t, service.DeleteUnifiedVideoAsset(aiCtx, authAsset.PublicAssetID, "customer-project"))
+			assert.EqualValues(t, 1, visualDeletes.Load(), "真人素材删除沿用平台幂等性")
+			rejectVisual.Store(true)
+			before = creates.Load()
+			_, materialErr = service.CreateUnifiedVideoAsset(aiCtx, dto.VolcArkCreateAssetRequest{GroupID: authGroup.PublicGroupID, Name: "rejected", ProjectName: "customer-project", URL: "https://source.example/rejected.jpg", AssetType: "Image"})
+			require.NotNil(t, materialErr)
+			assert.Equal(t, http.StatusBadRequest, materialErr.StatusCode)
+			assert.Contains(t, materialErr.Message, "visual asset validation failed")
+			assert.EqualValues(t, 2, visualCreates.Load(), "上游明确拒绝后不重复创建")
+			assert.Equal(t, before, creates.Load(), "真人素材失败不能退回普通素材接口")
 
 			beforeDeletes := deletes.Load()
 			require.Nil(t, service.RequestUnifiedVideoAssetGroupCascadeDeletion(aiCtx, group.PublicGroupID, "customer-project"))

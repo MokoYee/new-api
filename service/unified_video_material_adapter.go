@@ -118,6 +118,25 @@ type videoMaterialAssetUpdater interface {
 	UpdateAsset(ctx context.Context, channel *model.Channel, upstreamAssetID, name string) *videoMaterialAdapterError
 }
 
+// videoMaterialAssetUpdatePolicy 允许适配器按素材类型决定是否支持上游改名。
+// 不支持时继续更新平台名称，不构造上游未提供的操作。
+type videoMaterialAssetUpdatePolicy interface {
+	supportsAssetUpdate(asset *model.VideoAsset) (bool, error)
+}
+
+func canUpdateVideoMaterialAsset(adapter videoMaterialAdapter, asset *model.VideoAsset) (bool, error) {
+	if asset == nil || strings.TrimSpace(asset.UpstreamAssetID) == "" {
+		return false, nil
+	}
+	if _, supported := adapter.(videoMaterialAssetUpdater); !supported {
+		return false, nil
+	}
+	if policy, ok := adapter.(videoMaterialAssetUpdatePolicy); ok {
+		return policy.supportsAssetUpdate(asset)
+	}
+	return true, nil
+}
+
 // videoMaterialAssetInputValidator 用于收紧特定上游的素材能力边界。
 // 统一协议可以接收多种素材类型，但上游不支持的类型必须在创建本地记录前拒绝。
 type videoMaterialAssetInputValidator interface {

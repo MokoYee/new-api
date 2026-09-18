@@ -606,6 +606,8 @@ func taskVideoAssetBindingProbe(source *model.VideoAsset, targetTokenID int, cha
 	probe.UpstreamRecordID = binding.UpstreamRecordID
 	probe.UpstreamAssetID = binding.UpstreamAssetID
 	probe.UpstreamAssetURL = binding.UpstreamAssetURL
+	// 查询目标绑定时必须读取目标的协议快照，不能沿用源渠道的素材类型与响应。
+	probe.RawResponse = binding.RawResponse
 	probe.Status = binding.Status
 	return &probe
 }

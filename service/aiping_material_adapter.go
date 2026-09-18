@@ -78,17 +78,33 @@ func (a aipingVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *mo
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusBadRequest}
 	}
-	body, err := common.Marshal(struct {
-		GroupID     string `json:"GroupId,omitempty"`
+	action := "CreateAsset"
+	var request any = struct {
 		Name        string `json:"Name,omitempty"`
 		URL         string `json:"URL"`
 		AssetType   string `json:"AssetType"`
 		ProjectName string `json:"ProjectName"`
-	}{GroupID: input.UpstreamGroupID, Name: input.Name, URL: input.URL, AssetType: assetType, ProjectName: aiping.ProjectName})
+	}{Name: input.Name, URL: input.URL, AssetType: assetType, ProjectName: aiping.ProjectName}
+	// AI-Ping 的普通组没有上游 ID；只有两步认证登记的组才携带真实组绑定。
+	if groupID := strings.TrimSpace(input.UpstreamGroupID); groupID != "" {
+		action = "CreateVisualAsset"
+		name := strings.TrimSpace(input.Name)
+		if name == "" {
+			// 统一接口允许省略名称，但真人素材接口要求非空名称。
+			name = "visual-asset"
+		}
+		request = struct {
+			GroupID   string `json:"GroupID"`
+			Name      string `json:"Name"`
+			URL       string `json:"URL"`
+			AssetType string `json:"AssetType"`
+		}{GroupID: groupID, Name: name, URL: input.URL, AssetType: assetType}
+	}
+	body, err := common.Marshal(request)
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
-	response, adapterErr := a.do(ctx, channel, "CreateAsset", body)
+	response, adapterErr := a.do(ctx, channel, action, body)
 	if adapterErr != nil {
 		return nil, adapterErr
 	}
@@ -107,11 +123,19 @@ func (a aipingVideoMaterialAdapter) RefreshAsset(ctx context.Context, channel *m
 	if asset == nil || strings.TrimSpace(asset.UpstreamAssetID) == "" {
 		return nil, nil
 	}
-	body, err := seedanceBearerMaterialIDBody(asset.UpstreamAssetID, aiping.ProjectName)
+	visual, err := aipingVisualAsset(asset)
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
-	response, adapterErr := a.do(ctx, channel, "GetAsset", body)
+	action, project := "GetAsset", aiping.ProjectName
+	if visual {
+		action, project = "GetVisualAsset", ""
+	}
+	body, err := aipingMaterialIDBody(asset.UpstreamAssetID, project)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	response, adapterErr := a.do(ctx, channel, action, body)
 	if adapterErr != nil {
 		return nil, adapterErr
 	}
@@ -144,16 +168,72 @@ func (a aipingVideoMaterialAdapter) UpdateAsset(ctx context.Context, channel *mo
 	return adapterErr
 }
 
+// 真人素材没有上游改名协议，沿用统一层的本地名称更新。
+func (aipingVideoMaterialAdapter) supportsAssetUpdate(asset *model.VideoAsset) (bool, error) {
+	visual, err := aipingVisualAsset(asset)
+	return !visual, err
+}
+
+// aipingVisualAsset 优先使用当前绑定的上游 Action，避免轮询时反复查询素材组。
+// 历史快照缺少 Action 时才按 Token 隔离查询本地组类型，不能拿素材 ID 猜测库类型。
+func aipingVisualAsset(asset *model.VideoAsset) (bool, error) {
+	if asset == nil {
+		return false, fmt.Errorf("asset binding is required")
+	}
+	var snapshot struct {
+		ResponseMetadata struct {
+			Action string `json:"Action"`
+		} `json:"ResponseMetadata"`
+		Result struct {
+			ID string `json:"Id"`
+		} `json:"Result"`
+	}
+	if common.UnmarshalJsonStr(asset.RawResponse, &snapshot) == nil && snapshot.Result.ID == asset.UpstreamAssetID {
+		switch snapshot.ResponseMetadata.Action {
+		case "CreateVisualAsset", "GetVisualAsset":
+			return true, nil
+		case "CreateAsset", "GetAsset":
+			return false, nil
+		}
+	}
+	if asset.GroupID <= 0 {
+		return false, nil
+	}
+	group, found, err := model.GetVideoAssetGroupByTokenAndID(asset.TokenID, asset.GroupID)
+	if err != nil {
+		return false, err
+	}
+	if !found || group == nil {
+		return false, fmt.Errorf("asset group binding is unavailable")
+	}
+	return group.GroupType == model.VideoAssetGroupTypeLivenessFace, nil
+}
+
 func (a aipingVideoMaterialAdapter) DeleteAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) *videoMaterialAdapterError {
 	if asset == nil || strings.TrimSpace(asset.UpstreamAssetID) == "" {
 		return nil
 	}
-	body, err := seedanceBearerMaterialIDBody(asset.UpstreamAssetID, aiping.ProjectName)
+	visual, err := aipingVisualAsset(asset)
 	if err != nil {
 		return &videoMaterialAdapterError{Cause: err}
 	}
-	_, adapterErr := a.do(ctx, channel, "DeleteAsset", body)
+	action, project := "DeleteAsset", aiping.ProjectName
+	if visual {
+		action, project = "DeleteVisualAsset", ""
+	}
+	body, err := aipingMaterialIDBody(asset.UpstreamAssetID, project)
+	if err != nil {
+		return &videoMaterialAdapterError{Cause: err}
+	}
+	_, adapterErr := a.do(ctx, channel, action, body)
 	return adapterErr
+}
+
+func aipingMaterialIDBody(id, project string) ([]byte, error) {
+	return common.Marshal(struct {
+		ID          string `json:"Id"`
+		ProjectName string `json:"ProjectName,omitempty"`
+	}{ID: strings.TrimSpace(id), ProjectName: project})
 }
 
 func (a aipingVideoMaterialAdapter) ValidateVisualValidation(channel *model.Channel, _ string) error {
@@ -161,7 +241,9 @@ func (a aipingVideoMaterialAdapter) ValidateVisualValidation(channel *model.Chan
 }
 
 func (a aipingVideoMaterialAdapter) CreateVisualValidationSession(ctx context.Context, channel *model.Channel, input videoMaterialVisualValidationInput) (*videoMaterialVisualValidationSession, *videoMaterialAdapterError) {
-	body, err := common.Marshal(seedanceBearerCreateVisualValidationRequest{CallbackURL: input.CallbackURL, ProjectName: aiping.ProjectName})
+	body, err := common.Marshal(struct {
+		CallbackURL string `json:"CallbackURL"`
+	}{CallbackURL: input.CallbackURL})
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
@@ -177,7 +259,9 @@ func (a aipingVideoMaterialAdapter) CreateVisualValidationSession(ctx context.Co
 }
 
 func (a aipingVideoMaterialAdapter) GetVisualValidationResult(ctx context.Context, channel *model.Channel, token, _ string) (string, *videoMaterialAdapterError) {
-	body, err := common.Marshal(seedanceBearerGetVisualValidationResultRequest{BytedToken: token, ProjectName: aiping.ProjectName})
+	body, err := common.Marshal(struct {
+		BytedToken string `json:"BytedToken"`
+	}{BytedToken: token})
 	if err != nil {
 		return "", &videoMaterialAdapterError{Cause: err}
 	}
@@ -200,7 +284,12 @@ func (a aipingVideoMaterialAdapter) do(ctx context.Context, channel *model.Chann
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
-	target := base + aiping.AssetPath + "?Action=" + url.QueryEscape(action) + "&Version=" + seedanceBearerMaterialVersion
+	path := aiping.AssetPath
+	switch action {
+	case "CreateVisualValidateSession", "GetVisualValidateResult", "CreateVisualAsset", "GetVisualAsset", "DeleteVisualAsset":
+		path = aiping.VisualPath
+	}
+	target := base + path + "?Action=" + url.QueryEscape(action) + "&Version=" + seedanceBearerMaterialVersion
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err}

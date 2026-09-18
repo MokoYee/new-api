@@ -12,6 +12,7 @@ import (
 const (
 	TaskPath    = "/api/v1/multimodal/sd/videos/contents/generations/tasks"
 	AssetPath   = "/api/v1/multimodal/sd/assets"
+	VisualPath  = "/api/v1/multimodal/sd/visual"
 	ProjectName = "default"
 )
 

@@ -1444,7 +1444,11 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 	if record.Asset.Status == model.VideoAssetStatusRepairing {
 		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored and cannot be updated at this time.", http.StatusConflict, nil)
 	}
-	if _, supportsUpstreamUpdate := videoMaterialAdapterForProvider(record.Asset.Provider).(videoMaterialAssetUpdater); supportsUpstreamUpdate && strings.TrimSpace(record.Asset.UpstreamAssetID) != "" {
+	supportsUpstreamUpdate, capabilityErr := canUpdateVideoMaterialAsset(videoMaterialAdapterForProvider(record.Asset.Provider), record.Asset)
+	if capabilityErr != nil {
+		return nil, unifiedVideoMaterialStorageError("asset_update_failed", "The asset could not be updated. Please try again later.", capabilityErr)
+	}
+	if supportsUpstreamUpdate {
 		channel, adapter, channelErr := loadBoundUnifiedVideoMaterialChannel(c, record.Asset.ChannelID, record.Asset.Provider)
 		if channelErr != nil {
 			return nil, channelErr
