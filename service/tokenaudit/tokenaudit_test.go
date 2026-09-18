@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,7 @@ import (
 type collectedRequest struct {
 	body            []byte
 	contentEncoding string
+	headers         http.Header
 	err             error
 }
 
@@ -84,6 +86,7 @@ func newCollectorServer() (*httptest.Server, <-chan collectedRequest, *atomic.In
 		received <- collectedRequest{
 			body:            body,
 			contentEncoding: request.Header.Get("Content-Encoding"),
+			headers:         request.Header.Clone(),
 			err:             err,
 		}
 		writer.WriteHeader(http.StatusAccepted)
@@ -308,6 +311,7 @@ func TestHangingCollectorDoesNotBlockSubmitAndTimesOutWithoutRetry(t *testing.T)
 	closeManager(t, manager)
 	assert.Less(t, time.Since(closeStarted), 500*time.Millisecond)
 	assert.Equal(t, int32(1), count.Load())
+	assert.Equal(t, uint64(1), manager.TransportStats().Timeouts)
 	close(release)
 }
 
@@ -323,6 +327,58 @@ func TestFailedCollectorResponseIsNotRetried(t *testing.T) {
 	require.True(t, manager.Submit(&Event{EventID: "failed", EventType: "token_call"}))
 	closeManager(t, manager)
 	assert.Equal(t, int32(1), count.Load())
+	assert.Equal(t, uint64(1), manager.TransportStats().HTTP5xx)
+}
+
+func TestAuditBatchIDAndGatewayRequestIDAreCaptured(t *testing.T) {
+	server, received, _ := newCollectorServer()
+	defer server.Close()
+	manager := New(testConfig(server.URL))
+
+	gin.SetMode(gin.TestMode)
+	context, _ := gin.CreateTestContext(httptest.NewRecorder())
+	context.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"test"}`))
+	context.Set(common.RequestIdKey, "gateway-request-123")
+	call := manager.StartCall(context, CallMetadata{TokenID: 7})
+	require.NotNil(t, call)
+	call.Finish()
+
+	receivedRequest := waitForCollectedRequest(t, received)
+	assert.NotEmpty(t, receivedRequest.headers.Get(auditBatchIDHeader))
+	assert.Equal(t, "gateway-request-123", receivedRequest.headers.Get(auditGatewayRequestIDsHeader))
+	assert.Equal(t, "1", receivedRequest.headers.Get(auditGatewayRequestIDCountHeader))
+	events := decodeBatch(t, receivedRequest)
+	require.Len(t, events, 1)
+	assert.Equal(t, "gateway-request-123", events[0].GatewayRequestID)
+	closeManager(t, manager)
+	assert.Equal(t, uint64(1), manager.TransportStats().BatchesAttempted)
+	assert.Equal(t, uint64(1), manager.TransportStats().HTTP2xx)
+}
+
+func TestGatewayRequestIDDiagnosticHeaderIsBounded(t *testing.T) {
+	server, received, _ := newCollectorServer()
+	defer server.Close()
+
+	config := testConfig(server.URL)
+	config.QueueEvents = 128
+	config.BatchEvents = 100
+	config.BatchLinger = time.Second
+	manager := New(config)
+	for index := range 100 {
+		require.True(t, manager.Submit(&Event{
+			EventID:          "event-" + strconv.Itoa(index),
+			EventType:        "token_call",
+			GatewayRequestID: "gateway-request-long-diagnostic-" + strconv.Itoa(index),
+		}))
+	}
+
+	receivedRequest := waitForCollectedRequest(t, received)
+	closeManager(t, manager)
+	header := receivedRequest.headers.Get(auditGatewayRequestIDsHeader)
+	assert.LessOrEqual(t, len(header), maxGatewayRequestIDsHeaderBytes)
+	assert.Equal(t, "100", receivedRequest.headers.Get(auditGatewayRequestIDCountHeader))
+	assert.Less(t, len(strings.Split(header, ",")), 100)
+	require.Len(t, decodeBatch(t, receivedRequest), 100)
 }
 
 func TestMultipleEventsAreSentInOneJSONLBatch(t *testing.T) {
@@ -777,6 +833,7 @@ func TestSequenceFieldsAreNonZeroAndRestoreLogicalOrder(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ginContext, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ginContext.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+	ginContext.Set(common.RequestIdKey, "gateway-sequence-request")
 	call := manager.StartCall(ginContext, CallMetadata{TokenID: 1})
 	require.NotNil(t, call)
 	for range 2 {
@@ -792,6 +849,7 @@ func TestSequenceFieldsAreNonZeroAndRestoreLogicalOrder(t *testing.T) {
 	require.Len(t, events, 3)
 	for _, event := range events {
 		assert.Equal(t, call.ID(), event.CallID)
+		assert.Equal(t, "gateway-sequence-request", event.GatewayRequestID)
 		assert.NotZero(t, event.InstanceSequence)
 		assert.NotZero(t, event.CallSequence)
 		assert.NotZero(t, event.CapturedAtUnixNano)

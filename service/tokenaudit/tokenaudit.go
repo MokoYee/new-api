@@ -26,22 +26,27 @@ import (
 )
 
 const (
-	ContextKeyCallID       = "token_audit_call_id"
-	contextKeyCall         = "token_audit_call"
-	defaultQueueEvents     = 100000
-	defaultQueueBytes      = 512 << 20
-	defaultActiveMaxBytes  = 512 << 20
-	defaultMaxEventBytes   = 128 << 20
-	defaultMaxBodyBytes    = 32 << 20
-	defaultBatchEvents     = 256
-	defaultBatchBytes      = 8 << 20
-	defaultBatchLinger     = 20 * time.Millisecond
-	defaultWorkers         = 4
-	defaultRequestTimeout  = 3 * time.Second
-	defaultConnectTimeout  = 500 * time.Millisecond
-	defaultShutdownTimeout = 5 * time.Second
-	estimatedEventOverhead = 4096
-	releasedReservation    = int64(-1)
+	ContextKeyCallID                  = "token_audit_call_id"
+	contextKeyCall                    = "token_audit_call"
+	defaultQueueEvents                = 100000
+	defaultQueueBytes                 = 512 << 20
+	defaultActiveMaxBytes             = 512 << 20
+	defaultMaxEventBytes              = 128 << 20
+	defaultMaxBodyBytes               = 32 << 20
+	defaultBatchEvents                = 256
+	defaultBatchBytes                 = 8 << 20
+	defaultBatchLinger                = 20 * time.Millisecond
+	defaultWorkers                    = 4
+	defaultRequestTimeout             = 3 * time.Second
+	defaultConnectTimeout             = 500 * time.Millisecond
+	defaultShutdownTimeout            = 5 * time.Second
+	estimatedEventOverhead            = 4096
+	releasedReservation               = int64(-1)
+	auditBatchIDHeader                = "X-Token-Audit-Batch-ID"
+	auditGatewayRequestIDsHeader      = "X-Token-Audit-Gateway-Request-IDs"
+	auditGatewayRequestIDCountHeader  = "X-Token-Audit-Gateway-Request-ID-Count"
+	maxGatewayRequestIDsHeaderBytes   = 2048
+	maxGatewayRequestIDDiagnosticSize = 128
 )
 
 type callContextKey struct{}
@@ -162,6 +167,7 @@ type Event struct {
 	ExchangeID         string    `json:"exchange_id,omitempty"`
 	SourceID           string    `json:"source_id,omitempty"`
 	InstanceID         string    `json:"instance_id,omitempty"`
+	GatewayRequestID   string    `json:"gateway_request_id,omitempty"`
 	InstanceSequence   uint64    `json:"instance_sequence"`
 	CallSequence       uint64    `json:"call_sequence"`
 	ExchangeSequence   uint64    `json:"exchange_sequence,omitempty"`
@@ -262,6 +268,13 @@ type Manager struct {
 
 	activeBytes      atomic.Int64
 	instanceSequence atomic.Uint64
+	transportBatches atomic.Uint64
+	transport2xx     atomic.Uint64
+	transport4xx     atomic.Uint64
+	transport5xx     atomic.Uint64
+	transportTimeout atomic.Uint64
+	transportNetwork atomic.Uint64
+	transportEncode  atomic.Uint64
 	sendCtx          context.Context
 	sendCancel       context.CancelFunc
 	closeOnce        sync.Once
@@ -372,6 +385,40 @@ func newHTTPClient(config Config) *http.Client {
 }
 
 func (m *Manager) Enabled() bool { return m != nil && m.url != nil && m.queue != nil }
+
+type TransportStats struct {
+	BatchesAttempted uint64 `json:"batches_attempted"`
+	HTTP2xx          uint64 `json:"http_2xx"`
+	HTTP4xx          uint64 `json:"http_4xx"`
+	HTTP5xx          uint64 `json:"http_5xx"`
+	Timeouts         uint64 `json:"timeouts"`
+	NetworkErrors    uint64 `json:"network_errors"`
+	EncodeErrors     uint64 `json:"encode_errors"`
+}
+
+// TransportStats returns best-effort in-process counters for the asynchronous
+// audit sender. It never participates in the request path or delivery retry.
+func (m *Manager) TransportStats() TransportStats {
+	if m == nil {
+		return TransportStats{}
+	}
+	return TransportStats{
+		BatchesAttempted: m.transportBatches.Load(),
+		HTTP2xx:          m.transport2xx.Load(),
+		HTTP4xx:          m.transport4xx.Load(),
+		HTTP5xx:          m.transport5xx.Load(),
+		Timeouts:         m.transportTimeout.Load(),
+		NetworkErrors:    m.transportNetwork.Load(),
+		EncodeErrors:     m.transportEncode.Load(),
+	}
+}
+
+func gatewayRequestID(c *gin.Context) string {
+	if c == nil {
+		return ""
+	}
+	return strings.TrimSpace(c.GetString(common.RequestIdKey))
+}
 
 func (m *Manager) canStartCapture() bool {
 	if !m.Enabled() {
@@ -592,6 +639,7 @@ func (m *Manager) send(batch []queuedEvent) {
 	if len(batch) == 0 {
 		return
 	}
+	m.transportBatches.Add(1)
 
 	var encoded bytes.Buffer
 	var writer io.Writer = &encoded
@@ -612,6 +660,7 @@ func (m *Manager) send(batch []queuedEvent) {
 	case "zstd":
 		compressor, err := zstd.NewWriter(&encoded, zstd.WithEncoderConcurrency(1))
 		if err != nil {
+			m.transportEncode.Add(1)
 			return
 		}
 		writer = compressor
@@ -620,23 +669,29 @@ func (m *Manager) send(batch []queuedEvent) {
 	}
 
 	written := false
+	gatewayRequestIDs := make([]string, 0, len(batch))
 	for _, item := range batch {
 		payload, err := common.Marshal(item.event)
 		if err != nil || len(payload) > m.config.MaxEventBytes {
+			m.transportEncode.Add(1)
 			continue
 		}
 		if _, err := writer.Write(payload); err != nil {
+			m.transportEncode.Add(1)
 			return
 		}
 		if _, err := writer.Write([]byte{'\n'}); err != nil {
+			m.transportEncode.Add(1)
 			return
 		}
+		gatewayRequestIDs = append(gatewayRequestIDs, strings.TrimSpace(item.event.GatewayRequestID))
 		written = true
 	}
 	if closer != nil {
 		err := closer.Close()
 		closerClosed = true
 		if err != nil {
+			m.transportEncode.Add(1)
 			return
 		}
 	}
@@ -644,11 +699,48 @@ func (m *Manager) send(batch []queuedEvent) {
 		return
 	}
 
+	batchID := common.NewRequestId()
 	request, err := http.NewRequestWithContext(m.sendCtx, http.MethodPost, m.url.String(), bytes.NewReader(encoded.Bytes()))
 	if err != nil {
+		m.transportEncode.Add(1)
 		return
 	}
 	request.Header.Set("Content-Type", "application/x-ndjson")
+	request.Header.Set(auditBatchIDHeader, batchID)
+	seenGatewayRequestIDs := make(map[string]struct{}, len(gatewayRequestIDs))
+	diagnosticGatewayRequestIDs := make([]string, 0, len(gatewayRequestIDs))
+	diagnosticHeaderBytes := 0
+	for _, requestID := range gatewayRequestIDs {
+		if requestID == "" || len(requestID) > maxGatewayRequestIDDiagnosticSize || strings.ContainsRune(requestID, ',') {
+			continue
+		}
+		valid := true
+		for _, char := range requestID {
+			if char < 0x20 || char == 0x7f {
+				valid = false
+				break
+			}
+		}
+		if !valid {
+			continue
+		}
+		if _, exists := seenGatewayRequestIDs[requestID]; exists {
+			continue
+		}
+		seenGatewayRequestIDs[requestID] = struct{}{}
+		additionalBytes := len(requestID)
+		if len(diagnosticGatewayRequestIDs) > 0 {
+			additionalBytes++
+		}
+		if diagnosticHeaderBytes+additionalBytes <= maxGatewayRequestIDsHeaderBytes {
+			diagnosticGatewayRequestIDs = append(diagnosticGatewayRequestIDs, requestID)
+			diagnosticHeaderBytes += additionalBytes
+		}
+	}
+	if len(diagnosticGatewayRequestIDs) > 0 {
+		request.Header.Set(auditGatewayRequestIDsHeader, strings.Join(diagnosticGatewayRequestIDs, ","))
+		request.Header.Set(auditGatewayRequestIDCountHeader, strconv.Itoa(len(seenGatewayRequestIDs)))
+	}
 	if contentEncoding != "" {
 		request.Header.Set("Content-Encoding", contentEncoding)
 	}
@@ -663,10 +755,24 @@ func (m *Manager) send(batch []queuedEvent) {
 	}
 	response, err := m.client.Do(request)
 	if err != nil {
+		var networkErr net.Error
+		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &networkErr) && networkErr.Timeout()) {
+			m.transportTimeout.Add(1)
+		} else {
+			m.transportNetwork.Add(1)
+		}
 		return
 	}
+	defer response.Body.Close()
 	_, _ = io.Copy(io.Discard, response.Body)
-	_ = response.Body.Close()
+	switch {
+	case response.StatusCode >= 200 && response.StatusCode < 300:
+		m.transport2xx.Add(1)
+	case response.StatusCode >= 400 && response.StatusCode < 500:
+		m.transport4xx.Add(1)
+	case response.StatusCode >= 500:
+		m.transport5xx.Add(1)
+	}
 }
 
 func (m *Manager) ShutdownTimeout() time.Duration {
@@ -741,6 +847,7 @@ func (m *Manager) BeginCall(c *gin.Context) *Call {
 			CallID:           common.NewRequestId(),
 			SourceID:         m.config.SourceID,
 			InstanceID:       m.config.InstanceID,
+			GatewayRequestID: gatewayRequestID(c),
 			InstanceSequence: m.instanceSequence.Add(1),
 			CallSequence:     1,
 			StartedAt:        now,
@@ -949,6 +1056,7 @@ func (m *Manager) startUpstreamExchange(c *gin.Context, request *http.Request, m
 			ExchangeID:       common.NewRequestId(),
 			SourceID:         m.config.SourceID,
 			InstanceID:       m.config.InstanceID,
+			GatewayRequestID: gatewayRequestID(c),
 			InstanceSequence: m.instanceSequence.Add(1),
 			CallSequence:     call.nextCallSequence(),
 			ExchangeSequence: call.exchangeSequence.Add(1),
