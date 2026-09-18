@@ -7,6 +7,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -642,7 +643,35 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 			startTime = time.Now()
 		}
 		useTimeSeconds := int(time.Since(startTime).Seconds())
-		model.RecordErrorLog(c, userId, channelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
+		content := err.MaskSensitiveErrorWithStatusCode()
+		if c.Request != nil && c.Request.URL != nil &&
+			(relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) || relayconstant.IsOfficialVideoTaskDetailPath(c.Request.URL.Path)) {
+			// 使用日志的内容对普通用户可见，必须复用公开协议，不能存放供应商原始信封。
+			taskErr := &taskdto.TaskError{
+				Code: "fail_to_fetch_task", Message: err.Error(), StatusCode: err.StatusCode,
+				RequestID: c.GetString(common.RequestIdKey),
+			}
+			var response any
+			if relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path) || relayconstant.IsVolcArkVideoTaskDetailPath(c.Request.URL.Path) {
+				_, arkResponse := volcArkTaskErrorResponse(taskErr)
+				arkResponse.Error.Message = common.MaskSensitiveInfo(arkResponse.Error.Message)
+				other.SetPublic("error_code", arkResponse.Error.Code)
+				response = arkResponse
+			} else {
+				unifiedResponse := normalizeUpstreamTaskError(taskErr, taskErr.RequestID)
+				unifiedResponse.Message = common.MaskSensitiveInfo(unifiedResponse.Message)
+				other.SetPublic("error_code", unifiedResponse.Code)
+				response = unifiedResponse
+			}
+			encoded, encodeErr := common.Marshal(response)
+			if encodeErr != nil {
+				logger.LogError(c, "encode public video task error: "+encodeErr.Error())
+				content = fmt.Sprintf("status_code=%d, %s", err.StatusCode, taskdto.NewVolcArkTaskFallbackError(err.StatusCode).Message)
+			} else {
+				content = fmt.Sprintf("status_code=%d, %s", err.StatusCode, string(encoded))
+			}
+		}
+		model.RecordErrorLog(c, userId, channelId, modelName, tokenName, content, tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 	}
 
 }
@@ -1319,6 +1348,7 @@ func normalizeTaskSubmitOutcome(c *gin.Context, result *relay.TaskSubmitResult, 
 func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
 	path := c.Request.URL.Path
 	requestID := c.GetString(common.RequestIdKey)
+	taskErr.RequestID = requestID
 	upstreamHTTPError := !taskErr.LocalError && taskErr.Code == "fail_to_fetch_task"
 	upstreamResponseLogged := upstreamHTTPError && relayconstant.IsOfficialVideoTaskCollectionPath(path)
 	sanitizeOfficialError := !upstreamHTTPError && taskErr.StatusCode >= http.StatusInternalServerError
@@ -1371,7 +1401,6 @@ func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
 		})
 		return
 	}
-	taskErr.RequestID = requestID
 	c.JSON(taskErr.StatusCode, taskErr)
 }
 
@@ -1386,6 +1415,7 @@ func normalizeUpstreamTaskError(taskErr *taskdto.TaskError, requestID string) *t
 	}
 	upstreamError := gjson.Parse(strings.TrimSpace(taskErr.Message))
 	if !upstreamError.IsObject() {
+		response.Message = publicVideoTaskErrorMessage(response.Message, requestID)
 		return response
 	}
 	mapped := false
@@ -1414,11 +1444,13 @@ func normalizeUpstreamTaskError(taskErr *taskdto.TaskError, requestID string) *t
 		}
 	}
 	if !mapped {
+		response.Message = taskdto.NewVolcArkTaskFallbackError(taskErr.StatusCode).Message
 		return response
 	}
 	if !messageMapped {
 		response.Message = response.Code
 	}
+	response.Message = publicVideoTaskErrorMessage(response.Message, requestID)
 	data := upstreamError.Get("data")
 	if !data.Exists() {
 		data = upstreamError.Get("error.data")
@@ -1427,6 +1459,19 @@ func normalizeUpstreamTaskError(taskErr *taskdto.TaskError, requestID string) *t
 		response.Data = json.RawMessage(data.Raw)
 	}
 	return response
+}
+
+var videoTaskRequestIDPattern = regexp.MustCompile(`(?i)\brequest[ _-]?id\s*:\s*[a-z0-9_-]+`)
+
+// publicVideoTaskErrorMessage 保留业务错误原因，只替换正文中的上游请求标识。
+func publicVideoTaskErrorMessage(message, requestID string) string {
+	if requestID == "" {
+		return message
+	}
+	return videoTaskRequestIDPattern.ReplaceAllStringFunc(message, func(match string) string {
+		prefix, _, _ := strings.Cut(match, ":")
+		return prefix + ": " + requestID
+	})
 }
 
 func decideTaskRetry(c *gin.Context, info *relaycommon.RelayInfo, taskErr *taskdto.TaskError, retryTimes int) RetryDecision {

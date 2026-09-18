@@ -4,11 +4,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/types"
 
@@ -16,10 +18,12 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"gorm.io/gorm"
 )
 
-func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing.T) {
+func setupRelayErrorLogDB(t *testing.T) *gorm.DB {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	previousDB, previousLogDB := model.DB, model.LOG_DB
 	previousRedisEnabled := common.RedisEnabled
@@ -46,6 +50,11 @@ func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing
 	})
 
 	require.NoError(t, database.Create(&model.User{Id: 7, Username: "log-owner", Group: "default"}).Error)
+	return database
+}
+
+func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing.T) {
+	database := setupRelayErrorLogDB(t)
 	recorder := httptest.NewRecorder()
 	ctx, _ := gin.CreateTestContext(recorder)
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
@@ -97,5 +106,88 @@ func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing
 	assert.NotContains(t, userOther, "admin_info")
 	for _, key := range []string{"channel_id", "channel_name", "channel_type"} {
 		assert.NotContains(t, userOther, key)
+	}
+}
+
+// 使用真实上游错误结构同时验证客户端响应、日志落库与普通用户读取结果。
+func TestVideoTaskErrorLogsUsePublicProtocol(t *testing.T) {
+	database := setupRelayErrorLogDB(t)
+	for _, path := range []string{"/api/v3/contents/generations/tasks", "/ark/api/v3/contents/generations/tasks"} {
+		for _, tt := range []struct {
+			name, body, code, arkCode, message, param string
+		}{
+			{
+				name:    "aiping sensitive text",
+				body:    `{"aiping_id":"private-aiping-trace","error":{"code":"InputTextSensitiveContentDetected","message":"The request failed because the input text 'content[0]' may contain sensitive information. Request id: upstream-private-id","param":"content[0]","type":"BadRequest"}}`,
+				code:    "InputTextSensitiveContentDetected",
+				message: "The request failed because the input text 'content[0]' may contain sensitive information. Request id: platform-request-id",
+				param:   "content[0]",
+			},
+			{
+				name:    "vv invalid duration",
+				body:    `{"success":false,"error":{"code":"INVALID_REQUEST","message":"duration must be between 4 and 15 for current model"}}`,
+				code:    "INVALID_REQUEST",
+				message: "duration must be between 4 and 15 for current model",
+			},
+			{
+				name:    "dotted business code",
+				body:    `{"error":{"code":"InputImageSensitiveContentDetected.PrivacyInformation","message":"The input image may contain real person. (request id: upstream-private-id)"}}`,
+				code:    "InputImageSensitiveContentDetected.PrivacyInformation",
+				message: "The input image may contain real person. (request id: platform-request-id)",
+			},
+			{
+				name:    "unrecognized envelope does not leak private fields",
+				body:    `{"aiping_id":"private-aiping-trace","diagnostic":{"trace":"upstream-private-id"}}`,
+				code:    "fail_to_fetch_task",
+				arkCode: "InvalidParameter",
+				message: "One or more parameters specified in the request are not valid.",
+			},
+		} {
+			t.Run(path+"/"+tt.name, func(t *testing.T) {
+				recorder := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(recorder)
+				ctx.Request = httptest.NewRequest(http.MethodPost, path, nil)
+				ctx.Set("id", 7)
+				ctx.Set("username", "log-owner")
+				ctx.Set(common.RequestIdKey, "platform-request-id")
+				taskErr := &taskdto.TaskError{Code: "fail_to_fetch_task", Message: tt.body, StatusCode: http.StatusBadRequest, Error: errors.New(tt.body)}
+				apiErr := types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)
+				processChannelError(ctx, types.ChannelError{ChannelId: 101}, apiErr, nil, nil, RetryDecision{UpstreamStatusCode: http.StatusBadRequest}, false)
+				respondTaskError(ctx, taskErr)
+				assert.Equal(t, http.StatusBadRequest, recorder.Code)
+				response := gjson.ParseBytes(recorder.Body.Bytes())
+				fields := response
+				wantCode := tt.code
+				if strings.HasPrefix(path, "/ark/") {
+					if tt.arkCode != "" {
+						wantCode = tt.arkCode
+					}
+					assert.Len(t, response.Map(), 1)
+					fields = response.Get("error")
+					assert.Equal(t, "BadRequest", fields.Get("type").String())
+					assert.Equal(t, tt.param, fields.Get("param").String())
+				} else {
+					assert.Equal(t, "platform-request-id", response.Get("request_id").String())
+					assert.Equal(t, "null", response.Get("data").Raw)
+				}
+				assert.Equal(t, wantCode, fields.Get("code").String())
+				assert.Equal(t, tt.message, fields.Get("message").String())
+				var stored model.Log
+				require.NoError(t, database.Last(&stored).Error)
+				assert.Equal(t, wantCode, gjson.Get(stored.Other, "error_code").String())
+				prefix, payload, ok := strings.Cut(stored.Content, ", ")
+				require.True(t, ok)
+				assert.Equal(t, "status_code=400", prefix)
+				assert.JSONEq(t, recorder.Body.String(), payload)
+				for _, private := range []string{"aiping_id", "private-aiping-trace", "upstream-private-id", `"success"`} {
+					assert.NotContains(t, recorder.Body.String(), private)
+					assert.NotContains(t, stored.Content, private)
+				}
+				logs, _, err := model.GetUserLogs(7, model.LogTypeError, 0, 0, "", "", 0, 1, "", "", "")
+				require.NoError(t, err)
+				require.Len(t, logs, 1)
+				assert.Equal(t, stored.Content, logs[0].Content)
+			})
+		}
 	}
 }

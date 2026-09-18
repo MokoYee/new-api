@@ -118,6 +118,8 @@ func volcArkTaskErrorResponse(taskErr *dto.TaskError) (int, dto.VolcArkTaskError
 
 	upstreamError := gjson.Parse(strings.TrimSpace(taskErr.Message))
 	if upstreamError.IsObject() {
+		// 无可识别错误字段时使用通用提示，不能把上游整段 JSON 放入 message。
+		response.Error.Message = dto.NewVolcArkTaskFallbackError(statusCode).Message
 		if value := firstVolcArkErrorField(upstreamError, "error.code", "code", "error_code", "errorCode"); value != "" {
 			response.Error.Code = value
 		}
@@ -130,6 +132,7 @@ func volcArkTaskErrorResponse(taskErr *dto.TaskError) (int, dto.VolcArkTaskError
 			response.Error.Param = &param
 		}
 	}
+	response.Error.Message = publicVideoTaskErrorMessage(response.Error.Message, taskErr.RequestID)
 	return statusCode, response
 }
 
