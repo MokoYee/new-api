@@ -1086,6 +1086,48 @@ func TestTryTieredSettleAcceptsExplicitZeroSeedreamOutput(t *testing.T) {
 	require.Equal(t, "seedream_5_lite", result.MatchedTier)
 }
 
+// 验证请求模式在图片 DTO 转换后仍与计费分支一致，金额按人民币价格除以 6.8。
+func TestSeedreamLayerPricingPreservesRequestModeAndActualCharge(t *testing.T) {
+	const pro = `param("layer_decomposition") == true ? tier("seedream_5_pro_layer", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.022058823529411765 + out_img_large * 0.04411764705882353)) : tier("seedream_5_pro_generation", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.04411764705882353 + out_img_large * 0.08823529411764706))`
+	const lite = `tier("seedream_5_lite", fixed(out_img * 0.03235294117647059))`
+	for _, tc := range []struct {
+		name, expression, body, tier string
+		input, output, large, quota  int
+		ratio                        float64
+	}{
+		{"absent selects generation", pro, `{}`, "seedream_5_pro_generation", 0, 1, 0, 22059, 1},
+		{"false survives relay", pro, `{"layer_decomposition":false}`, "seedream_5_pro_generation", 1, 1, 1, 44118, 1},
+		{"layer standard image", pro, `{"layer_decomposition":true}`, "seedream_5_pro_layer", 1, 1, 0, 11029, 1},
+		{"layer large image", pro, `{"layer_decomposition":true}`, "seedream_5_pro_layer", 1, 1, 1, 22059, 1},
+		{"layer paid inputs and mixed sizes", pro, `{"layer_decomposition":true}`, "seedream_5_pro_layer", 3, 2, 1, 36029, 1},
+		{"generation paid inputs and mixed sizes", pro, `{"layer_decomposition":false}`, "seedream_5_pro_generation", 3, 2, 1, 69118, 1},
+		{"group discount", pro, `{"layer_decomposition":true}`, "seedream_5_pro_layer", 3, 2, 1, 28824, 0.8},
+		{"no images", pro, `{"layer_decomposition":true}`, "seedream_5_pro_layer", 0, 0, 0, 0, 1},
+		{"lite four outputs", lite, `{}`, "seedream_5_lite", 3, 4, 0, 64706, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var request dto.ImageRequest
+			require.NoError(t, common.UnmarshalJsonStr(tc.body, &request))
+			outbound, err := common.Marshal(request)
+			require.NoError(t, err)
+			var forwarded dto.ImageRequest
+			require.NoError(t, common.Unmarshal(outbound, &forwarded))
+			assert.Equal(t, request.LayerDecomposition, forwarded.LayerDecomposition)
+			if request.LayerDecomposition == nil {
+				assert.NotContains(t, string(outbound), "layer_decomposition")
+			}
+			info := makeRelayInfo(tc.expression, tc.ratio, 0, 0)
+			info.BillingRequestInput = &billingexpr.RequestInput{Body: outbound}
+			usage := &dto.Usage{ImageBilling: &dto.ImageBillingUsage{InputCount: tc.input, OutputCount: tc.output, LargeOutputCount: tc.large}}
+			ok, quota, result := TryTieredSettle(info, BuildTieredTokenParams(usage, false, billingexpr.UsedVars(tc.expression)))
+			require.True(t, ok)
+			require.NotNil(t, result)
+			assert.Equal(t, tc.tier, result.MatchedTier)
+			assert.Equal(t, tc.quota, quota)
+		})
+	}
+}
+
 func BenchmarkRatioBilling_Equivalent(b *testing.B) {
 	rng := rand.New(rand.NewSource(42))
 	usages := make([]*dto.Usage, 1000)

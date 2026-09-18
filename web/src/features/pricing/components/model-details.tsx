@@ -1117,6 +1117,56 @@ function ProviderGroupPricingSection(
   )
 
   if (isDynamicPricingModel(props.model)) {
+    const imageSummary = getDynamicPricingSummary(props.model, {
+      tokenUnit: props.tokenUnit,
+      showRechargePrice,
+      priceRate: props.priceRate,
+      usdExchangeRate: props.usdExchangeRate,
+      groupRatioMultiplier: 1,
+    })
+    if (
+      imageSummary?.pricingUnit === 'image' &&
+      !imageSummary.isSpecialExpression
+    ) {
+      return (
+        <section>
+          {!props.hideTitle && (
+            <SectionTitle>{t('Pricing by Group')}</SectionTitle>
+          )}
+          <AutoGroupChain model={props.model} autoGroups={props.autoGroups} />
+          <StaticDataTable
+            tableClassName='text-sm'
+            data={availableGroups}
+            getRowKey={(group) => group}
+            columns={[
+              {
+                id: 'group',
+                header: t('Group'),
+                cell: (group) => <GroupBadge group={group} size='sm' />,
+              },
+              ...imageSummary.entries.map((entry) => ({
+                id: entry.field,
+                header: (
+                  <>
+                    {t(entry.label)} / {t('Image')}
+                  </>
+                ),
+                className: `${thClass} text-right`,
+                cellClassName: 'py-2.5 text-right font-mono',
+                cell: (group: string) =>
+                  formatTaskUsageUnitPrice(entry.value, {
+                    tokenUnit: props.tokenUnit,
+                    showRechargePrice,
+                    priceRate: props.priceRate,
+                    usdExchangeRate: props.usdExchangeRate,
+                    groupRatioMultiplier: props.groupRatio[group] ?? 1,
+                  }),
+              })),
+            ]}
+          />
+        </section>
+      )
+    }
     const dynamicTiers = props.model.billing_usage_schema
       ? getTaskPricingDisplayTiers(
           props.model.billing_expr,

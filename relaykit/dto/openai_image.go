@@ -52,6 +52,7 @@ type ImageRequest struct {
 	Mask                             json.RawMessage                   `json:"mask,omitempty"`
 	InputFidelity                    json.RawMessage                   `json:"input_fidelity,omitempty"`
 	Watermark                        *bool                             `json:"watermark,omitempty"`
+	LayerDecomposition               *bool                             `json:"layer_decomposition,omitempty"`
 	// zhipu 4v
 	WatermarkEnabled json.RawMessage `json:"watermark_enabled,omitempty"`
 	UserId           json.RawMessage `json:"user_id,omitempty"`

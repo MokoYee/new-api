@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
+
 import { describe, test } from 'vitest'
 
 import type { PricingModel } from '../../types.ts'
@@ -64,6 +65,53 @@ describe('Seedream public dynamic pricing', () => {
         ['outputImagePrice', 0.3, 'image'],
         ['largeOutputImagePrice', 0.6, 'image'],
         ['inputImagePrice', 0.02, 'image'],
+      ]
+    )
+  })
+
+  test('exposes both Pro generation modes as image prices', () => {
+    const expression =
+      'param("layer_decomposition") == true ? tier("seedream_5_pro_layer", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.022058823529411765 + out_img_large * 0.04411764705882353)) : tier("seedream_5_pro_generation", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.04411764705882353 + out_img_large * 0.08823529411764706))'
+    const summary = getDynamicPricingSummary(createDynamicModel(expression), {
+      tokenUnit: 'M',
+      groupRatioMultiplier: 1,
+    })
+
+    assert.ok(summary)
+    assert.equal(summary.isSpecialExpression, false)
+    assert.deepEqual(
+      summary.entries.map((entry) => [entry.field, entry.value]),
+      [
+        ['outputImagePrice', 0.04411764705882353],
+        ['largeOutputImagePrice', 0.08823529411764706],
+        ['layerOutputImagePrice', Number('0.022058823529411765')],
+        ['layerLargeOutputImagePrice', 0.04411764705882353],
+        ['inputImagePrice', 0.0029411764705882353],
+      ]
+    )
+  })
+
+  test('keeps different input prices for generation and layer decomposition', () => {
+    const expression = generateExprFromSeedreamPricingConfig({
+      variant: 'pro',
+      inputImagePrice: 0.02,
+      outputImagePrice: 0.3,
+      largeOutputImagePrice: 0.6,
+      layerDecomposition: {
+        inputImagePrice: 0,
+        outputImagePrice: 0.15,
+        largeOutputImagePrice: 0.3,
+      },
+    })
+    const summary = getDynamicPricingSummary(createDynamicModel(expression), {
+      tokenUnit: 'M',
+    })
+    assert.ok(summary)
+    assert.deepEqual(
+      summary.secondaryEntries.map((entry) => [entry.label, entry.value]),
+      [
+        ['Image generation input after the first free image', 0.02],
+        ['Layer decomposition input after the first free image', 0],
       ]
     )
   })

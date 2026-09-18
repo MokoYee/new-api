@@ -404,44 +404,100 @@ function buildSeedreamPriceEntries(
   config: SeedreamPricingConfig,
   options: DynamicPriceOptions
 ): DynamicPriceEntry[] {
-  const entries =
-    config.variant === 'pro'
-      ? [
-          {
-            key: 'seedream-output-standard',
-            field: 'outputImagePrice',
-            label: 'Output image up to 2.61 MP',
-            shortLabel: 'Output image up to 2.61 MP',
-            value: config.outputImagePrice,
-            isPrimary: true,
-          },
-          {
-            key: 'seedream-output-large',
-            field: 'largeOutputImagePrice',
-            label: 'Output image above 2.61 MP',
-            shortLabel: 'Output image above 2.61 MP',
-            value: config.largeOutputImagePrice,
-            isPrimary: true,
-          },
-          {
-            key: 'seedream-input',
-            field: 'inputImagePrice',
-            label: 'Input image after the first free image',
-            shortLabel: 'Input image after the first free image',
-            value: config.inputImagePrice,
-            isPrimary: false,
-          },
-        ]
-      : [
-          {
-            key: 'seedream-output',
-            field: 'outputImagePrice',
-            label: 'Output image',
-            shortLabel: 'Output image',
-            value: config.outputImagePrice,
-            isPrimary: true,
-          },
-        ]
+  let entries: Array<
+    Pick<
+      DynamicPriceEntry,
+      'key' | 'field' | 'label' | 'shortLabel' | 'value' | 'isPrimary'
+    >
+  >
+  if (config.variant === 'pro') {
+    const splitInputPrice =
+      config.layerDecomposition &&
+      config.layerDecomposition.inputImagePrice !== config.inputImagePrice
+    entries = [
+      {
+        key: 'seedream-output-standard',
+        field: 'outputImagePrice',
+        label: config.layerDecomposition
+          ? 'Image generation output up to 2.61 MP'
+          : 'Output image up to 2.61 MP',
+        shortLabel: config.layerDecomposition
+          ? 'Image generation output up to 2.61 MP'
+          : 'Output image up to 2.61 MP',
+        value: config.outputImagePrice,
+        isPrimary: true,
+      },
+      {
+        key: 'seedream-output-large',
+        field: 'largeOutputImagePrice',
+        label: config.layerDecomposition
+          ? 'Image generation output above 2.61 MP'
+          : 'Output image above 2.61 MP',
+        shortLabel: config.layerDecomposition
+          ? 'Image generation output above 2.61 MP'
+          : 'Output image above 2.61 MP',
+        value: config.largeOutputImagePrice,
+        isPrimary: true,
+      },
+      ...(config.layerDecomposition
+        ? [
+            {
+              key: 'seedream-layer-output-standard',
+              field: 'layerOutputImagePrice',
+              label: 'Layer decomposition output up to 2.61 MP',
+              shortLabel: 'Layer decomposition output up to 2.61 MP',
+              value: config.layerDecomposition.outputImagePrice,
+              isPrimary: true,
+            },
+            {
+              key: 'seedream-layer-output-large',
+              field: 'layerLargeOutputImagePrice',
+              label: 'Layer decomposition output above 2.61 MP',
+              shortLabel: 'Layer decomposition output above 2.61 MP',
+              value: config.layerDecomposition.largeOutputImagePrice,
+              isPrimary: true,
+            },
+          ]
+        : []),
+      {
+        key: 'seedream-input',
+        field: 'inputImagePrice',
+        label: splitInputPrice
+          ? 'Image generation input after the first free image'
+          : 'Input image after the first free image',
+        shortLabel: splitInputPrice
+          ? 'Image generation input after the first free image'
+          : 'Input image after the first free image',
+        value: config.inputImagePrice,
+        isPrimary: false,
+      },
+      ...(config.layerDecomposition &&
+      config.layerDecomposition.inputImagePrice !== config.inputImagePrice
+        ? [
+            {
+              key: 'seedream-layer-input',
+              field: 'layerInputImagePrice',
+              label: 'Layer decomposition input after the first free image',
+              shortLabel:
+                'Layer decomposition input after the first free image',
+              value: config.layerDecomposition.inputImagePrice,
+              isPrimary: false,
+            },
+          ]
+        : []),
+    ]
+  } else {
+    entries = [
+      {
+        key: 'seedream-output',
+        field: 'outputImagePrice',
+        label: 'Output image',
+        shortLabel: 'Output image',
+        value: config.outputImagePrice,
+        isPrimary: true,
+      },
+    ]
+  }
 
   return entries.map((entry) => ({
     ...entry,

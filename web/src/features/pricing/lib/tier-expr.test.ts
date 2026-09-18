@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
+
 import { describe, test } from 'vitest'
 
 import {
@@ -159,6 +160,56 @@ describe('Seedream per-image pricing expressions', () => {
     )
     assert.equal(result.error, null)
     assert.equal(result.cost, 880_000)
+  })
+
+  test('recognizes Pro layer-decomposition pricing branches', () => {
+    const expression =
+      'param("layer_decomposition") == true ? tier("seedream_5_pro_layer", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.022058823529411765 + out_img_large * 0.04411764705882353)) : tier("seedream_5_pro_generation", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.04411764705882353 + out_img_large * 0.08823529411764706))'
+    const config = tryParseSeedreamPricingConfig(expression)
+
+    assert.deepEqual(config, {
+      variant: 'pro',
+      inputImagePrice: 0.0029411764705882353,
+      outputImagePrice: 0.04411764705882353,
+      largeOutputImagePrice: 0.08823529411764706,
+      layerDecomposition: {
+        inputImagePrice: 0.0029411764705882353,
+        outputImagePrice: Number('0.022058823529411765'),
+        largeOutputImagePrice: 0.04411764705882353,
+      },
+    })
+    assert.deepEqual(
+      tryParseSeedreamPricingConfig(
+        generateExprFromSeedreamPricingConfig(config)
+      ),
+      config
+    )
+    assert.deepEqual(
+      tryParseSeedreamPricingConfig(
+        `v1:(${expression.replaceAll(' ? ', ' ?\n').replaceAll(' : ', '\n: ')})`
+      ),
+      config
+    )
+    assert.equal(
+      tryParseSeedreamPricingConfig(
+        expression.replace('layer_decomposition', 'unknown_mode')
+      ),
+      null
+    )
+    assert.equal(
+      tryParseSeedreamPricingConfig(expression.replace('== true', '!= true')),
+      null
+    )
+    assert.equal(
+      tryParseSeedreamPricingConfig(
+        expression.replace('0.022058823529411765', '-0.01')
+      ),
+      null
+    )
+    assert.equal(
+      tryParseSeedreamPricingConfig(`(${expression}) + fixed(1)`),
+      null
+    )
   })
 
   test('evaluates a versioned Seedream expression without a frontend syntax error', () => {

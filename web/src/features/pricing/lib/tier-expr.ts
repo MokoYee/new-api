@@ -24,6 +24,7 @@ import { compileBillingExpression } from './billing-expression/parser'
 import { evaluateBillingExpression } from './billing-expression/runtime'
 import type {
   BillingSimulationContext,
+  ExpressionNode,
   TokenVariable,
 } from './billing-expression/types'
 
@@ -57,6 +58,11 @@ export type SeedreamPricingConfig =
       inputImagePrice: number
       outputImagePrice: number
       largeOutputImagePrice: number
+      layerDecomposition?: {
+        inputImagePrice: number
+        outputImagePrice: number
+        largeOutputImagePrice: number
+      }
     }
   | {
       variant: 'lite'
@@ -651,7 +657,12 @@ export function generateExprFromSeedreamPricingConfig(
   if (config.variant === 'lite') {
     return `tier("seedream_5_lite", fixed(out_img * ${formatUnitCost(config.outputImagePrice)}))`
   }
-  return `tier("seedream_5_pro", fixed(max(in_img - 1, 0) * ${formatUnitCost(config.inputImagePrice)} + (out_img - out_img_large) * ${formatUnitCost(config.outputImagePrice)} + out_img_large * ${formatUnitCost(config.largeOutputImagePrice)}))`
+  const generation = `tier("seedream_5_pro_generation", fixed(max(in_img - 1, 0) * ${formatUnitCost(config.inputImagePrice)} + (out_img - out_img_large) * ${formatUnitCost(config.outputImagePrice)} + out_img_large * ${formatUnitCost(config.largeOutputImagePrice)}))`
+  if (!config.layerDecomposition) {
+    return `tier("seedream_5_pro", fixed(max(in_img - 1, 0) * ${formatUnitCost(config.inputImagePrice)} + (out_img - out_img_large) * ${formatUnitCost(config.outputImagePrice)} + out_img_large * ${formatUnitCost(config.largeOutputImagePrice)}))`
+  }
+  const layer = `tier("seedream_5_pro_layer", fixed(max(in_img - 1, 0) * ${formatUnitCost(config.layerDecomposition.inputImagePrice)} + (out_img - out_img_large) * ${formatUnitCost(config.layerDecomposition.outputImagePrice)} + out_img_large * ${formatUnitCost(config.layerDecomposition.largeOutputImagePrice)}))`
+  return `param("layer_decomposition") == true ? ${layer} : ${generation}`
 }
 
 export function tryParseSeedreamPricingConfig(
@@ -673,9 +684,44 @@ export function tryParseSeedreamPricingConfig(
     }
   }
 
+  const compiled = compileBillingExpression(body)
+  if (compiled.status !== 'ready') return null
+  const node = compiled.ast
+  if (node.kind === 'conditional') {
+    // 仅识别明确的图层开关；其它条件不能被展示成这两种业务价格。
+    const condition = node.condition
+    if (
+      condition.kind !== 'binary' ||
+      condition.operator !== '==' ||
+      condition.left.kind !== 'call' ||
+      condition.left.name !== 'param' ||
+      condition.left.args[0]?.kind !== 'literal' ||
+      condition.left.args[0].value !== 'layer_decomposition' ||
+      condition.right.kind !== 'literal' ||
+      condition.right.value !== true
+    ) {
+      return null
+    }
+    const layer = parseSeedreamProPrices(node.yes, body)
+    const generation = parseSeedreamProPrices(node.no, body)
+    if (!layer || !generation) return null
+    return { variant: 'pro', ...generation, layerDecomposition: layer }
+  }
+  const pro = parseSeedreamProPrices(node, body)
+  return pro ? { variant: 'pro', ...pro } : null
+}
+
+function parseSeedreamProPrices(node: ExpressionNode, source: string) {
+  if (node.kind !== 'call' || node.name !== 'tier') return null
+  const fixed = node.args[1]
+  if (fixed?.kind !== 'call' || fixed.name !== 'fixed') return null
+  const amount = fixed.args[0]
+  if (!amount) return null
+  const body = stripOuterParentheses(source.slice(amount.start, amount.end))
+  const numberPattern = '([\\d.eE+-]+)'
   const proMatch = body.match(
     new RegExp(
-      `^tier\\("seedream_5_pro",\\s*fixed\\(max\\(in_img\\s*-\\s*1,\\s*0\\)\\s*\\*\\s*${numberPattern}\\s*\\+\\s*\\(out_img\\s*-\\s*out_img_large\\)\\s*\\*\\s*${numberPattern}\\s*\\+\\s*out_img_large\\s*\\*\\s*${numberPattern}\\)\\)$`
+      `^max\\(\\s*in_img\\s*-\\s*1,\\s*0\\s*\\)\\s*\\*\\s*${numberPattern}\\s*\\+\\s*\\(\\s*out_img\\s*-\\s*out_img_large\\s*\\)\\s*\\*\\s*${numberPattern}\\s*\\+\\s*out_img_large\\s*\\*\\s*${numberPattern}$`
     )
   )
   if (!proMatch) return null
@@ -690,7 +736,6 @@ export function tryParseSeedreamPricingConfig(
     return null
   }
   return {
-    variant: 'pro',
     inputImagePrice,
     outputImagePrice,
     largeOutputImagePrice,

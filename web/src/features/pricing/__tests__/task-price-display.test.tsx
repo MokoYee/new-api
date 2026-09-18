@@ -22,6 +22,7 @@ import userEvent from '@testing-library/user-event'
 import i18next from 'i18next'
 import { afterEach, expect, it, vi } from 'vitest'
 
+import zhLocale from '@/i18n/locales/zh.json'
 import { api } from '@/lib/api'
 import {
   DEFAULT_CURRENCY_CONFIG,
@@ -43,6 +44,62 @@ import {
 import type { PricingModel, BillingUsageSchema } from '../types'
 
 vi.mock('@visactor/react-vchart', () => ({ VChart: () => null }))
+
+it.each([0, 0.8])(
+  'shows Seedream layer prices in cards, details and the %s group',
+  async (ratio) => {
+    vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    clients.push(client)
+    const seedream: PricingModel = {
+      id: 1,
+      model_name: 'doubao-seedream-5-0-pro-260628',
+      quota_type: 0,
+      model_ratio: 0,
+      completion_ratio: 0,
+      enable_groups: ['default'],
+      billing_mode: 'tiered_expr',
+      billing_expr:
+        'param("layer_decomposition") == true ? tier("seedream_5_pro_layer", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.022058823529411765 + out_img_large * 0.04411764705882353)) : tier("seedream_5_pro_generation", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.04411764705882353 + out_img_large * 0.08823529411764706))',
+    }
+    render(
+      <QueryClientProvider client={client}>
+        <div data-testid='seedream-card'>
+          <ModelCard model={seedream} onClick={() => {}} />
+        </div>
+        <ModelDetailsContent
+          model={seedream}
+          groupRatio={{ default: ratio }}
+          usableGroup={{ default: { desc: '', ratio } }}
+          endpointMap={{}}
+          autoGroups={[]}
+          priceRate={1}
+          usdExchangeRate={6.8}
+          tokenUnit='M'
+        />
+      </QueryClientProvider>
+    )
+    const card = screen.getByTestId('seedream-card')
+    expect(card).toHaveTextContent('Image generation output up to 2.61 MP')
+    expect(card).toHaveTextContent('Layer decomposition output up to 2.61 MP')
+    expect(card).toHaveTextContent('$0.022059')
+    expect(
+      screen.queryByText('Special billing expression')
+    ).not.toBeInTheDocument()
+    expect(screen.queryByText(/layer_decomposition/)).not.toBeInTheDocument()
+    const section = screen.getByText('Pricing by Group').closest('section')
+    if (!section) throw new Error('Group pricing section is missing')
+    const table = within(section).getByRole('table')
+    expect(table).toHaveTextContent('Layer decomposition output above 2.61 MP')
+    expect(table).toHaveTextContent(ratio === 0 ? '$0' : '$0.017647')
+    i18next.addResourceBundle('zh', 'translation', zhLocale.translation)
+    await act(() => i18next.changeLanguage('zh'))
+    expect(card).toHaveTextContent('图层分离（不超过 261 万像素）')
+    expect(card).toHaveTextContent('图片生成（不超过 261 万像素）')
+  }
+)
 
 it('shows an explicit free request price alongside token prices with distinct units', () => {
   render(
@@ -194,6 +251,7 @@ afterEach(async () => {
   clients.length = 0
   vi.restoreAllMocks()
   await i18next.changeLanguage('en')
+  i18next.removeResourceBundle('zh', 'translation')
 })
 
 it('refreshes memoized provider prices when the group or display currency changes', () => {

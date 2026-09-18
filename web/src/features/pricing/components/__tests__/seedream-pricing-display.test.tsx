@@ -17,9 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { afterAll, describe, test } from 'vitest'
 
 import { Window } from 'happy-dom'
+import { afterAll, describe, test } from 'vitest'
 
 const domWindow = new Window()
 const domGlobals = [
@@ -63,6 +63,12 @@ await i18n.use(initReactI18next).init({
         Image: 'Image',
         'Image count pricing': 'Image count pricing',
         'Image pricing matrix': 'Image pricing matrix',
+        'Image generation output up to 2.61 MP':
+          'Image generation output up to 2.61 MP',
+        'Layer decomposition output above 2.61 MP':
+          'Layer decomposition output above 2.61 MP',
+        'Layer decomposition output up to 2.61 MP':
+          'Layer decomposition output up to 2.61 MP',
         'Input image after the first free image':
           'Input image after the first free image',
         'Output image above 2.61 MP': 'Output image above 2.61 MP',
@@ -134,6 +140,38 @@ describe('Seedream pricing display', () => {
       true
     )
     assert.equal(container.textContent?.includes('/ Second'), true)
+    assert.equal(
+      container.textContent?.includes('Unable to parse structured pricing'),
+      false
+    )
+
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  test('renders both Seedream Pro generation modes', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <DynamicPricingBreakdown billingExpr='param("layer_decomposition") == true ? tier("seedream_5_pro_layer", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.022058823529411765 + out_img_large * 0.04411764705882353)) : tier("seedream_5_pro_generation", fixed(max(in_img - 1, 0) * 0.0029411764705882353 + (out_img - out_img_large) * 0.04411764705882353 + out_img_large * 0.08823529411764706))' />
+        </I18nextProvider>
+      )
+    })
+
+    assert.equal(
+      container.textContent?.includes(
+        'Layer decomposition output up to 2.61 MP'
+      ),
+      true
+    )
+    assert.equal(
+      container.textContent?.includes('Image generation output up to 2.61 MP'),
+      true
+    )
     assert.equal(
       container.textContent?.includes('Unable to parse structured pricing'),
       false
