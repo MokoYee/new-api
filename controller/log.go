@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"sort"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -13,6 +15,36 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+const logStatsMaxRangeDays = 31
+
+func parseLogStatsTimeRange(c *gin.Context) (int64, int64, bool) {
+	startRaw := strings.TrimSpace(c.Query("start_timestamp"))
+	endRaw := strings.TrimSpace(c.Query("end_timestamp"))
+	if startRaw == "" || endRaw == "" {
+		common.ApiErrorMsg(c, "start_timestamp and end_timestamp are required")
+		return 0, 0, false
+	}
+	startTimestamp, err := strconv.ParseInt(startRaw, 10, 64)
+	if err != nil || startTimestamp <= 0 {
+		common.ApiErrorMsg(c, "invalid start_timestamp")
+		return 0, 0, false
+	}
+	endTimestamp, err := strconv.ParseInt(endRaw, 10, 64)
+	if err != nil || endTimestamp <= 0 {
+		common.ApiErrorMsg(c, "invalid end_timestamp")
+		return 0, 0, false
+	}
+	if endTimestamp < startTimestamp {
+		common.ApiErrorMsg(c, "invalid time range")
+		return 0, 0, false
+	}
+	if endTimestamp-startTimestamp >= int64((logStatsMaxRangeDays*24*time.Hour)/time.Second) {
+		common.ApiErrorMsg(c, "time range cannot exceed 31 days")
+		return 0, 0, false
+	}
+	return startTimestamp, endTimestamp, true
+}
 
 func GetAllLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
@@ -26,19 +58,17 @@ func GetAllLogs(c *gin.Context) {
 	group := c.Query("group")
 	requestId := c.Query("request_id")
 	upstreamRequestId := c.Query("upstream_request_id")
-	logs, total, err := model.GetAllLogs(logType, startTimestamp, endTimestamp, modelName, username, tokenName, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), channel, group, requestId, upstreamRequestId)
+	cursorPage, err := model.GetAllLogsCursor(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, requestId, upstreamRequestId, c.Query("cursor"), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
 	if c.GetInt("role") < common.RoleRootUser {
-		model.FormatAdminLogs(logs)
+		model.FormatAdminLogs(cursorPage.Logs)
 	} else {
-		model.FormatRootLogs(logs)
+		model.FormatRootLogs(cursorPage.Logs)
 	}
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(logs)
-	common.ApiSuccess(c, pageInfo)
+	common.ApiSuccess(c, gin.H{"items": cursorPage.Logs, "page_size": pageInfo.GetPageSize(), "has_more": cursorPage.HasMore, "next_cursor": cursorPage.NextCursor})
 	return
 }
 
@@ -53,14 +83,12 @@ func GetUserLogs(c *gin.Context) {
 	group := c.Query("group")
 	requestId := c.Query("request_id")
 	upstreamRequestId := c.Query("upstream_request_id")
-	logs, total, err := model.GetUserLogs(userId, logType, startTimestamp, endTimestamp, modelName, tokenName, pageInfo.GetStartIdx(), pageInfo.GetPageSize(), group, requestId, upstreamRequestId)
+	cursorPage, err := model.GetUserLogsCursor(userId, logType, startTimestamp, endTimestamp, modelName, tokenName, group, requestId, upstreamRequestId, c.Query("cursor"), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(logs)
-	common.ApiSuccess(c, pageInfo)
+	common.ApiSuccess(c, gin.H{"items": cursorPage.Logs, "page_size": pageInfo.GetPageSize(), "has_more": cursorPage.HasMore, "next_cursor": cursorPage.NextCursor})
 	return
 }
 
@@ -74,26 +102,13 @@ func GetManagedLogs(c *gin.Context) {
 	logType, _ := strconv.Atoi(c.Query("type"))
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
-	logs, total, err := model.GetManagedLogs(
-		userIds,
-		logType,
-		startTimestamp,
-		endTimestamp,
-		c.Query("model_name"),
-		c.Query("username"),
-		c.Query("token_name"),
-		pageInfo.GetStartIdx(),
-		pageInfo.GetPageSize(),
-		c.Query("group"),
-		c.Query("request_id"),
-	)
+	requestId := c.Query("request_id")
+	cursorPage, err := model.GetManagedLogsCursor(userIds, logType, startTimestamp, endTimestamp, c.Query("model_name"), c.Query("username"), c.Query("token_name"), c.Query("group"), requestId, c.Query("cursor"), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(logs)
-	common.ApiSuccess(c, pageInfo)
+	common.ApiSuccess(c, gin.H{"items": cursorPage.Logs, "page_size": pageInfo.GetPageSize(), "has_more": cursorPage.HasMore, "next_cursor": cursorPage.NextCursor})
 }
 
 func GetLogModelOptions(c *gin.Context) {
@@ -237,8 +252,10 @@ func GetLogByKey(c *gin.Context) {
 
 func GetLogsStat(c *gin.Context) {
 	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	startTimestamp, endTimestamp, ok := parseLogStatsTimeRange(c)
+	if !ok {
+		return
+	}
 	tokenName := c.Query("token_name")
 	username := c.Query("username")
 	modelName := c.Query("model_name")
@@ -264,8 +281,10 @@ func GetLogsStat(c *gin.Context) {
 
 func GetLogsSelfStat(c *gin.Context) {
 	logType, _ := strconv.Atoi(c.Query("type"))
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	startTimestamp, endTimestamp, ok := parseLogStatsTimeRange(c)
+	if !ok {
+		return
+	}
 	tokenName := c.Query("token_name")
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
@@ -290,13 +309,15 @@ func GetLogsSelfStat(c *gin.Context) {
 }
 
 func GetLogsManagedStat(c *gin.Context) {
+	startTimestamp, endTimestamp, ok := parseLogStatsTimeRange(c)
+	if !ok {
+		return
+	}
 	userIds, err := model.GetAgentVisibleUserIds(c.GetInt("id"))
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
-	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
 	stat, err := model.SumManagedUsedQuota(
 		c.Request.Context(),
 		userIds,

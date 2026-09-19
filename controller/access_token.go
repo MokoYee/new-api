@@ -3,6 +3,7 @@ package controller
 import (
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/i18n"
@@ -102,12 +103,16 @@ func GetAuditLogs(c *gin.Context) {
 		success := raw == "true"
 		filter.Success = &success
 	}
-	logs, total, err := model.GetAuditLogs(filter, page.GetStartIdx(), page.GetPageSize(), viewerRole)
+	if filter.StartTimestamp == 0 && filter.EndTimestamp == 0 {
+		now := time.Now()
+		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		filter.StartTimestamp = start.Unix()
+		filter.EndTimestamp = now.Unix()
+	}
+	cursorPage, err := model.GetAuditLogsCursor(filter, c.Query("cursor"), page.GetPageSize(), viewerRole)
 	if err != nil {
 		common.ApiError(c, err)
 		return
 	}
-	page.SetItems(logs)
-	page.SetTotal(int(total))
-	common.ApiSuccess(c, page)
+	common.ApiSuccess(c, gin.H{"items": cursorPage.Logs, "page_size": page.GetPageSize(), "has_more": cursorPage.HasMore, "next_cursor": cursorPage.NextCursor})
 }

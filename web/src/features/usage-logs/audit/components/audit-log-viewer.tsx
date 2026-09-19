@@ -33,6 +33,16 @@ import { AuditLogFilterBar } from './audit-log-filter-bar'
 
 const EMPTY_LOGS: AuditLog[] = []
 
+function getDefaultAuditRange() {
+  const now = new Date()
+  const start = new Date(now)
+  start.setHours(0, 0, 0, 0)
+  return {
+    start_timestamp: Math.floor(start.getTime() / 1000),
+    end_timestamp: Math.floor(now.getTime() / 1000),
+  }
+}
+
 export function AuditLogViewer(props: {
   scope: 'all' | 'self'
   accessOnly?: boolean
@@ -41,9 +51,15 @@ export function AuditLogViewer(props: {
 }) {
   const { t } = useTranslation()
   const userId = useAuthStore((state) => state.auth.user?.id)
-  const [filters, setFilters] = useState<AuditFilters>({ p: 1, page_size: 20 })
+  const [filters, setFilters] = useState<AuditFilters>(() => ({
+    p: 1,
+    page_size: 20,
+    ...getDefaultAuditRange(),
+  }))
   const [tokenScope, setTokenScope] = useState('all')
-  const params = { ...filters }
+  const [cursor, setCursor] = useState('')
+  const [cursorHistory, setCursorHistory] = useState<string[]>([])
+  const params = { ...filters, cursor_mode: 1, cursor: cursor || undefined }
   if (props.accessOnly) params.category = 'access_token'
   if (tokenScope === 'current') params.token_ref = props.currentTokenRef
   if (tokenScope === 'historical') {
@@ -80,21 +96,23 @@ export function AuditLogViewer(props: {
         ? (query.data?.items ?? EMPTY_LOGS)
         : EMPTY_LOGS,
     getRowId: (entry) => entry.event_id,
-    totalCount: query.isError ? 0 : (query.data?.total ?? 0),
-    pagination: { pageIndex: filters.p - 1, pageSize: filters.page_size },
+    pagination: {
+      pageIndex: cursorHistory.length,
+      pageSize: filters.page_size,
+    },
     onPaginationChange: (updater) => {
       if (query.isFetching || query.isError || invalidRange || !canQuery) return
       setFilters((previous) => {
         const current = {
-          pageIndex: previous.p - 1,
+          pageIndex: cursorHistory.length,
           pageSize: previous.page_size,
         }
         const next = typeof updater === 'function' ? updater(current) : updater
-        return {
-          ...previous,
-          p: next.pageSize === previous.page_size ? next.pageIndex + 1 : 1,
-          page_size: next.pageSize,
+        if (next.pageSize !== previous.page_size) {
+          setCursor('')
+          setCursorHistory([])
         }
+        return { ...previous, p: 1, page_size: next.pageSize }
       })
     },
     enableRowSelection: false,
@@ -102,8 +120,13 @@ export function AuditLogViewer(props: {
     manualFiltering: true,
     manualPagination: true,
   })
-  const update = (patch: Partial<AuditFilters>) =>
+  const update = (patch: Partial<AuditFilters>) => {
+    setCursor('')
+    setCursorHistory([])
     setFilters((previous) => ({ ...previous, ...patch, p: 1 }))
+  }
+
+  const nextCursor = query.data?.next_cursor ?? ''
 
   return (
     <div className='flex h-full min-h-0 flex-col'>
@@ -141,7 +164,13 @@ export function AuditLogViewer(props: {
               }}
               onReset={() => {
                 setTokenScope('all')
-                setFilters({ p: 1, page_size: filters.page_size })
+                setCursor('')
+                setCursorHistory([])
+                setFilters({
+                  p: 1,
+                  page_size: filters.page_size,
+                  ...getDefaultAuditRange(),
+                })
               }}
             />
             {invalidRange && (
@@ -167,6 +196,24 @@ export function AuditLogViewer(props: {
             )}
           </div>
         }
+        cursorPagination={{
+          hasMore: query.data?.has_more === true,
+          canPrevious: cursorHistory.length > 0,
+          pageSize: filters.page_size,
+          onNext: () => {
+            if (!nextCursor) return
+            setCursorHistory((history) => [...history, cursor])
+            setCursor(nextCursor)
+          },
+          onPrevious: () => {
+            setCursorHistory((history) => {
+              const nextHistory = [...history]
+              setCursor(nextHistory.pop() ?? '')
+              return nextHistory
+            })
+          },
+          onPageSizeChange: (pageSize) => update({ page_size: pageSize }),
+        }}
       />
     </div>
   )

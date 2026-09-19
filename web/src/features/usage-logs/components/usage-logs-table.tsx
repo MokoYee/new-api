@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type { ColumnDef, VisibilityState } from '@tanstack/react-table'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -105,6 +106,9 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const showUserFields = logCategory === 'material' || scope.showUserFields
   const isMobile = useMediaQuery('(max-width: 640px)')
   const searchParams = route.useSearch()
+  const useCursor = logCategory === 'common'
+  const [cursor, setCursor] = useState('')
+  const [cursorHistory, setCursorHistory] = useState<string[]>([])
 
   const {
     columnFilters,
@@ -151,6 +155,16 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ],
   })
 
+  const cursorFilterKey = useMemo(
+    () => JSON.stringify({ dataScope, searchParams, columnFilters }),
+    [columnFilters, dataScope, searchParams]
+  )
+  useEffect(() => {
+    if (!useCursor) return
+    setCursor('')
+    setCursorHistory([])
+  }, [cursorFilterKey, useCursor])
+
   const { data, isLoading, isFetching } = useQuery({
     queryKey: [
       'logs',
@@ -158,6 +172,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       dataScope,
       pagination.pageIndex + 1,
       pagination.pageSize,
+      cursor,
       columnFilters,
       searchParams,
       scope.viewAccess,
@@ -171,6 +186,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
         pageSize: pagination.pageSize,
         searchParams,
         columnFilters,
+        cursor: useCursor ? cursor : undefined,
+        cursorMode: useCursor,
       })
 
       if (!result?.success) {
@@ -183,7 +200,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       if (
         previousQuery?.queryKey[1] === logCategory &&
         previousQuery.queryKey[2] === dataScope &&
-        previousQuery.queryKey[7] === scope.viewAccess
+        previousQuery.queryKey[8] === scope.viewAccess
       ) {
         return previousData
       }
@@ -200,6 +217,23 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   )
   const isLoadingData = isLoading || (isFetching && !data)
 
+  const tablePagination = useCursor
+    ? { pageIndex: cursorHistory.length, pageSize: pagination.pageSize }
+    : pagination
+  const handlePaginationChange = useCursor
+    ? (updater: Parameters<typeof onPaginationChange>[0]) => {
+        const next =
+          typeof updater === 'function' ? updater(tablePagination) : updater
+        if (next.pageSize !== pagination.pageSize) {
+          setCursor('')
+          setCursorHistory([])
+          onPaginationChange({ pageIndex: 0, pageSize: next.pageSize })
+        }
+      }
+    : onPaginationChange
+  const nextCursor = data?.next_cursor ?? ''
+  const hasMore = data?.has_more === true
+
   const { table } = useDataTable({
     data: logs as Record<string, unknown>[],
     columns: columns as ColumnDef<Record<string, unknown>>[],
@@ -209,14 +243,14 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       logCategory,
       dataScope
     ),
-    pagination,
+    pagination: tablePagination,
     enableRowSelection: false,
-    onPaginationChange,
+    onPaginationChange: handlePaginationChange,
     onColumnFiltersChange,
     manualPagination: true,
     manualFiltering: true,
-    totalCount: data?.total || 0,
-    ensurePageInRange,
+    totalCount: useCursor ? undefined : data?.total || 0,
+    ensurePageInRange: useCursor ? undefined : ensurePageInRange,
   })
 
   const isCommon = logCategory === 'common'
@@ -258,6 +292,33 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
           isLoading={isLoadingData}
           logCategory={logCategory}
         />
+      }
+      cursorPagination={
+        useCursor
+          ? {
+              hasMore,
+              canPrevious: cursorHistory.length > 0,
+              pageSize: pagination.pageSize,
+              onNext: () => {
+                if (!nextCursor) return
+                setCursorHistory((history) => [...history, cursor])
+                setCursor(nextCursor)
+              },
+              onPrevious: () => {
+                setCursorHistory((history) => {
+                  const nextHistory = [...history]
+                  const previousCursor = nextHistory.pop() ?? ''
+                  setCursor(previousCursor)
+                  return nextHistory
+                })
+              },
+              onPageSizeChange: (pageSize) => {
+                setCursor('')
+                setCursorHistory([])
+                onPaginationChange({ pageIndex: 0, pageSize })
+              },
+            }
+          : undefined
       }
       toolbar={toolbar}
       renderRow={(row) => {

@@ -3,10 +3,12 @@ package model
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
 
 	"gorm.io/gorm"
 )
@@ -81,14 +83,38 @@ func sumScopedUsedQuota(ctx context.Context, logType int, startTimestamp int64, 
 }
 
 func sumAllUsedQuota(ctx context.Context, startTimestamp int64, endTimestamp int64, filter usageQuotaFilter) (int64, error) {
+	startedAt := time.Now()
+	fullHistoricalDays := 0
+	summaryFallbackDays := 0
+	intradayAsOf := int64(0)
+	intradayFallback := false
+	openBoundFallback := false
+	defer func() {
+		elapsed := time.Since(startedAt)
+		if summaryFallbackDays > 0 || intradayFallback || openBoundFallback || elapsed >= 500*time.Millisecond {
+			logger.LogWarn(ctx, fmt.Sprintf(
+				"usage quota aggregation diagnostics start_timestamp=%d end_timestamp=%d summary_days=%d summary_fallback_days=%d intraday_as_of=%d intraday_fallback=%t open_bound_fallback=%t elapsed_ms=%d",
+				startTimestamp,
+				endTimestamp,
+				fullHistoricalDays,
+				summaryFallbackDays,
+				intradayAsOf,
+				intradayFallback,
+				openBoundFallback,
+				elapsed.Milliseconds(),
+			))
+		}
+	}()
+
 	if startTimestamp == 0 || endTimestamp == 0 || startTimestamp > endTimestamp || endTimestamp == int64(^uint64(0)>>1) {
+		openBoundFallback = true
 		return sumRawUsedQuota(ctx, usageQuotaRange{start: startTimestamp, end: endTimestamp}, filter, true)
 	}
 
 	now := time.Now()
 	endExclusive := endTimestamp + 1
 	todayStart := beginningOfLocalDay(now)
-	fullHistoricalDays := make([]time.Time, 0)
+	fullHistoricalDayRanges := make([]time.Time, 0)
 	rawRanges := make([]usageQuotaRange, 0, 2)
 	useIntraday := false
 	intradayEnd := int64(0)
@@ -102,7 +128,7 @@ func sumAllUsedQuota(ctx context.Context, startTimestamp int64, endTimestamp int
 
 		switch {
 		case isFullDay && dayStart.Before(todayStart):
-			fullHistoricalDays = append(fullHistoricalDays, dayStart)
+			fullHistoricalDayRanges = append(fullHistoricalDayRanges, dayStart)
 		case dayStart.Equal(todayStart) && cursor == dayStartUnix && endTimestamp >= now.Unix():
 			useIntraday = true
 			intradayEnd = segmentEnd
@@ -112,17 +138,19 @@ func sumAllUsedQuota(ctx context.Context, startTimestamp int64, endTimestamp int
 		cursor = segmentEnd
 	}
 
-	successfulDates, err := getSuccessfulUsageSummaryDates(ctx, fullHistoricalDays)
+	fullHistoricalDays = len(fullHistoricalDayRanges)
+	successfulDates, err := getSuccessfulUsageSummaryDates(ctx, fullHistoricalDayRanges)
 	if err != nil {
 		return 0, err
 	}
 	dailyRanges := make([]usageQuotaRange, 0)
-	for _, day := range fullHistoricalDays {
+	for _, day := range fullHistoricalDayRanges {
 		rangeForDay := usageQuotaRange{start: day.Unix(), end: day.AddDate(0, 0, 1).Unix()}
 		if _, ok := successfulDates[day.Format("2006-01-02")]; ok {
 			dailyRanges = append(dailyRanges, rangeForDay)
 		} else {
 			rawRanges = append(rawRanges, rangeForDay)
+			summaryFallbackDays++
 		}
 	}
 
@@ -148,6 +176,9 @@ func sumAllUsedQuota(ctx context.Context, startTimestamp int64, endTimestamp int
 		if stateErr != nil {
 			return 0, stateErr
 		}
+		if state != nil {
+			intradayAsOf = state.AsOf
+		}
 		if state != nil && state.StatDate == todayStart.Format("2006-01-02") && state.AsOf > todayStart.Unix() && state.AsOf < intradayEnd {
 			part, queryErr := sumScopedIntradayGrossQuota(ctx, todayStart.Format("2006-01-02"), state.AsOf, filter)
 			if queryErr != nil {
@@ -160,6 +191,7 @@ func sumAllUsedQuota(ctx context.Context, startTimestamp int64, endTimestamp int
 			}
 			quota += part
 		} else {
+			intradayFallback = true
 			part, queryErr := sumRawUsedQuota(ctx, usageQuotaRange{start: todayStart.Unix(), end: intradayEnd}, filter, false)
 			if queryErr != nil {
 				return 0, queryErr

@@ -21,7 +21,7 @@ For commercial licensing, please contact support@quantumnous.com
  */
 import type { StatusBadgeProps } from '@/components/status-badge'
 
-import type { LogStatistics, LogCategory } from './types'
+import type { GetLogsResponse, LogStatistics, LogCategory } from './types'
 
 // ============================================================================
 // Default Values
@@ -39,9 +39,11 @@ export const DEFAULT_LOG_STATS: LogStatistics = {
 /**
  * Default empty logs data
  */
-export const DEFAULT_LOGS_DATA = {
+export const DEFAULT_LOGS_DATA: NonNullable<GetLogsResponse['data']> = {
   items: [],
   total: 0,
+  page_size: 0,
+  has_more: false,
 }
 
 // ============================================================================

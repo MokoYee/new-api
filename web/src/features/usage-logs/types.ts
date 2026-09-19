@@ -542,6 +542,8 @@ export interface GetLogsParams {
   group?: string
   request_id?: string
   upstream_request_id?: string
+  cursor_mode?: number
+  cursor?: string
 }
 
 export interface GetLogsResponse {
@@ -554,10 +556,12 @@ export interface GetLogsResponse {
       | TaskLog[]
       | MaterialLog[]
       | SeedanceTaskLog[]
-    total: number
-    page: number
+    total?: number
+    page?: number
     page_size: number
     summary?: SeedanceTaskSummary
+    has_more?: boolean
+    next_cursor?: string
   }
 }
 
@@ -775,6 +779,8 @@ export interface FetchLogsConfig {
   pageSize: number
   searchParams: Record<string, unknown>
   columnFilters: Array<{ id: string; value: unknown }>
+  cursor?: string
+  cursorMode?: boolean
 }
 
 // ============================================================================

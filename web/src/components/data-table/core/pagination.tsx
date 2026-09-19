@@ -41,6 +41,66 @@ type DataTablePaginationProps<TData> = {
   compact?: boolean
 }
 
+export type CursorPaginationProps = {
+  hasMore: boolean
+  canPrevious: boolean
+  pageSize: number
+  onNext: () => void
+  onPrevious: () => void
+  onPageSizeChange: (pageSize: number) => void
+}
+
+export function CursorPagination(props: CursorPaginationProps) {
+  const { t } = useTranslation()
+  return (
+    <div className='@container/pagination flex min-w-0 items-center justify-end overflow-clip'>
+      <div className='flex min-w-0 shrink-0 items-center gap-2 @xl/pagination:gap-3'>
+        <p className='text-muted-foreground/80 hidden text-sm font-medium whitespace-nowrap @2xl/pagination:block'>
+          {t('Rows per page')}
+        </p>
+        <Select
+          items={PAGE_SIZE_SELECT_ITEMS}
+          value={`${props.pageSize}`}
+          onValueChange={(value) => props.onPageSizeChange(Number(value))}
+        >
+          <SelectTrigger className='text-foreground h-8 w-[64px] font-medium tabular-nums sm:w-[70px]'>
+            <SelectValue placeholder={props.pageSize} />
+          </SelectTrigger>
+          <SelectContent side='top' alignItemWithTrigger={false}>
+            <SelectGroup>
+              {PAGE_SIZE_OPTIONS.map((pageSize) => (
+                <SelectItem key={pageSize} value={`${pageSize}`}>
+                  {pageSize}
+                </SelectItem>
+              ))}
+            </SelectGroup>
+          </SelectContent>
+        </Select>
+        <div className='flex items-center gap-1 @lg/pagination:gap-1.5'>
+          <Button
+            variant='outline'
+            className='text-muted-foreground hover:text-foreground disabled:text-muted-foreground/50 size-8 p-0'
+            onClick={props.onPrevious}
+            disabled={!props.canPrevious}
+          >
+            <span className='sr-only'>{t('Go to previous page')}</span>
+            <ChevronLeftIcon className='h-4 w-4' />
+          </Button>
+          <Button
+            variant='outline'
+            className='text-muted-foreground hover:text-foreground disabled:text-muted-foreground/50 size-8 p-0'
+            onClick={props.onNext}
+            disabled={!props.hasMore}
+          >
+            <span className='sr-only'>{t('Go to next page')}</span>
+            <ChevronRightIcon className='h-4 w-4' />
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 const PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50, 100] as const
 const PAGE_SIZE_SELECT_ITEMS = PAGE_SIZE_OPTIONS.map((pageSize) => ({
   value: `${pageSize}`,

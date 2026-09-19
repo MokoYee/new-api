@@ -329,6 +329,8 @@ export async function fetchLogsByCategory(
     pageSize,
     searchParams,
     columnFilters,
+    cursor,
+    cursorMode,
   } = config
 
   if (logCategory === 'seedance') {
@@ -371,6 +373,10 @@ export async function fetchLogsByCategory(
       columnFilters,
       dataScope,
     })
+    if (cursorMode) {
+      params.cursor_mode = 1
+      if (cursor) params.cursor = cursor
+    }
     if (dataScope === 'all') return await getAllLogs(params)
     if (dataScope === 'managed') return await getManagedLogs(params)
     return await getUserLogs(params)
