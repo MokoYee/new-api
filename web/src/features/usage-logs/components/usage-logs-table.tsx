@@ -107,8 +107,9 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const isMobile = useMediaQuery('(max-width: 640px)')
   const searchParams = route.useSearch()
   const useCursor = logCategory === 'common'
-  const [cursor, setCursor] = useState('')
-  const [cursorHistory, setCursorHistory] = useState<string[]>([])
+  const [cursorPages, setCursorPages] = useState<string[]>([''])
+  const [cursorPageIndex, setCursorPageIndex] = useState(0)
+  const cursor = cursorPages[cursorPageIndex] ?? ''
 
   const {
     columnFilters,
@@ -161,8 +162,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   )
   useEffect(() => {
     if (!useCursor) return
-    setCursor('')
-    setCursorHistory([])
+    setCursorPages([''])
+    setCursorPageIndex(0)
   }, [cursorFilterKey, useCursor])
 
   const { data, isLoading, isFetching } = useQuery({
@@ -218,21 +219,43 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const isLoadingData = isLoading || (isFetching && !data)
 
   const tablePagination = useCursor
-    ? { pageIndex: cursorHistory.length, pageSize: pagination.pageSize }
+    ? { pageIndex: cursorPageIndex, pageSize: pagination.pageSize }
     : pagination
   const handlePaginationChange = useCursor
     ? (updater: Parameters<typeof onPaginationChange>[0]) => {
         const next =
           typeof updater === 'function' ? updater(tablePagination) : updater
         if (next.pageSize !== pagination.pageSize) {
-          setCursor('')
-          setCursorHistory([])
+          setCursorPages([''])
+          setCursorPageIndex(0)
           onPaginationChange({ pageIndex: 0, pageSize: next.pageSize })
         }
       }
     : onPaginationChange
   const nextCursor = data?.next_cursor ?? ''
   const hasMore = data?.has_more === true
+  const canLoadNextCursor = hasMore && !isFetching
+  const currentCursorPage = cursorPageIndex + 1
+  const cursorPageCount =
+    cursorPages.length +
+    (cursorPageIndex === cursorPages.length - 1 && canLoadNextCursor ? 1 : 0)
+  const goToCursorPage = (page: number) => {
+    const targetIndex = page - 1
+    if (targetIndex >= 0 && targetIndex < cursorPages.length) {
+      setCursorPageIndex(targetIndex)
+      return
+    }
+    if (
+      targetIndex !== cursorPages.length ||
+      cursorPageIndex !== cursorPages.length - 1 ||
+      !canLoadNextCursor ||
+      !nextCursor
+    ) {
+      return
+    }
+    setCursorPages((pages) => [...pages, nextCursor])
+    setCursorPageIndex(targetIndex)
+  }
 
   const { table } = useDataTable({
     data: logs as Record<string, unknown>[],
@@ -296,25 +319,15 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       cursorPagination={
         useCursor
           ? {
-              hasMore,
-              canPrevious: cursorHistory.length > 0,
+              currentPage: currentCursorPage,
+              pageCount: cursorPageCount,
               pageSize: pagination.pageSize,
-              onNext: () => {
-                if (!nextCursor) return
-                setCursorHistory((history) => [...history, cursor])
-                setCursor(nextCursor)
-              },
-              onPrevious: () => {
-                setCursorHistory((history) => {
-                  const nextHistory = [...history]
-                  const previousCursor = nextHistory.pop() ?? ''
-                  setCursor(previousCursor)
-                  return nextHistory
-                })
-              },
+              onNext: () => goToCursorPage(currentCursorPage + 1),
+              onPrevious: () => goToCursorPage(currentCursorPage - 1),
+              onPageChange: goToCursorPage,
               onPageSizeChange: (pageSize) => {
-                setCursor('')
-                setCursorHistory([])
+                setCursorPages([''])
+                setCursorPageIndex(0)
                 onPaginationChange({ pageIndex: 0, pageSize })
               },
             }

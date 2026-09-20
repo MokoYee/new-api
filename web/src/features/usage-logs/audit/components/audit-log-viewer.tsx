@@ -37,9 +37,11 @@ function getDefaultAuditRange() {
   const now = new Date()
   const start = new Date(now)
   start.setHours(0, 0, 0, 0)
+  const end = new Date(now)
+  end.setHours(23, 59, 59, 999)
   return {
     start_timestamp: Math.floor(start.getTime() / 1000),
-    end_timestamp: Math.floor(now.getTime() / 1000),
+    end_timestamp: Math.floor(end.getTime() / 1000),
   }
 }
 
@@ -57,8 +59,9 @@ export function AuditLogViewer(props: {
     ...getDefaultAuditRange(),
   }))
   const [tokenScope, setTokenScope] = useState('all')
-  const [cursor, setCursor] = useState('')
-  const [cursorHistory, setCursorHistory] = useState<string[]>([])
+  const [cursorPages, setCursorPages] = useState<string[]>([''])
+  const [cursorPageIndex, setCursorPageIndex] = useState(0)
+  const cursor = cursorPages[cursorPageIndex] ?? ''
   const params = { ...filters, cursor_mode: 1, cursor: cursor || undefined }
   if (props.accessOnly) params.category = 'access_token'
   if (tokenScope === 'current') params.token_ref = props.currentTokenRef
@@ -97,20 +100,20 @@ export function AuditLogViewer(props: {
         : EMPTY_LOGS,
     getRowId: (entry) => entry.event_id,
     pagination: {
-      pageIndex: cursorHistory.length,
+      pageIndex: cursorPageIndex,
       pageSize: filters.page_size,
     },
     onPaginationChange: (updater) => {
       if (query.isFetching || query.isError || invalidRange || !canQuery) return
       setFilters((previous) => {
         const current = {
-          pageIndex: cursorHistory.length,
+          pageIndex: cursorPageIndex,
           pageSize: previous.page_size,
         }
         const next = typeof updater === 'function' ? updater(current) : updater
         if (next.pageSize !== previous.page_size) {
-          setCursor('')
-          setCursorHistory([])
+          setCursorPages([''])
+          setCursorPageIndex(0)
         }
         return { ...previous, p: 1, page_size: next.pageSize }
       })
@@ -121,12 +124,35 @@ export function AuditLogViewer(props: {
     manualPagination: true,
   })
   const update = (patch: Partial<AuditFilters>) => {
-    setCursor('')
-    setCursorHistory([])
+    setCursorPages([''])
+    setCursorPageIndex(0)
     setFilters((previous) => ({ ...previous, ...patch, p: 1 }))
   }
 
   const nextCursor = query.data?.next_cursor ?? ''
+  const hasMore = query.data?.has_more === true
+  const canLoadNextCursor = hasMore && !query.isFetching
+  const currentCursorPage = cursorPageIndex + 1
+  const cursorPageCount =
+    cursorPages.length +
+    (cursorPageIndex === cursorPages.length - 1 && canLoadNextCursor ? 1 : 0)
+  const goToCursorPage = (page: number) => {
+    const targetIndex = page - 1
+    if (targetIndex >= 0 && targetIndex < cursorPages.length) {
+      setCursorPageIndex(targetIndex)
+      return
+    }
+    if (
+      targetIndex !== cursorPages.length ||
+      cursorPageIndex !== cursorPages.length - 1 ||
+      !canLoadNextCursor ||
+      !nextCursor
+    ) {
+      return
+    }
+    setCursorPages((pages) => [...pages, nextCursor])
+    setCursorPageIndex(targetIndex)
+  }
 
   return (
     <div className='flex h-full min-h-0 flex-col'>
@@ -164,8 +190,8 @@ export function AuditLogViewer(props: {
               }}
               onReset={() => {
                 setTokenScope('all')
-                setCursor('')
-                setCursorHistory([])
+                setCursorPages([''])
+                setCursorPageIndex(0)
                 setFilters({
                   p: 1,
                   page_size: filters.page_size,
@@ -197,21 +223,12 @@ export function AuditLogViewer(props: {
           </div>
         }
         cursorPagination={{
-          hasMore: query.data?.has_more === true,
-          canPrevious: cursorHistory.length > 0,
+          currentPage: currentCursorPage,
+          pageCount: cursorPageCount,
           pageSize: filters.page_size,
-          onNext: () => {
-            if (!nextCursor) return
-            setCursorHistory((history) => [...history, cursor])
-            setCursor(nextCursor)
-          },
-          onPrevious: () => {
-            setCursorHistory((history) => {
-              const nextHistory = [...history]
-              setCursor(nextHistory.pop() ?? '')
-              return nextHistory
-            })
-          },
+          onNext: () => goToCursorPage(currentCursorPage + 1),
+          onPrevious: () => goToCursorPage(currentCursorPage - 1),
+          onPageChange: goToCursorPage,
           onPageSizeChange: (pageSize) => update({ page_size: pageSize }),
         }}
       />

@@ -106,8 +106,9 @@ func GetAuditLogs(c *gin.Context) {
 	if filter.StartTimestamp == 0 && filter.EndTimestamp == 0 {
 		now := time.Now()
 		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+		end := start.AddDate(0, 0, 1).Add(-time.Second)
 		filter.StartTimestamp = start.Unix()
-		filter.EndTimestamp = now.Unix()
+		filter.EndTimestamp = end.Unix()
 	}
 	cursorPage, err := model.GetAuditLogsCursor(filter, c.Query("cursor"), page.GetPageSize(), viewerRole)
 	if err != nil {

@@ -42,16 +42,45 @@ type DataTablePaginationProps<TData> = {
 }
 
 export type CursorPaginationProps = {
-  hasMore: boolean
-  canPrevious: boolean
+  currentPage: number
+  pageCount: number
   pageSize: number
   onNext: () => void
   onPrevious: () => void
+  onPageChange: (page: number) => void
   onPageSizeChange: (pageSize: number) => void
+}
+
+function getCursorPageNumbers(
+  currentPage: number,
+  pageCount: number
+): Array<number | '...'> {
+  const maxVisibleNumbers = 5
+  if (pageCount <= maxVisibleNumbers) {
+    return Array.from({ length: pageCount }, (_, index) => index + 1)
+  }
+
+  let start = Math.max(2, currentPage - 1)
+  let end = Math.min(pageCount - 1, currentPage + 1)
+  if (currentPage <= 3) {
+    start = 2
+    end = 4
+  } else if (currentPage >= pageCount - 2) {
+    start = pageCount - 3
+    end = pageCount - 1
+  }
+
+  const pages: Array<number | '...'> = [1]
+  if (start > 2) pages.push('...')
+  for (let page = start; page <= end; page += 1) pages.push(page)
+  if (end < pageCount - 1) pages.push('...')
+  pages.push(pageCount)
+  return pages
 }
 
 export function CursorPagination(props: CursorPaginationProps) {
   const { t } = useTranslation()
+  const pageNumbers = getCursorPageNumbers(props.currentPage, props.pageCount)
   return (
     <div className='@container/pagination flex min-w-0 items-center justify-end overflow-clip'>
       <div className='flex min-w-0 shrink-0 items-center gap-2 @xl/pagination:gap-3'>
@@ -81,16 +110,40 @@ export function CursorPagination(props: CursorPaginationProps) {
             variant='outline'
             className='text-muted-foreground hover:text-foreground disabled:text-muted-foreground/50 size-8 p-0'
             onClick={props.onPrevious}
-            disabled={!props.canPrevious}
+            disabled={props.currentPage <= 1}
           >
             <span className='sr-only'>{t('Go to previous page')}</span>
             <ChevronLeftIcon className='h-4 w-4' />
           </Button>
+          {pageNumbers.map((page, index) => (
+            <div key={page === '...' ? `cursor-gap-${index}` : page}>
+              {page === '...' ? (
+                <span className='text-muted-foreground/60 px-0.5 text-sm @lg/pagination:px-1'>
+                  ...
+                </span>
+              ) : (
+                <Button
+                  variant={props.currentPage === page ? 'default' : 'outline'}
+                  className={cn(
+                    'h-8 min-w-8 px-2 tabular-nums',
+                    props.currentPage === page
+                      ? 'font-semibold'
+                      : 'text-muted-foreground hover:text-foreground'
+                  )}
+                  onClick={() => props.onPageChange(page)}
+                  aria-label={t('Go to page {{page}}', { page })}
+                  aria-current={props.currentPage === page ? 'page' : undefined}
+                >
+                  {page}
+                </Button>
+              )}
+            </div>
+          ))}
           <Button
             variant='outline'
             className='text-muted-foreground hover:text-foreground disabled:text-muted-foreground/50 size-8 p-0'
             onClick={props.onNext}
-            disabled={!props.hasMore}
+            disabled={props.currentPage >= props.pageCount}
           >
             <span className='sr-only'>{t('Go to next page')}</span>
             <ChevronRightIcon className='h-4 w-4' />

@@ -430,6 +430,14 @@ it('filters own access history by result, generation and time and resets paginat
     },
   })
   renderViewer()
+  await waitFor(() => expect(get).toHaveBeenCalled())
+  const expectedEnd = new Date()
+  expectedEnd.setHours(23, 59, 59, 999)
+  expect(get.mock.calls[0][1]?.params).toEqual(
+    expect.objectContaining({
+      end_timestamp: Math.floor(expectedEnd.getTime() / 1000),
+    })
+  )
   const user = userEvent.setup()
   await waitFor(() =>
     expect(
