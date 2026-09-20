@@ -533,6 +533,40 @@ it('shows the quota target and committed balances before operator information', 
   expect(copy).toHaveBeenCalledWith('42')
 })
 
+it('hides the empty operation audit section for a redacted quota record', async () => {
+  const { dialog } = await openDetails({
+    ...entry,
+    category: 'quota',
+    action: 'user.quota_add',
+    actor_role: 0,
+    auth_method: '',
+    ip: '',
+    user_agent: '',
+    method: '',
+    route: '',
+    status: 0,
+    request_id: '',
+    other: {
+      op: {
+        action: 'user.quota_add',
+        params: {
+          target_user_id: 653,
+          target_username: 'yjy',
+          requested_quota: 4_162_050,
+          from: 48_518_500,
+          to: 44_356_450,
+        },
+      },
+    },
+  })
+
+  expect(within(dialog).getByText('Quota adjustment details')).toBeVisible()
+  expect(
+    within(dialog).queryByText('Operation Audit Info')
+  ).not.toBeInTheDocument()
+  expect(within(dialog).queryByText('Request')).not.toBeInTheDocument()
+})
+
 it('shows failed quota attempts without claiming a balance change', async () => {
   const { dialog } = await openDetails({
     ...entry,
