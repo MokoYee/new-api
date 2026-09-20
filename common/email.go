@@ -130,7 +130,11 @@ func SendEmail(subject string, receiver string, content string) error {
 	}
 	err = client.Quit()
 	if err != nil {
-		SysError(fmt.Sprintf("failed to send email to %s: %v", receiver, err))
+		maskedReceivers := make([]string, 0, len(to))
+		for _, address := range to {
+			maskedReceivers = append(maskedReceivers, MaskEmail(strings.TrimSpace(address)))
+		}
+		SysError(fmt.Sprintf("failed to send email to %s: %v", strings.Join(maskedReceivers, ";"), err))
 	}
 	return err
 }

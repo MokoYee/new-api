@@ -3,17 +3,21 @@ package service
 import (
 	"errors"
 	"fmt"
+	"math"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/types"
 
@@ -431,6 +435,125 @@ func PostConsumeQuota(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQu
 	return err
 }
 
+// QuotaWarningAmountToQuota converts the user-facing amount in the current
+// system display unit into the internal quota unit used by billing.
+func QuotaWarningAmountToQuota(amount float64) (int, error) {
+	if amount <= 0 || math.IsNaN(amount) || math.IsInf(amount, 0) {
+		return 0, errors.New("quota warning amount must be a positive finite number")
+	}
+	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
+		return common.WalletQuotaFromDecimalStrict(decimal.NewFromFloat(amount))
+	}
+	rate := operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)
+	if rate <= 0 || math.IsNaN(rate) || math.IsInf(rate, 0) {
+		return 0, errors.New("quota warning currency exchange rate is invalid")
+	}
+	return common.WalletQuotaFromDecimalStrict(
+		decimal.NewFromFloat(amount).
+			Div(decimal.NewFromFloat(rate)).
+			Mul(decimal.NewFromFloat(common.QuotaPerUnit)),
+	)
+}
+
+func quotaWarningThresholdInQuota(userSetting dto.UserSetting) int {
+	if userSetting.QuotaWarningThreshold == 0 {
+		return common.QuotaRemindThreshold
+	}
+	threshold, err := QuotaWarningAmountToQuota(userSetting.QuotaWarningThreshold)
+	if err != nil {
+		return common.QuotaRemindThreshold
+	}
+	return threshold
+}
+
+func quotaNotifyLogTarget(userEmail string, userSetting dto.UserSetting) string {
+	notifyType := userSetting.NotifyType
+	if notifyType == "" {
+		notifyType = dto.NotifyTypeEmail
+	}
+	switch notifyType {
+	case dto.NotifyTypeEmail:
+		target := userSetting.NotificationEmail
+		if target == "" {
+			target = userEmail
+		}
+		addresses := strings.Split(target, ";")
+		masked := make([]string, 0, len(addresses))
+		for _, address := range addresses {
+			address = strings.TrimSpace(address)
+			if address != "" {
+				masked = append(masked, common.MaskEmail(address))
+			}
+		}
+		return strings.Join(masked, ";")
+	case dto.NotifyTypeWebhook:
+		return quotaNotifyURLOrigin(userSetting.WebhookUrl)
+	case dto.NotifyTypeBark:
+		return quotaNotifyURLOrigin(userSetting.BarkUrl)
+	case dto.NotifyTypeGotify:
+		if userSetting.GotifyToken == "" {
+			return ""
+		}
+		return quotaNotifyURLOrigin(userSetting.GotifyUrl)
+	}
+	return ""
+}
+
+func quotaNotifyURLOrigin(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return ""
+	}
+	return parsed.Scheme + "://" + parsed.Host
+}
+
+func quotaNotifySafeError(err error, userEmail string, userSetting dto.UserSetting) string {
+	if err == nil {
+		return ""
+	}
+	message := err.Error()
+	for _, addresses := range []string{userEmail, userSetting.NotificationEmail} {
+		for _, address := range strings.Split(addresses, ";") {
+			address = strings.TrimSpace(address)
+			if address != "" {
+				message = strings.ReplaceAll(message, address, common.MaskEmail(address))
+			}
+		}
+	}
+	return common.MaskSensitiveInfo(message)
+}
+
+func logQuotaNotifyDelivery(userID int, userEmail, billingSource, subject string, userSetting dto.UserSetting, err error) {
+	notifyType := userSetting.NotifyType
+	if notifyType == "" {
+		notifyType = dto.NotifyTypeEmail
+	}
+	language := strings.TrimSpace(userSetting.Language)
+	if language == "" {
+		language = i18n.DefaultLang
+	}
+	target := quotaNotifyLogTarget(userEmail, userSetting)
+
+	message := fmt.Sprintf(
+		"quota_notify_delivery user_id=%d billing_source=%q notify_type=%q language=%q subject=%q target=%q",
+		userID,
+		billingSource,
+		notifyType,
+		language,
+		subject,
+		target,
+	)
+	if err != nil {
+		common.SysError(fmt.Sprintf("%s result=%q error=%q", message, "failed", quotaNotifySafeError(err, userEmail, userSetting)))
+		return
+	}
+	if target == "" {
+		common.SysLog(fmt.Sprintf("%s result=%q", message, "skipped"))
+		return
+	}
+	common.SysLog(fmt.Sprintf("%s result=%q", message, "success"))
+}
+
 func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int, sendEmail bool) (result postConsumeQuotaResult, err error) {
 
 	// 1) Consume from wallet quota OR subscription item
@@ -482,25 +605,17 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int) {
 	gopool.Go(func() {
 		userSetting := relayInfo.UserSetting
-		threshold := common.QuotaRemindThreshold
-		if userSetting.QuotaWarningThreshold != 0 {
-			threshold = int(userSetting.QuotaWarningThreshold)
-		}
+		threshold := quotaWarningThresholdInQuota(userSetting)
 
-		//noMoreQuota := userCache.Quota-(quota+preConsumedQuota) <= 0
-		quotaTooLow := false
 		consumeQuota := quota + preConsumedQuota
-		if relayInfo.UserQuota-consumeQuota < threshold {
-			quotaTooLow = true
-		}
-		if quotaTooLow {
-			prompt := "您的额度即将用尽"
+		remainingQuota := relayInfo.UserQuota - consumeQuota
+		if remainingQuota < threshold {
+			language := userSetting.Language
+			prompt := i18n.Translate(language, i18n.MsgQuotaWarningSubject)
 			topUpLink := PaymentReturnURL("/wallet")
 
 			// 根据通知方式生成不同的内容格式
 			var content string
-			var values []any
-
 			notifyType := userSetting.NotifyType
 			if notifyType == "" {
 				notifyType = dto.NotifyTypeEmail
@@ -508,21 +623,23 @@ func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, quota int, preCon
 
 			if notifyType == dto.NotifyTypeBark {
 				// Bark推送使用简短文本，不支持HTML
-				content = "{{value}}，剩余额度：{{value}}，请及时充值"
-				values = []any{prompt, logger.FormatQuota(relayInfo.UserQuota)}
+				content = i18n.Translate(language, i18n.MsgQuotaWarningPushBody, map[string]any{
+					"Balance": logger.FormatQuota(remainingQuota),
+				})
 			} else if notifyType == dto.NotifyTypeGotify {
-				content = "{{value}}，当前剩余额度为 {{value}}，请及时充值。"
-				values = []any{prompt, logger.FormatQuota(relayInfo.UserQuota)}
+				content = i18n.Translate(language, i18n.MsgQuotaWarningPushBody, map[string]any{
+					"Balance": logger.FormatQuota(remainingQuota),
+				})
 			} else {
 				// 默认内容格式，适用于Email和Webhook（支持HTML）
-				content = "{{value}}，当前剩余额度为 {{value}}，为了不影响您的使用，请及时充值。<br/>充值链接：<a href='{{value}}'>{{value}}</a>"
-				values = []any{prompt, logger.FormatQuota(relayInfo.UserQuota), topUpLink, topUpLink}
+				content = i18n.Translate(language, i18n.MsgQuotaWarningEmailBody, map[string]any{
+					"Balance":   logger.FormatQuota(remainingQuota),
+					"TopUpLink": topUpLink,
+				})
 			}
 
-			err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values))
-			if err != nil {
-				common.SysError(fmt.Sprintf("failed to send quota notify to user %d: %s", relayInfo.UserId, err.Error()))
-			}
+			err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, nil))
+			logQuotaNotifyDelivery(relayInfo.UserId, relayInfo.UserEmail, BillingSourceWallet, prompt, relayInfo.UserSetting, err)
 		}
 	})
 }
@@ -537,10 +654,7 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 		}
 
 		userSetting := relayInfo.UserSetting
-		threshold := common.QuotaRemindThreshold
-		if userSetting.QuotaWarningThreshold != 0 {
-			threshold = int(userSetting.QuotaWarningThreshold)
-		}
+		threshold := quotaWarningThresholdInQuota(userSetting)
 
 		usedAfter := relayInfo.SubscriptionAmountUsedAfterPreConsume + relayInfo.SubscriptionPostDelta
 		remaining := relayInfo.SubscriptionAmountTotal - usedAfter
@@ -548,29 +662,32 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 			return
 		}
 
-		prompt := "您的订阅额度即将用尽"
+		language := userSetting.Language
+		prompt := i18n.Translate(language, i18n.MsgSubscriptionQuotaWarningSubject)
 		topUpLink := PaymentReturnURL("/wallet")
 
 		var content string
-		var values []any
 		notifyType := userSetting.NotifyType
 		if notifyType == "" {
 			notifyType = dto.NotifyTypeEmail
 		}
 
 		if notifyType == dto.NotifyTypeBark {
-			content = "{{value}}，剩余额度：{{value}}，请及时充值"
-			values = []any{prompt, logger.FormatQuota(int(remaining))}
+			content = i18n.Translate(language, i18n.MsgQuotaWarningPushBody, map[string]any{
+				"Balance": logger.FormatQuota(int(remaining)),
+			})
 		} else if notifyType == dto.NotifyTypeGotify {
-			content = "{{value}}，当前剩余额度为 {{value}}，请及时充值。"
-			values = []any{prompt, logger.FormatQuota(int(remaining))}
+			content = i18n.Translate(language, i18n.MsgQuotaWarningPushBody, map[string]any{
+				"Balance": logger.FormatQuota(int(remaining)),
+			})
 		} else {
-			content = "{{value}}，当前剩余额度为 {{value}}，为了不影响您的使用，请及时充值。<br/>充值链接：<a href='{{value}}'>{{value}}</a>"
-			values = []any{prompt, logger.FormatQuota(int(remaining)), topUpLink, topUpLink}
+			content = i18n.Translate(language, i18n.MsgQuotaWarningEmailBody, map[string]any{
+				"Balance":   logger.FormatQuota(int(remaining)),
+				"TopUpLink": topUpLink,
+			})
 		}
 
-		if err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values)); err != nil {
-			common.SysError(fmt.Sprintf("failed to send subscription quota notify to user %d: %s", relayInfo.UserId, err.Error()))
-		}
+		err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, nil))
+		logQuotaNotifyDelivery(relayInfo.UserId, relayInfo.UserEmail, BillingSourceSubscription, prompt, relayInfo.UserSetting, err)
 	})
 }

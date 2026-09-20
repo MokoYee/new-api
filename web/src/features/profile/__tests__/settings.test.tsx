@@ -86,7 +86,7 @@ describe('user settings saves across profile and security', () => {
     await updateUserSettings({ record_ip_log: true })
     expect(put).toHaveBeenCalledWith('/api/user/setting', {
       notify_type: 'email',
-      quota_warning_threshold: 500000,
+      quota_warning_threshold: 1,
       notification_email: '',
       webhook_url: '',
       webhook_secret: '',
@@ -180,7 +180,9 @@ describe('user settings saves across profile and security', () => {
       screen.queryByRole('switch', { name: 'Record IP Address' })
     ).not.toBeInTheDocument()
     fireEvent.change(
-      screen.getByRole('spinbutton', { name: 'Quota Warning Threshold' }),
+      screen.getByRole('spinbutton', {
+        name: 'Quota Warning Threshold (USD)',
+      }),
       { target: { value: '2700' } }
     )
     fireEvent.click(screen.getByRole('button', { name: 'Save Settings' }))
