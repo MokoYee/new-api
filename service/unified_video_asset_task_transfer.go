@@ -83,8 +83,11 @@ func ReuploadUnifiedVideoAssetsForTask(ctx context.Context, userID, tokenID, tar
 		return nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel is currently unavailable.", http.StatusConflict, err)
 	}
 
-	transferContext := WithUnifiedVideoMaterialUpstreamLogging(ctx, "TaskAssetTransfer")
 	requestID = strings.TrimSpace(requestID)
+	if requestID != "" {
+		ctx = context.WithValue(ctx, common.RequestIdKey, requestID)
+	}
+	transferContext := WithUnifiedVideoMaterialUpstreamLogging(ctx, "TaskAssetTransfer")
 	results := make(map[string]string, len(uniqueSources))
 	var resultMu sync.Mutex
 	var firstErr *UnifiedVideoMaterialError
@@ -126,7 +129,7 @@ func ReuploadUnifiedVideoAssetsForTask(ctx context.Context, userID, tokenID, tar
 }
 
 func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, source *model.VideoAsset, targetTokenID int, library *resolvedVideoMaterialLibrary, requestID string) (*videoMaterialAssetBinding, *model.VideoAsset, *UnifiedVideoMaterialError) {
-	logTaskVideoAssetTransfer(ctx, requestID, source, targetTokenID, channel, "started", "", "")
+	logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, "started", "", "")
 	if source.ID > 0 {
 		if err := model.TouchVideoAsset(source.ID); err != nil {
 			return nil, nil, unifiedVideoMaterialStorageError("asset_binding_touch_failed", "The source asset binding could not be updated. Please try again later.", err)
@@ -146,10 +149,10 @@ func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Cha
 		if transferErr.Code == "asset_repair_in_progress" {
 			result = "in_progress"
 		}
-		logTaskVideoAssetTransfer(ctx, requestID, source, targetTokenID, channel, result, "", transferErr.Code)
+		logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, result, "", transferErr.Code)
 		return nil, probe, transferErr
 	}
-	logTaskVideoAssetTransfer(ctx, requestID, source, targetTokenID, channel, "completed", binding.UpstreamAssetID, "")
+	logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, "completed", binding.UpstreamAssetID, "")
 	return binding, probe, nil
 }
 
@@ -337,7 +340,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 			}
 			created, adapterErr := createVideoMaterialAssetWithRetry(ctx, adapter, channel, resolvedInput)
 			if adapterErr != nil && isTaskVideoAssetTransferRateLimit(adapterErr) {
-				logTaskVideoAssetTransfer(ctx, requestID, source, targetTokenID, channel, "retry", adapterErr.UpstreamCode, "rate_limited")
+				logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, "retry", adapterErr.UpstreamCode, "rate_limited")
 				if retryErr := waitTaskVideoAssetTransferRetry(ctx); retryErr != nil {
 					_, _ = model.ReleaseVideoAssetBindingLease(claimed.ID, owner)
 					return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset channel is busy. Please retry the video task later.", http.StatusConflict, retryErr)
@@ -749,12 +752,12 @@ func waitTaskVideoAssetTransferRetry(ctx context.Context) error {
 	}
 }
 
-func logTaskVideoAssetTransfer(ctx context.Context, requestID string, source *model.VideoAsset, targetTokenID int, channel *model.Channel, result, upstreamAssetID, reason string) {
+func logTaskVideoAssetTransfer(ctx context.Context, source *model.VideoAsset, targetTokenID int, channel *model.Channel, result, upstreamAssetID, reason string) {
 	if source == nil || channel == nil {
 		return
 	}
 	logger.LogInfo(ctx, fmt.Sprintf(
-		"video_asset_transfer request_id=%q source_token_id=%d target_token_id=%d public_asset_id=%q source_channel_id=%d target_channel_id=%d result=%q upstream_asset_id=%q reason=%q",
-		requestID, source.TokenID, targetTokenID, model.NormalizeVideoAssetID(source.PublicAssetID), source.ChannelID, channel.Id, result, model.NormalizeVideoAssetID(upstreamAssetID), reason,
+		"video_asset_transfer source_token_id=%d target_token_id=%d public_asset_id=%q source_channel_id=%d target_channel_id=%d result=%q upstream_asset_id=%q reason=%q",
+		source.TokenID, targetTokenID, model.NormalizeVideoAssetID(source.PublicAssetID), source.ChannelID, channel.Id, result, model.NormalizeVideoAssetID(upstreamAssetID), reason,
 	))
 }

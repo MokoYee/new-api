@@ -655,7 +655,7 @@ func TestUpdateVideoSingleTaskLogsCorrelatedPollingLifecycle(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(output, "video_upstream_request "))
 	assert.Equal(t, 1, strings.Count(output, "video_upstream_response "))
 	assert.Equal(t, 1, strings.Count(output, "video_task_poll_response "))
-	assert.Contains(t, output, `origin_request_id="req_task_public_log"`)
+	assert.NotContains(t, output, `origin_request_id=`)
 	assert.Contains(t, output, `public_task_id="task_public_log"`)
 	assert.Contains(t, output, `upstream_task_id="task_upstream_log"`)
 	assert.Contains(t, output, `channel_id=402 channel_name="polling_log_channel"`)

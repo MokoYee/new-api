@@ -322,8 +322,8 @@ func writeUnifiedVideoMaterialError(c *gin.Context, action, version string, mate
 			internalDetail = internalCause.Error()
 		}
 		logger.LogWarn(c, fmt.Sprintf(
-			"material_internal_error request_id=%q token_id=%d action=%q code=%q error=%q",
-			c.GetString(common.RequestIdKey), c.GetInt("token_id"), action, materialErr.Code, internalDetail,
+			"material_internal_error token_id=%d action=%q code=%q error=%q",
+			c.GetInt("token_id"), action, materialErr.Code, internalDetail,
 		))
 	}
 	metadata.Error = &dto.VolcArkResponseError{Code: publicCode, Message: publicMessage}

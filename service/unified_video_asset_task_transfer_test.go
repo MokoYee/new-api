@@ -35,6 +35,7 @@ import (
 
 func TestReuploadUnifiedVideoAssetsForTaskUsesTargetChannelWithoutMutatingSource(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
+	logBuffer := captureVideoMaterialTestLogs(t)
 	var createCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets" {
@@ -74,6 +75,9 @@ func TestReuploadUnifiedVideoAssetsForTaskUsesTargetChannelWithoutMutatingSource
 	assert.Equal(t, model.VideoAssetProviderSeedanceBearer, source.Provider)
 	assert.Equal(t, "source-upstream", source.UpstreamAssetID)
 	assert.Equal(t, 2303, source.ChannelID)
+	transferLine := lastVideoMaterialLogLine(t, logBuffer.String(), "video_asset_transfer")
+	assert.Contains(t, logBuffer.String(), `| request-cross-token | video_asset_transfer`)
+	assert.NotContains(t, transferLine, `request_id=`)
 
 	reused, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2304, 2301, []*model.VideoAsset{source}, "request-cross-token-reuse")
 	require.Nil(t, materialErr)

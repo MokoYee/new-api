@@ -195,8 +195,8 @@ func persistUnifiedVideoMaterialUpstreamRegion(ctx context.Context, channel *mod
 	}
 	if err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf(
-			"material region projection initialization failed trace_id=%s channel_id=%d provider=%q error=%q",
-			requestIDFromContext(ctx), channel.Id, adapter.Provider(), err.Error(),
+			"material region projection initialization failed channel_id=%d provider=%q error=%q",
+			channel.Id, adapter.Provider(), err.Error(),
 		))
 	}
 }

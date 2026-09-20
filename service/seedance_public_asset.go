@@ -112,8 +112,8 @@ func validateSeedancePublicAssetForTask(
 	}
 	if private {
 		logger.LogInfo(ctx, fmt.Sprintf(
-			"seedance_public_asset_rejected request_id=%q channel_id=%d asset_id=%q reason=%q",
-			requestID, channel.Id, assetID, "known_private_asset",
+			"seedance_public_asset_rejected channel_id=%d asset_id=%q reason=%q",
+			channel.Id, assetID, "known_private_asset",
 		))
 		return seedancePublicAssetTaskNotFoundError(assetID, assetParam, requestID, nil)
 	}
@@ -183,8 +183,8 @@ func seedancePublicAssetCacheResult(ctx context.Context, materialLibraryID int, 
 		return nil, false
 	}
 	logger.LogInfo(ctx, fmt.Sprintf(
-		"seedance_public_asset_cache_hit request_id=%q material_library_id=%d asset_id=%q status=%q validation_expires_at=%d",
-		requestID, materialLibraryID, assetID, asset.Status, asset.ValidationExpiresAt,
+		"seedance_public_asset_cache_hit material_library_id=%d asset_id=%q status=%q validation_expires_at=%d",
+		materialLibraryID, assetID, asset.Status, asset.ValidationExpiresAt,
 	))
 	return cacheErr, true
 }
@@ -267,8 +267,8 @@ func verifyAndPersistSeedancePublicAsset(
 		return unifiedVideoMaterialStorageError("public_asset_state_save_failed", "The official public asset could not be verified. Please try again later.", err)
 	}
 	logger.LogInfo(ctx, fmt.Sprintf(
-		"seedance_public_asset_verified request_id=%q channel_id=%d provider=%q material_library_id=%d asset_id=%q valid_days=30",
-		strings.TrimSpace(requestID), channel.Id, record.Provider, record.MaterialLibraryID, assetID,
+		"seedance_public_asset_verified channel_id=%d provider=%q material_library_id=%d asset_id=%q valid_days=30",
+		channel.Id, record.Provider, record.MaterialLibraryID, assetID,
 	))
 	return nil
 }
