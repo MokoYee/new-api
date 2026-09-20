@@ -269,7 +269,17 @@ it('uses the shared log toolbar and opens details in a keyboard-accessible dialo
     },
   })
   renderViewer()
-  expect(screen.getByRole('button', { name: / ~ / })).toBeVisible()
+  const dateRange = screen.getByRole('button', { name: / ~ / })
+  expect(dateRange).toBeVisible()
+  expect(dateRange).toHaveClass('h-8')
+  const resultFilter = screen.getByRole('combobox', { name: 'Result' })
+  const tokenFilter = screen.getByRole('combobox', { name: 'Token scope' })
+  expect(
+    resultFilter.closest('[data-slot=input-group]')?.parentElement
+  ).toHaveClass('h-8')
+  expect(
+    tokenFilter.closest('[data-slot=input-group]')?.parentElement
+  ).toHaveClass('h-8')
   expect(screen.getByRole('button', { name: 'Search' })).toBeVisible()
   expect(
     await screen.findByRole('button', { name: 'Go to next page' })
