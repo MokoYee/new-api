@@ -37,6 +37,7 @@ export function HeaderLogo({
   logoLoaded,
   className,
 }: HeaderLogoProps) {
+  if (!src) return null
   return (
     <img
       src={src}

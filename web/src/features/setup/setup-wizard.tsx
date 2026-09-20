@@ -290,9 +290,10 @@ export function SetupWizard() {
       <div className='container mx-auto flex max-w-5xl flex-col gap-8 px-4 sm:px-6'>
         <div className='flex flex-col items-center gap-3'>
           <div className='relative h-12 w-12'>
-            {systemConfigLoading ? (
+            {systemConfigLoading && (
               <Skeleton className='absolute inset-0 rounded-full' />
-            ) : (
+            )}
+            {!systemConfigLoading && logo && (
               <img
                 src={logo}
                 alt={t('System logo')}
@@ -300,9 +301,8 @@ export function SetupWizard() {
               />
             )}
           </div>
-          {systemConfigLoading ? (
-            <Skeleton className='h-7 w-40' />
-          ) : (
+          {systemConfigLoading && <Skeleton className='h-7 w-40' />}
+          {!systemConfigLoading && systemName && (
             <h1 className='text-2xl font-semibold tracking-tight'>
               {t('Initialize')} {systemName}
             </h1>

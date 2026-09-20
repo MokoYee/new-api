@@ -22,6 +22,11 @@ import { StrictMode } from 'react'
 import ReactDOM from 'react-dom/client'
 
 import { installBuildMetadata } from '@/lib/build-metadata'
+import {
+  FALLBACK_LOGO,
+  sanitizeLogoUrl,
+  sanitizeSystemName,
+} from '@/lib/constants'
 import { applyFaviconToDom } from '@/lib/dom-utils'
 import '@/lib/dayjs'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
@@ -76,7 +81,8 @@ if (!rootElement) {
 ;(function initSystemBranding() {
   try {
     if (typeof window === 'undefined' || typeof document === 'undefined') return
-    const apply = (name: string) => {
+    const applyName = (value: unknown) => {
+      const name = sanitizeSystemName(value)
       document.title = name
       const metaTitle = document.querySelector(
         'meta[name="title"]'
@@ -85,8 +91,10 @@ if (!rootElement) {
     }
     // Cache-first
     const cached = readCachedStatus()
-    if (cached?.system_name) apply(cached.system_name as string)
-    if (cached?.logo) applyFaviconToDom(cached.logo as string)
+    const cachedName = sanitizeSystemName(cached?.system_name)
+    if (cachedName) applyName(cachedName)
+    const cachedLogo = sanitizeLogoUrl(cached?.logo)
+    if (cachedLogo) applyFaviconToDom(cachedLogo)
 
     // Background refresh through the shared cache. This primes ['status']
     // before React mounts, so the root guard and every status consumer reuse
@@ -95,8 +103,8 @@ if (!rootElement) {
     queryClient
       .ensureQueryData(statusQueryOptions)
       .then((s) => {
-        if (s?.system_name) apply(s.system_name as string)
-        if (s?.logo) applyFaviconToDom(s.logo as string)
+        applyName(s?.system_name)
+        applyFaviconToDom(sanitizeLogoUrl(s?.logo) || FALLBACK_LOGO)
       })
       .catch(() => {
         /* empty */

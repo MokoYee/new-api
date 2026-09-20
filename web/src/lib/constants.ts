@@ -21,8 +21,20 @@ For commercial licensing, please contact support@quantumnous.com
  */
 
 // System Configuration Defaults
-export const DEFAULT_SYSTEM_NAME = 'New API'
-export const DEFAULT_LOGO = '/logo.png'
+export const DEFAULT_SYSTEM_NAME = ''
+export const DEFAULT_LOGO = ''
+export const FALLBACK_LOGO = '/logo.png'
+
+export function sanitizeSystemName(value: unknown): string {
+  const name = typeof value === 'string' ? value.trim() : ''
+  return name.replaceAll(/[\s_-]+/g, '').toLowerCase() === 'newapi' ? '' : name
+}
+
+export function sanitizeLogoUrl(value: unknown): string {
+  const logo = typeof value === 'string' ? value.trim() : ''
+  const legacyPath = logo.split(/[?#]/, 1)[0]?.toLowerCase()
+  return legacyPath === '/logo.png' || legacyPath === '/favicon.ico' ? '' : logo
+}
 
 // LocalStorage Keys
 export const STORAGE_KEYS = {

@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useCallback } from 'react'
 
-import { DEFAULT_LOGO } from '@/lib/constants'
+import { DEFAULT_LOGO, FALLBACK_LOGO } from '@/lib/constants'
 import { applyFaviconToDom } from '@/lib/dom-utils'
 import { ensureStatus } from '@/lib/status-query'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -60,8 +60,16 @@ function preloadImage(
 export function useSystemConfig(options: UseSystemConfigOptions = {}) {
   const { autoLoad = false } = options
   const queryClient = useQueryClient()
-  const { config, loading, loadedLogoUrl, setLoadedLogoUrl, setLoading } =
-    useSystemConfigStore()
+  const {
+    config,
+    loading,
+    brandingResolved,
+    loadedLogoUrl,
+    setLoadedLogoUrl,
+    setLoading,
+  } = useSystemConfigStore()
+  const fallbackLogo = brandingResolved ? FALLBACK_LOGO : ''
+  const effectiveLogo = loading ? '' : config.logo || fallbackLogo
 
   // Load config from backend via the shared `/api/status` cache.
   // `ensureStatus` writes the mapped config into this store itself, so there is
@@ -84,7 +92,7 @@ export function useSystemConfig(options: UseSystemConfigOptions = {}) {
 
   // Preload logo image when URL changes
   useEffect(() => {
-    const { logo } = config
+    const logo = effectiveLogo
 
     // Skip if logo is already loaded
     if (!logo || logo === loadedLogoUrl) return
@@ -106,11 +114,12 @@ export function useSystemConfig(options: UseSystemConfigOptions = {}) {
       }
     )
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.logo, loadedLogoUrl, setLoadedLogoUrl])
+  }, [effectiveLogo, loadedLogoUrl, setLoadedLogoUrl])
 
   return {
     ...config,
+    logo: effectiveLogo,
     loading,
-    logoLoaded: config.logo === loadedLogoUrl && !!loadedLogoUrl,
+    logoLoaded: effectiveLogo === loadedLogoUrl && !!loadedLogoUrl,
   }
 }

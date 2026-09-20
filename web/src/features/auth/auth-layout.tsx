@@ -37,9 +37,8 @@ export function AuthLayout({ children }: AuthLayoutProps) {
         className='absolute top-4 left-4 z-10 flex items-center gap-2 transition-opacity hover:opacity-80 sm:top-8 sm:left-8'
       >
         <div className='relative h-8 w-8'>
-          {loading ? (
-            <Skeleton className='absolute inset-0 rounded-full' />
-          ) : (
+          {loading && <Skeleton className='absolute inset-0 rounded-full' />}
+          {!loading && logo && (
             <img
               src={logo}
               alt={t('Logo')}
@@ -47,9 +46,8 @@ export function AuthLayout({ children }: AuthLayoutProps) {
             />
           )}
         </div>
-        {loading ? (
-          <Skeleton className='h-6 w-24' />
-        ) : (
+        {loading && <Skeleton className='h-6 w-24' />}
+        {!loading && systemName && (
           <h1 className='text-xl font-medium'>{systemName}</h1>
         )}
       </Link>

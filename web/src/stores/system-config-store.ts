@@ -19,7 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
-import { DEFAULT_SYSTEM_NAME, DEFAULT_LOGO } from '@/lib/constants'
+import {
+  DEFAULT_SYSTEM_NAME,
+  DEFAULT_LOGO,
+  sanitizeLogoUrl,
+  sanitizeSystemName,
+} from '@/lib/constants'
 
 export type CurrencyDisplayType = 'USD' | 'CNY' | 'TOKENS' | 'CUSTOM'
 
@@ -88,8 +93,10 @@ export const DEFAULT_CUSTOMER_SERVICE_CONFIG: CustomerServiceConfig = {
 interface SystemConfigState {
   config: SystemConfig
   loading: boolean
+  brandingResolved: boolean
   loadedLogoUrl: string
   setConfig: (config: Partial<SystemConfig>) => void
+  setBrandingResolved: (resolved: boolean) => void
   setLoadedLogoUrl: (url: string) => void
   setLoading: (loading: boolean) => void
 }
@@ -108,15 +115,26 @@ export const useSystemConfigStore = create<SystemConfigState>()(
         customerService: { ...DEFAULT_CUSTOMER_SERVICE_CONFIG },
       },
       loading: true,
+      brandingResolved: false,
       loadedLogoUrl: DEFAULT_LOGO,
       setConfig: (newConfig) =>
         set((state) => {
           const currentCustomerService =
             state.config.customerService ?? DEFAULT_CUSTOMER_SERVICE_CONFIG
+          const systemName =
+            newConfig.systemName === undefined
+              ? state.config.systemName
+              : sanitizeSystemName(newConfig.systemName)
+          const logo =
+            newConfig.logo === undefined
+              ? state.config.logo
+              : sanitizeLogoUrl(newConfig.logo)
           return {
             config: {
               ...state.config,
               ...newConfig,
+              systemName,
+              logo,
               currency: {
                 ...state.config.currency,
                 ...(newConfig.currency ?? {}),
@@ -136,7 +154,8 @@ export const useSystemConfigStore = create<SystemConfigState>()(
             },
           }
         }),
-      setLoadedLogoUrl: (url) => set({ loadedLogoUrl: url }),
+      setBrandingResolved: (resolved) => set({ brandingResolved: resolved }),
+      setLoadedLogoUrl: (url) => set({ loadedLogoUrl: sanitizeLogoUrl(url) }),
       setLoading: (loading) => set({ loading }),
     }),
     {
@@ -145,6 +164,27 @@ export const useSystemConfigStore = create<SystemConfigState>()(
         config: state.config,
         loadedLogoUrl: state.loadedLogoUrl,
       }),
+      version: 1,
+      migrate: (persistedState) => {
+        const persisted = persistedState as {
+          config?: SystemConfig
+          loadedLogoUrl?: string
+        }
+        const config = persisted.config ?? {
+          systemName: DEFAULT_SYSTEM_NAME,
+          logo: DEFAULT_LOGO,
+          currency: { ...DEFAULT_CURRENCY_CONFIG },
+          customerService: { ...DEFAULT_CUSTOMER_SERVICE_CONFIG },
+        }
+        return {
+          config: {
+            ...config,
+            systemName: sanitizeSystemName(config.systemName),
+            logo: sanitizeLogoUrl(config.logo),
+          },
+          loadedLogoUrl: sanitizeLogoUrl(persisted.loadedLogoUrl),
+        }
+      },
     }
   )
 )
