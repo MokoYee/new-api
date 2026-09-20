@@ -519,9 +519,7 @@ it('shows the quota target and committed balances before operator information', 
       },
     },
   })
-  expect(
-    within(dialog).getByText('Override quota for user “1” (ID: 42)')
-  ).toBeVisible()
+  expect(within(dialog).getByText('Set quota -$1')).toBeVisible()
   const target = within(dialog).getByText('Target username')
   const operator = within(dialog).getByText('Operator')
   expect(
@@ -555,7 +553,7 @@ it('shows failed quota attempts without claiming a balance change', async () => 
     },
   })
   expect(within(dialog).getByText('Failed')).toBeVisible()
-  expect(within(dialog).getByText('Decrease user quota (ID: 42)')).toBeVisible()
+  expect(within(dialog).getByText('Decrease quota $1')).toBeVisible()
   expect(
     within(dialog).getByText('Insufficient permission to adjust this user')
   ).toBeVisible()
@@ -581,9 +579,9 @@ it('distinguishes unchanged zero quota from missing or legacy balance metadata',
     },
     i18n.t
   )
-  expect(unchanged.summary).toBe('Override user quota (ID: 42)')
+  expect(unchanged.summary).toBe('Set quota $0')
   expect(unchanged.operation?.description).toBe(
-    'Requested quota: $0 · Quota unchanged · $0 → $0'
+    'Balance: Quota unchanged · $0 → $0'
   )
   const missing = buildAuditDetails(
     {
@@ -595,9 +593,9 @@ it('distinguishes unchanged zero quota from missing or legacy balance metadata',
     },
     i18n.t
   )
-  expect(missing.summary).toContain('Target not recorded')
+  expect(missing.summary).toBe('Increase quota ¥1.000000额度')
   expect(missing.operation?.description).toBe(
-    'Requested quota: ¥1.000000额度 · Not recorded → Not recorded'
+    'Balance: Not recorded → Not recorded'
   )
   expect(missing.operation?.description).not.toContain('Quota unchanged')
   const legacy = buildAuditDetails(

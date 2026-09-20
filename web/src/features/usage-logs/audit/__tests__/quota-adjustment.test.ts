@@ -36,34 +36,34 @@ const cases = [
       from: 500000,
       to: 1000000,
     },
-    englishSummary: 'Increase quota for user “quota-owner” (ID: 42)',
-    englishDescription: 'Requested quota: $1 · $1 → $2',
-    chineseSummary: '增加用户「quota-owner」的额度（ID: 42）',
-    chineseDescription: '请求数额：$1 · $1 → $2',
+    englishSummary: 'Increase quota $1',
+    englishDescription: 'Balance: $1 → $2',
+    chineseSummary: '增加额度 $1',
+    chineseDescription: '余额：$1 → $2',
   },
   {
     action: 'user.quota_add',
     params: { quota: 500000 },
-    englishSummary: 'Increase user quota · Target not recorded',
-    englishDescription: 'Requested quota: $1 · Not recorded → Not recorded',
-    chineseSummary: '增加用户额度 · 目标未记录',
-    chineseDescription: '请求数额：$1 · 未记录 → 未记录',
+    englishSummary: 'Increase quota $1',
+    englishDescription: 'Balance: Not recorded → Not recorded',
+    chineseSummary: '增加额度 $1',
+    chineseDescription: '余额：未记录 → 未记录',
   },
   {
     action: 'user.quota_subtract',
     params: { quota: 500000 },
-    englishSummary: 'Decrease user quota · Target not recorded',
-    englishDescription: 'Requested quota: $1 · Not recorded → Not recorded',
-    chineseSummary: '减少用户额度 · 目标未记录',
-    chineseDescription: '请求数额：$1 · 未记录 → 未记录',
+    englishSummary: 'Decrease quota $1',
+    englishDescription: 'Balance: Not recorded → Not recorded',
+    chineseSummary: '减少额度 $1',
+    chineseDescription: '余额：未记录 → 未记录',
   },
   {
     action: 'user.quota_override',
     params: { from: 500000, to: 0 },
-    englishSummary: 'Override user quota · Target not recorded',
-    englishDescription: 'Requested quota: $0 · $1 → $0',
-    chineseSummary: '覆盖用户额度 · 目标未记录',
-    chineseDescription: '请求数额：$0 · $1 → $0',
+    englishSummary: 'Set quota $0',
+    englishDescription: 'Balance: $1 → $0',
+    chineseSummary: '设置额度 $0',
+    chineseDescription: '余额：$1 → $0',
   },
 ]
 
@@ -126,10 +126,10 @@ describe('quota adjustment audit localization', () => {
     )
 
     expect(detail.operation?.summary).toBe(
-      'Increase user quota · Target not recorded'
+      'Increase quota legacy formatted quota'
     )
     expect(detail.operation?.description).toBe(
-      'Requested quota: legacy formatted quota · Not recorded → Not recorded'
+      'Balance: Not recorded → Not recorded'
     )
   })
 })

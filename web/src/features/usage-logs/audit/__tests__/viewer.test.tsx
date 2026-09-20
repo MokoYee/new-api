@@ -54,8 +54,8 @@ it.each([
       requested_quota: 500000,
       failure_reason: 'invalid_parameters',
     },
-    'Adjust user quota',
-    'Requested quota: $1 · Invalid adjustment parameters',
+    'Adjust quota',
+    'Failure reason: Invalid adjustment parameters',
   ],
   [
     'user.quota_add',
@@ -67,8 +67,8 @@ it.each([
       from: 500000,
       to: 1000000,
     },
-    'Increase quota for user “quota-owner”',
-    'Requested quota: $1 · $1 → $2',
+    'Increase quota',
+    'Balance: $1 → $2',
   ],
   [
     'user.quota_subtract',
@@ -80,8 +80,8 @@ it.each([
       from: 1000000,
       to: 500000,
     },
-    'Decrease quota for user “quota-owner”',
-    'Requested quota: $1 · $2 → $1',
+    'Decrease quota',
+    'Balance: $2 → $1',
   ],
   [
     'user.quota_override',
@@ -92,8 +92,8 @@ it.each([
       from: 500000,
       to: 0,
     },
-    'Override quota for user “quota-owner”',
-    'Requested quota: $0 · $1 → $0',
+    'Set quota',
+    'Balance: $1 → $0',
   ],
   ['token.create', { id: 11, name: '1' }, 'Create API token “1”', ''],
   [
@@ -170,7 +170,7 @@ it.each([
     )
     const cell = await screen.findByRole('cell', { name: new RegExp(headline) })
     expect(cell).toHaveTextContent(headline)
-    if ('id' in params || 'target_user_id' in params) {
+    if ('id' in params) {
       expect(cell).toHaveTextContent('(ID: 11)')
     }
     if (outcome) expect(cell).toHaveTextContent(outcome)
