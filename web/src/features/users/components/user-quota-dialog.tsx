@@ -33,6 +33,7 @@ import { adjustUserQuota } from '../api'
 import type { QuotaAdjustMode } from '../types'
 
 const USER_VISIBLE_QUOTA_NOTE_MAX_LENGTH = 200
+const MAX_QUOTA_AUDIT_EXCHANGE_RATE = 1_000_000
 const QUOTA_ADJUST_MODE_LABELS = {
   add: 'Add',
   subtract: 'Subtract',
@@ -51,10 +52,11 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const { t } = useTranslation()
   const [mode, setMode] = useState<QuotaAdjustMode>('add')
   const [amount, setAmount] = useState('')
+  const [exchangeRate, setExchangeRate] = useState('')
   const [note, setNote] = useState('')
   const [loading, setLoading] = useState(false)
 
-  const { meta: currencyMeta } = getCurrencyDisplay()
+  const { config: currencyConfig, meta: currencyMeta } = getCurrencyDisplay()
   const currencyLabel = getCurrencyLabel()
   const tokensOnly = currencyMeta.kind === 'tokens'
 
@@ -82,6 +84,20 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
     if (!amount && mode !== 'override') return
     if (quotaValue <= 0 && mode !== 'override') return
 
+    const normalizedExchangeRate = exchangeRate.trim()
+    const manualExchangeRate = normalizedExchangeRate
+      ? Number(normalizedExchangeRate)
+      : undefined
+    if (
+      manualExchangeRate !== undefined &&
+      (!Number.isFinite(manualExchangeRate) ||
+        manualExchangeRate <= 0 ||
+        manualExchangeRate > MAX_QUOTA_AUDIT_EXCHANGE_RATE)
+    ) {
+      toast.error(t('Exchange rate must be greater than 0'))
+      return
+    }
+
     setLoading(true)
     try {
       const value =
@@ -93,6 +109,9 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
         mode,
         value: mode === 'override' ? value : Math.abs(value),
         note: normalizedNote || undefined,
+        ...(manualExchangeRate === undefined
+          ? {}
+          : { exchange_rate: manualExchangeRate }),
       })
       if (result.success) {
         toast.success(t('Quota adjusted successfully'))
@@ -111,6 +130,7 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
   const handleOpenChange = (open: boolean) => {
     if (!open) {
       setAmount('')
+      setExchangeRate('')
       setNote('')
       setMode('add')
     }
@@ -183,6 +203,27 @@ export function UserQuotaDialog(props: UserQuotaDialogProps) {
               if (e.key === 'Enter') handleConfirm()
             }}
           />
+        </div>
+
+        <div className='space-y-2'>
+          <Label htmlFor='quota-adjust-exchange-rate'>
+            {t('Exchange rate')}
+          </Label>
+          <Input
+            id='quota-adjust-exchange-rate'
+            type='number'
+            step={0.000001}
+            min={0.000001}
+            max={MAX_QUOTA_AUDIT_EXCHANGE_RATE}
+            placeholder={String(currencyConfig.usdExchangeRate)}
+            value={exchangeRate}
+            onChange={(event) => setExchangeRate(event.target.value)}
+          />
+          <p className='text-muted-foreground text-xs'>
+            {t('Current default rate: {{rate}}', {
+              rate: currencyConfig.usdExchangeRate,
+            })}
+          </p>
         </div>
 
         <div className='space-y-2'>

@@ -115,6 +115,42 @@ describe('quota adjustment audit localization', () => {
     expect(chinese.operation?.description).toBe(scenario.chineseDescription)
   })
 
+  test('shows the recorded exchange rate snapshot without changing quota amounts', async () => {
+    const i18n = createInstance()
+    await i18n.init({
+      lng: 'en',
+      fallbackLng: 'en',
+      resources: { en, zh },
+      interpolation: { escapeValue: false },
+    })
+    const entry = quotaAuditEntry('user.quota_add', {
+      quota: 500000,
+      from: 500000,
+      to: 1000000,
+      exchange_rate_snapshot: {
+        amount: '1',
+        currency: 'USD',
+        exchange_rate: '6.75',
+        rate_source: 'manual',
+      },
+    })
+
+    const english = buildAuditDetails(entry, i18n.t)
+    expect(english.operation?.fields).toContainEqual({
+      label: 'Exchange rate snapshot',
+      value: '1 USD · 6.75 · Manual input',
+    })
+    expect(english.operation?.summary).toBe('Increase quota $1')
+
+    await i18n.changeLanguage('zh')
+    const chinese = buildAuditDetails(entry, i18n.t)
+    expect(chinese.operation?.fields).toContainEqual({
+      label: '汇率快照',
+      value: '1 USD · 6.75 · 手动填写',
+    })
+    expect(chinese.operation?.summary).toBe('增加额度 $1')
+  })
+
   test('preserves legacy formatted quota values without inventing balances', async () => {
     const i18n = createInstance()
     await i18n.init({ lng: 'en', resources: { en } })

@@ -34,6 +34,33 @@ function quotaText(value: unknown, t: Translate): string {
   return t('Not recorded')
 }
 
+function exchangeRateSnapshotText(
+  value: unknown,
+  t: Translate
+): string | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  const snapshot = value as Record<string, unknown>
+  const rate = snapshot.exchange_rate
+  if (
+    (typeof rate !== 'string' || !rate.trim()) &&
+    (typeof rate !== 'number' || !Number.isFinite(rate))
+  ) {
+    return null
+  }
+  const source =
+    snapshot.rate_source === 'manual' ? t('Manual input') : t('System default')
+  const amount = snapshot.amount
+  const currency = snapshot.currency
+  const amountText =
+    (typeof amount === 'string' || typeof amount === 'number') &&
+    (typeof currency === 'string' || typeof currency === 'number')
+      ? `${String(amount)} ${String(currency)} · `
+      : ''
+  return `${amountText}${String(rate)} · ${source}`
+}
+
 export function buildQuotaAuditOperation(
   action: string,
   params: Record<string, unknown>,
@@ -79,8 +106,18 @@ export function buildQuotaAuditOperation(
         ? String(params.mode || t('Not recorded'))
         : t(operation.label),
     },
-    { label: t('Requested quota'), value: amount },
   ]
+  const exchangeRateSnapshot = exchangeRateSnapshotText(
+    params.exchange_rate_snapshot,
+    t
+  )
+  if (exchangeRateSnapshot) {
+    fields.push({
+      label: t('Exchange rate snapshot'),
+      value: exchangeRateSnapshot,
+    })
+  }
+  fields.push({ label: t('Requested quota'), value: amount })
   if (success) {
     const before = quotaText(params.from, t)
     const after = quotaText(params.to, t)

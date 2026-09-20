@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -298,23 +299,40 @@ func TestManageUserDeleteReturnsImmediatelyAndUnknownActionFails(t *testing.T) {
 
 func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
 	db := setupManageUserTestDB(t)
+	previousExchangeRate := operation_setting.USDExchangeRate
+	previousQuotaPerUnit := common.QuotaPerUnit
+	previousDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
+	operation_setting.USDExchangeRate = 6.8
+	common.QuotaPerUnit = 500_000
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	t.Cleanup(func() {
+		operation_setting.USDExchangeRate = previousExchangeRate
+		common.QuotaPerUnit = previousQuotaPerUnit
+		operation_setting.GetGeneralSetting().QuotaDisplayType = previousDisplayType
+	})
 	testCases := []struct {
 		name            string
 		mode            string
 		value           int
 		note            string
+		exchangeRate    *float64
 		expectedQuota   int
 		expectedAction  string
 		expectedContent string
+		expectedRate    string
+		expectedSource  string
 	}{
 		{
 			name:            "add with visible note",
 			mode:            "add",
 			value:           250,
 			note:            "August service credit",
+			exchangeRate:    common.GetPointer(6.75),
 			expectedQuota:   1_250,
 			expectedAction:  "user.quota_add",
 			expectedContent: "Administrator increased quota by",
+			expectedRate:    "6.75",
+			expectedSource:  "manual",
 		},
 		{
 			name:            "subtract without note",
@@ -323,6 +341,8 @@ func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
 			expectedQuota:   750,
 			expectedAction:  "user.quota_subtract",
 			expectedContent: "Administrator decreased quota by",
+			expectedRate:    "6.8",
+			expectedSource:  "system_setting",
 		},
 		{
 			name:            "override with visible note",
@@ -332,6 +352,8 @@ func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
 			expectedQuota:   2_000,
 			expectedAction:  "user.quota_override",
 			expectedContent: "Administrator changed quota from",
+			expectedRate:    "6.8",
+			expectedSource:  "system_setting",
 		},
 	}
 
@@ -343,10 +365,14 @@ func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
 				AffCode: fmt.Sprintf("quota-aff-%d", index),
 			}
 			require.NoError(t, db.Create(&user).Error)
-			body, err := common.Marshal(map[string]interface{}{
+			request := map[string]interface{}{
 				"id": user.Id, "action": "add_quota", "mode": testCase.mode,
 				"value": testCase.value, "note": testCase.note,
-			})
+			}
+			if testCase.exchangeRate != nil {
+				request["exchange_rate"] = *testCase.exchangeRate
+			}
+			body, err := common.Marshal(request)
 			require.NoError(t, err)
 
 			recorder := performManageUserRequest(t, string(body))
@@ -383,6 +409,12 @@ func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
 			} else {
 				assert.Equal(t, testCase.note, params["note"])
 			}
+			rateSnapshot, ok := params["exchange_rate_snapshot"].(map[string]interface{})
+			require.True(t, ok)
+			assert.Equal(t, testCase.expectedRate, rateSnapshot["exchange_rate"])
+			assert.Equal(t, testCase.expectedSource, rateSnapshot["rate_source"])
+			assert.Equal(t, "USD", rateSnapshot["currency"])
+			assert.Equal(t, strconv.FormatFloat(float64(testCase.value)/500_000, 'f', -1, 64), rateSnapshot["amount"])
 			adminInfo, ok := other["admin_info"].(map[string]interface{})
 			require.True(t, ok)
 			assert.Equal(t, "root-operator", adminInfo["admin_username"])
@@ -416,4 +448,26 @@ func TestManageUserQuotaAdjustmentRejectsInvalidVisibleNoteBeforeUpdate(t *testi
 	var logCount int64
 	require.NoError(t, db.Model(&model.Log{}).Count(&logCount).Error)
 	assert.Zero(t, logCount)
+}
+
+func TestManageUserQuotaAdjustmentRejectsInvalidExchangeRateSnapshot(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	user := model.User{
+		Username: "quota-invalid-rate", Password: "password", Role: common.RoleCommonUser,
+		Status: common.UserStatusEnabled, Group: "default", Quota: 1_000,
+	}
+	require.NoError(t, db.Create(&user).Error)
+
+	recorder := performManageUserRequest(t, fmt.Sprintf(
+		`{"id":%d,"action":"add_quota","mode":"add","value":250,"exchange_rate":0}`,
+		user.Id,
+	))
+	assert.Contains(t, recorder.Body.String(), `"success":false`)
+
+	var updated model.User
+	require.NoError(t, db.First(&updated, user.Id).Error)
+	assert.Equal(t, 1_000, updated.Quota)
+	var auditCount int64
+	require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Count(&auditCount).Error)
+	assert.Zero(t, auditCount)
 }

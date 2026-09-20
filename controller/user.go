@@ -1338,11 +1338,12 @@ func updateAdminPermissionsForUserInTx(c *gin.Context, tx *gorm.DB, userID int, 
 }
 
 type ManageRequest struct {
-	Id     int    `json:"id"`
-	Action string `json:"action"`
-	Value  int    `json:"value"`
-	Mode   string `json:"mode"`
-	Note   string `json:"note"`
+	Id           int      `json:"id"`
+	Action       string   `json:"action"`
+	Value        int      `json:"value"`
+	Mode         string   `json:"mode"`
+	Note         string   `json:"note"`
+	ExchangeRate *float64 `json:"exchange_rate"`
 }
 
 // ManageUser Only admin user can do this
