@@ -18,8 +18,24 @@ const (
 	AuditCategoryLogin       = "login"
 	AuditCategorySecurity    = "security"
 	AuditCategoryOperation   = "operation"
+	AuditCategoryQuota       = "quota"
 	AuditCategoryAccessToken = "access_token"
 )
+
+var quotaAuditActions = []string{
+	"user.quota_add",
+	"user.quota_subtract",
+	"user.quota_override",
+}
+
+func isQuotaAuditAction(action string) bool {
+	switch action {
+	case "user.quota_add", "user.quota_subtract", "user.quota_override":
+		return true
+	default:
+		return false
+	}
+}
 
 // AuditLog is retained independently of usage logs and their cleanup/TTL policy.
 // TokenRef identifies a PAT generation without storing its bearer credential.
@@ -146,18 +162,14 @@ func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*Audit
 			"output_format_json_quote_64bit_integers":   0,
 		})))
 	}
-	if viewerRole < common.RoleRootUser {
-		query = query.Where("actor_role IN ?", []int{common.RoleCommonUser, common.RoleAdminUser})
-	}
+	query = applyAuditActorVisibility(query, filter, viewerRole)
 	if filter.UserId > 0 {
 		query = query.Where("user_id = ?", filter.UserId)
 	}
 	if filter.Username != "" {
 		query = query.Where("username = ?", filter.Username)
 	}
-	if filter.Category != "" {
-		query = query.Where("category = ?", filter.Category)
-	}
+	query = applyAuditCategoryFilter(query, filter.Category)
 	if filter.TokenRef != "" {
 		query = query.Where("token_ref = ?", filter.TokenRef)
 	}
@@ -184,6 +196,44 @@ func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*Audit
 	if err := query.Order("created_at DESC").Order("event_id DESC").Offset(start).Limit(limit).Find(&logs).Error; err != nil {
 		return nil, 0, err
 	}
+	projectAuditLogs(logs, filter, viewerRole)
+	return logs, total, nil
+}
+
+func applyAuditActorVisibility(query *gorm.DB, filter AuditLogFilter, viewerRole int) *gorm.DB {
+	if viewerRole >= common.RoleRootUser {
+		return query
+	}
+	visibleRoles := []int{common.RoleCommonUser, common.RoleAdminUser}
+	if filter.SelfView && filter.UserId > 0 {
+		return query.Where(
+			"actor_role IN ? OR ((category = ? OR action IN ?) AND user_id = ?)",
+			visibleRoles, AuditCategoryQuota, quotaAuditActions, filter.UserId,
+		)
+	}
+	if viewerRole >= common.RoleAdminUser {
+		return query.Where(
+			"actor_role IN ? OR category = ? OR action IN ?",
+			visibleRoles, AuditCategoryQuota, quotaAuditActions,
+		)
+	}
+	return query.Where("actor_role IN ?", visibleRoles)
+}
+
+func applyAuditCategoryFilter(query *gorm.DB, category string) *gorm.DB {
+	switch category {
+	case AuditCategoryQuota:
+		return query.Where("category = ? OR action IN ?", AuditCategoryQuota, quotaAuditActions)
+	case AuditCategoryOperation:
+		return query.Where("category = ? AND (action IS NULL OR action NOT IN ?)", AuditCategoryOperation, quotaAuditActions)
+	case "":
+		return query
+	default:
+		return query.Where("category = ?", category)
+	}
+}
+
+func projectAuditLogs(logs []*AuditLog, filter AuditLogFilter, viewerRole int) {
 	visibility := logOtherVisibilityUser
 	if !filter.SelfView && viewerRole >= common.RoleRootUser {
 		visibility = logOtherVisibilityRoot
@@ -191,6 +241,11 @@ func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*Audit
 		visibility = logOtherVisibilityAdmin
 	}
 	for _, entry := range logs {
+		quotaAudit := entry.Category == AuditCategoryQuota || isQuotaAuditAction(entry.Action)
+		if quotaAudit {
+			// 历史额度调整最初归类为 operation，查询时统一呈现为 quota。
+			entry.Category = AuditCategoryQuota
+		}
 		if visibility != logOtherVisibilityRoot {
 			entry.Other.RootInfo = nil
 		}
@@ -198,8 +253,25 @@ func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*Audit
 			entry.Other.AdminInfo = nil
 			entry.Other.AuditInfo = nil
 		}
+		if quotaAudit && (filter.SelfView || (viewerRole < common.RoleRootUser && entry.ActorRole >= common.RoleRootUser)) {
+			redactQuotaAuditOperator(entry)
+		}
 	}
-	return logs, total, nil
+}
+
+func redactQuotaAuditOperator(entry *AuditLog) {
+	entry.ActorRole = 0
+	entry.AuthMethod = ""
+	entry.Ip = ""
+	entry.UserAgent = ""
+	entry.Method = ""
+	entry.Route = ""
+	entry.Status = 0
+	entry.RequestId = ""
+	entry.TokenRef = ""
+	entry.Other.AdminInfo = nil
+	entry.Other.AuditInfo = nil
+	entry.Other.RootInfo = nil
 }
 
 type UserAccessTokenStatus struct {
@@ -255,7 +327,7 @@ func MigrateAuditLogs() error {
 }
 
 func ValidAuditCategory(category string) bool {
-	return category == "" || category == AuditCategoryLogin || category == AuditCategorySecurity || category == AuditCategoryOperation || category == AuditCategoryAccessToken
+	return category == "" || category == AuditCategoryLogin || category == AuditCategorySecurity || category == AuditCategoryOperation || category == AuditCategoryQuota || category == AuditCategoryAccessToken
 }
 
 func ValidTokenFingerprint(value string) bool {

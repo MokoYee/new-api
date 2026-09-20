@@ -75,9 +75,9 @@ function quotaAuditEntry(
     event_id: 'quota-event',
     user_id: 1,
     username: 'root',
-    actor_role: 100,
+    actor_role: 0,
     created_at: 1788600600,
-    category: 'security',
+    category: 'quota',
     action,
     token_ref: '',
     ip: '',
@@ -106,6 +106,8 @@ describe('quota adjustment audit localization', () => {
     const english = buildAuditDetails(entry, i18n.t)
     expect(english.operation?.summary).toBe(scenario.englishSummary)
     expect(english.operation?.description).toBe(scenario.englishDescription)
+    expect(english.actor).toBe('')
+    expect(english.actorRole).toBe('')
 
     await i18n.changeLanguage('zh')
     const chinese = buildAuditDetails(entry, i18n.t)

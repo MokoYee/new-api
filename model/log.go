@@ -321,7 +321,9 @@ func RecordOperationAuditLog(logUserId, actorRole int, content string, ip string
 		c = request[0]
 	}
 	category := AuditCategoryOperation
-	if adminInfo == nil {
+	if isQuotaAuditAction(action) {
+		category = AuditCategoryQuota
+	} else if adminInfo == nil {
 		category = AuditCategorySecurity
 	}
 	status, success := 200, true

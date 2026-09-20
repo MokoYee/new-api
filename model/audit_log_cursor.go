@@ -49,18 +49,14 @@ func GetAuditLogsCursor(filter AuditLogFilter, encodedCursor string, limit, view
 		return AuditLogCursorPage{}, err
 	}
 	query := LOG_DB.Model(&AuditLog{})
-	if viewerRole < common.RoleRootUser {
-		query = query.Where("actor_role IN ?", []int{common.RoleCommonUser, common.RoleAdminUser})
-	}
+	query = applyAuditActorVisibility(query, filter, viewerRole)
 	if filter.UserId > 0 {
 		query = query.Where("user_id = ?", filter.UserId)
 	}
 	if filter.Username != "" {
 		query = query.Where("username = ?", filter.Username)
 	}
-	if filter.Category != "" {
-		query = query.Where("category = ?", filter.Category)
-	}
+	query = applyAuditCategoryFilter(query, filter.Category)
 	if filter.TokenRef != "" {
 		query = query.Where("token_ref = ?", filter.TokenRef)
 	}
@@ -96,20 +92,6 @@ func GetAuditLogsCursor(filter AuditLogFilter, encodedCursor string, limit, view
 			return AuditLogCursorPage{}, err
 		}
 	}
-	visibility := logOtherVisibilityUser
-	if !filter.SelfView && viewerRole >= common.RoleRootUser {
-		visibility = logOtherVisibilityRoot
-	} else if !filter.SelfView && viewerRole >= common.RoleAdminUser {
-		visibility = logOtherVisibilityAdmin
-	}
-	for _, entry := range page.Logs {
-		if visibility != logOtherVisibilityRoot {
-			entry.Other.RootInfo = nil
-		}
-		if visibility == logOtherVisibilityUser {
-			entry.Other.AdminInfo = nil
-			entry.Other.AuditInfo = nil
-		}
-	}
+	projectAuditLogs(page.Logs, filter, viewerRole)
 	return page, nil
 }

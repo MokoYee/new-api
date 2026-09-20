@@ -360,7 +360,7 @@ func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
 			require.NoError(t, model.LOG_DB.Where("user_id = ?", user.Id).Find(&auditLogs).Error)
 			require.Len(t, auditLogs, 1)
 			auditLog := auditLogs[0]
-			assert.Equal(t, model.AuditCategoryOperation, auditLog.Category)
+			assert.Equal(t, model.AuditCategoryQuota, auditLog.Category)
 			assert.Equal(t, user.Username, auditLog.Username)
 			assert.Contains(t, auditLog.Content, testCase.expectedContent)
 			if testCase.note == "" {

@@ -131,6 +131,7 @@ export function AuditLogFilterBar(props: {
             { value: 'login', label: t('Login') },
             { value: 'security', label: t('Account security') },
             { value: 'operation', label: t('Operation audit') },
+            { value: 'quota', label: t('Balance changes') },
             { value: 'access_token', label: t('Access Token') },
           ]}
           onChange={(value) =>

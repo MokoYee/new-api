@@ -189,13 +189,13 @@ func TestAuditIsolationVisibilityAndFailureContracts(t *testing.T) {
 	var result struct {
 		Success bool
 		Data    struct {
-			Items []model.AuditLog
-			Total int
+			Items   []model.AuditLog
+			HasMore bool `json:"has_more"`
 		}
 	}
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 	require.True(t, result.Success)
-	require.Equal(t, 1, result.Data.Total)
+	assert.False(t, result.Data.HasMore)
 	require.Len(t, result.Data.Items, 1)
 	assert.Equal(t, user.Id, result.Data.Items[0].UserId)
 	assert.NotContains(t, response.Body.String(), "admin_info")
@@ -244,16 +244,18 @@ func TestAuditRoleVisibilityAndPermissions(t *testing.T) {
 		AdminInfo: &model.AuditAdminInfo{AdminID: 1},
 		RootInfo:  model.AuditFields{"private": "root-only"},
 	}
+	now := time.Now()
+	auditTime := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).Unix() + 100
 	for i, role := range []int{1, 10, 100, 0, -1, 99} {
-		model.RecordAuditLog(nil, model.AuditLog{ActorRole: role, UserId: admin.Id, Username: admin.Username, Category: model.AuditCategorySecurity, RequestId: fmt.Sprintf("role-%d", role), CreatedAt: int64(100 + i), Other: metadata})
+		model.RecordAuditLog(nil, model.AuditLog{ActorRole: role, UserId: admin.Id, Username: admin.Username, Category: model.AuditCategorySecurity, RequestId: fmt.Sprintf("role-%d", role), CreatedAt: auditTime + int64(i), Other: metadata})
 	}
 	model.RecordAuditLog(nil, model.AuditLog{ActorRole: 100, UserId: root.Id, Username: root.Username, Category: model.AuditCategorySecurity, RequestId: "root-owned", Other: metadata})
 	router := gin.New()
 	router.Use(middleware.RequestId(), middleware.AccessTokenAudit())
 	router.GET("/api/audit", middleware.AdminAuth(), middleware.RequirePermission(authz.AuditRead), GetAuditLogs)
 	router.GET("/api/audit/self", middleware.UserAuth(), GetAuditLogs)
-	now := time.Now().Unix()
-	session := &model.UserSession{SID: "audit-permissions-session", UserID: admin.Id, Version: 1, UserAuthVersion: 1, Status: model.UserSessionStatusActive, RefreshHash: "placeholder", LoginMethod: "password", LastActiveAt: now, ExpiresAt: now + 3600}
+	nowUnix := now.Unix()
+	session := &model.UserSession{SID: "audit-permissions-session", UserID: admin.Id, Version: 1, UserAuthVersion: 1, Status: model.UserSessionStatusActive, RefreshHash: "placeholder", LoginMethod: "password", LastActiveAt: nowUnix, ExpiresAt: nowUnix + 3600}
 	require.NoError(t, model.CreateUserSession(session))
 	jwt, _, err := service.IssueAccessToken(service.AuthIdentity{UserID: admin.Id, SessionID: session.SID, UserAuthVersion: 1, SessionVersion: 1})
 	require.NoError(t, err)
@@ -270,12 +272,12 @@ func TestAuditRoleVisibilityAndPermissions(t *testing.T) {
 			assert.Equal(t, http.StatusOK, response.Code)
 			var result struct {
 				Data struct {
-					Total int
-					Items []model.AuditLog
+					Items   []model.AuditLog
+					HasMore bool `json:"has_more"`
 				}
 			}
 			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
-			assert.Equal(t, 2, result.Data.Total)
+			assert.True(t, result.Data.HasMore)
 			require.Len(t, result.Data.Items, 1)
 			assert.Equal(t, 10, result.Data.Items[0].ActorRole)
 			assert.NotContains(t, response.Body.String(), "root-only")
@@ -285,7 +287,7 @@ func TestAuditRoleVisibilityAndPermissions(t *testing.T) {
 				if endpoint == "/api/audit/self" && strings.HasPrefix(filter, "username=") {
 					continue
 				}
-				assert.Contains(t, filtered.Body.String(), `"total":0`)
+				assert.Contains(t, filtered.Body.String(), `"items":[]`)
 			}
 		}
 	}
@@ -293,13 +295,99 @@ func TestAuditRoleVisibilityAndPermissions(t *testing.T) {
 	assert.Contains(t, rootSelf.Body.String(), `"actor_role":100`)
 	assert.NotContains(t, rootSelf.Body.String(), "admin_info")
 	rootAll := auditRequest(router, "GET", "/api/audit?category=security", rootToken)
-	assert.Contains(t, rootAll.Body.String(), `"total":7`)
 	assert.Contains(t, rootAll.Body.String(), "root-only")
+	var rootResult struct {
+		Data struct {
+			Items []model.AuditLog
+		}
+	}
+	require.NoError(t, common.Unmarshal(rootAll.Body.Bytes(), &rootResult))
+	assert.Len(t, rootResult.Data.Items, 7)
 	require.NoError(t, authz.SetUserPermissions(admin.Id, authz.PermissionsMap{authz.ResourceAudit: {authz.ActionRead: false}}))
 	for _, credential := range []string{pat, jwt} {
 		assert.Equal(t, http.StatusForbidden, auditRequest(router, "GET", "/api/audit", credential).Code)
 		assert.Equal(t, http.StatusOK, auditRequest(router, "GET", "/api/audit/self", credential).Code)
 	}
+}
+
+func TestQuotaAuditVisibilityAndOperatorRedaction(t *testing.T) {
+	user, _ := setupAccessTokenAudit(t)
+	rootMetadata := model.AuditOther{
+		Op: &model.AuditOperation{Action: "user.quota_add", Params: map[string]any{
+			"target_user_id": user.Id, "quota": 500_000, "from": 500_000, "to": 1_000_000,
+		}},
+		AdminInfo: &model.AuditAdminInfo{AdminID: 99, AdminUsername: "root-operator", AdminRole: common.RoleRootUser, AuthMethod: "session"},
+		AuditInfo: &model.AuditRequestInfo{Method: http.MethodPost, Route: "/api/user/manage", Status: http.StatusOK, Success: true},
+		RootInfo:  model.AuditFields{"private": "root-only"},
+	}
+	model.RecordAuditLog(nil, model.AuditLog{
+		EventId: "quota-root", UserId: user.Id, Username: user.Username,
+		ActorRole: common.RoleRootUser, CreatedAt: 300, Category: model.AuditCategoryOperation,
+		Action: "user.quota_add", AuthMethod: "session", Ip: "192.0.2.100",
+		UserAgent: "root-browser", Method: http.MethodPost, Route: "/api/user/manage",
+		Status: http.StatusOK, RequestId: "root-quota-request", Content: "root quota adjustment", Other: rootMetadata,
+	})
+	model.RecordAuditLog(nil, model.AuditLog{
+		EventId: "operation-root", UserId: user.Id, Username: user.Username,
+		ActorRole: common.RoleRootUser, CreatedAt: 200, Category: model.AuditCategoryOperation,
+		Action: "channel.update", RequestId: "root-operation-request", Content: "root operation",
+	})
+	model.RecordAuditLog(nil, model.AuditLog{
+		EventId: "quota-admin", UserId: user.Id, Username: user.Username,
+		ActorRole: common.RoleAdminUser, CreatedAt: 100, Category: model.AuditCategoryQuota,
+		Action: "user.quota_subtract", AuthMethod: "session", Ip: "192.0.2.10",
+		UserAgent: "admin-browser", Method: http.MethodPost, Route: "/api/user/manage",
+		Status: http.StatusOK, RequestId: "admin-quota-request", Content: "admin quota adjustment",
+		Other: model.AuditOther{
+			Op:        &model.AuditOperation{Action: "user.quota_subtract", Params: map[string]any{"quota": 100_000}},
+			AdminInfo: &model.AuditAdminInfo{AdminID: 10, AdminUsername: "admin-operator", AdminRole: common.RoleAdminUser},
+		},
+	})
+
+	selfPage, err := model.GetAuditLogsCursor(model.AuditLogFilter{
+		SelfView: true, UserId: user.Id, Category: model.AuditCategoryQuota,
+	}, "", 20, common.RoleCommonUser)
+	require.NoError(t, err)
+	require.Len(t, selfPage.Logs, 2)
+	for _, entry := range selfPage.Logs {
+		assert.Equal(t, model.AuditCategoryQuota, entry.Category)
+		assert.Zero(t, entry.ActorRole)
+		assert.Empty(t, entry.AuthMethod)
+		assert.Empty(t, entry.Ip)
+		assert.Empty(t, entry.UserAgent)
+		assert.Empty(t, entry.Method)
+		assert.Empty(t, entry.Route)
+		assert.Zero(t, entry.Status)
+		assert.Empty(t, entry.RequestId)
+		assert.Nil(t, entry.Other.AdminInfo)
+		assert.Nil(t, entry.Other.AuditInfo)
+		assert.Nil(t, entry.Other.RootInfo)
+		assert.NotNil(t, entry.Other.Op)
+	}
+
+	adminPage, err := model.GetAuditLogsCursor(model.AuditLogFilter{Category: model.AuditCategoryQuota}, "", 20, common.RoleAdminUser)
+	require.NoError(t, err)
+	require.Len(t, adminPage.Logs, 2)
+	assert.Equal(t, "quota-root", adminPage.Logs[0].EventId)
+	assert.Zero(t, adminPage.Logs[0].ActorRole)
+	assert.Empty(t, adminPage.Logs[0].Ip)
+	assert.Nil(t, adminPage.Logs[0].Other.AdminInfo)
+	assert.Equal(t, "quota-admin", adminPage.Logs[1].EventId)
+	assert.Equal(t, common.RoleAdminUser, adminPage.Logs[1].ActorRole)
+	assert.Equal(t, "192.0.2.10", adminPage.Logs[1].Ip)
+	require.NotNil(t, adminPage.Logs[1].Other.AdminInfo)
+
+	operationPage, err := model.GetAuditLogsCursor(model.AuditLogFilter{Category: model.AuditCategoryOperation}, "", 20, common.RoleAdminUser)
+	require.NoError(t, err)
+	assert.Empty(t, operationPage.Logs, "quota history must not remain duplicated under operation audit")
+
+	rootPage, err := model.GetAuditLogsCursor(model.AuditLogFilter{Category: model.AuditCategoryQuota}, "", 20, common.RoleRootUser)
+	require.NoError(t, err)
+	require.Len(t, rootPage.Logs, 2)
+	assert.Equal(t, common.RoleRootUser, rootPage.Logs[0].ActorRole)
+	assert.Equal(t, "192.0.2.100", rootPage.Logs[0].Ip)
+	require.NotNil(t, rootPage.Logs[0].Other.AdminInfo)
+	assert.True(t, model.ValidAuditCategory(model.AuditCategoryQuota))
 }
 
 func TestAuditRoleSnapshotSurvivesActorChanges(t *testing.T) {

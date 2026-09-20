@@ -432,6 +432,30 @@ function renderViewer(scope: 'all' | 'self' = 'self') {
   )
 }
 
+it('filters balance changes as a dedicated audit category', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { items: [], has_more: false } },
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <AuditLogViewer scope='self' />
+    </QueryClientProvider>
+  )
+  await waitFor(() => expect(get).toHaveBeenCalled())
+  await userEvent.click(screen.getByRole('combobox', { name: 'Category' }))
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'Balance changes' })
+  )
+  await waitFor(() =>
+    expect(get).toHaveBeenLastCalledWith('/api/audit/self', {
+      params: expect.objectContaining({ category: 'quota' }),
+    })
+  )
+})
+
 it('filters own access history by result, generation and time and resets pagination', async () => {
   const get = vi.spyOn(api, 'get').mockResolvedValue({
     data: {

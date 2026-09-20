@@ -369,6 +369,7 @@ export function buildAuditDetails(entry: AuditLog, t: TFunction) {
   let fallback = t('Operation audit')
   if (entry.category === 'login') fallback = t('Login')
   if (entry.category === 'security') fallback = t('Account security')
+  if (entry.category === 'quota') fallback = t('Balance changes')
   if (entry.category === 'access_token') fallback = t('Access Token')
   const summary =
     renderAuditContent(
@@ -387,20 +388,28 @@ export function buildAuditDetails(entry: AuditLog, t: TFunction) {
   const admin = isAuditDetailObject(metadata.admin_info)
     ? metadata.admin_info
     : {}
-  const actorName =
-    typeof admin.admin_username === 'string'
-      ? admin.admin_username
-      : entry.username
-  const actorId =
-    typeof admin.admin_id === 'number' || typeof admin.admin_id === 'string'
-      ? admin.admin_id
-      : entry.user_id
+  const hideFallbackActor =
+    !!quotaOperation &&
+    entry.actor_role === 0 &&
+    !isAuditDetailObject(metadata.admin_info)
+  let actorName = ''
+  let actorId: string | number | undefined
+  if (!hideFallbackActor) {
+    actorName =
+      typeof admin.admin_username === 'string'
+        ? admin.admin_username
+        : entry.username
+    actorId =
+      typeof admin.admin_id === 'number' || typeof admin.admin_id === 'string'
+        ? admin.admin_id
+        : entry.user_id
+  }
   let actor = actorName
   if (actorId) {
     actor = actorName ? `${actorName} (ID: ${actorId})` : `ID: ${actorId}`
   }
   let actorRole = ''
-  if ([1, 10, 100].includes(entry.actor_role)) {
+  if (!hideFallbackActor && [1, 10, 100].includes(entry.actor_role)) {
     actorRole = AUDIT_ROLE_NAMES[entry.actor_role]
   }
   const authMethod =
