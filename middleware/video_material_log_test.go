@@ -128,6 +128,42 @@ func TestVideoMaterialOperationLogCapturesTurboCompatibleFailure(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, entry.StatusCode)
 }
 
+func TestVideoMaterialOperationLogUsesPendingAssetIDOnCreateFailure(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := setupVideoMaterialLogMiddlewareTest(t)
+
+	router := gin.New()
+	router.Use(func(c *gin.Context) {
+		c.Set(common.RequestIdKey, "req-material-pending-failure")
+		c.Set("token_id", 1004)
+		common.SetContextKey(c, constant.ContextKeyUnifiedVideoMaterial, true)
+		common.SetContextKey(c, constant.ContextKeyVideoMaterialPendingAssetID, "asset-pending-failure")
+		c.Next()
+	})
+	router.Use(UnifiedVideoMaterialOperationLog())
+	router.POST("/api/v3/", func(c *gin.Context) {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{
+			"code":    "InvalidParameter.DownloadFailed",
+			"message": "source URL expired",
+		}})
+	})
+
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodPost, "/api/v3/?Action=CreateAsset&Version=2024-01-01", strings.NewReader(`{"URL":"https://example.com/expired.png"}`))
+	request.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(recorder, request)
+
+	require.Equal(t, http.StatusInternalServerError, recorder.Code)
+	require.Eventually(t, func() bool {
+		var count int64
+		return db.Model(&model.VideoMaterialLog{}).Where("request_id = ?", "req-material-pending-failure").Count(&count).Error == nil && count == 1
+	}, time.Second, 10*time.Millisecond)
+	entry, err := model.GetVideoMaterialLogByRequestID(nil, "req-material-pending-failure")
+	require.NoError(t, err)
+	assert.Equal(t, "asset-pending-failure", entry.PublicAssetID)
+	assert.Equal(t, "InvalidParameter.DownloadFailed", entry.ErrorCode)
+}
+
 func TestVideoMaterialOperationLogDoesNotReadRequestBody(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db := setupVideoMaterialLogMiddlewareTest(t)

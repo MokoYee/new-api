@@ -48,12 +48,26 @@ type videoMaterialAdapterError struct {
 	UpstreamMessage string
 	OutcomeUnknown  bool
 	NotFound        bool
+	// SourceURLDownloadFailed 仅表示上游明确拒绝并确认无法下载 CreateAsset 的源 URL。
+	// 统一层可据此查询源素材详情拿到新 URL；其它错误禁止触发重传。
+	SourceURLDownloadFailed bool
 	// RetryableCreate 仅在上游明确拒绝创建且错误属于瞬时下载失败时设置。
 	// CreateAsset 不是天然幂等操作，结果未知的网络错误严禁设置该标记。
 	RetryableCreate bool
 	// CapacityExhausted 只允许由适配器按真实上游样本中的结构化错误分类。
 	// 未确认结构化错误码时必须保持 false，禁止按模糊文案触发素材淘汰。
 	CapacityExhausted bool
+}
+
+// isVideoMaterialSourceURLDownloadFailed 只识别已确认的结构化错误码，
+// 禁止根据模糊错误文案触发源素材兜底重传。
+func isVideoMaterialSourceURLDownloadFailed(code string) bool {
+	switch strings.ToLower(strings.TrimSpace(code)) {
+	case "invalidparameter.downloadfailed", "source_download_failed":
+		return true
+	default:
+		return false
+	}
 }
 
 func (e *videoMaterialAdapterError) Error() string {
@@ -482,6 +496,7 @@ func (a turboVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *mod
 		response, requestErr = a.do(ctx, channel, http.MethodPost, "/api/v1/assets", body)
 	}
 	if requestErr != nil {
+		requestErr.SourceURLDownloadFailed = isVideoMaterialSourceURLDownloadFailed(requestErr.UpstreamCode)
 		requestErr.RetryableCreate = isTurboVideoRetryableAssetCreateError(requestErr)
 		return nil, requestErr
 	}

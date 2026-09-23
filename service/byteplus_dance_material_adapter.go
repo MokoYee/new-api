@@ -443,6 +443,8 @@ func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *mode
 			UpstreamMessage: message,
 			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError || (response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest),
 			NotFound:        bytePlusMaterialNotFound(response.StatusCode, code, message),
+			SourceURLDownloadFailed: action == "CreateAsset" &&
+				isVideoMaterialSourceURLDownloadFailed(code),
 			CapacityExhausted: action == "CreateAsset" && bytePlusMaterialCapacityExhausted(
 				response.StatusCode, code,
 			),

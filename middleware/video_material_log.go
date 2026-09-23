@@ -90,6 +90,8 @@ func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 		publicAssetID, errorCode, errorMessage := parseVideoMaterialLogResponse(responseBody)
 		if !isVideoMaterialAssetAction(action) {
 			publicAssetID = ""
+		} else if publicAssetID == "" {
+			publicAssetID = common.GetContextKeyString(c, constant.ContextKeyVideoMaterialPendingAssetID)
 		}
 		channelID := c.GetInt("channel_id")
 		channelName := c.GetString("channel_name")

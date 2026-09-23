@@ -1155,6 +1155,9 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		}
 		return nil, unifiedVideoMaterialStorageError("asset_create_failed", "The asset could not be created. Please try again later.", insertErr)
 	}
+	// 上游失败响应通常没有平台素材 ID；先把本地占位 ID放入请求上下文，
+	// 让旁路素材日志仍能关联到原始 source_url。该值不参与上游请求。
+	common.SetContextKey(c, constant.ContextKeyVideoMaterialPendingAssetID, asset.PublicAssetID)
 	binding, adapterErr := createVideoMaterialAssetWithRetry(c.Request.Context(), adapter, channel, assetInput)
 	if adapterErr != nil {
 		hasStructuredUpstreamError := strings.TrimSpace(adapterErr.UpstreamCode) != "" || strings.TrimSpace(adapterErr.UpstreamMessage) != ""

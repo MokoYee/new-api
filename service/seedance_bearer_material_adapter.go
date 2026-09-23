@@ -690,6 +690,8 @@ func (a seedanceBearerVideoMaterialAdapter) do(ctx context.Context, channel *mod
 			UpstreamMessage: message,
 			OutcomeUnknown:  outcomeUnknown,
 			NotFound:        response.StatusCode == http.StatusNotFound,
+			SourceURLDownloadFailed: action == "CreateAsset" &&
+				isVideoMaterialSourceURLDownloadFailed(code),
 		}
 	}
 	return &seedanceBearerMaterialResponse{RawBody: append([]byte(nil), response.Body...), Result: envelope.Result}, nil

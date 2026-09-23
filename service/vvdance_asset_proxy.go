@@ -522,13 +522,15 @@ func (c *vvdanceMaterialClient) do(ctx context.Context, action string, body []by
 		}
 		code, message := vvdanceMaterialError(envelope, response.Body)
 		return nil, &videoMaterialAdapterError{
-			Cause:             fmt.Errorf("upstream material request failed: %s", vvdanceFirstNonEmpty(message, code, http.StatusText(statusCode))),
-			StatusCode:        statusCode,
-			ResponseBody:      append([]byte(nil), response.Body...),
-			UpstreamCode:      code,
-			UpstreamMessage:   message,
-			OutcomeUnknown:    response.StatusCode >= http.StatusInternalServerError || (response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest),
-			NotFound:          vvdanceMaterialNotFound(response.StatusCode, code),
+			Cause:           fmt.Errorf("upstream material request failed: %s", vvdanceFirstNonEmpty(message, code, http.StatusText(statusCode))),
+			StatusCode:      statusCode,
+			ResponseBody:    append([]byte(nil), response.Body...),
+			UpstreamCode:    code,
+			UpstreamMessage: message,
+			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError || (response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest),
+			NotFound:        vvdanceMaterialNotFound(response.StatusCode, code),
+			SourceURLDownloadFailed: action == "CreateAsset" &&
+				isVideoMaterialSourceURLDownloadFailed(code),
 			CapacityExhausted: action == "CreateAsset" && vvdanceMaterialCapacityExhausted(response.StatusCode, code, message),
 		}
 	}

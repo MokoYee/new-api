@@ -225,6 +225,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 		owner = owner[len(owner)-128:]
 	}
 	deadline := time.Now().Add(taskVideoAssetTransferPollTimeout)
+	sourceURLFallbackAttempted := false
 	for {
 		if cached.Status == model.VideoAssetBindingStatusUnknown {
 			return nil, nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The target asset transfer result is unknown. Please retry the video task later.", http.StatusBadGateway, nil)
@@ -308,6 +309,19 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 					if bindingErr != nil {
 						return nil, nil, bindingErr
 					}
+					if isVideoMaterialSourceURLDownloadFailed(cached.ErrorCode) {
+						if sourceURLFallbackAttempted {
+							return nil, nil, taskVideoAssetSourceURLFallbackExhausted()
+						}
+						sourceURLFallbackAttempted = true
+						fallbackURL, fallbackErr := refreshTaskVideoAssetSourceURL(ctx, source)
+						if fallbackErr != nil {
+							logTaskVideoAssetSourceURLFallback(ctx, source, targetTokenID, channel, false, "source_detail_refresh_failed")
+							return nil, nil, taskVideoAssetSourceURLFallbackExhausted()
+						}
+						input.URL = fallbackURL
+						logTaskVideoAssetSourceURLFallback(ctx, source, targetTokenID, channel, true, "source_detail_url")
+					}
 					continue
 				}
 				return completed, taskVideoAssetBindingProbe(source, targetTokenID, channel, adapter.Provider(), completed), nil
@@ -339,6 +353,20 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				return nil, nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The target asset transfer result is unknown. Please retry the video task later.", http.StatusBadGateway, nil)
 			}
 			created, adapterErr := createVideoMaterialAssetWithRetry(ctx, adapter, channel, resolvedInput)
+			if adapterErr != nil && adapterErr.SourceURLDownloadFailed && !sourceURLFallbackAttempted {
+				sourceURLFallbackAttempted = true
+				fallbackURL, fallbackErr := refreshTaskVideoAssetSourceURL(ctx, source)
+				if fallbackErr == nil {
+					input.URL = fallbackURL
+					resolvedInput.URL = fallbackURL
+					logTaskVideoAssetSourceURLFallback(ctx, source, targetTokenID, channel, true, "source_detail_url")
+					// 这是基于上游明确拒绝的单次重传；结果未知时仍由
+					// adapter.CreateAsset 的统一状态机处理，禁止再次盲目创建。
+					created, adapterErr = adapter.CreateAsset(withUnifiedVideoMaterialReplayLogging(ctx), channel, resolvedInput)
+				} else {
+					logTaskVideoAssetSourceURLFallback(ctx, source, targetTokenID, channel, false, "source_detail_refresh_failed")
+				}
+			}
 			if adapterErr != nil && isTaskVideoAssetTransferRateLimit(adapterErr) {
 				logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, "retry", adapterErr.UpstreamCode, "rate_limited")
 				if retryErr := waitTaskVideoAssetTransferRetry(ctx); retryErr != nil {
@@ -380,6 +408,19 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				if bindingErr != nil {
 					return nil, nil, bindingErr
 				}
+				if isVideoMaterialSourceURLDownloadFailed(cached.ErrorCode) {
+					if sourceURLFallbackAttempted {
+						return nil, nil, taskVideoAssetSourceURLFallbackExhausted()
+					}
+					sourceURLFallbackAttempted = true
+					fallbackURL, fallbackErr := refreshTaskVideoAssetSourceURL(ctx, source)
+					if fallbackErr != nil {
+						logTaskVideoAssetSourceURLFallback(ctx, source, targetTokenID, channel, false, "source_detail_refresh_failed")
+						return nil, nil, taskVideoAssetSourceURLFallbackExhausted()
+					}
+					input.URL = fallbackURL
+					logTaskVideoAssetSourceURLFallback(ctx, source, targetTokenID, channel, true, "source_detail_url")
+				}
 				continue
 			}
 			return completed, taskVideoAssetBindingProbe(source, targetTokenID, channel, adapter.Provider(), completed), nil
@@ -400,6 +441,60 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 			return nil, nil, bindingErr
 		}
 	}
+}
+
+// refreshTaskVideoAssetSourceURL 从源素材原绑定渠道读取最新详情中的可下载 URL。
+// 该查询只用于一次兜底重传，不回写源素材的 source_url、状态或上游快照。
+func refreshTaskVideoAssetSourceURL(ctx context.Context, source *model.VideoAsset) (string, error) {
+	if source == nil || source.ChannelID <= 0 || strings.TrimSpace(source.Provider) == "" ||
+		model.NormalizeVideoAssetID(source.UpstreamAssetID) == "" {
+		return "", fmt.Errorf("source asset upstream binding is incomplete")
+	}
+	sourceChannel, sourceAdapter, err := loadVideoMaterialChannelBinding(source.ChannelID, source.Provider)
+	if err != nil {
+		return "", err
+	}
+	binding, adapterErr := sourceAdapter.RefreshAsset(ctx, sourceChannel, source)
+	if adapterErr != nil {
+		return "", adapterErr
+	}
+	if binding == nil {
+		return "", fmt.Errorf("source asset detail is empty")
+	}
+	refreshed := *source
+	refreshed.UpstreamRecordID = binding.UpstreamRecordID
+	refreshed.UpstreamAssetID = binding.UpstreamAssetID
+	refreshed.UpstreamAssetURL = binding.UpstreamAssetURL
+	refreshed.RawResponse = binding.RawResponse
+	refreshed.Status = binding.Status
+	refreshed.ErrorCode = binding.ErrorCode
+	refreshed.Error = binding.Error
+	refreshedURL := strings.TrimSpace(UnifiedVideoMaterialAssetPublicURL(&refreshed))
+	refreshedURL, err = validateUnifiedVideoMaterialURL(refreshedURL)
+	if err != nil {
+		return "", fmt.Errorf("source asset detail does not contain a downloadable URL: %w", err)
+	}
+	if strings.TrimSpace(refreshedURL) == strings.TrimSpace(source.SourceURL) {
+		return "", fmt.Errorf("source asset detail URL has not changed")
+	}
+	return refreshedURL, nil
+}
+
+func taskVideoAssetSourceURLFallbackExhausted() *UnifiedVideoMaterialError {
+	return newUnifiedVideoMaterialError(
+		"asset_repair_failed",
+		"The source asset could not be transferred to the target channel.",
+		http.StatusBadGateway,
+		nil,
+	)
+}
+
+func logTaskVideoAssetSourceURLFallback(ctx context.Context, source *model.VideoAsset, targetTokenID int, channel *model.Channel, succeeded bool, reason string) {
+	result := "failed"
+	if succeeded {
+		result = "started"
+	}
+	logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, "source_detail_fallback_"+result, "", reason)
 }
 
 func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, source *model.VideoAsset, library *resolvedVideoMaterialLibrary, requestID string) (string, *UnifiedVideoMaterialError) {

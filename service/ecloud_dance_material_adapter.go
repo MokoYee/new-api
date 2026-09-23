@@ -304,6 +304,8 @@ func (a ecloudDanceVideoMaterialAdapter) do(ctx context.Context, channel *model.
 			UpstreamMessage: message,
 			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError,
 			NotFound:        response.StatusCode == http.StatusNotFound,
+			SourceURLDownloadFailed: method == http.MethodPost && requestPath == ecloudDanceAssetPath &&
+				isVideoMaterialSourceURLDownloadFailed(code),
 		}
 	}
 	return &ecloudDanceMaterialResponse{RawBody: append([]byte(nil), response.Body...), Body: envelope.Body}, nil
