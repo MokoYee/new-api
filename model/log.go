@@ -808,6 +808,24 @@ func SumManagedUsedQuota(ctx context.Context, userIds []int, startTimestamp int6
 	})
 }
 
+// SumManagedUsedQuotaByUserID 按代理可见范围内的用户 ID 统计，保持与日志列表的权限边界一致。
+func SumManagedUsedQuotaByUserID(ctx context.Context, userIds []int, selectedUserId int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, group string) (stat Stat, err error) {
+	if len(userIds) == 0 || selectedUserId <= 0 {
+		return stat, nil
+	}
+	for _, userId := range userIds {
+		if userId == selectedUserId {
+			return sumScopedUsedQuota(ctx, LogTypeUnknown, startTimestamp, endTimestamp, usageQuotaFilter{
+				userIds:   []int{selectedUserId},
+				modelName: modelName,
+				tokenName: tokenName,
+				group:     group,
+			})
+		}
+	}
+	return stat, nil
+}
+
 func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string) (token int) {
 	tx := LOG_DB.Table("logs").Select("COALESCE(sum(prompt_tokens), 0) + COALESCE(sum(completion_tokens), 0)")
 	if username != "" {

@@ -130,6 +130,7 @@ export function CommonLogsFilterBar<TData>(
       token: searchParams.token,
       group: searchParams.group,
       username: searchParams.username,
+      userId: searchParams.userId,
       requestId: searchParams.requestId,
       upstreamRequestId: searchParams.upstreamRequestId,
       type: searchParams.type,
@@ -144,6 +145,7 @@ export function CommonLogsFilterBar<TData>(
       token: searchParams.token || undefined,
       group: searchParams.group || undefined,
       username: searchParams.username || undefined,
+      userId: searchParams.userId || undefined,
       requestId: searchParams.requestId || undefined,
       upstreamRequestId: searchParams.upstreamRequestId || undefined,
     }
@@ -160,6 +162,7 @@ export function CommonLogsFilterBar<TData>(
     searchParams.token,
     searchParams.group,
     searchParams.username,
+    searchParams.userId,
     searchParams.requestId,
     searchParams.upstreamRequestId,
     searchParams.type,
@@ -184,7 +187,10 @@ export function CommonLogsFilterBar<TData>(
   }, [dataScope, queryClient, refreshStats])
 
   const handleChange = useCallback(
-    (field: keyof CommonLogFilters, value: Date | string | undefined) => {
+    (
+      field: keyof CommonLogFilters,
+      value: Date | string | number | undefined
+    ) => {
       setDraft((current) => {
         const base =
           current.sourceKey === searchState.sourceKey ? current : searchState
@@ -204,6 +210,7 @@ export function CommonLogsFilterBar<TData>(
         {
           ...nextFilters,
           username: showUserFields ? nextFilters.username : undefined,
+          userId: showUserFields ? nextFilters.userId : undefined,
           channel: showAdminFields ? nextFilters.channel : undefined,
           upstreamRequestId: showAdminFields
             ? nextFilters.upstreamRequestId
@@ -476,7 +483,23 @@ export function CommonLogsFilterBar<TData>(
           <LogUsernameFilterCombobox
             dataScope={dataScope === 'managed' ? 'managed' : 'all'}
             value={filters.username || ''}
-            onValueChange={(value) => handleChange('username', value)}
+            onValueChange={(value, userId) => {
+              setDraft((current) => {
+                const base =
+                  current.sourceKey === searchState.sourceKey
+                    ? current
+                    : searchState
+                return {
+                  sourceKey: searchState.sourceKey,
+                  filters: {
+                    ...base.filters,
+                    username: value,
+                    userId,
+                  },
+                  logType: base.logType,
+                }
+              })
+            }}
           />
         </LogsFilterField>
       )}

@@ -23,6 +23,7 @@ import { buildApiParams, buildBaseParams } from '../utils'
 
 const privilegedSearch = {
   username: 'alice',
+  userId: 42,
   channel: '17',
   requestId: 'req-public',
   upstreamRequestId: 'req-upstream',
@@ -38,6 +39,7 @@ describe('usage log data scopes', () => {
     })
 
     assert.equal(params.username, 'alice')
+    assert.equal(params.user_id, 42)
     assert.equal(params.request_id, 'req-public')
     assert.equal(params.channel, undefined)
     assert.equal(params.upstream_request_id, undefined)
@@ -52,6 +54,7 @@ describe('usage log data scopes', () => {
     })
 
     assert.equal(params.username, undefined)
+    assert.equal(params.user_id, undefined)
     assert.equal(params.channel, undefined)
     assert.equal(params.upstream_request_id, undefined)
   })

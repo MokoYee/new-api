@@ -219,6 +219,9 @@ export function buildApiParams(config: {
     ...(showUserFields && searchParams.username
       ? { username: String(searchParams.username) }
       : {}),
+    ...(showUserFields && Number(searchParams.userId) > 0
+      ? { user_id: Number(searchParams.userId) }
+      : {}),
     ...(searchParams.requestId
       ? { request_id: String(searchParams.requestId) }
       : {}),
@@ -272,6 +275,7 @@ export function buildLogStatsQueryKey(
     group: searchParams.group,
     channel: searchParams.channel,
     username: searchParams.username,
+    userId: searchParams.userId,
     requestId: searchParams.requestId,
     upstreamRequestId: searchParams.upstreamRequestId,
     startTime: searchParams.startTime,

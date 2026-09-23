@@ -384,13 +384,26 @@ func TestAgentCannotAccessAdministratorRoutes(t *testing.T) {
 
 	for _, target := range []string{
 		"/api/user/",
-		"/api/log/",
+		"/api/log",
 		"/api/video-material-log/",
 	} {
 		response := performSecurityRequest(fixture.engine, token, target)
 		assert.Equal(t, http.StatusForbidden, response.Code, target)
 		assert.Contains(t, response.Body.String(), "AUTH_INSUFFICIENT_PRIVILEGE", target)
 	}
+}
+
+func TestAdminLogRouteUsesCanonicalPathWithoutRedirect(t *testing.T) {
+	fixture := setupAgentRouteSecurityFixture(t)
+
+	response := performSecurityRequest(
+		fixture.engine,
+		fixture.roleTokens[common.RoleAdminUser],
+		"/api/log?p=1&page_size=20&cursor_mode=1",
+	)
+
+	require.Equal(t, http.StatusOK, response.Code)
+	assert.Empty(t, response.Header().Get("Location"))
 }
 
 func TestManagedLogRouteEnforcesOwnershipFiltersAndRedaction(t *testing.T) {
@@ -422,14 +435,14 @@ func TestManagedLogRouteEnforcesOwnershipFiltersAndRedaction(t *testing.T) {
 	var payload struct {
 		Success bool `json:"success"`
 		Data    struct {
-			Total int         `json:"total"`
-			Items []model.Log `json:"items"`
+			Items   []model.Log `json:"items"`
+			HasMore bool        `json:"has_more"`
 		} `json:"data"`
 	}
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &payload))
 	require.True(t, payload.Success)
-	require.Equal(t, 1, payload.Data.Total)
 	require.Len(t, payload.Data.Items, 1)
+	assert.False(t, payload.Data.HasMore)
 	item := payload.Data.Items[0]
 	assert.Equal(t, fixture.managedA.Id, item.UserId)
 	assert.Equal(t, sharedRequestID, item.RequestId)
@@ -449,6 +462,6 @@ func TestManagedLogRouteEnforcesOwnershipFiltersAndRedaction(t *testing.T) {
 	require.Equal(t, http.StatusOK, foreignResponse.Code)
 	require.NoError(t, common.Unmarshal(foreignResponse.Body.Bytes(), &payload))
 	assert.True(t, payload.Success)
-	assert.Zero(t, payload.Data.Total)
 	assert.Empty(t, payload.Data.Items)
+	assert.False(t, payload.Data.HasMore)
 }

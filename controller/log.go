@@ -51,6 +51,7 @@ func GetAllLogs(c *gin.Context) {
 	logType, _ := strconv.Atoi(c.Query("type"))
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	userId, _ := strconv.Atoi(c.Query("user_id"))
 	username := c.Query("username")
 	tokenName := c.Query("token_name")
 	modelName := c.Query("model_name")
@@ -58,7 +59,7 @@ func GetAllLogs(c *gin.Context) {
 	group := c.Query("group")
 	requestId := c.Query("request_id")
 	upstreamRequestId := c.Query("upstream_request_id")
-	cursorPage, err := model.GetAllLogsCursor(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, requestId, upstreamRequestId, c.Query("cursor"), pageInfo.GetPageSize())
+	cursorPage, err := model.GetAllLogsCursor(userId, logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, requestId, upstreamRequestId, c.Query("cursor"), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -103,7 +104,8 @@ func GetManagedLogs(c *gin.Context) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
 	requestId := c.Query("request_id")
-	cursorPage, err := model.GetManagedLogsCursor(userIds, logType, startTimestamp, endTimestamp, c.Query("model_name"), c.Query("username"), c.Query("token_name"), c.Query("group"), requestId, c.Query("cursor"), pageInfo.GetPageSize())
+	selectedUserId, _ := strconv.Atoi(c.Query("user_id"))
+	cursorPage, err := model.GetManagedLogsCursor(userIds, selectedUserId, logType, startTimestamp, endTimestamp, c.Query("model_name"), c.Query("username"), c.Query("token_name"), c.Query("group"), requestId, c.Query("cursor"), pageInfo.GetPageSize())
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -258,10 +260,17 @@ func GetLogsStat(c *gin.Context) {
 	}
 	tokenName := c.Query("token_name")
 	username := c.Query("username")
+	userId, _ := strconv.Atoi(c.Query("user_id"))
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	stat, err := model.SumAllUsedQuota(c.Request.Context(), logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	var stat model.Stat
+	var err error
+	if userId > 0 {
+		stat, err = model.SumAllUsedQuotaByUserID(c.Request.Context(), userId, logType, startTimestamp, endTimestamp, modelName, tokenName, channel, group)
+	} else {
+		stat, err = model.SumAllUsedQuota(c.Request.Context(), logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -318,16 +327,19 @@ func GetLogsManagedStat(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	stat, err := model.SumManagedUsedQuota(
-		c.Request.Context(),
-		userIds,
-		startTimestamp,
-		endTimestamp,
-		c.Query("model_name"),
-		c.Query("username"),
-		c.Query("token_name"),
-		c.Query("group"),
-	)
+	selectedUserId, _ := strconv.Atoi(c.Query("user_id"))
+	var stat model.Stat
+	if selectedUserId > 0 {
+		stat, err = model.SumManagedUsedQuotaByUserID(
+			c.Request.Context(), userIds, selectedUserId, startTimestamp, endTimestamp,
+			c.Query("model_name"), c.Query("token_name"), c.Query("group"),
+		)
+	} else {
+		stat, err = model.SumManagedUsedQuota(
+			c.Request.Context(), userIds, startTimestamp, endTimestamp,
+			c.Query("model_name"), c.Query("username"), c.Query("token_name"), c.Query("group"),
+		)
+	}
 	if err != nil {
 		common.ApiError(c, err)
 		return

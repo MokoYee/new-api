@@ -38,6 +38,20 @@ func SumAllUsedQuota(ctx context.Context, logType int, startTimestamp int64, end
 	})
 }
 
+// SumAllUsedQuotaByUserID 按用户 ID 统计管理员日志，避免用户名变更导致统计结果漂移。
+func SumAllUsedQuotaByUserID(ctx context.Context, userId int, logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, channel int, group string) (Stat, error) {
+	if userId <= 0 {
+		return Stat{}, errors.New("查询统计数据失败")
+	}
+	return sumScopedUsedQuota(ctx, logType, startTimestamp, endTimestamp, usageQuotaFilter{
+		userIds:   []int{userId},
+		modelName: modelName,
+		tokenName: tokenName,
+		channel:   channel,
+		group:     group,
+	})
+}
+
 // SumUserUsedQuota 只按认证用户 ID 统计，避免用户名变更影响历史数据归属。
 func SumUserUsedQuota(ctx context.Context, userId int, logType int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, channel int, group string) (Stat, error) {
 	if userId <= 0 {
@@ -284,11 +298,13 @@ func sumRawUsedQuota(ctx context.Context, dateRange usageQuotaRange, filter usag
 func applyRawUsageQuotaFilter(tx *gorm.DB, filter usageQuotaFilter) (*gorm.DB, error) {
 	if len(filter.userIds) > 0 {
 		tx = tx.Where("user_id IN ?", filter.userIds)
+	} else {
+		var err error
+		if tx, err = applyExplicitLogTextFilter(tx, "username", filter.username); err != nil {
+			return nil, err
+		}
 	}
 	var err error
-	if tx, err = applyExplicitLogTextFilter(tx, "username", filter.username); err != nil {
-		return nil, err
-	}
 	if tx, err = applyExplicitLogTextFilter(tx, "model_name", filter.modelName); err != nil {
 		return nil, err
 	}
@@ -305,9 +321,13 @@ func applyRawUsageQuotaFilter(tx *gorm.DB, filter usageQuotaFilter) (*gorm.DB, e
 }
 
 func applyDailyUsageQuotaFilter(tx *gorm.DB, filter usageQuotaFilter) (*gorm.DB, error) {
+	username := filter.username
+	if len(filter.userIds) > 0 {
+		username = ""
+	}
 	tx, err := ApplyUsageStatsQuery(tx, UsageStatsQuery{
 		ChannelId: filter.channel,
-		Username:  filter.username,
+		Username:  username,
 		TokenName: filter.tokenName,
 		ModelName: filter.modelName,
 		GroupName: filter.group,

@@ -111,14 +111,18 @@ func applyLogCursorCommonFilters(tx *gorm.DB, logType int, startTimestamp, endTi
 	return tx, nil
 }
 
-func GetAllLogsCursor(logType int, startTimestamp, endTimestamp int64, modelName, username, tokenName string, channel int, group, requestID, upstreamRequestID, cursor string, limit int) (LogCursorPage, error) {
+func GetAllLogsCursor(userID, logType int, startTimestamp, endTimestamp int64, modelName, username, tokenName string, channel int, group, requestID, upstreamRequestID, cursor string, limit int) (LogCursorPage, error) {
 	tx := LOG_DB.Model(&Log{})
 	var err error
 	if tx, err = applyLogCursorCommonFilters(tx, logType, startTimestamp, endTimestamp, modelName, tokenName, group, requestID, upstreamRequestID); err != nil {
 		return LogCursorPage{}, err
 	}
-	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", username); err != nil {
-		return LogCursorPage{}, err
+	if userID > 0 {
+		tx = tx.Where("logs.user_id = ?", userID)
+	} else {
+		if tx, err = applyExplicitLogTextFilter(tx, "logs.username", username); err != nil {
+			return LogCursorPage{}, err
+		}
 	}
 	if channel != 0 {
 		tx = tx.Where("logs.channel_id = ?", channel)
@@ -147,7 +151,7 @@ func GetUserLogsCursor(userID, logType int, startTimestamp, endTimestamp int64, 
 	return page, nil
 }
 
-func GetManagedLogsCursor(userIDs []int, logType int, startTimestamp, endTimestamp int64, modelName, username, tokenName, group, requestID, cursor string, limit int) (LogCursorPage, error) {
+func GetManagedLogsCursor(userIDs []int, selectedUserID, logType int, startTimestamp, endTimestamp int64, modelName, username, tokenName, group, requestID, cursor string, limit int) (LogCursorPage, error) {
 	if len(userIDs) == 0 {
 		return LogCursorPage{}, nil
 	}
@@ -156,8 +160,12 @@ func GetManagedLogsCursor(userIDs []int, logType int, startTimestamp, endTimesta
 	if tx, err = applyLogCursorCommonFilters(tx, logType, startTimestamp, endTimestamp, modelName, tokenName, group, requestID, ""); err != nil {
 		return LogCursorPage{}, err
 	}
-	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", username); err != nil {
-		return LogCursorPage{}, err
+	if selectedUserID > 0 {
+		tx = tx.Where("logs.user_id = ?", selectedUserID)
+	} else {
+		if tx, err = applyExplicitLogTextFilter(tx, "logs.username", username); err != nil {
+			return LogCursorPage{}, err
+		}
 	}
 	page, err := fetchLogCursorPage(tx, cursor, limit)
 	if err != nil {
