@@ -51,7 +51,7 @@ const queryClients: QueryClient[] = []
 async function renderUsernameFilter(props?: {
   dataScope?: 'all' | 'managed' | 'analytics'
   container?: HTMLElement
-  onValueChange?: (value: string | undefined) => void
+  onValueChange?: (value: string | undefined, userId?: number) => void
 }) {
   const i18n = createInstance()
   await i18n.init({
@@ -103,6 +103,7 @@ describe('username filter search', () => {
         data: {
           items: [
             {
+              id: 42,
               username: params.keyword,
               display_name: params.keyword,
             },
@@ -118,6 +119,7 @@ describe('username filter search', () => {
           data: {
             items: [
               {
+                id: 42,
                 username,
                 display_name:
                   username === 'managed-user' ? 'Managed User' : username,
@@ -282,7 +284,7 @@ describe('username filter search', () => {
     const option = await screen.findByRole('option', { name: 'alice' })
     expect(drawer.contains(option)).toBe(true)
     await user.click(option)
-    expect(onChange).toHaveBeenCalledWith('alice')
+    expect(onChange).toHaveBeenCalledWith('alice', 42)
     expect(screen.getByRole('combobox', { name: 'Username' })).toHaveAttribute(
       'aria-expanded',
       'false'

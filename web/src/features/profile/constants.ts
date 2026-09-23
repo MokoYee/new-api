@@ -21,9 +21,9 @@ For commercial licensing, please contact support@quantumnous.com
 // ============================================================================
 
 /**
- * Default quota warning threshold (500,000 = $1)
+ * Default warning threshold in the current system currency/unit.
  */
-export const DEFAULT_QUOTA_WARNING_THRESHOLD = 500000
+export const DEFAULT_QUOTA_WARNING_THRESHOLD = 1
 
 /**
  * Notification methods

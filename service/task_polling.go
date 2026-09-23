@@ -1035,7 +1035,6 @@ type videoTaskPollTrace struct {
 	channel            *model.Channel
 	task               *model.Task
 	provider           string
-	originRequestID    string
 	previousStatus     model.TaskStatus
 	startedAt          time.Time
 	upstreamStatusCode int
@@ -1052,20 +1051,18 @@ func newVideoTaskPollTrace(parent context.Context, channel *model.Channel, task 
 		parent = context.WithValue(parent, common.RequestIdKey, traceID)
 	}
 	return &videoTaskPollTrace{
-		ctx:             parent,
-		channel:         channel,
-		task:            task,
-		provider:        constant.GetChannelTypeName(channel.Type),
-		originRequestID: originRequestID,
-		previousStatus:  previousStatus,
-		startedAt:       time.Now(),
+		ctx:            parent,
+		channel:        channel,
+		task:           task,
+		provider:       constant.GetChannelTypeName(channel.Type),
+		previousStatus: previousStatus,
+		startedAt:      time.Now(),
 	}
 }
 
 func (trace *videoTaskPollTrace) correlationFields() string {
 	return fmt.Sprintf(
-		"origin_request_id=%q public_task_id=%q upstream_task_id=%q channel_id=%d channel_name=%q provider=%q platform=%q",
-		trace.originRequestID,
+		"public_task_id=%q upstream_task_id=%q channel_id=%d channel_name=%q provider=%q platform=%q",
 		trace.task.TaskID,
 		trace.task.GetUpstreamTaskID(),
 		trace.channel.Id,

@@ -53,13 +53,15 @@ export interface AuditFilters {
   exclude_token_ref?: string
   username?: string
   request_id?: string
+  cursor_mode?: number
+  cursor?: string
 }
 export async function getAuditLogs(
   scope: 'all' | 'self',
   params: AuditFilters
-): Promise<{ items: AuditLog[]; total: number }> {
+): Promise<{ items: AuditLog[]; has_more?: boolean; next_cursor?: string }> {
   const response = await api.get<
-    ApiResponse<{ items: AuditLog[]; total: number }>
+    ApiResponse<{ items: AuditLog[]; has_more?: boolean; next_cursor?: string }>
   >(scope === 'all' ? '/api/audit' : '/api/audit/self', { params })
   if (!response.data.success || !response.data.data) {
     throw createServerError(response.data, t('Failed to load audit records'))

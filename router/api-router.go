@@ -340,10 +340,10 @@ func SetApiRouter(router *gin.Engine) {
 			redemptionRoute.DELETE("/invalid", controller.DeleteInvalidRedemption)
 			redemptionRoute.DELETE("/:id", controller.DeleteRedemption)
 		}
-		apiRouter.GET("/audit", middleware.DisableCache(), middleware.AdminAuth(), middleware.RequirePermission(authz.AuditRead), controller.GetAuditLogs)
-		apiRouter.GET("/audit/self", middleware.DisableCache(), middleware.UserAuth(), controller.GetAuditLogs)
+		apiRouter.GET("/audit", middleware.DisableCache(), middleware.AdminAuth(), middleware.RequirePermission(authz.AuditRead), middleware.LogQueryRateLimit(), controller.GetAuditLogs)
+		apiRouter.GET("/audit/self", middleware.DisableCache(), middleware.UserAuth(), middleware.LogQueryRateLimit(), controller.GetAuditLogs)
 		logRoute := apiRouter.Group("/log")
-		logRoute.GET("/", middleware.AdminAuth(), middleware.LogQueryRateLimit(), controller.GetAllLogs)
+		logRoute.GET("", middleware.AdminAuth(), middleware.LogQueryRateLimit(), controller.GetAllLogs)
 		logRoute.GET("/stat", middleware.AdminAuth(), middleware.LogQueryRateLimit(), controller.GetLogsStat)
 		logRoute.GET("/self/stat", middleware.UserAuth(), middleware.LogQueryRateLimit(), controller.GetLogsSelfStat)
 		logRoute.GET("/managed", middleware.AgentAuth(), middleware.LogQueryRateLimit(), controller.GetManagedLogs)

@@ -137,6 +137,8 @@ func TestUserAndManagedQuotaStatsKeepUserIdScopeAcrossDailyAndRawData(t *testing
 	require.NoError(t, LOG_DB.Create(&[]Log{
 		{CreatedAt: missingDay.Add(time.Hour).Unix(), UserId: 101, Username: "user-a", Type: LogTypeConsume, ModelName: modelName, Quota: 10},
 		{CreatedAt: missingDay.Add(time.Hour).Unix(), UserId: 202, Username: "user-b", Type: LogTypeConsume, ModelName: modelName, Quota: 100},
+		{CreatedAt: time.Now().Unix(), UserId: 101, Username: "renamed-user-a", Type: LogTypeConsume, ModelName: modelName, Quota: 7, PromptTokens: 3, CompletionTokens: 4},
+		{CreatedAt: time.Now().Unix(), UserId: 202, Username: "user-b", Type: LogTypeConsume, ModelName: modelName, Quota: 70, PromptTokens: 30, CompletionTokens: 40},
 	}).Error)
 	startTimestamp := summarizedDay.Unix()
 	endTimestamp := missingDay.AddDate(0, 0, 1).Add(-time.Second).Unix()
@@ -152,4 +154,29 @@ func TestUserAndManagedQuotaStatsKeepUserIdScopeAcrossDailyAndRawData(t *testing
 	)
 	require.NoError(t, err)
 	assert.EqualValues(t, 550, managedStat.Quota)
+	assert.Equal(t, 2, managedStat.Rpm)
+	assert.Equal(t, 77, managedStat.Tpm)
+
+	// 用户改名后，ID 过滤仍应命中历史汇总和原始日志；用户名不能叠加成第二个限制条件。
+	adminStat, err := SumAllUsedQuotaByUserID(
+		context.Background(), 101, LogTypeUnknown, startTimestamp, endTimestamp, modelName, "", 0, "",
+	)
+	require.NoError(t, err)
+	assert.EqualValues(t, 50, adminStat.Quota)
+	assert.Equal(t, 1, adminStat.Rpm)
+	assert.Equal(t, 7, adminStat.Tpm)
+
+	managedRenamedStat, err := SumManagedUsedQuota(
+		context.Background(), []int{101}, startTimestamp, endTimestamp, modelName, "user-b", "", "",
+	)
+	require.NoError(t, err)
+	assert.EqualValues(t, 50, managedRenamedStat.Quota)
+	assert.Equal(t, 1, managedRenamedStat.Rpm)
+	assert.Equal(t, 7, managedRenamedStat.Tpm)
+
+	invisibleStat, err := SumManagedUsedQuotaByUserID(
+		context.Background(), []int{101}, 202, startTimestamp, endTimestamp, modelName, "", "",
+	)
+	require.NoError(t, err)
+	assert.Zero(t, invisibleStat.Quota)
 }

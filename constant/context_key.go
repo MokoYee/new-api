@@ -65,6 +65,8 @@ const (
 	// 仅用于本地渠道路由，禁止作为上游请求字段或请求头透传。
 	ContextKeyVideoMaterialRequestRegion      ContextKey = "video_material_request_region"
 	ContextKeyVideoMaterialIdempotencyLogInfo ContextKey = "video_material_idempotency_log_info"
+	// ContextKeyVideoMaterialPendingAssetID 保存已创建本地占位的素材 ID，供失败日志关联原始地址。
+	ContextKeyVideoMaterialPendingAssetID ContextKey = "video_material_pending_asset_id"
 
 	// ContextKeyFileSourcesToCleanup stores file sources that need cleanup when request ends
 	ContextKeyFileSourcesToCleanup ContextKey = "file_sources_to_cleanup"

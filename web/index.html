@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <link rel="icon" type="image/png" href="/logo.png" />
+    <link rel="icon" href="data:," />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="google" content="notranslate" />
 
@@ -19,13 +19,41 @@
             const value = JSON.parse(raw)
             return String(path(value) || '').trim()
           }
+          const sanitizeName = (value) => {
+            const name = String(value || '').trim()
+            return name.replace(/[\s_-]+/g, '').toLowerCase() === 'newapi'
+              ? ''
+              : name
+          }
+          const sanitizeLogo = (value) => {
+            const logo = String(value || '').trim()
+            const path = logo.split(/[?#]/, 1)[0].toLowerCase()
+            return path === '/logo.png' || path === '/favicon.ico' ? '' : logo
+          }
           const name =
-            readName('status', (value) => value?.system_name) ||
-            readName('system-config-storage', (value) => value?.state?.config?.systemName)
+            sanitizeName(readName('status', (value) => value?.system_name)) ||
+            sanitizeName(
+              readName(
+                'system-config-storage',
+                (value) => value?.state?.config?.systemName
+              )
+            )
           if (name) {
             document.title = name
             const metaTitle = document.querySelector('meta[name="title"]')
             metaTitle?.setAttribute('content', name)
+          }
+          const logo =
+            sanitizeLogo(readName('status', (value) => value?.logo)) ||
+            sanitizeLogo(
+              readName(
+                'system-config-storage',
+                (value) => value?.state?.config?.logo
+              )
+            )
+          if (logo) {
+            const icon = document.querySelector('link[rel~="icon"]')
+            icon?.setAttribute('href', logo)
           }
         } catch {
           // Storage can be unavailable or contain an outdated value.

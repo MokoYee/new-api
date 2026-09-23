@@ -17,12 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, renderHook, waitFor } from '@testing-library/react'
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 
 import { useStatus } from '@/hooks/use-status'
+import { useSystemConfig } from '@/hooks/use-system-config'
 import { api } from '@/lib/api'
+import { FALLBACK_LOGO } from '@/lib/constants'
 import {
   getModuleAccessForGuard,
   type HeaderNavModule,
@@ -30,6 +32,7 @@ import {
 import {
   STATUS_QUERY_KEY,
   ensureStatus,
+  mapStatusDataToConfig,
   statusQueryOptions,
 } from '@/lib/status-query'
 import { useSystemConfigStore } from '@/stores/system-config-store'
@@ -90,6 +93,61 @@ afterEach(() => {
 })
 
 describe('shared status query deduplication', () => {
+  test('drops legacy default branding while preserving configured branding', () => {
+    expect(
+      mapStatusDataToConfig({ system_name: 'New API', logo: '/logo.png' })
+    ).toMatchObject({ systemName: '', logo: '' })
+    expect(
+      mapStatusDataToConfig({
+        system_name: '跨境BotAPI',
+        logo: 'https://assets.example.com/custom-logo.png',
+      })
+    ).toMatchObject({
+      systemName: '跨境BotAPI',
+      logo: 'https://assets.example.com/custom-logo.png',
+    })
+  })
+
+  test('migrates persisted legacy branding to an unloaded state', async () => {
+    const migrate = useSystemConfigStore.persist.getOptions().migrate
+    expect(migrate).toBeTypeOf('function')
+    const migrated = (await migrate?.(
+      {
+        config: {
+          ...useSystemConfigStore.getInitialState().config,
+          systemName: 'NewAPI',
+          logo: '/favicon.ico',
+        },
+        loadedLogoUrl: '/logo.png',
+      },
+      0
+    )) as {
+      config: { systemName: string; logo: string }
+      loadedLogoUrl: string
+    }
+    expect(migrated.config.systemName).toBe('')
+    expect(migrated.config.logo).toBe('')
+    expect(migrated.loadedLogoUrl).toBe('')
+  })
+
+  test('falls back only after branding resolves successfully without a logo', () => {
+    const queryClient = createQueryClient()
+    const hook = renderHook(() => useSystemConfig(), {
+      wrapper: wrapper(queryClient),
+    })
+    expect(hook.result.current.loading).toBe(true)
+    expect(hook.result.current.logo).toBe('')
+
+    act(() => useSystemConfigStore.getState().setLoading(false))
+
+    expect(hook.result.current.loading).toBe(false)
+    expect(hook.result.current.logo).toBe('')
+
+    act(() => useSystemConfigStore.getState().setBrandingResolved(true))
+
+    expect(hook.result.current.logo).toBe(FALLBACK_LOGO)
+  })
+
   test.each(['cold', 'stale'] as const)(
     'deduplicates %s cache requests across guards and hook consumers',
     async (cacheState) => {

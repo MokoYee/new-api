@@ -168,8 +168,11 @@ describe('user quota dialog', () => {
     )
     assert.ok(amountInput)
     const noteInput = getInputByLabel('Note (visible to user)')
+    const exchangeRateInput = getInputByLabel('Exchange rate')
     assert.equal(noteInput.placeholder, '')
     assert.equal(noteInput.maxLength, 200)
+    assert.equal(exchangeRateInput.placeholder, '1')
+    assert.match(document.body.textContent || '', /Current default rate: 1/)
 
     await changeInput(amountInput, '10')
     await changeInput(noteInput, '  Customer-visible reason  ')
@@ -187,5 +190,33 @@ describe('user quota dialog', () => {
       note: 'Customer-visible reason',
     })
     assert.equal(successCount, 1)
+  })
+
+  test('records a manual exchange rate without changing the quota value', async () => {
+    const payloads: Array<Record<string, unknown>> = []
+    apiClient.post = async (url, data) => {
+      assert.equal(url, '/api/user/manage')
+      assert.ok(data && typeof data === 'object')
+      payloads.push(data as Record<string, unknown>)
+      return { data: { success: true } }
+    }
+    await renderDialog(() => undefined)
+
+    await changeInput(getInputByLabel('Amount (USD)'), '10')
+    await changeInput(getInputByLabel('Exchange rate'), '6.8')
+    await act(async () => {
+      findButton('Confirm').click()
+      await Promise.resolve()
+    })
+
+    assert.equal(payloads.length, 1)
+    assert.deepEqual(payloads[0], {
+      id: 42,
+      action: 'add_quota',
+      mode: 'add',
+      value: 5_000_000,
+      note: undefined,
+      exchange_rate: 6.8,
+    })
   })
 })

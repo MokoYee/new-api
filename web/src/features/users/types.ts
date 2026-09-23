@@ -169,6 +169,7 @@ export interface ManageUserQuotaPayload {
   mode: QuotaAdjustMode
   value: number
   note?: string
+  exchange_rate?: number
 }
 
 // ============================================================================

@@ -76,7 +76,9 @@ func TestValidateSeedancePublicAssetPersistsThirtyDayCache(t *testing.T) {
 	require.Nil(t, validationErr)
 	assert.Equal(t, int32(1), requests.Load())
 	assert.Contains(t, logBuffer.String(), `| request-two | seedance_public_asset_cache_hit`)
-	assert.Contains(t, lastVideoMaterialLogLine(t, logBuffer.String(), "seedance_public_asset_cache_hit"), `status="active"`)
+	cacheLine := lastVideoMaterialLogLine(t, logBuffer.String(), "seedance_public_asset_cache_hit")
+	assert.Contains(t, cacheLine, `status="active"`)
+	assert.NotContains(t, cacheLine, `request_id=`)
 
 	library, err := resolveVideoMaterialLibrary(channel, bytePlusDanceVideoMaterialAdapter{})
 	require.NoError(t, err)
@@ -117,6 +119,7 @@ func TestValidateSeedancePublicAssetRejectsKnownPrivateIDBeforeUpstream(t *testi
 	assert.Equal(t, int32(0), requests.Load())
 	assert.Contains(t, logBuffer.String(), `| request-private | seedance_public_asset_rejected`)
 	assert.Contains(t, logBuffer.String(), `reason="known_private_asset"`)
+	assert.NotContains(t, lastVideoMaterialLogLine(t, logBuffer.String(), "seedance_public_asset_rejected"), `request_id=`)
 	assert.NotContains(t, logBuffer.String(), "material_upstream_request")
 }
 
@@ -179,6 +182,7 @@ func TestValidateSeedancePublicAssetNegativeCachesConfirmedMissing(t *testing.T)
 			assert.Contains(t, cacheLine, `asset_id="asset-20260903000200-missing"`)
 			assert.Contains(t, cacheLine, `status="invalid"`)
 			assert.Contains(t, cacheLine, "validation_expires_at=")
+			assert.NotContains(t, cacheLine, `request_id=`)
 			for part := range strings.SplitSeq(channel.Key, "|") {
 				assert.NotContains(t, output, part)
 			}

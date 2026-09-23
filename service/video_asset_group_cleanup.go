@@ -49,9 +49,13 @@ func RunVideoAssetGroupCleanupOnce(ctx context.Context) (VideoAssetGroupCleanupS
 		}
 		summary.GroupsDeferred++
 		if cleanupErr != nil {
-			logger.LogWarn(ctx, fmt.Sprintf(
-				"video_asset_group_cleanup request_id=%q group_id=%q channel_id=%d provider=%q result=%q error=%q",
-				group.DeleteRequestID, group.PublicGroupID, group.ChannelID, group.Provider, "deferred", cleanupErr.Error(),
+			logCtx := ctx
+			if requestID := strings.TrimSpace(group.DeleteRequestID); requestID != "" {
+				logCtx = context.WithValue(logCtx, common.RequestIdKey, requestID)
+			}
+			logger.LogWarn(logCtx, fmt.Sprintf(
+				"video_asset_group_cleanup group_id=%q channel_id=%d provider=%q result=%q error=%q",
+				group.PublicGroupID, group.ChannelID, group.Provider, "deferred", cleanupErr.Error(),
 			))
 		}
 	}

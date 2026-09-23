@@ -27,8 +27,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
+import { getCurrencyLabel } from '@/lib/currency'
+import { getEditableQuotaStep } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { ROLE } from '@/lib/roles'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { updateUserSettings } from '../../api'
 import { NOTIFICATION_METHODS } from '../../constants'
@@ -53,6 +56,11 @@ interface NotificationTabProps {
 
 export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
   const { t } = useTranslation()
+  useSystemConfigStore((state) => state.config.currency)
+  const currencyLabel = getCurrencyLabel()
+  const localizedCurrencyLabel =
+    currencyLabel === 'Tokens' ? t('Tokens') : currencyLabel
+  const thresholdStep = getEditableQuotaStep()
   const isAdmin = (profile?.role ?? 0) >= ROLE.ADMIN
   const [loading, setLoading] = useState(false)
   const [settings, setSettings] = useState(() => normalizeUserSettings())
@@ -136,12 +144,16 @@ export function NotificationTab({ profile, onUpdate }: NotificationTabProps) {
         <Input
           id='threshold'
           type='number'
+          min={thresholdStep}
+          step={thresholdStep}
           className='h-9'
           value={settings.quota_warning_threshold}
           onChange={(e) =>
             updateField('quota_warning_threshold', Number(e.target.value))
           }
-          placeholder={t('Enter threshold')}
+          placeholder={t('Enter quota in {{currency}}', {
+            currency: localizedCurrencyLabel,
+          })}
         />
         <p className='text-muted-foreground text-xs'>
           {t('Get notified when balance falls below this value')}

@@ -56,10 +56,10 @@ func sanitizeClickHouseLikePattern(input string) (string, error) {
 }
 
 type Log struct {
-	Id                int    `json:"id" gorm:"index:idx_created_at_id,priority:2;index:idx_user_id_id,priority:2"`
-	UserId            int    `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1"`
-	CreatedAt         int64  `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:1;index:idx_created_at_type"`
-	Type              int    `json:"type" gorm:"index:idx_created_at_type"`
+	Id                int    `json:"id" gorm:"index:idx_created_at_id,priority:2;index:idx_user_id_id,priority:2;index:idx_type_created_id,priority:3;index:idx_user_type_created_id,priority:4;index:idx_user_created_id,priority:3;index:idx_user_token_id,priority:3"`
+	UserId            int    `json:"user_id" gorm:"index;index:idx_user_id_id,priority:1;index:idx_user_type_created_id,priority:1;index:idx_user_created_id,priority:1;index:idx_user_token_id,priority:1"`
+	CreatedAt         int64  `json:"created_at" gorm:"bigint;index:idx_created_at_id,priority:1;index:idx_created_at_type;index:idx_type_created_id,priority:2;index:idx_user_type_created_id,priority:3;index:idx_user_created_id,priority:2"`
+	Type              int    `json:"type" gorm:"index:idx_created_at_type;index:idx_type_created_id,priority:1;index:idx_user_type_created_id,priority:2"`
 	Content           string `json:"content"`
 	Username          string `json:"username" gorm:"index;index:index_username_model_name,priority:2;default:''"`
 	TokenName         string `json:"token_name" gorm:"index;default:''"`
@@ -71,7 +71,7 @@ type Log struct {
 	IsStream          bool   `json:"is_stream"`
 	ChannelId         int    `json:"channel" gorm:"index"`
 	ChannelName       string `json:"channel_name" gorm:"->"`
-	TokenId           int    `json:"token_id" gorm:"default:0;index"`
+	TokenId           int    `json:"token_id" gorm:"default:0;index;index:idx_user_token_id,priority:2"`
 	Group             string `json:"group" gorm:"index"`
 	Ip                string `json:"ip" gorm:"index;default:''"`
 	RequestId         string `json:"request_id,omitempty" gorm:"type:varchar(64);index:idx_logs_request_id;default:''"`
@@ -321,7 +321,9 @@ func RecordOperationAuditLog(logUserId, actorRole int, content string, ip string
 		c = request[0]
 	}
 	category := AuditCategoryOperation
-	if adminInfo == nil {
+	if isQuotaAuditAction(action) {
+		category = AuditCategoryQuota
+	} else if adminInfo == nil {
 		category = AuditCategorySecurity
 	}
 	status, success := 200, true
@@ -804,6 +806,24 @@ func SumManagedUsedQuota(ctx context.Context, userIds []int, startTimestamp int6
 		tokenName: tokenName,
 		group:     group,
 	})
+}
+
+// SumManagedUsedQuotaByUserID 按代理可见范围内的用户 ID 统计，保持与日志列表的权限边界一致。
+func SumManagedUsedQuotaByUserID(ctx context.Context, userIds []int, selectedUserId int, startTimestamp int64, endTimestamp int64, modelName string, tokenName string, group string) (stat Stat, err error) {
+	if len(userIds) == 0 || selectedUserId <= 0 {
+		return stat, nil
+	}
+	for _, userId := range userIds {
+		if userId == selectedUserId {
+			return sumScopedUsedQuota(ctx, LogTypeUnknown, startTimestamp, endTimestamp, usageQuotaFilter{
+				userIds:   []int{selectedUserId},
+				modelName: modelName,
+				tokenName: tokenName,
+				group:     group,
+			})
+		}
+	}
+	return stat, nil
 }
 
 func SumUsedToken(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string) (token int) {

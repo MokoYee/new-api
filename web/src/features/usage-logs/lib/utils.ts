@@ -219,6 +219,9 @@ export function buildApiParams(config: {
     ...(showUserFields && searchParams.username
       ? { username: String(searchParams.username) }
       : {}),
+    ...(showUserFields && Number(searchParams.userId) > 0
+      ? { user_id: Number(searchParams.userId) }
+      : {}),
     ...(searchParams.requestId
       ? { request_id: String(searchParams.requestId) }
       : {}),
@@ -272,6 +275,7 @@ export function buildLogStatsQueryKey(
     group: searchParams.group,
     channel: searchParams.channel,
     username: searchParams.username,
+    userId: searchParams.userId,
     requestId: searchParams.requestId,
     upstreamRequestId: searchParams.upstreamRequestId,
     startTime: searchParams.startTime,
@@ -329,6 +333,8 @@ export async function fetchLogsByCategory(
     pageSize,
     searchParams,
     columnFilters,
+    cursor,
+    cursorMode,
   } = config
 
   if (logCategory === 'seedance') {
@@ -371,6 +377,10 @@ export async function fetchLogsByCategory(
       columnFilters,
       dataScope,
     })
+    if (cursorMode) {
+      params.cursor_mode = 1
+      if (cursor) params.cursor = cursor
+    }
     if (dataScope === 'all') return await getAllLogs(params)
     if (dataScope === 'managed') return await getManagedLogs(params)
     return await getUserLogs(params)

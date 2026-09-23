@@ -348,6 +348,48 @@ it('renders the channel update as a readable summary and compact operation rows 
   expect(dialog).not.toHaveTextContent('changed_fields')
 })
 
+it('renders usage export parameters as readable fields without raw date keys', async () => {
+  const i18n = createInstance()
+  await i18n.init({ lng: 'zh', resources: { zh } })
+  const details = buildAuditDetails(
+    {
+      ...entry,
+      action: 'usage_stats.export.user',
+      category: 'operation',
+      content: 'Exported user usage statistics (2026-07-01 to 2026-07-31)',
+      other: {
+        admin_info: {
+          admin_id: 740,
+          admin_username: 'admin-user',
+          admin_role: 10,
+          auth_method: 'session',
+        },
+        op: {
+          action: 'usage_stats.export.user',
+          params: {
+            startDate: '2026-07-01',
+            endDate: '2026-07-31',
+            groupBy: 'date',
+            scope: 'all',
+          },
+        },
+      },
+    },
+    i18n.t
+  )
+
+  expect(details.summary).toContain('2026-07-01')
+  expect(details.summary).toContain('2026-07-31')
+  expect(details.fields).toContainEqual({ label: '分组维度', value: '日期' })
+  expect(details.fields).toContainEqual({ label: '作用域', value: '全部用户' })
+  expect(details.fields).not.toContainEqual(
+    expect.objectContaining({ label: 'endDate' })
+  )
+  expect(details.fields).not.toContainEqual(
+    expect.objectContaining({ label: 'startDate' })
+  )
+})
+
 it('aligns every request field in the same label and value columns', async () => {
   const { dialog } = await openDetails({
     ...entry,
@@ -519,9 +561,7 @@ it('shows the quota target and committed balances before operator information', 
       },
     },
   })
-  expect(
-    within(dialog).getByText('Override quota for user “1” (ID: 42)')
-  ).toBeVisible()
+  expect(within(dialog).getByText('Set quota -$1')).toBeVisible()
   const target = within(dialog).getByText('Target username')
   const operator = within(dialog).getByText('Operator')
   expect(
@@ -533,6 +573,40 @@ it('shows the quota target and committed balances before operator information', 
   expect(within(dialog).getAllByText('-$1')).toHaveLength(2)
   await user.click(within(dialog).getByRole('button', { name: 'Copy User ID' }))
   expect(copy).toHaveBeenCalledWith('42')
+})
+
+it('hides the empty operation audit section for a redacted quota record', async () => {
+  const { dialog } = await openDetails({
+    ...entry,
+    category: 'quota',
+    action: 'user.quota_add',
+    actor_role: 0,
+    auth_method: '',
+    ip: '',
+    user_agent: '',
+    method: '',
+    route: '',
+    status: 0,
+    request_id: '',
+    other: {
+      op: {
+        action: 'user.quota_add',
+        params: {
+          target_user_id: 653,
+          target_username: 'yjy',
+          requested_quota: 4_162_050,
+          from: 48_518_500,
+          to: 44_356_450,
+        },
+      },
+    },
+  })
+
+  expect(within(dialog).getByText('Quota adjustment details')).toBeVisible()
+  expect(
+    within(dialog).queryByText('Operation Audit Info')
+  ).not.toBeInTheDocument()
+  expect(within(dialog).queryByText('Request')).not.toBeInTheDocument()
 })
 
 it('shows failed quota attempts without claiming a balance change', async () => {
@@ -555,7 +629,7 @@ it('shows failed quota attempts without claiming a balance change', async () => 
     },
   })
   expect(within(dialog).getByText('Failed')).toBeVisible()
-  expect(within(dialog).getByText('Decrease user quota (ID: 42)')).toBeVisible()
+  expect(within(dialog).getByText('Decrease quota $1')).toBeVisible()
   expect(
     within(dialog).getByText('Insufficient permission to adjust this user')
   ).toBeVisible()
@@ -581,9 +655,9 @@ it('distinguishes unchanged zero quota from missing or legacy balance metadata',
     },
     i18n.t
   )
-  expect(unchanged.summary).toBe('Override user quota (ID: 42)')
+  expect(unchanged.summary).toBe('Set quota $0')
   expect(unchanged.operation?.description).toBe(
-    'Requested quota: $0 · Quota unchanged · $0 → $0'
+    'Balance: Quota unchanged · $0 → $0'
   )
   const missing = buildAuditDetails(
     {
@@ -595,9 +669,9 @@ it('distinguishes unchanged zero quota from missing or legacy balance metadata',
     },
     i18n.t
   )
-  expect(missing.summary).toContain('Target not recorded')
+  expect(missing.summary).toBe('Increase quota ¥1.000000额度')
   expect(missing.operation?.description).toBe(
-    'Requested quota: ¥1.000000额度 · Not recorded → Not recorded'
+    'Balance: Not recorded → Not recorded'
   )
   expect(missing.operation?.description).not.toContain('Quota unchanged')
   const legacy = buildAuditDetails(

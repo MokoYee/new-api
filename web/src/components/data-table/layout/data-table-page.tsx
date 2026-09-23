@@ -51,7 +51,11 @@ import {
   type DataTablePinnedColumn,
   type DataTableRenderRowHelpers,
 } from '../core/data-table-view'
-import { DataTablePagination } from '../core/pagination'
+import {
+  CursorPagination,
+  DataTablePagination,
+  type CursorPaginationProps,
+} from '../core/pagination'
 import {
   DATA_TABLE_VIEW_MODES,
   useDataTableViewMode,
@@ -76,6 +80,8 @@ export type DataTablePageProps<TData> = {
    * TanStack Table instance returned from `useReactTable`.
    */
   table: TanstackTable<TData>
+
+  cursorPagination?: CursorPaginationProps
 
   /**
    * Column definitions. Used for skeleton column count and empty-state colSpan.
@@ -393,6 +399,18 @@ function renderPagination<TData>(
 ): React.ReactNode {
   if (props.showPagination === false) {
     return null
+  }
+
+  if (props.cursorPagination) {
+    return props.paginationInFooter !== false ? (
+      <PageFooterPortal>
+        <CursorPagination {...props.cursorPagination} />
+      </PageFooterPortal>
+    ) : (
+      <div className='pt-2'>
+        <CursorPagination {...props.cursorPagination} />
+      </div>
+    )
   }
 
   const pagination = (

@@ -209,8 +209,8 @@ func applyUnifiedVideoMaterialLibraryRegions(ctx context.Context, libraryIDs []i
 
 func logUnifiedVideoMaterialRegionProjectionError(ctx context.Context, err error) {
 	logger.LogWarn(ctx, fmt.Sprintf(
-		"material region projection query failed trace_id=%s error=%q",
-		requestIDFromContext(ctx), err.Error(),
+		"material region projection query failed error=%q",
+		err.Error(),
 	))
 }
 

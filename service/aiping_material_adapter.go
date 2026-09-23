@@ -335,6 +335,8 @@ func (a aipingVideoMaterialAdapter) do(ctx context.Context, channel *model.Chann
 			Cause: fmt.Errorf("upstream material request failed: %s", message), StatusCode: statusCode,
 			UpstreamCode: code, UpstreamMessage: message, ResponseBody: response.Body,
 			OutcomeUnknown: response.StatusCode >= 500 || envelope.Code >= 500 || response.StatusCode >= 300 && response.StatusCode < 400 || decodeErr != nil,
+			SourceURLDownloadFailed: (action == "CreateAsset" || action == "CreateVisualAsset") &&
+				isVideoMaterialSourceURLDownloadFailed(code),
 		}
 	}
 	return &seedanceBearerMaterialResponse{RawBody: response.Body, Result: envelope.Result}, nil

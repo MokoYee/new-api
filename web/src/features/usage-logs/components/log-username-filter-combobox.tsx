@@ -44,7 +44,7 @@ import { getUsageStatsUserOptions } from '../api'
 
 type LogUsernameFilterComboboxProps = {
   value?: string
-  onValueChange: (value: string | undefined) => void
+  onValueChange: (value: string | undefined, userId?: number) => void
   dataScope?: 'all' | 'managed' | 'analytics'
 }
 
@@ -114,7 +114,7 @@ export function LogUsernameFilterCombobox(
   const usernameOptions = useMemo(() => {
     const seen = new Set<string>()
     const stableData = keyword === currentKeyword ? data : undefined
-    const options: { value: string; label: string }[] = []
+    const options: { value: string; label: string; userId?: number }[] = []
     const currentUsername = String(currentUser?.username || '').trim()
     if (
       dataScope === 'managed' &&
@@ -124,6 +124,7 @@ export function LogUsernameFilterCombobox(
       seen.add(currentUsername)
       options.push({
         value: currentUsername,
+        userId: currentUser?.id,
         label: formatUsernameOptionLabel(
           currentUsername,
           String(currentUser?.display_name || '')
@@ -137,6 +138,7 @@ export function LogUsernameFilterCombobox(
       const displayName = String(user.display_name || '').trim()
       options.push({
         value: username,
+        userId: Number(user.id) || undefined,
         label: formatUsernameOptionLabel(username, displayName),
       })
     }
@@ -146,8 +148,8 @@ export function LogUsernameFilterCombobox(
     return options
   }, [currentKeyword, currentUser, data, dataScope, keyword, props.value])
 
-  const handleSelect = (username: string) => {
-    props.onValueChange(username)
+  const handleSelect = (username: string, userId?: number) => {
+    props.onValueChange(username, userId)
     setSearchValue('')
     setPendingSearchValue('')
     setOpen(false)
@@ -246,7 +248,7 @@ export function LogUsernameFilterCombobox(
                 <CommandItem
                   key={user.value}
                   value={user.value}
-                  onSelect={() => handleSelect(user.value)}
+                  onSelect={() => handleSelect(user.value, user.userId)}
                   className='gap-2'
                 >
                   <Check

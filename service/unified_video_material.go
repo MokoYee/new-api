@@ -543,8 +543,8 @@ func logUnifiedVideoMaterialChannelSelectionFailure(c *gin.Context, selectionErr
 		return
 	}
 	logger.LogWarn(c.Request.Context(), fmt.Sprintf(
-		"unified material channel selection failed code=%s trace_id=%s token_id=%d groups=%q candidate_ids=%v",
-		selectionErr.Code, c.GetString(common.RequestIdKey), c.GetInt("token_id"), vvdanceAssetCandidateGroups(c), ids,
+		"unified material channel selection failed code=%s token_id=%d groups=%q candidate_ids=%v",
+		selectionErr.Code, c.GetInt("token_id"), vvdanceAssetCandidateGroups(c), ids,
 	))
 }
 
@@ -1155,6 +1155,9 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		}
 		return nil, unifiedVideoMaterialStorageError("asset_create_failed", "The asset could not be created. Please try again later.", insertErr)
 	}
+	// 上游失败响应通常没有平台素材 ID；先把本地占位 ID放入请求上下文，
+	// 让旁路素材日志仍能关联到原始 source_url。该值不参与上游请求。
+	common.SetContextKey(c, constant.ContextKeyVideoMaterialPendingAssetID, asset.PublicAssetID)
 	binding, adapterErr := createVideoMaterialAssetWithRetry(c.Request.Context(), adapter, channel, assetInput)
 	if adapterErr != nil {
 		hasStructuredUpstreamError := strings.TrimSpace(adapterErr.UpstreamCode) != "" || strings.TrimSpace(adapterErr.UpstreamMessage) != ""
@@ -1411,13 +1414,13 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		}
 	} else if adapterErr != nil && strings.TrimSpace(adapterErr.UpstreamCode) != "" && strings.TrimSpace(adapterErr.UpstreamMessage) != "" {
 		if !strictUpstreamNotFound {
-			logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed trace_id=%s token_id=%d asset_id=%s err=%v", c.GetString(common.RequestIdKey), asset.TokenID, asset.PublicAssetID, adapterErr))
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed token_id=%d asset_id=%s err=%v", asset.TokenID, asset.PublicAssetID, adapterErr))
 			return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
 		}
 		return nil, unifiedVideoMaterialUpstreamError("asset_get_failed", "The asset could not be queried. Please try again later.", adapterErr)
 	} else if adapterErr != nil {
 		if !strictUpstreamNotFound {
-			logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed trace_id=%s token_id=%d asset_id=%s err=%v", c.GetString(common.RequestIdKey), asset.TokenID, asset.PublicAssetID, adapterErr))
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("refresh unified material failed token_id=%d asset_id=%s err=%v", asset.TokenID, asset.PublicAssetID, adapterErr))
 			return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
 		}
 		return nil, unifiedVideoMaterialUpstreamError("asset_get_failed", "The asset could not be queried. Please try again later.", adapterErr)
@@ -1641,8 +1644,8 @@ func ensureUnifiedVideoAssetGroupChannel(c *gin.Context, group *model.VideoAsset
 	selected.SelectedMaterialLibraryID = library.record.ID
 	selected.SelectedMaterialLibraryKey = library.key
 	logger.LogInfo(c.Request.Context(), fmt.Sprintf(
-		"video material group binding selected trace_id=%s token_id=%d group_id=%s source_channel_id=%d target_channel_id=%d target_provider=%s library_id=%d",
-		c.GetString(common.RequestIdKey), group.TokenID, group.PublicGroupID, group.ChannelID, targetChannel.Id, targetAdapter.Provider(),
+		"video material group binding selected token_id=%d group_id=%s source_channel_id=%d target_channel_id=%d target_provider=%s library_id=%d",
+		group.TokenID, group.PublicGroupID, group.ChannelID, targetChannel.Id, targetAdapter.Provider(),
 		library.record.ID,
 	))
 	return &selected, targetChannel, targetAdapter, nil

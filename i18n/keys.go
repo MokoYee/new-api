@@ -134,26 +134,30 @@ const (
 
 // Quota related messages
 const (
-	MsgQuotaNegative        = "quota.negative"
-	MsgQuotaExceedMax       = "quota.exceed_max"
-	MsgQuotaInsufficient    = "quota.insufficient"
-	MsgQuotaWarningInvalid  = "quota.warning_invalid"
-	MsgQuotaThresholdGtZero = "quota.threshold_gt_zero"
+	MsgQuotaNegative         = "quota.negative"
+	MsgQuotaExceedMax        = "quota.exceed_max"
+	MsgQuotaInsufficient     = "quota.insufficient"
+	MsgQuotaWarningInvalid   = "quota.warning_invalid"
+	MsgQuotaThresholdGtZero  = "quota.threshold_gt_zero"
+	MsgQuotaWarningSubject   = "quota.warning_subject"
+	MsgQuotaWarningEmailBody = "quota.warning_email_body"
+	MsgQuotaWarningPushBody  = "quota.warning_push_body"
 )
 
 // Subscription related messages
 const (
-	MsgSubscriptionNotEnabled       = "subscription.not_enabled"
-	MsgSubscriptionTitleEmpty       = "subscription.title_empty"
-	MsgSubscriptionPriceNegative    = "subscription.price_negative"
-	MsgSubscriptionPriceMax         = "subscription.price_max"
-	MsgSubscriptionPurchaseLimitNeg = "subscription.purchase_limit_negative"
-	MsgSubscriptionQuotaNegative    = "subscription.quota_negative"
-	MsgSubscriptionGroupNotExists   = "subscription.group_not_exists"
-	MsgSubscriptionResetCycleGtZero = "subscription.reset_cycle_gt_zero"
-	MsgSubscriptionPurchaseMax      = "subscription.purchase_max"
-	MsgSubscriptionInvalidId        = "subscription.invalid_id"
-	MsgSubscriptionInvalidUserId    = "subscription.invalid_user_id"
+	MsgSubscriptionNotEnabled          = "subscription.not_enabled"
+	MsgSubscriptionTitleEmpty          = "subscription.title_empty"
+	MsgSubscriptionPriceNegative       = "subscription.price_negative"
+	MsgSubscriptionPriceMax            = "subscription.price_max"
+	MsgSubscriptionPurchaseLimitNeg    = "subscription.purchase_limit_negative"
+	MsgSubscriptionQuotaNegative       = "subscription.quota_negative"
+	MsgSubscriptionQuotaWarningSubject = "subscription.quota_warning_subject"
+	MsgSubscriptionGroupNotExists      = "subscription.group_not_exists"
+	MsgSubscriptionResetCycleGtZero    = "subscription.reset_cycle_gt_zero"
+	MsgSubscriptionPurchaseMax         = "subscription.purchase_max"
+	MsgSubscriptionInvalidId           = "subscription.invalid_id"
+	MsgSubscriptionInvalidUserId       = "subscription.invalid_user_id"
 )
 
 // Payment related messages

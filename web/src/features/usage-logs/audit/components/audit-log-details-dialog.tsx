@@ -42,9 +42,10 @@ export function AuditLogDetailsDialog(props: { entry: AuditLog }) {
   ].filter((field) => !!field.value)
   const hasOperation =
     detail.actor ||
+    detail.actorRole ||
     detail.target ||
     detail.authentication ||
-    detail.fields.length ||
+    (!detail.operation && detail.fields.length > 0) ||
     detail.metadataUnavailable
   const hasRequest = Boolean(
     props.entry.method ||

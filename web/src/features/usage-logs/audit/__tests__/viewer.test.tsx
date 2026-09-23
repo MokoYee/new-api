@@ -54,8 +54,8 @@ it.each([
       requested_quota: 500000,
       failure_reason: 'invalid_parameters',
     },
-    'Adjust user quota',
-    'Requested quota: $1 · Invalid adjustment parameters',
+    'Adjust quota',
+    'Failure reason: Invalid adjustment parameters',
   ],
   [
     'user.quota_add',
@@ -67,8 +67,8 @@ it.each([
       from: 500000,
       to: 1000000,
     },
-    'Increase quota for user “quota-owner”',
-    'Requested quota: $1 · $1 → $2',
+    'Increase quota',
+    'Balance: $1 → $2',
   ],
   [
     'user.quota_subtract',
@@ -80,8 +80,8 @@ it.each([
       from: 1000000,
       to: 500000,
     },
-    'Decrease quota for user “quota-owner”',
-    'Requested quota: $1 · $2 → $1',
+    'Decrease quota',
+    'Balance: $2 → $1',
   ],
   [
     'user.quota_override',
@@ -92,8 +92,8 @@ it.each([
       from: 500000,
       to: 0,
     },
-    'Override quota for user “quota-owner”',
-    'Requested quota: $0 · $1 → $0',
+    'Set quota',
+    'Balance: $1 → $0',
   ],
   ['token.create', { id: 11, name: '1' }, 'Create API token “1”', ''],
   [
@@ -170,7 +170,7 @@ it.each([
     )
     const cell = await screen.findByRole('cell', { name: new RegExp(headline) })
     expect(cell).toHaveTextContent(headline)
-    if ('id' in params || 'target_user_id' in params) {
+    if ('id' in params) {
       expect(cell).toHaveTextContent('(ID: 11)')
     }
     if (outcome) expect(cell).toHaveTextContent(outcome)
@@ -269,7 +269,17 @@ it('uses the shared log toolbar and opens details in a keyboard-accessible dialo
     },
   })
   renderViewer()
-  expect(screen.getByRole('button', { name: 'Date Range' })).toBeVisible()
+  const dateRange = screen.getByRole('button', { name: / ~ / })
+  expect(dateRange).toBeVisible()
+  expect(dateRange).toHaveClass('h-8')
+  const resultFilter = screen.getByRole('combobox', { name: 'Result' })
+  const tokenFilter = screen.getByRole('combobox', { name: 'Token scope' })
+  expect(
+    resultFilter.closest('[data-slot=input-group]')?.parentElement
+  ).toHaveClass('h-8')
+  expect(
+    tokenFilter.closest('[data-slot=input-group]')?.parentElement
+  ).toHaveClass('h-8')
   expect(screen.getByRole('button', { name: 'Search' })).toBeVisible()
   expect(
     await screen.findByRole('button', { name: 'Go to next page' })
@@ -422,11 +432,46 @@ function renderViewer(scope: 'all' | 'self' = 'self') {
   )
 }
 
+it('filters balance changes as a dedicated audit category', async () => {
+  const get = vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { items: [], has_more: false } },
+  })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <AuditLogViewer scope='self' />
+    </QueryClientProvider>
+  )
+  await waitFor(() => expect(get).toHaveBeenCalled())
+  await userEvent.click(screen.getByRole('combobox', { name: 'Category' }))
+  await userEvent.click(
+    await screen.findByRole('option', { name: 'Balance changes' })
+  )
+  await waitFor(() =>
+    expect(get).toHaveBeenLastCalledWith('/api/audit/self', {
+      params: expect.objectContaining({ category: 'quota' }),
+    })
+  )
+})
+
 it('filters own access history by result, generation and time and resets pagination', async () => {
   const get = vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: { items: [], total: 45 } },
+    data: {
+      success: true,
+      data: { items: [], has_more: true, next_cursor: 'next-cursor' },
+    },
   })
   renderViewer()
+  await waitFor(() => expect(get).toHaveBeenCalled())
+  const expectedEnd = new Date()
+  expectedEnd.setHours(23, 59, 59, 999)
+  expect(get.mock.calls[0][1]?.params).toEqual(
+    expect.objectContaining({
+      end_timestamp: Math.floor(expectedEnd.getTime() / 1000),
+    })
+  )
   const user = userEvent.setup()
   await waitFor(() =>
     expect(
@@ -436,7 +481,10 @@ it('filters own access history by result, generation and time and resets paginat
   await user.click(screen.getByRole('button', { name: 'Go to next page' }))
   await waitFor(() =>
     expect(get).toHaveBeenLastCalledWith('/api/audit/self', {
-      params: expect.objectContaining({ p: 2, category: 'access_token' }),
+      params: expect.objectContaining({
+        cursor: 'next-cursor',
+        category: 'access_token',
+      }),
     })
   )
   await user.click(screen.getByRole('combobox', { name: 'Result' }))
@@ -445,7 +493,7 @@ it('filters own access history by result, generation and time and resets paginat
   await user.click(
     await screen.findByRole('option', { name: 'Historical tokens' })
   )
-  await user.click(screen.getByRole('button', { name: 'Date Range' }))
+  await user.click(screen.getByRole('button', { name: / ~ / }))
   fireEvent.change(screen.getByLabelText('Start Time'), {
     target: { value: '2026-09-01T12:00' },
   })
@@ -475,7 +523,7 @@ it('a failed history query exposes retry and no empty history claim', async () =
   vi.spyOn(api, 'get')
     .mockRejectedValueOnce(new Error('offline'))
     .mockResolvedValue({
-      data: { success: true, data: { items: [], total: 0 } },
+      data: { success: true, data: { items: [], has_more: false } },
     })
   renderViewer()
   expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -488,7 +536,7 @@ it('a failed history query exposes retry and no empty history claim', async () =
 
 it('administrator scope uses the admin endpoint and exposes the username filter', async () => {
   const get = vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: { items: [], total: 0 } },
+    data: { success: true, data: { items: [], has_more: false } },
   })
   renderViewer('all')
   await userEvent.click(screen.getByRole('button', { name: 'Expand' }))
@@ -504,7 +552,10 @@ it('administrator scope uses the admin endpoint and exposes the username filter'
 
 it('changing rows per page resets pagination and sends the selected page size', async () => {
   const get = vi.spyOn(api, 'get').mockResolvedValue({
-    data: { success: true, data: { items: [], total: 80 } },
+    data: {
+      success: true,
+      data: { items: [], has_more: true, next_cursor: 'next-cursor' },
+    },
   })
   renderViewer()
   const user = userEvent.setup()
@@ -516,14 +567,18 @@ it('changing rows per page resets pagination and sends the selected page size', 
   await user.click(screen.getByRole('button', { name: 'Go to next page' }))
   await waitFor(() =>
     expect(get).toHaveBeenLastCalledWith('/api/audit/self', {
-      params: expect.objectContaining({ p: 2 }),
+      params: expect.objectContaining({ cursor: 'next-cursor' }),
     })
   )
   await user.click(screen.getByRole('combobox', { name: '' }))
   await user.click(await screen.findByRole('option', { name: '50' }))
   await waitFor(() =>
     expect(get).toHaveBeenLastCalledWith('/api/audit/self', {
-      params: expect.objectContaining({ p: 1, page_size: 50 }),
+      params: expect.objectContaining({
+        p: 1,
+        page_size: 50,
+        cursor: undefined,
+      }),
     })
   )
 })
@@ -538,7 +593,7 @@ it.each([10, 100])(
       permissions: { admin_permissions: { audit: { read: role === 10 } } },
     })
     const get = vi.spyOn(api, 'get').mockResolvedValue({
-      data: { success: true, data: { items: [], total: 0 } },
+      data: { success: true, data: { items: [], has_more: false } },
     })
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -580,7 +635,7 @@ it.each([1, 10])(
   async (role) => {
     useAuthStore.getState().auth.setUser({ id: 2, username: 'alice', role })
     const get = vi.spyOn(api, 'get').mockResolvedValue({
-      data: { success: true, data: { items: [], total: 0 } },
+      data: { success: true, data: { items: [], has_more: false } },
     })
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
@@ -637,7 +692,7 @@ it('clears global records and open details on revocation, falls back to self, an
       data: {
         success: true,
         data: {
-          total: url === '/api/audit' ? 1 : 0,
+          has_more: false,
           items:
             url === '/api/audit'
               ? [
@@ -717,7 +772,7 @@ it('mobile access history keeps pagination visible and puts result filters in a 
       matches: query === '(max-width: 640px)',
     }))
     const get = vi.spyOn(api, 'get').mockResolvedValue({
-      data: { success: true, data: { items: [], total: 0 } },
+      data: { success: true, data: { items: [], has_more: false } },
     })
     renderViewer()
     const user = userEvent.setup()

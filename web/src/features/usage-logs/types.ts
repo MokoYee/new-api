@@ -59,6 +59,7 @@ export interface CommonLogFilters extends CommonFilters {
   token?: string
   group?: string
   username?: string
+  userId?: number
   requestId?: string
   upstreamRequestId?: string
 }
@@ -533,6 +534,7 @@ export interface GetLogsParams {
   p?: number
   page_size?: number
   type?: number
+  user_id?: number
   username?: string
   token_name?: string
   model_name?: string
@@ -542,6 +544,8 @@ export interface GetLogsParams {
   group?: string
   request_id?: string
   upstream_request_id?: string
+  cursor_mode?: number
+  cursor?: string
 }
 
 export interface GetLogsResponse {
@@ -554,15 +558,18 @@ export interface GetLogsResponse {
       | TaskLog[]
       | MaterialLog[]
       | SeedanceTaskLog[]
-    total: number
-    page: number
+    total?: number
+    page?: number
     page_size: number
     summary?: SeedanceTaskSummary
+    has_more?: boolean
+    next_cursor?: string
   }
 }
 
 export interface GetLogStatsParams {
   type?: number
+  user_id?: number
   username?: string
   token_name?: string
   model_name?: string
@@ -775,6 +782,8 @@ export interface FetchLogsConfig {
   pageSize: number
   searchParams: Record<string, unknown>
   columnFilters: Array<{ id: string; value: unknown }>
+  cursor?: string
+  cursorMode?: boolean
 }
 
 // ============================================================================

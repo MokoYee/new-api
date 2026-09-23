@@ -146,12 +146,14 @@ func logSeedanceTaskRequestSnapshot(c *gin.Context, task *model.Task, info *rela
 	if err != nil {
 		assetsJSON = []byte("[]")
 	}
+	if requestID := strings.TrimSpace(info.RequestId); requestID != "" && strings.TrimSpace(c.GetString(common.RequestIdKey)) == "" {
+		c.Set(common.RequestIdKey, requestID)
+	}
 	message := fmt.Sprintf(
-		"%s public_task_id=%q upstream_task_id=%q request_id=%q platform=%q body=%s",
+		"%s public_task_id=%q upstream_task_id=%q platform=%q body=%s",
 		seedanceTaskRequestSnapshotLogName,
 		publicTaskID,
 		upstreamTaskID,
-		info.RequestId,
 		platform,
 		logger.FormatPayloadForLog(snapshot),
 	)
@@ -160,11 +162,10 @@ func logSeedanceTaskRequestSnapshot(c *gin.Context, task *model.Task, info *rela
 	}
 	logger.LogInfo(c, message)
 	logger.LogInfo(c, fmt.Sprintf(
-		"%s public_task_id=%q upstream_task_id=%q request_id=%q platform=%q assets=%s",
+		"%s public_task_id=%q upstream_task_id=%q platform=%q assets=%s",
 		seedanceTaskRequestAssetsLogName,
 		publicTaskID,
 		upstreamTaskID,
-		info.RequestId,
 		platform,
 		logger.FormatPayloadForLog(string(assetsJSON)),
 	))

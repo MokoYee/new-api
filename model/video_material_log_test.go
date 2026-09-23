@@ -118,6 +118,26 @@ func TestVideoMaterialLogDetailEnrichesOnlyCreateAssetSourceURL(t *testing.T) {
 	}
 }
 
+func TestVideoMaterialLogDetailEnrichesSourceURLForFailedCreatePlaceholder(t *testing.T) {
+	setupVideoMaterialLogModelTest(t)
+	require.NoError(t, DB.Create(&VideoAsset{
+		PublicAssetID: "asset-failed-placeholder", UserID: 11, TokenID: 102,
+		Model: "video-model", ChannelID: 22,
+		SourceURL: "https://customer.example.com/expired.png",
+		Status:    "failed", DeletedAt: 300,
+	}).Error)
+	require.NoError(t, InsertVideoMaterialLog(context.Background(), &VideoMaterialLog{
+		RequestID: "req-material-failed-placeholder", CreatedAt: 100, TokenID: 102,
+		Mode: VideoMaterialLogModeUnified, Action: "CreateAsset", Method: "POST", Path: "/api/v3/",
+		PublicAssetID: "asset-failed-placeholder", StatusCode: 500,
+		Outcome: VideoMaterialLogOutcomeFailure, ErrorCode: "InvalidParameter.DownloadFailed",
+	}))
+
+	detail, err := GetVideoMaterialLogByRequestID(context.Background(), "req-material-failed-placeholder")
+	require.NoError(t, err)
+	assert.Equal(t, "https://customer.example.com/expired.png", detail.SourceURL)
+}
+
 func TestMarkVideoMaterialAssetCreateFailedPreservesAcceptedHTTPStatus(t *testing.T) {
 	setupVideoMaterialLogModelTest(t)
 	require.NoError(t, InsertVideoMaterialLog(context.Background(), &VideoMaterialLog{

@@ -25,9 +25,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -35,6 +37,7 @@ import (
 
 func TestReuploadUnifiedVideoAssetsForTaskUsesTargetChannelWithoutMutatingSource(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
+	logBuffer := captureVideoMaterialTestLogs(t)
 	var createCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets" {
@@ -74,11 +77,105 @@ func TestReuploadUnifiedVideoAssetsForTaskUsesTargetChannelWithoutMutatingSource
 	assert.Equal(t, model.VideoAssetProviderSeedanceBearer, source.Provider)
 	assert.Equal(t, "source-upstream", source.UpstreamAssetID)
 	assert.Equal(t, 2303, source.ChannelID)
+	transferLine := lastVideoMaterialLogLine(t, logBuffer.String(), "video_asset_transfer")
+	assert.Contains(t, logBuffer.String(), `| request-cross-token | video_asset_transfer`)
+	assert.NotContains(t, transferLine, `request_id=`)
 
 	reused, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2304, 2301, []*model.VideoAsset{source}, "request-cross-token-reuse")
 	require.Nil(t, materialErr)
 	assert.Equal(t, map[string]string{"asset-source-cross-token": "asset://target-asset"}, reused)
 	assert.EqualValues(t, 1, createCalls.Load(), "目标绑定已缓存，后续任务不应重复上传")
+}
+
+func TestReuploadUnifiedVideoAssetsForTaskUsesSourceDetailURLAfterDownloadFailure(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var createCalls atomic.Int32
+	var sourceDetailCalls atomic.Int32
+	var seenURLs []string
+	var seenURLsMu sync.Mutex
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"target-group"}}`)
+		case "CreateAsset":
+			body, _ := io.ReadAll(r.Body)
+			var request struct {
+				URL string `json:"URL"`
+			}
+			require.NoError(t, common.Unmarshal(body, &request))
+			seenURLsMu.Lock()
+			seenURLs = append(seenURLs, request.URL)
+			seenURLsMu.Unlock()
+			if createCalls.Add(1) == 1 {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"ResponseMetadata":{"Error":{"Code":"InvalidParameter.DownloadFailed","Message":"source URL expired"}}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"target-asset"}}`)
+		case "GetAsset":
+			body, _ := io.ReadAll(r.Body)
+			var request struct {
+				ID string `json:"Id"`
+			}
+			require.NoError(t, common.Unmarshal(body, &request))
+			if request.ID == "source-upstream" {
+				sourceDetailCalls.Add(1)
+				_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"source-upstream","GroupId":"source-group","Status":"Active","URL":"https://cdn.example.com/refreshed.png"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"target-asset","GroupId":"target-group","Status":"Active"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useSeedanceBearerMaterialTestClient(t, server)
+	insertUnifiedSeedanceBearerChannel(t, 2341, server.URL, "default")
+	insertUnifiedSeedanceBearerChannel(t, 2342, server.URL, "default")
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 2342).Update("key", "sk-source").Error)
+	sourceURL := "https://cdn.example.com/expired.png"
+	source := &model.VideoAsset{
+		PublicAssetID:    "asset-source-detail-fallback",
+		UserID:           7,
+		TokenID:          2343,
+		ChannelID:        2342,
+		Provider:         model.VideoAssetProviderSeedanceBearer,
+		AssetType:        "Image",
+		Status:           model.VideoAssetStatusCompleted,
+		DisplayName:      "reference",
+		SourceURL:        sourceURL,
+		UpstreamAssetID:  "source-upstream",
+		UpstreamAssetURL: "asset://source-upstream",
+	}
+
+	replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2344, 2341, []*model.VideoAsset{source}, "request-source-detail-fallback")
+
+	require.Nil(t, materialErr)
+	assert.Equal(t, map[string]string{"asset-source-detail-fallback": "asset://target-asset"}, replacements)
+	assert.EqualValues(t, 2, createCalls.Load(), "源 URL 失败后只允许一次新 URL 重传")
+	assert.EqualValues(t, 1, sourceDetailCalls.Load(), "只查询一次源素材详情")
+	assert.Equal(t, []string{sourceURL, "https://cdn.example.com/refreshed.png"}, seenURLs)
+	assert.Equal(t, sourceURL, source.SourceURL, "源素材原始 URL 只读，不应被详情 URL 覆盖")
+}
+
+func TestVideoMaterialSourceURLDownloadFailureRequiresExactUpstreamCode(t *testing.T) {
+	tests := []struct {
+		name string
+		code string
+		want bool
+	}{
+		{name: "ark download failure", code: "InvalidParameter.DownloadFailed", want: true},
+		{name: "ecloud download failure", code: "SOURCE_DOWNLOAD_FAILED", want: true},
+		{name: "permission denied", code: "Forbidden", want: false},
+		{name: "generic invalid parameter", code: "InvalidParameter", want: false},
+		{name: "empty code", code: "", want: false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.want, isVideoMaterialSourceURLDownloadFailed(test.code))
+		})
+	}
 }
 
 func TestReuploadUnifiedVideoAssetsForTaskRecreatesMissingCachedBinding(t *testing.T) {

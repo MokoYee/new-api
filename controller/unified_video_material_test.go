@@ -261,7 +261,7 @@ func TestUnifiedVideoMaterialInternalErrorKeepsRequestIDSearchable(t *testing.T)
 	assert.Equal(t, "InternalError", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
 	assert.NotContains(t, recorder.Body.String(), "database")
 	assert.Contains(t, logBuffer.String(), `| req-material-internal | material_internal_error`)
-	assert.Contains(t, logBuffer.String(), `request_id="req-material-internal"`)
+	assert.NotContains(t, logBuffer.String(), `request_id="req-material-internal"`)
 	assert.Contains(t, logBuffer.String(), `code="asset_get_failed"`)
 	assert.Contains(t, logBuffer.String(), "database.internal:3306")
 }

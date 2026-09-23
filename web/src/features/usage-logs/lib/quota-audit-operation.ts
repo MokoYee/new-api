@@ -20,19 +20,10 @@ import { formatLogQuota } from '@/lib/format'
 
 type Translate = (key: string, opts?: Record<string, unknown>) => string
 
-const QUOTA_OPERATIONS: Record<string, { label: string; named: string }> = {
-  'user.quota_add': {
-    label: 'Increase user quota',
-    named: 'Increase quota for user “{{name}}”',
-  },
-  'user.quota_subtract': {
-    label: 'Decrease user quota',
-    named: 'Decrease quota for user “{{name}}”',
-  },
-  'user.quota_override': {
-    label: 'Override user quota',
-    named: 'Override quota for user “{{name}}”',
-  },
+const QUOTA_OPERATIONS: Record<string, { label: string }> = {
+  'user.quota_add': { label: 'Increase quota' },
+  'user.quota_subtract': { label: 'Decrease quota' },
+  'user.quota_override': { label: 'Set quota' },
 }
 
 function quotaText(value: unknown, t: Translate): string {
@@ -43,6 +34,33 @@ function quotaText(value: unknown, t: Translate): string {
   return t('Not recorded')
 }
 
+function exchangeRateSnapshotText(
+  value: unknown,
+  t: Translate
+): string | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return null
+  }
+  const snapshot = value as Record<string, unknown>
+  const rate = snapshot.exchange_rate
+  if (
+    (typeof rate !== 'string' || !rate.trim()) &&
+    (typeof rate !== 'number' || !Number.isFinite(rate))
+  ) {
+    return null
+  }
+  const source =
+    snapshot.rate_source === 'manual' ? t('Manual input') : t('System default')
+  const amount = snapshot.amount
+  const currency = snapshot.currency
+  const amountText =
+    (typeof amount === 'string' || typeof amount === 'number') &&
+    (typeof currency === 'string' || typeof currency === 'number')
+      ? `${String(amount)} ${String(currency)} · `
+      : ''
+  return `${amountText}${String(rate)} · ${source}`
+}
+
 export function buildQuotaAuditOperation(
   action: string,
   params: Record<string, unknown>,
@@ -51,7 +69,7 @@ export function buildQuotaAuditOperation(
 ) {
   const unknownMode = action === 'generic' && params.action === 'add_quota'
   const operation = unknownMode
-    ? { label: 'Adjust user quota', named: 'Adjust quota for user “{{name}}”' }
+    ? { label: 'Adjust quota' }
     : QUOTA_OPERATIONS[action]
   if (!operation) return null
   const name =
@@ -67,18 +85,18 @@ export function buildQuotaAuditOperation(
   } else if (typeof params.target_user_id === 'string') {
     id = params.target_user_id.trim()
   }
-  let headline = name ? t(operation.named, { name }) : t(operation.label)
-  if (!name && !id) headline = `${headline} · ${t('Target not recorded')}`
-  const identifier = id ? t('(ID: {{id}})', { id }) : ''
-  const summary = id
-    ? t('{{operation}} (ID: {{id}})', { operation: headline, id })
-    : headline
   let requested = params.requested_quota ?? params.quota
   if (requested === undefined && success && action === 'user.quota_override') {
     requested = params.to
   }
   const amount = quotaText(requested, t)
-  let description = t('Requested quota: {{quota}}', { quota: amount })
+  const hasAmount =
+    (typeof requested === 'number' && Number.isFinite(requested)) ||
+    (typeof requested === 'string' && requested.trim() !== '')
+  const headline = t(operation.label)
+  const identifier = hasAmount ? amount : ''
+  const summary = identifier ? `${headline} ${identifier}` : headline
+  let description = ''
   const fields: { label: string; value: string; copyable?: boolean }[] = [
     { label: t('Target username'), value: name || t('Not recorded') },
     { label: t('User ID'), value: id || t('Not recorded'), copyable: !!id },
@@ -88,8 +106,18 @@ export function buildQuotaAuditOperation(
         ? String(params.mode || t('Not recorded'))
         : t(operation.label),
     },
-    { label: t('Requested quota'), value: amount },
   ]
+  const exchangeRateSnapshot = exchangeRateSnapshotText(
+    params.exchange_rate_snapshot,
+    t
+  )
+  if (exchangeRateSnapshot) {
+    fields.push({
+      label: t('Exchange rate snapshot'),
+      value: exchangeRateSnapshot,
+    })
+  }
+  fields.push({ label: t('Requested quota'), value: amount })
   if (success) {
     const before = quotaText(params.from, t)
     const after = quotaText(params.to, t)
@@ -101,7 +129,7 @@ export function buildQuotaAuditOperation(
       (typeof params.from === 'string' || typeof params.from === 'number')
     let change = `${before} → ${after}`
     if (unchanged) change = `${t('Quota unchanged')} · ${change}`
-    description = `${description} · ${change}`
+    description = t('Balance: {{change}}', { change })
     fields.push(
       { label: t('Quota before adjustment'), value: before },
       { label: t('Quota after adjustment'), value: after }
@@ -118,7 +146,7 @@ export function buildQuotaAuditOperation(
       typeof params.failure_reason === 'string'
         ? reasons[params.failure_reason]
         : undefined
-    if (reason) description = `${description} · ${reason}`
+    if (reason) description = `${t('Failure reason')}: ${reason}`
     fields.push({
       label: t('Failure reason'),
       value: reason || t('Not recorded'),
