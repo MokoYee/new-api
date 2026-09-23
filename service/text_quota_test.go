@@ -2,7 +2,9 @@ package service
 
 import (
 	"fmt"
+	"io"
 	"math"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"testing"
@@ -295,6 +297,52 @@ func runFixedPriceAccountingCases(t *testing.T, db, logDB *gorm.DB) {
 			}
 		})
 	}
+}
+
+func TestPostTextConsumeQuotaCapturesResponseCacheUsage(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	originalWriter := gin.DefaultWriter
+	originalErrorWriter := gin.DefaultErrorWriter
+	gin.DefaultWriter = io.Discard
+	gin.DefaultErrorWriter = io.Discard
+	t.Cleanup(func() {
+		gin.DefaultWriter = originalWriter
+		gin.DefaultErrorWriter = originalErrorWriter
+	})
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
+
+	rule := operation_setting.ResponseCacheRule{
+		Name: "usage-capture", Enabled: true, MaxResponseBytes: 4096, TTLSeconds: 900,
+	}
+	capture := beginResponseCacheCapture(ctx, rule, "newapi:response-cache:v1:usage-capture")
+	logConsumeEnabled := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = logConsumeEnabled })
+	batchUpdateEnabled := common.BatchUpdateEnabled
+	common.BatchUpdateEnabled = true
+	t.Cleanup(func() { common.BatchUpdateEnabled = batchUpdateEnabled })
+
+	relayInfo := &relaycommon.RelayInfo{
+		UserId:          1,
+		TokenId:         1,
+		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: 1},
+		OriginModelName: "gpt-test",
+		Billing:         &recordingBillingSettler{},
+		UsingGroup:      "default",
+		RelayFormat:     types.RelayFormatOpenAI,
+		PriceData: hosttypes.PriceData{
+			GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1},
+		},
+		StartTime: time.Now(),
+	}
+
+	PostTextConsumeQuota(ctx, relayInfo, &dto.Usage{PromptTokens: 1, TotalTokens: 1}, nil)
+
+	require.NotNil(t, capture.usage)
+	require.Equal(t, 1, capture.usage.PromptTokens)
+	require.Equal(t, 1, capture.usage.TotalTokens)
 }
 
 func TestCalculateTextQuotaSummaryUnifiedForClaudeSemantic(t *testing.T) {
