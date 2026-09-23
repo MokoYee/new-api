@@ -320,6 +320,48 @@ function buildTokenAuditOperation(
   return { headline, summary, identifier, description, fields }
 }
 
+function buildUsageStatsAuditFields(
+  action: string,
+  params: Record<string, unknown>,
+  t: TFunction
+): AuditDetailField[] {
+  if (!action.startsWith('usage_stats.')) return []
+
+  const fields: AuditDetailField[] = []
+  const groupByLabels: Record<string, string> = {
+    date: 'Date',
+    user: 'User',
+    detail: 'Detail',
+    channel: 'Channel',
+    channel_user: 'User Detail',
+  }
+  if (typeof params.groupBy === 'string') {
+    fields.push({
+      label: t('Group by'),
+      value: t(groupByLabels[params.groupBy] ?? params.groupBy),
+    })
+  }
+
+  if (typeof params.scope === 'string') {
+    const scopeLabels: Record<string, string> = {
+      all: 'All users',
+      self: 'Only Mine',
+      managed: 'Managed Users',
+    }
+    fields.push({
+      label: t('Scope'),
+      value: t(scopeLabels[params.scope] ?? params.scope),
+    })
+  }
+
+  // The date range is already rendered in the audit headline.
+  delete params.startDate
+  delete params.endDate
+  delete params.groupBy
+  delete params.scope
+  return fields
+}
+
 export function buildAuditDetails(entry: AuditLog, t: TFunction) {
   const metadata = isAuditDetailObject(entry.other) ? entry.other : {}
   const metadataUnavailable =
@@ -438,6 +480,7 @@ export function buildAuditDetails(entry: AuditLog, t: TFunction) {
   }
 
   const fields: AuditDetailField[] = []
+  fields.push(...buildUsageStatsAuditFields(action, params, t))
   if (
     Array.isArray(params.changed_fields) &&
     params.changed_fields.every((field) => typeof field === 'string')

@@ -348,6 +348,48 @@ it('renders the channel update as a readable summary and compact operation rows 
   expect(dialog).not.toHaveTextContent('changed_fields')
 })
 
+it('renders usage export parameters as readable fields without raw date keys', async () => {
+  const i18n = createInstance()
+  await i18n.init({ lng: 'zh', resources: { zh } })
+  const details = buildAuditDetails(
+    {
+      ...entry,
+      action: 'usage_stats.export.user',
+      category: 'operation',
+      content: 'Exported user usage statistics (2026-07-01 to 2026-07-31)',
+      other: {
+        admin_info: {
+          admin_id: 740,
+          admin_username: 'admin-user',
+          admin_role: 10,
+          auth_method: 'session',
+        },
+        op: {
+          action: 'usage_stats.export.user',
+          params: {
+            startDate: '2026-07-01',
+            endDate: '2026-07-31',
+            groupBy: 'date',
+            scope: 'all',
+          },
+        },
+      },
+    },
+    i18n.t
+  )
+
+  expect(details.summary).toContain('2026-07-01')
+  expect(details.summary).toContain('2026-07-31')
+  expect(details.fields).toContainEqual({ label: '分组维度', value: '日期' })
+  expect(details.fields).toContainEqual({ label: '作用域', value: '全部用户' })
+  expect(details.fields).not.toContainEqual(
+    expect.objectContaining({ label: 'endDate' })
+  )
+  expect(details.fields).not.toContainEqual(
+    expect.objectContaining({ label: 'startDate' })
+  )
+})
+
 it('aligns every request field in the same label and value columns', async () => {
   const { dialog } = await openDetails({
     ...entry,
