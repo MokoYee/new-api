@@ -44,9 +44,15 @@ func buildQuotaExchangeRateSnapshot(value int, manualRate *float64) (quotaExchan
 	currency := displayType
 	amount := decimal.NewFromInt(int64(value))
 	if displayType != operation_setting.QuotaDisplayTypeTokens {
-		quotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
-		if quotaPerUnit.IsPositive() {
-			displayRate := operation_setting.GetUsdToCurrencyRate(operation_setting.USDExchangeRate)
+		if !isFinitePositive(common.QuotaPerUnit) {
+			common.SysError("invalid quota per unit while building quota exchange rate snapshot")
+		} else {
+			quotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
+			displayRate := operation_setting.GetUsdToCurrencyRate(rate)
+			if !isFinitePositive(displayRate) {
+				common.SysError("invalid display exchange rate while building quota exchange rate snapshot")
+				displayRate = 1
+			}
 			amount = amount.Div(quotaPerUnit).Mul(decimal.NewFromFloat(displayRate))
 		}
 		if displayType == operation_setting.QuotaDisplayTypeCustom {
@@ -59,6 +65,10 @@ func buildQuotaExchangeRateSnapshot(value int, manualRate *float64) (quotaExchan
 		ExchangeRate: strconv.FormatFloat(rate, 'f', -1, 64),
 		RateSource:   source,
 	}, nil
+}
+
+func isFinitePositive(value float64) bool {
+	return !math.IsNaN(value) && !math.IsInf(value, 0) && value > 0
 }
 
 func manageUserQuota(c *gin.Context, req ManageRequest) {

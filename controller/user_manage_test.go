@@ -2,6 +2,7 @@ package controller
 
 import (
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -470,4 +471,56 @@ func TestManageUserQuotaAdjustmentRejectsInvalidExchangeRateSnapshot(t *testing.
 	var auditCount int64
 	require.NoError(t, model.LOG_DB.Model(&model.AuditLog{}).Count(&auditCount).Error)
 	assert.Zero(t, auditCount)
+}
+
+func TestManageUserQuotaAdjustmentFallsBackForNonFiniteSystemExchangeRate(t *testing.T) {
+	db := setupManageUserTestDB(t)
+	previousExchangeRate := operation_setting.USDExchangeRate
+	previousQuotaPerUnit := common.QuotaPerUnit
+	previousDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
+	common.QuotaPerUnit = 500_000
+	t.Cleanup(func() {
+		operation_setting.USDExchangeRate = previousExchangeRate
+		common.QuotaPerUnit = previousQuotaPerUnit
+		operation_setting.GetGeneralSetting().QuotaDisplayType = previousDisplayType
+	})
+
+	for index, rate := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		t.Run(fmt.Sprintf("rate-%d", index), func(t *testing.T) {
+			operation_setting.USDExchangeRate = rate
+			user := model.User{
+				Username: fmt.Sprintf("quota-nonfinite-rate-%d", index), Password: "password",
+				Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default", Quota: 1_000,
+				AffCode: fmt.Sprintf("quota-nonfinite-aff-%d", index),
+			}
+			require.NoError(t, db.Create(&user).Error)
+
+			recorder := performManageUserRequest(t, fmt.Sprintf(
+				`{"id":%d,"action":"add_quota","mode":"add","value":250}`,
+				user.Id,
+			))
+			assert.Contains(t, recorder.Body.String(), `"success":true`)
+
+			var updated model.User
+			require.NoError(t, db.First(&updated, user.Id).Error)
+			assert.Equal(t, 1_250, updated.Quota)
+
+			var auditLog model.AuditLog
+			require.NoError(t, model.LOG_DB.Where("user_id = ?", user.Id).First(&auditLog).Error)
+			otherBytes, err := common.Marshal(auditLog.Other)
+			require.NoError(t, err)
+			other, err := common.StrToMap(string(otherBytes))
+			require.NoError(t, err)
+			op, ok := other["op"].(map[string]interface{})
+			require.True(t, ok)
+			params, ok := op["params"].(map[string]interface{})
+			require.True(t, ok)
+			rateSnapshot, ok := params["exchange_rate_snapshot"].(map[string]interface{})
+			require.True(t, ok)
+			assert.Equal(t, "1", rateSnapshot["exchange_rate"])
+			assert.Equal(t, "system_setting_fallback", rateSnapshot["rate_source"])
+			assert.Equal(t, "0.0005", rateSnapshot["amount"])
+		})
+	}
 }
