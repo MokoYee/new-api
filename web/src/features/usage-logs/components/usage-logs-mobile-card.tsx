@@ -174,6 +174,13 @@ function TaskLogsCard<TData>({
         <SummaryField label={t('Model')} cell={cells.get('model')} />
         <SummaryField label={t('Cost')} cell={cells.get('quota')} />
         <SummaryField label={t('Submit Time')} cell={submitTimeCell} />
+        {cells.has('channel_id') && (
+          <SummaryField
+            label={t('Channel')}
+            cell={cells.get('channel_id')}
+            className='col-span-2'
+          />
+        )}
         <SummaryField label={t('User')} cell={cells.get('user')} primaryOnly />
         <SummaryField
           label={t('Request ID')}

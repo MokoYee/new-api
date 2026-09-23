@@ -265,7 +265,7 @@ test('builds task-level billing columns without a separate upstream task ID colu
   container.remove()
 })
 
-test('exposes cost and discount as hideable Seedance columns', async () => {
+test('exposes billing price, cost, discount, and tokens as hideable Seedance columns', async () => {
   let hideableColumnIds: string[] = []
   const taskLog: SeedanceTaskLog = {
     id: 2,
@@ -316,6 +316,8 @@ test('exposes cost and discount as hideable Seedance columns', async () => {
 
   assert.equal(hideableColumnIds.includes('cost'), true)
   assert.equal(hideableColumnIds.includes('discount'), true)
+  assert.equal(hideableColumnIds.includes('model_price'), true)
+  assert.equal(hideableColumnIds.includes('tokens'), true)
   await act(async () => root.unmount())
   container.remove()
 })

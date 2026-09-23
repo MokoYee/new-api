@@ -24,11 +24,15 @@ import {
 } from '@tanstack/react-table'
 import { render, screen, within, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { useState } from 'react'
 import { expect, it, vi } from 'vitest'
+
+import { DataTableViewOptions } from '@/components/data-table'
 
 import { usageLogSchema, type UsageLog } from '../../data/schema'
 import { useCommonLogsColumns } from '../columns/common-logs-columns'
 import { useSeedanceLogsColumns } from '../columns/seedance-logs-columns'
+import { useTaskLogsColumns } from '../columns/task-logs-columns'
 import { UsageLogsMobileList } from '../usage-logs-mobile-card'
 import { UsageLogsProvider, useUsageLogsContext } from '../usage-logs-provider'
 
@@ -130,6 +134,52 @@ function SeedanceFixture(props: { visibility?: VisibilityState }) {
     getCoreRowModel: getCoreRowModel(),
   })
   return <UsageLogsMobileList table={table} logCategory='seedance' />
+}
+
+const taskLog = {
+  id: 10,
+  user_id: 2,
+  username: 'task-customer',
+  platform: 'seedance',
+  model: 'doubao-seedance-2-0',
+  task_id: 'task-mobile-channel',
+  request_id: 'request-mobile-channel',
+  action: 'generate',
+  channel_id: 17,
+  channel_name: 'video-primary',
+  quota: 100,
+  submit_time: 1788840000,
+  finish_time: 1788840005,
+  status: 'SUCCESS',
+}
+
+function TaskFixture(props: { visibility?: VisibilityState }) {
+  const columns = useTaskLogsColumns(true, true)
+  const table = useReactTable({
+    data: [taskLog],
+    columns,
+    state: { columnVisibility: props.visibility ?? {} },
+    getCoreRowModel: getCoreRowModel(),
+  })
+  return <UsageLogsMobileList table={table} logCategory='task' />
+}
+
+function TaskVisibilityFixture() {
+  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({})
+  const columns = useTaskLogsColumns(true, true)
+  const table = useReactTable({
+    data: [taskLog],
+    columns,
+    state: { columnVisibility },
+    onColumnVisibilityChange: setColumnVisibility,
+    getCoreRowModel: getCoreRowModel(),
+  })
+  return (
+    <>
+      <DataTableViewOptions table={table} />
+      <UsageLogsMobileList table={table} logCategory='task' />
+    </>
+  )
 }
 
 it('opens long channel text on tap and copies the complete value', async () => {
@@ -316,4 +366,42 @@ it('shows the Seedance user on mobile and removes it when the user column is hid
     </UsageLogsProvider>
   )
   expect(screen.queryByText('seedance-customer')).not.toBeInTheDocument()
+})
+
+it('shows the task channel on mobile and removes it when the channel column is hidden', () => {
+  const { rerender } = render(
+    <UsageLogsProvider>
+      <TaskFixture />
+    </UsageLogsProvider>
+  )
+  expect(screen.getByText('#17')).toBeVisible()
+  expect(screen.getByText('video-primary')).toBeVisible()
+
+  rerender(
+    <UsageLogsProvider>
+      <TaskFixture visibility={{ channel_id: false }} />
+    </UsageLogsProvider>
+  )
+  expect(screen.queryByText('#17')).not.toBeInTheDocument()
+  expect(screen.queryByText('video-primary')).not.toBeInTheDocument()
+})
+
+it('updates the task channel card when the mobile view menu toggles the column', async () => {
+  const user = userEvent.setup()
+  render(
+    <UsageLogsProvider>
+      <TaskVisibilityFixture />
+    </UsageLogsProvider>
+  )
+  expect(screen.getByText('video-primary')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'View' }))
+  const channelOption = await screen.findByRole('menuitemcheckbox', {
+    name: 'Channel',
+  })
+  await user.click(channelOption)
+  expect(screen.queryByText('video-primary')).not.toBeInTheDocument()
+
+  await user.click(channelOption)
+  expect(screen.getByText('video-primary')).toBeVisible()
 })

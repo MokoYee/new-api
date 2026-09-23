@@ -370,6 +370,7 @@ export function useSeedanceLogsColumns(
     {
       id: 'model_price',
       header: t('Model Price'),
+      accessorFn: (row) => row.model_price,
       cell: ({ row }) => billingPrice(row.original),
     },
     {
@@ -393,6 +394,7 @@ export function useSeedanceLogsColumns(
     {
       id: 'tokens',
       header: t('Token Count'),
+      accessorFn: (row) => row.total_tokens,
       cell: ({ row }) => (
         <span className='font-mono tabular-nums'>
           {row.original.total_tokens > 0
