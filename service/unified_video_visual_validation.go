@@ -66,6 +66,14 @@ func redactVideoVisualValidationValue(value any) {
 				typed[key] = RedactVideoVisualValidationLogValue(key, fmt.Sprint(child))
 				continue
 			}
+			if code, ok := child.(string); ok && strings.EqualFold(key, "Code") && strings.HasPrefix(code, "NotFound.") {
+				typed[key] = "NotFound." + redactVideoVisualValidationToken(strings.TrimPrefix(code, "NotFound."))
+				continue
+			}
+			if token, ok := child.(string); ok && strings.EqualFold(key, "__Message.parameter") {
+				typed[key] = redactVideoVisualValidationToken(token)
+				continue
+			}
 			redactVideoVisualValidationValue(child)
 		}
 	case []any:

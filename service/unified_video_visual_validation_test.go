@@ -219,6 +219,12 @@ func TestRedactVideoVisualValidationPayloadRemovesCredentials(t *testing.T) {
 	assert.Contains(t, redactedH5, "pl=abcd***6789")
 	assert.Contains(t, redactedH5, "uid=uid-123")
 	assert.NotContains(t, redactedH5, "abcdefghijklmnopqrstuvwxyz0123456789")
+	redactedPending := RedactVideoVisualValidationPayload("GetVisualValidateResult", []byte(`{
+		"ResponseMetadata":{"Error":{"Code":"NotFound.202603311449168C23BA26ABCDEF123456",
+		"Data":{"__Message.parameter":"202603311449168C23BA26ABCDEF123456"}}}
+	}`))
+	assert.NotContains(t, string(redactedPending), "202603311449168C23BA26ABCDEF123456")
+	assert.Contains(t, string(redactedPending), "NotFound.202603311449168C23BA26************")
 
 	assert.Equal(t,
 		"202603311449168C23BA26************",

@@ -95,6 +95,26 @@ type bytePlusCreateAssetRequest struct {
 	ProjectName string `json:"ProjectName"`
 }
 
+type bytePlusCreateVisualValidationRequest struct {
+	CallbackURL string `json:"CallbackURL"`
+	ProjectName string `json:"ProjectName"`
+}
+
+type bytePlusCreateVisualValidationResult struct {
+	BytedToken  string `json:"BytedToken"`
+	H5Link      string `json:"H5Link"`
+	CallbackURL string `json:"CallbackURL"`
+}
+
+type bytePlusGetVisualValidationRequest struct {
+	BytedToken  string `json:"BytedToken"`
+	ProjectName string `json:"ProjectName"`
+}
+
+type bytePlusGetVisualValidationResult struct {
+	GroupID string `json:"GroupId"`
+}
+
 func (bytePlusDanceVideoMaterialAdapter) Provider() string {
 	return model.VideoAssetProviderBytePlusDance
 }
@@ -136,6 +156,70 @@ func (a bytePlusDanceVideoMaterialAdapter) MaterialLibraryIdentity(channel *mode
 
 func (bytePlusDanceVideoMaterialAdapter) MaterialRegion(channel *model.Channel) string {
 	return bytePlusMaterialRegion(channel)
+}
+
+func (a bytePlusDanceVideoMaterialAdapter) ValidateVisualValidation(channel *model.Channel, projectName string) error {
+	if err := a.ValidateChannel(channel); err != nil {
+		return err
+	}
+	configuredProject, err := bytePlusMaterialProjectName(channel)
+	if err != nil {
+		return err
+	}
+	if configuredProject != strings.TrimSpace(projectName) {
+		return fmt.Errorf("ProjectName does not match the configured material project")
+	}
+	return nil
+}
+
+func (a bytePlusDanceVideoMaterialAdapter) CreateVisualValidationSession(ctx context.Context, channel *model.Channel, input videoMaterialVisualValidationInput) (*videoMaterialVisualValidationSession, *videoMaterialAdapterError) {
+	if err := a.ValidateVisualValidation(channel, input.ProjectName); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusBadRequest}
+	}
+	body, err := common.Marshal(bytePlusCreateVisualValidationRequest{
+		CallbackURL: input.CallbackURL, ProjectName: input.ProjectName,
+	})
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "CreateVisualValidateSession", body)
+	if requestErr != nil {
+		return nil, requestErr
+	}
+	var result bytePlusCreateVisualValidationResult
+	if err := common.Unmarshal(response.Result, &result); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	result.BytedToken = strings.TrimSpace(result.BytedToken)
+	result.H5Link = strings.TrimSpace(result.H5Link)
+	if result.BytedToken == "" || result.H5Link == "" {
+		return nil, &videoMaterialAdapterError{Cause: fmt.Errorf("upstream response is missing visual validation session data"), OutcomeUnknown: true}
+	}
+	return &videoMaterialVisualValidationSession{
+		BytedToken: result.BytedToken, H5Link: result.H5Link,
+		CallbackURL: strings.TrimSpace(result.CallbackURL),
+	}, nil
+}
+
+func (a bytePlusDanceVideoMaterialAdapter) GetVisualValidationResult(ctx context.Context, channel *model.Channel, bytedToken, projectName string) (string, *videoMaterialAdapterError) {
+	if err := a.ValidateVisualValidation(channel, projectName); err != nil {
+		return "", &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusBadRequest}
+	}
+	body, err := common.Marshal(bytePlusGetVisualValidationRequest{
+		BytedToken: strings.TrimSpace(bytedToken), ProjectName: projectName,
+	})
+	if err != nil {
+		return "", &videoMaterialAdapterError{Cause: err}
+	}
+	response, requestErr := a.do(ctx, channel, "GetVisualValidateResult", body)
+	if requestErr != nil {
+		return "", requestErr
+	}
+	var result bytePlusGetVisualValidationResult
+	if err := common.Unmarshal(response.Result, &result); err != nil {
+		return "", &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+	}
+	return strings.TrimSpace(result.GroupID), nil
 }
 
 func (a bytePlusDanceVideoMaterialAdapter) CreateGroup(ctx context.Context, channel *model.Channel, input videoMaterialGroupInput) (string, *videoMaterialAdapterError) {
@@ -412,19 +496,27 @@ func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *mode
 	}
 	req.Header.Set("Accept", "application/json")
 	bytepluspkg.ApplyMaterialHeaders(req, signedHeaders)
-	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(ctx, channel, a.Provider(), http.MethodPost, target.String(), body)
+	logCtx := ctx
+	if _, ok := ctx.Value(unifiedVideoMaterialLogContextKey{}).(*unifiedVideoMaterialLogState); ok && IsVideoVisualValidationAction(action) {
+		logCtx = withUnifiedVideoMaterialUpstreamStage(ctx, action)
+	}
+	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(logCtx, channel, a.Provider(), http.MethodPost, target.String(), RedactVideoVisualValidationPayload(action, body))
 	response, err := executeVideoMaterialRequest(client, req)
 	if err != nil {
-		upstreamCall.finish(ctx, 0, nil, err)
+		upstreamCall.finish(logCtx, 0, nil, err)
 		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
 	}
-	upstreamCall.finish(ctx, response.StatusCode, response.Body, nil)
+	loggedResponseBody := response.Body
+	if IsVideoVisualValidationAction(action) {
+		loggedResponseBody = []byte(`{"redacted":true}`)
+	}
 	var envelope bytePlusMaterialEnvelope
 	if err := common.Unmarshal(response.Body, &envelope); err != nil {
+		upstreamCall.finish(logCtx, response.StatusCode, loggedResponseBody, nil)
 		return nil, &videoMaterialAdapterError{
 			Cause:           fmt.Errorf("decode upstream material response: %w", err),
 			StatusCode:      response.StatusCode,
-			ResponseBody:    append([]byte(nil), response.Body...),
+			ResponseBody:    append([]byte(nil), loggedResponseBody...),
 			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError || response.StatusCode < http.StatusBadRequest,
 			UpstreamMessage: "",
 		}
@@ -435,10 +527,19 @@ func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *mode
 			statusCode = http.StatusBadGateway
 		}
 		code, message := bytePlusMaterialError(envelope, response.Body)
+		responseBody := response.Body
+		cause := fmt.Errorf("upstream material request failed: %s", firstNonEmptyString(message, code, http.StatusText(statusCode)))
+		if IsVideoVisualValidationAction(action) {
+			// 上游可在任意错误字段回显 BytedToken，失败响应不记录原始报文。
+			responseBody = loggedResponseBody
+			cause = fmt.Errorf("upstream visual validation request failed")
+			code, message = "", ""
+		}
+		upstreamCall.finish(logCtx, response.StatusCode, loggedResponseBody, nil)
 		return nil, &videoMaterialAdapterError{
-			Cause:           fmt.Errorf("upstream material request failed: %s", firstNonEmptyString(message, code, http.StatusText(statusCode))),
+			Cause:           cause,
 			StatusCode:      statusCode,
-			ResponseBody:    append([]byte(nil), response.Body...),
+			ResponseBody:    append([]byte(nil), responseBody...),
 			UpstreamCode:    code,
 			UpstreamMessage: message,
 			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError || (response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest),
@@ -450,6 +551,7 @@ func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *mode
 			),
 		}
 	}
+	upstreamCall.finish(logCtx, response.StatusCode, loggedResponseBody, nil)
 	return &bytePlusMaterialResponse{RawBody: append([]byte(nil), response.Body...), Result: envelope.Result}, nil
 }
 

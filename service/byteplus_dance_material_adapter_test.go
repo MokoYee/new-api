@@ -13,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	videodto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
@@ -116,6 +117,134 @@ func writeBytePlusMaterialResponse(t *testing.T, w http.ResponseWriter, status i
 	w.WriteHeader(status)
 	_, err := io.WriteString(w, body)
 	require.NoError(t, err)
+}
+
+func TestBytePlusVisualValidationUsesOfficialArkActions(t *testing.T) {
+	const bytedToken = "20260929123456C23BA26ABCDEF123456"
+	logBuffer := captureVideoMaterialTestLogs(t)
+	var resultCalls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "/", r.URL.Path)
+		assert.Equal(t, bytePlusMaterialVersion, r.URL.Query().Get("Version"))
+		assert.Contains(t, r.Header.Get("Authorization"), "Credential=material-access/")
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		switch r.URL.Query().Get("Action") {
+		case "CreateVisualValidateSession":
+			assert.JSONEq(t, `{"CallbackURL":"https://www.example.com/callback","ProjectName":"production"}`, string(body))
+			writeBytePlusMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"`+bytedToken+`","CallbackURL":"https://www.example.com/callback","H5Link":"https://ark.example.com/verify?byted_token=`+bytedToken+`"}}`)
+		case "GetVisualValidateResult":
+			assert.JSONEq(t, `{"BytedToken":"`+bytedToken+`","ProjectName":"production"}`, string(body))
+			switch resultCalls.Add(1) {
+			case 1:
+				writeBytePlusMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"GroupId":""}}`)
+			case 2:
+				writeBytePlusMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"GroupId":"group-upstream-liveness"}}`)
+			default:
+				writeBytePlusMaterialResponse(t, w, http.StatusNotFound, `{"ResponseMetadata":{"Error":{"Code":"NotFound.`+bytedToken+`","Message":"`+bytedToken+` not found"}}}`)
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useBytePlusMaterialTestClient(t, server)
+	adapter := bytePlusDanceVideoMaterialAdapter{}
+	channel := bytePlusDanceTestChannel(server.URL)
+	ctx := WithUnifiedVideoMaterialUpstreamLogging(context.Background(), "VisualValidation")
+
+	session, adapterErr := adapter.CreateVisualValidationSession(ctx, channel, videoMaterialVisualValidationInput{
+		CallbackURL: "https://www.example.com/callback", ProjectName: "production",
+	})
+	require.Nil(t, adapterErr)
+	require.NotNil(t, session)
+	assert.Equal(t, bytedToken, session.BytedToken)
+	assert.Equal(t, "https://www.example.com/callback", session.CallbackURL)
+
+	groupID, adapterErr := adapter.GetVisualValidationResult(ctx, channel, bytedToken, "production")
+	require.Nil(t, adapterErr)
+	assert.Empty(t, groupID)
+	groupID, adapterErr = adapter.GetVisualValidationResult(ctx, channel, bytedToken, "production")
+	require.Nil(t, adapterErr)
+	assert.Equal(t, "group-upstream-liveness", groupID)
+
+	_, adapterErr = adapter.GetVisualValidationResult(ctx, channel, bytedToken, "other-project")
+	require.NotNil(t, adapterErr)
+	assert.Equal(t, http.StatusBadRequest, adapterErr.StatusCode)
+	assert.EqualValues(t, 2, resultCalls.Load())
+
+	_, adapterErr = adapter.GetVisualValidationResult(ctx, channel, bytedToken, "production")
+	require.NotNil(t, adapterErr)
+	assert.Equal(t, http.StatusNotFound, adapterErr.StatusCode)
+	assert.NotContains(t, adapterErr.Error(), bytedToken)
+	assert.NotContains(t, string(adapterErr.ResponseBody), bytedToken)
+	assert.Empty(t, adapterErr.UpstreamCode)
+	assert.Empty(t, adapterErr.UpstreamMessage)
+	assert.NotContains(t, logBuffer.String(), bytedToken)
+}
+
+func TestUnifiedArkSeedanceVisualValidationRegistersTokenScopedGroup(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
+	var resultCalls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("Action") {
+		case "CreateVisualValidateSession":
+			writeBytePlusMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"ark-visual-token","H5Link":"https://ark.example.com/verify?byted_token=ark-visual-token"}}`)
+		case "GetVisualValidateResult":
+			resultCalls.Add(1)
+			writeBytePlusMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"GroupId":"upstream-visual-group"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useBytePlusMaterialTestClient(t, server)
+	channel := bytePlusDanceTestChannel(server.URL)
+	channel.Id = 196
+	channel.Status = common.ChannelStatusEnabled
+	channel.Name = "ark-seedance-material"
+	channel.Group = "default"
+	require.NoError(t, model.DB.Create(channel).Error)
+
+	created, materialErr := CreateUnifiedVideoVisualValidationSession(
+		newUnifiedVideoMaterialTestContext(t, 1960, "default"),
+		videodto.VolcArkCreateVisualValidateSessionRequest{
+			CallbackURL: "https://www.example.com/callback", ProjectName: "production",
+		},
+	)
+	require.Nil(t, materialErr)
+	require.NotNil(t, created)
+	assert.Equal(t, "ark-visual-token", created.BytedToken)
+
+	foreignResult, materialErr := GetUnifiedVideoVisualValidationResult(
+		newUnifiedVideoMaterialTestContext(t, 1961, "default"),
+		videodto.VolcArkGetVisualValidateResultRequest{BytedToken: created.BytedToken, ProjectName: "production"},
+	)
+	assert.Nil(t, foreignResult)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, http.StatusNotFound, materialErr.StatusCode)
+	assert.Zero(t, resultCalls.Load())
+
+	resultContext := newUnifiedVideoMaterialTestContext(t, 1960, "default")
+	request := videodto.VolcArkGetVisualValidateResultRequest{BytedToken: created.BytedToken, ProjectName: "production"}
+	result, materialErr := GetUnifiedVideoVisualValidationResult(resultContext, request)
+	require.Nil(t, materialErr)
+	require.NotNil(t, result)
+	assert.True(t, strings.HasPrefix(result.GroupID, "group-"))
+	assert.NotEqual(t, "upstream-visual-group", result.GroupID)
+	replayed, materialErr := GetUnifiedVideoVisualValidationResult(resultContext, request)
+	require.Nil(t, materialErr)
+	assert.Equal(t, result.GroupID, replayed.GroupID)
+	assert.EqualValues(t, 1, resultCalls.Load())
+
+	group, found, err := model.GetVideoAssetGroupByTokenAndPublicID(1960, result.GroupID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, model.VideoAssetGroupTypeLivenessFace, group.GroupType)
+	assert.Equal(t, model.VideoAssetProviderBytePlusDance, group.Provider)
+	assert.Equal(t, "upstream-visual-group", group.UpstreamGroupID)
 }
 
 func TestBytePlusMaterialFallbackLifecycleUsesChannelProjectName(t *testing.T) {
