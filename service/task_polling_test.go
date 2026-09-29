@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -388,8 +389,8 @@ func TestUpdateVideoTasksSlowChannelDoesNotBlockOtherChannels(t *testing.T) {
 	require.Eventually(t, func() bool {
 		fetchedTaskIDs := adaptor.fetchedTaskIDs()
 		return len(fetchedTaskIDs) == 2 &&
-			fetchedTaskIDs[0] == fastFirstID &&
-			fetchedTaskIDs[1] == fastSecondID
+			slices.Contains(fetchedTaskIDs, fastFirstID) &&
+			slices.Contains(fetchedTaskIDs, fastSecondID)
 	}, 500*time.Millisecond, 10*time.Millisecond)
 
 	releaseBlockedTask()

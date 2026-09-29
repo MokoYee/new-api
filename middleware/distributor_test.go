@@ -11,9 +11,12 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	appI18n "github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -214,7 +217,9 @@ func TestDistributeReturnsVolcArkModelNotFoundWithoutMaskingChannelOutage(t *tes
 func TestSharedEndpointRebindsToSelectedType61Plugin(t *testing.T) {
 	registry := jsplugin.NewRegistry()
 	for _, key := range []string{"alpha", "beta"} {
-		source := strings.Replace(distributorEndpointPluginSource(key, 0), "channelTypes: [0],", "", 1)
+		source := taskResponsesPluginSource(key, 0, `["task-model"]`, `["stream", "sync", "background"]`,
+			`renderEvents: function() { return {events: [], done: false}; }, renderFinal: function() { return {}; }`,
+			`return {model: ctx.model};`)
 		_, err := registry.Register(source, jsplugin.Options{})
 		require.NoError(t, err)
 	}
@@ -233,7 +238,7 @@ func TestSharedEndpointRebindsToSelectedType61Plugin(t *testing.T) {
 	assert.Equal(t, "beta", c.GetString("task_plugin_key"))
 	assert.Equal(t, "beta", c.GetString("expected_task_plugin_key"))
 	assert.Equal(t, "beta", c.MustGet(jsplugin.ContextKeyPinnedEndpoint).(jsplugin.PinnedEndpoint).Plugin.Meta.Key)
-	require.NoError(t, i18n.Init())
+	require.NoError(t, appI18n.Init())
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	assert.Contains(t, noAvailableChannelMessage(c, "default", "task-model"), "alpha, beta")
 }

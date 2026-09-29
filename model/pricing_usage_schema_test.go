@@ -136,7 +136,7 @@ func TestPricingAliasCarriesPluginUsageSchemaAndTailExpr(t *testing.T) {
 	assert.Equal(t, "second", refreshed["alias-own-expr"].BillingUsageSchema["seconds"].Unit)
 }
 
-func TestValidateModelPricingAcceptsLegacyExpressionForPluginModel(t *testing.T) {
+func TestValidateModelPricingAcceptsLegacyRequestParametersForPluginModel(t *testing.T) {
 	resetPricingEndpointTestTables(t)
 	const pluginKey = "pricing-validation-probe"
 	source := fmt.Sprintf(`
@@ -155,7 +155,7 @@ export function parseTaskResult() { return {}; }
 	require.NoError(t, err)
 	t.Cleanup(func() { jsplugin.DefaultRegistry.Unregister(pluginKey) })
 
-	legacyExpression := `param("resolution") == "720p" ? fixed(param("duration") * 0.6) : fixed(param("duration") * 1)`
+	legacyExpression := `param("resolution") == "720p" ? u("seconds") * 0.6 : u("seconds")`
 	require.NoError(t, ValidateModelPricing("pricing-validation-model", PricingValues{
 		"billing_setting.billing_mode": "tiered_expr",
 		"billing_setting.billing_expr": legacyExpression,
@@ -304,7 +304,10 @@ func TestPricingSharedPluginVariantsUseEachSchemaAndExpression(t *testing.T) {
 	previousPrice := ratio_setting.ModelPrice2JSONString()
 	t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrice)) })
 	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"pricing-usage-model":0.25}`))
-	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{"billing_setting.billing_mode": `{"pricing-usage-model":"ratio"}`}))
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode": `{"pricing-usage-model":"ratio"}`,
+		"billing_setting.billing_expr": `{}`,
+	}))
 	InvalidatePricingCache()
 	mixed := pricingByModel(GetPricing())["pricing-usage-model"].BillingPluginVariants
 	require.Len(t, mixed, 2)
