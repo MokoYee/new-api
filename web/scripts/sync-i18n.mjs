@@ -53,6 +53,7 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'DeepSeek',
   'Discord',
   'DoubaoVideo',
+  'DX Seedance',
   'FastGPT',
   'Gemini',
   'Gemini Image 4K',

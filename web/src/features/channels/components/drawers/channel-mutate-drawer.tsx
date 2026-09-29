@@ -1024,7 +1024,10 @@ export function ChannelMutateDrawer({
       }
     }
 
-    if (currentType === SEEDANCE_CHANNEL_TYPES.seedanceBearer) {
+    if (
+      currentType === SEEDANCE_CHANNEL_TYPES.seedanceBearer ||
+      currentType === SEEDANCE_CHANNEL_TYPES.dxSeedance
+    ) {
       if (!form.getValues('asset_project_name')) {
         form.setValue('asset_project_name', 'default')
       }

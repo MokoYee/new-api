@@ -1006,7 +1006,8 @@ func (channel *Channel) ValidateSettings() error {
 		}
 	}
 	if channel.Type == constant.ChannelTypeTurboVideo || channel.Type == constant.ChannelTypeECloudDance ||
-		channel.Type == constant.ChannelTypeBytePlusDance || channel.Type == constant.ChannelTypeSeedanceBearer {
+		channel.Type == constant.ChannelTypeBytePlusDance || channel.Type == constant.ChannelTypeSeedanceBearer ||
+		channel.Type == constant.ChannelTypeDXSeedance {
 		if err := channelParams.Validate(); err != nil {
 			return err
 		}

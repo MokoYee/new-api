@@ -40,6 +40,7 @@ import (
 	taskali "github.com/QuantumNous/new-api/relay/channel/task/ali"
 	taskbyteplusdance "github.com/QuantumNous/new-api/relay/channel/task/byteplusdance"
 	taskdoubao "github.com/QuantumNous/new-api/relay/channel/task/doubao"
+	taskdxseedance "github.com/QuantumNous/new-api/relay/channel/task/dxseedance"
 	taskeclouddance "github.com/QuantumNous/new-api/relay/channel/task/eclouddance"
 	taskGemini "github.com/QuantumNous/new-api/relay/channel/task/gemini"
 	taskgenericvideo "github.com/QuantumNous/new-api/relay/channel/task/genericvideo"
@@ -226,6 +227,8 @@ func GetLegacyTaskAdaptor(platform constant.TaskPlatform) channel.LegacyTaskAdap
 		return &taskseedancebearer.TaskAdaptor{}
 	case constant.ChannelTypeAIPing:
 		return &taskaiping.TaskAdaptor{}
+	case constant.ChannelTypeDXSeedance:
+		return &taskdxseedance.TaskAdaptor{}
 	default:
 		return nil
 	}

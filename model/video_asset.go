@@ -22,6 +22,7 @@ const (
 	VideoAssetProviderBytePlusDance  = "byteplus_dance"
 	VideoAssetProviderSeedanceBearer = "seedance_bearer"
 	VideoAssetProviderAIPing         = "aiping"
+	VideoAssetProviderDXSeedance     = "dx_seedance"
 	VideoAssetStatusCompleted        = "completed"
 	VideoAssetStatusStale            = "stale"
 	VideoAssetStatusRepairing        = "repairing"

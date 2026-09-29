@@ -552,31 +552,35 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 			return fmt.Errorf("Ark Seedance 不支持多密钥模式")
 		}
 	}
-	if channel.Type == constant.ChannelTypeSeedanceBearer {
+	if channel.Type == constant.ChannelTypeSeedanceBearer || channel.Type == constant.ChannelTypeDXSeedance {
+		providerName := "Seedance Bearer"
+		if channel.Type == constant.ChannelTypeDXSeedance {
+			providerName = "DX Seedance"
+		}
 		if channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "" {
-			return fmt.Errorf("Seedance Bearer 接入地址不能为空")
+			return fmt.Errorf("%s 接入地址不能为空", providerName)
 		}
 		if _, err := seedancebearerpkg.NormalizeHTTPSBaseURL(*channel.BaseURL); err != nil {
-			return fmt.Errorf("Seedance Bearer 接入地址格式错误：%s", err.Error())
+			return fmt.Errorf("%s 接入地址格式错误：%s", providerName, err.Error())
 		}
 		if assetBaseURL := strings.TrimSpace(channel.GetSetting().AssetBaseURL); assetBaseURL != "" {
 			if _, err := seedancebearerpkg.NormalizeHTTPSBaseURL(assetBaseURL); err != nil {
-				return fmt.Errorf("Seedance Bearer 素材库地址格式错误：%s", err.Error())
+				return fmt.Errorf("%s 素材库地址格式错误：%s", providerName, err.Error())
 			}
 		}
 		if _, err := seedancebearerpkg.NormalizeRegion(channel.GetSetting().AssetRegion); err != nil {
-			return fmt.Errorf("Seedance Bearer 素材 Region 格式错误：%s", err.Error())
+			return fmt.Errorf("%s 素材 Region 格式错误：%s", providerName, err.Error())
 		}
 		if _, err := seedancebearerpkg.NormalizeProjectName(channel.GetSetting().AssetProjectName); err != nil {
-			return fmt.Errorf("Seedance Bearer 素材 ProjectName 格式错误：%s", err.Error())
+			return fmt.Errorf("%s 素材 ProjectName 格式错误：%s", providerName, err.Error())
 		}
 		if isAdd || strings.TrimSpace(channel.Key) != "" {
 			if _, err := seedancebearerpkg.NormalizeAPIKey(channel.Key); err != nil {
-				return fmt.Errorf("Seedance Bearer 凭证格式错误：%s", err.Error())
+				return fmt.Errorf("%s 凭证格式错误：%s", providerName, err.Error())
 			}
 		}
 		if channel.ChannelInfo.IsMultiKey {
-			return fmt.Errorf("Seedance Bearer 不支持多密钥模式")
+			return fmt.Errorf("%s 不支持多密钥模式", providerName)
 		}
 	}
 	if channel.Type == constant.ChannelTypeAIPing {
@@ -808,7 +812,8 @@ func AddChannel(c *gin.Context) {
 		addChannelRequest.Channel.Type == constant.ChannelTypeECloudDance ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeBytePlusDance ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeSeedanceBearer ||
-		addChannelRequest.Channel.Type == constant.ChannelTypeAIPing) && addChannelRequest.Mode != "single" {
+		addChannelRequest.Channel.Type == constant.ChannelTypeAIPing ||
+		addChannelRequest.Channel.Type == constant.ChannelTypeDXSeedance) && addChannelRequest.Mode != "single" {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": constant.GetChannelTypeName(addChannelRequest.Channel.Type) + " 只支持单凭证创建模式",
@@ -1215,21 +1220,22 @@ func UpdateChannel(c *gin.Context) {
 			return
 		}
 	}
-	if channel.Type == constant.ChannelTypeSeedanceBearer {
+	if channel.Type == constant.ChannelTypeSeedanceBearer || channel.Type == constant.ChannelTypeDXSeedance {
 		if _, baseURLProvided := requestData["base_url"]; baseURLProvided {
 			if channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "" {
-				c.JSON(http.StatusOK, gin.H{"success": false, "message": "Seedance Bearer 接入地址不能为空"})
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": constant.GetChannelTypeName(channel.Type) + " 接入地址不能为空"})
 				return
 			}
 			if _, err := seedancebearerpkg.NormalizeHTTPSBaseURL(*channel.BaseURL); err != nil {
-				c.JSON(http.StatusOK, gin.H{"success": false, "message": "Seedance Bearer 接入地址格式错误：" + err.Error()})
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": constant.GetChannelTypeName(channel.Type) + " 接入地址格式错误：" + err.Error()})
 				return
 			}
 		}
 	}
 	if _, settingProvided := requestData["setting"]; settingProvided &&
 		(channel.Type == constant.ChannelTypeTurboVideo || channel.Type == constant.ChannelTypeECloudDance ||
-			channel.Type == constant.ChannelTypeBytePlusDance || channel.Type == constant.ChannelTypeSeedanceBearer) && !typeProvided {
+			channel.Type == constant.ChannelTypeBytePlusDance || channel.Type == constant.ChannelTypeSeedanceBearer ||
+			channel.Type == constant.ChannelTypeDXSeedance) && !typeProvided {
 		// 普通管理员只提交 setting 时，首次通用校验尚未继承渠道类型，
 		// 这里按实际渠道补做素材配置校验，防止局部更新绕过地址格式和必填约束。
 		if err := channel.ValidateSettings(); err != nil {
@@ -1258,19 +1264,19 @@ func UpdateChannel(c *gin.Context) {
 				return
 			}
 		}
-		if channel.Type == constant.ChannelTypeSeedanceBearer {
+		if channel.Type == constant.ChannelTypeSeedanceBearer || channel.Type == constant.ChannelTypeDXSeedance {
 			if assetBaseURL := strings.TrimSpace(channel.GetSetting().AssetBaseURL); assetBaseURL != "" {
 				if _, err := seedancebearerpkg.NormalizeHTTPSBaseURL(assetBaseURL); err != nil {
-					c.JSON(http.StatusOK, gin.H{"success": false, "message": "Seedance Bearer 素材库地址格式错误：" + err.Error()})
+					c.JSON(http.StatusOK, gin.H{"success": false, "message": constant.GetChannelTypeName(channel.Type) + " 素材库地址格式错误：" + err.Error()})
 					return
 				}
 			}
 			if _, err := seedancebearerpkg.NormalizeRegion(channel.GetSetting().AssetRegion); err != nil {
-				c.JSON(http.StatusOK, gin.H{"success": false, "message": "Seedance Bearer 素材 Region 格式错误：" + err.Error()})
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": constant.GetChannelTypeName(channel.Type) + " 素材 Region 格式错误：" + err.Error()})
 				return
 			}
 			if _, err := seedancebearerpkg.NormalizeProjectName(channel.GetSetting().AssetProjectName); err != nil {
-				c.JSON(http.StatusOK, gin.H{"success": false, "message": "Seedance Bearer 素材 ProjectName 格式错误：" + err.Error()})
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": constant.GetChannelTypeName(channel.Type) + " 素材 ProjectName 格式错误：" + err.Error()})
 				return
 			}
 		}
@@ -1287,7 +1293,8 @@ func UpdateChannel(c *gin.Context) {
 	channel.ChannelInfo = originChannel.ChannelInfo
 	if (originChannel.Type == constant.ChannelTypeVVDance || originChannel.Type == constant.ChannelTypeECloudDance ||
 		originChannel.Type == constant.ChannelTypeBytePlusDance ||
-		originChannel.Type == constant.ChannelTypeSeedanceBearer || originChannel.Type == constant.ChannelTypeAIPing) &&
+		originChannel.Type == constant.ChannelTypeSeedanceBearer || originChannel.Type == constant.ChannelTypeAIPing ||
+		originChannel.Type == constant.ChannelTypeDXSeedance) &&
 		typeProvided &&
 		channel.Type != originChannel.Type &&
 		strings.TrimSpace(channel.Key) == "" {
@@ -1363,7 +1370,8 @@ func UpdateChannel(c *gin.Context) {
 			return
 		}
 	}
-	if channel.Type == constant.ChannelTypeSeedanceBearer || channel.Type == constant.ChannelTypeAIPing {
+	if channel.Type == constant.ChannelTypeSeedanceBearer || channel.Type == constant.ChannelTypeAIPing ||
+		channel.Type == constant.ChannelTypeDXSeedance {
 		hasKeyMode := channel.KeyMode != nil && strings.TrimSpace(*channel.KeyMode) != ""
 		hasMultiKeyMode := channel.MultiKeyMode != nil && strings.TrimSpace(*channel.MultiKeyMode) != "" && *channel.MultiKeyMode != "single"
 		if channel.ChannelInfo.IsMultiKey || hasKeyMode || hasMultiKeyMode {

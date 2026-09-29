@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/require"
 )
@@ -929,4 +930,65 @@ func TestReuploadUnifiedVideoAssetToSeedanceBearerChannelPreservesPrimaryAndWait
 	var targetGroupBinding model.VideoAssetGroupMaterialBinding
 	require.NoError(t, model.DB.Where("group_id = ? and channel_id = ?", group.ID, targetChannelID).First(&targetGroupBinding).Error)
 	require.Equal(t, "seedance-target-group", targetGroupBinding.UpstreamGroupID)
+}
+
+func TestReuploadUnifiedVideoAssetAcrossSeedanceProvidersToDX(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	const (
+		sourceChannelID = 2461
+		targetChannelID = 2462
+		tokenID         = 2463
+	)
+	var createAssetCalls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		require.Equal(t, "/v1/seedance", r.URL.Path)
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"dx-group"}}`)
+		case "CreateAsset":
+			createAssetCalls.Add(1)
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"dx-asset"}}`)
+		case "GetAsset":
+			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"dx-asset","GroupId":"dx-group","Status":"Active","URL":"https://assets.example.com/dx.png"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useSeedanceBearerMaterialTestClient(t, server)
+	insertUnifiedSeedanceBearerChannel(t, sourceChannelID, "https://old-seedance.example.com", "default")
+	insertUnifiedSeedanceBearerChannel(t, targetChannelID, server.URL, "default")
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", targetChannelID).Update("type", constant.ChannelTypeDXSeedance).Error)
+
+	group := &model.VideoAssetGroup{
+		PublicGroupID: "group-dx-transfer", UserID: 7, TokenID: tokenID, ChannelID: sourceChannelID,
+		Provider: model.VideoAssetProviderSeedanceBearer, UpstreamGroupID: "source-group",
+		Name: "source-group", Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	asset := &model.VideoAsset{
+		PublicAssetID: "asset-dx-transfer", UserID: 7, TokenID: tokenID, GroupID: group.ID,
+		ChannelID: sourceChannelID, Provider: model.VideoAssetProviderSeedanceBearer,
+		AssetType: "Image", Status: model.VideoAssetStatusCompleted, DisplayName: "reference",
+		SourceURL: "https://source.example.com/reference.png", UpstreamAssetID: "source-asset",
+		UpstreamAssetURL: "asset://source-asset",
+	}
+	require.NoError(t, model.InsertVideoAssetForActiveGroup(group, asset))
+
+	for range 2 {
+		bindings, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, tokenID, targetChannelID, []*model.VideoAsset{asset}, "request-dx-transfer")
+		require.Nil(t, materialErr)
+		require.Equal(t, "asset://dx-asset", bindings[asset.PublicAssetID])
+	}
+	require.EqualValues(t, 1, createAssetCalls.Load())
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, sourceChannelID, stored.ChannelID)
+	require.Equal(t, model.VideoAssetProviderSeedanceBearer, stored.Provider)
+	require.Equal(t, "source-asset", stored.UpstreamAssetID)
+	var targetBinding model.VideoAssetBinding
+	require.NoError(t, model.DB.Where("source_asset_id = ? and target_channel_id = ?", asset.PublicAssetID, targetChannelID).First(&targetBinding).Error)
+	require.Equal(t, model.VideoAssetProviderDXSeedance, targetBinding.Provider)
+	require.Equal(t, "dx-asset", targetBinding.UpstreamAssetID)
 }

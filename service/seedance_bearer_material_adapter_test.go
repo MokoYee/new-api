@@ -111,6 +111,108 @@ func TestSeedanceBearerMaterialLifecycleUsesBearerActionProtocol(t *testing.T) {
 	assert.EqualValues(t, 1, deleteGroupHits.Load())
 }
 
+func TestDXSeedanceMaterialUsesPrivatePathAndIsolatedProvider(t *testing.T) {
+	var visualResultCalls atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/seedance", r.URL.Path)
+		assert.Equal(t, "Bearer sk-seedance-test", r.Header.Get("Authorization"))
+		assert.Equal(t, seedanceBearerMaterialVersion, r.URL.Query().Get("Version"))
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			assert.JSONEq(t, `{"Name":"dx-group","Description":"test group","GroupType":"AIGC","ProjectName":"default"}`, string(body))
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"group-dx"}}`)
+		case "CreateAsset":
+			assert.JSONEq(t, `{"GroupId":"group-dx","Name":"first","URL":"https://source.example.com/first.png","AssetType":"Image","ProjectName":"default"}`, string(body))
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-dx"}}`)
+		case "GetAsset":
+			assert.JSONEq(t, `{"Id":"asset-dx","ProjectName":"default"}`, string(body))
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-dx","GroupId":"group-dx","Status":"Active","URL":"https://cdn.example.com/first.png"}}`)
+		case "UpdateAssetGroup":
+			assert.JSONEq(t, `{"Id":"group-dx","Name":"dx-group-v2"}`, string(body))
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
+		case "UpdateAsset":
+			assert.JSONEq(t, `{"Id":"asset-dx","Name":"first-v2"}`, string(body))
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"asset-dx"}}`)
+		case "DeleteAsset":
+			assert.JSONEq(t, `{"Id":"asset-dx"}`, string(body))
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
+		case "DeleteAssetGroup":
+			assert.JSONEq(t, `{"Id":"group-dx"}`, string(body))
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{}}`)
+		case "CreateVisualValidateSession":
+			assert.JSONEq(t, `{"ProjectName":"default"}`, string(body))
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Id":"liveness-dx","BytedToken":"vvs-dx","H5Link":"https://verify.example.com/dx"}}`)
+		case "GetVisualValidateResult":
+			assert.JSONEq(t, `{"BytedToken":"vvs-dx","ProjectName":"default"}`, string(body))
+			if visualResultCalls.Add(1) == 1 {
+				writeSeedanceBearerMaterialResponse(t, w, http.StatusNotFound, `{"ResponseMetadata":{"Error":{"Code":"NotFound.vvs-dx","Message":"The specified token Visual Face token is not found."}}}`)
+				return
+			}
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"GroupId":"liveness-dx"}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useSeedanceBearerMaterialTestClient(t, server)
+
+	channel := seedanceBearerMaterialTestChannel(server.URL)
+	channel.Type = constant.ChannelTypeDXSeedance
+	adapter := videoMaterialAdapterForChannel(channel)
+	require.NotNil(t, adapter)
+	assert.Equal(t, model.VideoAssetProviderDXSeedance, adapter.Provider())
+	assert.True(t, IsUnifiedVideoMaterialProvider(model.VideoAssetProviderDXSeedance))
+	visualValidator, supportsVisualValidation := adapter.(videoMaterialVisualValidator)
+	groupUpdater, supportsGroupUpdate := adapter.(videoMaterialGroupUpdater)
+	assetUpdater, supportsAssetUpdate := adapter.(videoMaterialAssetUpdater)
+	require.True(t, supportsVisualValidation)
+	require.True(t, supportsGroupUpdate)
+	require.True(t, supportsAssetUpdate)
+
+	dxIdentity, err := adapter.MaterialLibraryIdentity(channel)
+	require.NoError(t, err)
+	bearerChannel := seedanceBearerMaterialTestChannel(server.URL)
+	bearerIdentity, err := (seedanceBearerVideoMaterialAdapter{}).MaterialLibraryIdentity(bearerChannel)
+	require.NoError(t, err)
+	assert.NotEqual(t, bearerIdentity, dxIdentity)
+	assert.NotContains(t, dxIdentity, channel.Key)
+
+	groupID, adapterErr := adapter.CreateGroup(context.Background(), channel, videoMaterialGroupInput{Name: "dx-group", Description: "test group"})
+	require.Nil(t, adapterErr)
+	assert.Equal(t, "group-dx", groupID)
+	_, adapterErr = adapter.CreateGroup(context.Background(), channel, videoMaterialGroupInput{Name: "invalid-liveness", GroupType: model.VideoAssetGroupTypeLivenessFace})
+	require.NotNil(t, adapterErr)
+	assert.Equal(t, http.StatusBadRequest, adapterErr.StatusCode)
+	require.Nil(t, groupUpdater.UpdateGroup(context.Background(), channel, groupID, videoMaterialGroupInput{Name: "dx-group-v2"}))
+	binding, adapterErr := adapter.CreateAsset(context.Background(), channel, videoMaterialAssetInput{
+		UpstreamGroupID: groupID, Name: "first", URL: "https://source.example.com/first.png", AssetType: "Image",
+	})
+	require.Nil(t, adapterErr)
+	assert.Equal(t, "asset-dx", binding.UpstreamAssetID)
+	refreshed, adapterErr := adapter.RefreshAsset(context.Background(), channel, &model.VideoAsset{UpstreamAssetID: binding.UpstreamAssetID})
+	require.Nil(t, adapterErr)
+	assert.Equal(t, model.VideoAssetStatusCompleted, refreshed.Status)
+	require.Nil(t, assetUpdater.UpdateAsset(context.Background(), channel, binding.UpstreamAssetID, "first-v2"))
+	session, adapterErr := visualValidator.CreateVisualValidationSession(context.Background(), channel, videoMaterialVisualValidationInput{
+		CallbackURL: "https://client.example.com/callback", ProjectName: "default",
+	})
+	require.Nil(t, adapterErr)
+	require.Equal(t, "vvs-dx", session.BytedToken)
+	visualGroupID, adapterErr := visualValidator.GetVisualValidationResult(context.Background(), channel, session.BytedToken, "default")
+	require.Nil(t, adapterErr)
+	assert.Empty(t, visualGroupID)
+	visualGroupID, adapterErr = visualValidator.GetVisualValidationResult(context.Background(), channel, session.BytedToken, "default")
+	require.Nil(t, adapterErr)
+	assert.Equal(t, "liveness-dx", visualGroupID)
+	_, adapterErr = visualValidator.GetVisualValidationResult(context.Background(), channel, "token with space", "default")
+	require.NotNil(t, adapterErr)
+	assert.Equal(t, http.StatusBadRequest, adapterErr.StatusCode)
+	require.Nil(t, adapter.DeleteAsset(context.Background(), channel, &model.VideoAsset{UpstreamAssetID: binding.UpstreamAssetID}))
+	require.Nil(t, adapter.DeleteGroup(context.Background(), channel, groupID))
+}
+
 func TestSeedanceBearerVisualValidationUsesOfficialActionContract(t *testing.T) {
 	logBuffer := captureVideoMaterialTestLogs(t)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

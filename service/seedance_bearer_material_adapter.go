@@ -25,7 +25,12 @@ const (
 	seedanceBearerFallbackGroupPollInterval  = 100 * time.Millisecond
 )
 
-type seedanceBearerVideoMaterialAdapter struct{}
+type seedanceBearerVideoMaterialAdapter struct {
+	channelType             int
+	provider                string
+	materialPath            string
+	omitProjectNameOnDelete bool
+}
 
 type seedanceBearerMaterialResponse struct {
 	RawBody []byte
@@ -103,7 +108,10 @@ type seedanceBearerGetVisualValidationResultResult struct {
 	GroupID string `json:"GroupId"`
 }
 
-func (seedanceBearerVideoMaterialAdapter) Provider() string {
+func (a seedanceBearerVideoMaterialAdapter) Provider() string {
+	if a.provider != "" {
+		return a.provider
+	}
 	return model.VideoAssetProviderSeedanceBearer
 }
 
@@ -243,8 +251,12 @@ func (a seedanceBearerVideoMaterialAdapter) EnsureFallbackAssetGroup(ctx context
 	}
 }
 
-func (seedanceBearerVideoMaterialAdapter) ValidateChannel(channel *model.Channel) error {
-	if channel == nil || channel.Type != constant.ChannelTypeSeedanceBearer || channel.ChannelInfo.IsMultiKey {
+func (a seedanceBearerVideoMaterialAdapter) ValidateChannel(channel *model.Channel) error {
+	channelType := a.channelType
+	if channelType == 0 {
+		channelType = constant.ChannelTypeSeedanceBearer
+	}
+	if channel == nil || channel.Type != channelType || channel.ChannelInfo.IsMultiKey {
 		return fmt.Errorf("invalid stateful material channel")
 	}
 	if _, err := seedancebearerpkg.NormalizeAPIKey(channel.Key); err != nil {
@@ -295,6 +307,10 @@ func (a seedanceBearerVideoMaterialAdapter) MaterialLibraryIdentity(channel *mod
 	projectName, err := seedanceBearerMaterialProjectName(channel)
 	if err != nil {
 		return "", err
+	}
+	// DX 的素材路径属于上游命名空间，必须参与素材库身份计算；旧渠道保持原身份。
+	if a.materialPath != "" {
+		baseURL += a.materialPath
 	}
 	return materialLibraryIdentity(a.Provider(), baseURL, projectName, apiKey)
 }
@@ -434,6 +450,11 @@ func (a seedanceBearerVideoMaterialAdapter) DeleteGroup(ctx context.Context, cha
 		return &videoMaterialAdapterError{Cause: err}
 	}
 	body, err := seedanceBearerMaterialIDBody(upstreamGroupID, projectName)
+	if a.omitProjectNameOnDelete {
+		body, err = common.Marshal(struct {
+			ID string `json:"Id"`
+		}{ID: upstreamGroupID})
+	}
 	if err != nil {
 		return &videoMaterialAdapterError{Cause: err}
 	}
@@ -583,6 +604,11 @@ func (a seedanceBearerVideoMaterialAdapter) DeleteAsset(ctx context.Context, cha
 		return &videoMaterialAdapterError{Cause: err}
 	}
 	body, err := seedanceBearerMaterialIDBody(asset.UpstreamAssetID, projectName)
+	if a.omitProjectNameOnDelete {
+		body, err = common.Marshal(struct {
+			ID string `json:"Id"`
+		}{ID: strings.TrimSpace(asset.UpstreamAssetID)})
+	}
 	if err != nil {
 		return &videoMaterialAdapterError{Cause: err}
 	}
@@ -624,7 +650,11 @@ func (a seedanceBearerVideoMaterialAdapter) do(ctx context.Context, channel *mod
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
-	target, err := url.Parse(baseURL + "/?Action=" + url.QueryEscape(action) + "&Version=" + url.QueryEscape(seedanceBearerMaterialVersion))
+	materialPath := a.materialPath
+	if materialPath == "" {
+		materialPath = "/"
+	}
+	target, err := url.Parse(baseURL + materialPath + "?Action=" + url.QueryEscape(action) + "&Version=" + url.QueryEscape(seedanceBearerMaterialVersion))
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}

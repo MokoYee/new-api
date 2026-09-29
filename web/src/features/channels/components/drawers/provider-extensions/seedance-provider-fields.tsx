@@ -660,7 +660,10 @@ export function SeedanceEndpointFields(props: SeedanceEndpointFieldsProps) {
       <BytePlusDanceEndpointFields sensitiveLocked={props.sensitiveLocked} />
     )
   }
-  if (props.channelType === SEEDANCE_CHANNEL_TYPES.seedanceBearer) {
+  if (
+    props.channelType === SEEDANCE_CHANNEL_TYPES.seedanceBearer ||
+    props.channelType === SEEDANCE_CHANNEL_TYPES.dxSeedance
+  ) {
     return (
       <SeedanceBearerEndpointFields sensitiveLocked={props.sensitiveLocked} />
     )

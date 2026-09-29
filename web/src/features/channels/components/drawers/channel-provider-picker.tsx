@@ -164,7 +164,9 @@ export function ChannelProviderPicker(props: ChannelProviderPickerProps) {
           target: { kind: 'builtin', type: option.value },
           description: presentation
             ? t(presentation.descriptionKey)
-            : undefined,
+            : t('Generate videos through {{provider}}', {
+                provider: t(option.label),
+              }),
           detail: presentation?.detailKey
             ? t(presentation.detailKey)
             : undefined,

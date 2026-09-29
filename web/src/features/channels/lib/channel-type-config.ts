@@ -235,6 +235,16 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       models: 'Seedance model IDs exposed by this channel',
     },
   },
+  10027: {
+    id: 10027,
+    name: CHANNEL_TYPES[10027],
+    icon: 'doubao',
+    hints: {
+      baseUrl: 'Base URL',
+      key: 'API Key *',
+      models: 'Seedance model IDs exposed by this channel',
+    },
+  },
 }
 
 /**

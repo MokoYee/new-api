@@ -485,6 +485,7 @@ export const channelFormSchema = z
         10024,
         10025,
         10026,
+        10027,
       ].includes(data.type) &&
       !normalizeBaseUrl(data.base_url)
     ) {
@@ -705,7 +706,7 @@ export const channelFormSchema = z
       }
     }
 
-    if (data.type === 10025 || data.type === 10026) {
+    if (data.type === 10025 || data.type === 10026 || data.type === 10027) {
       if (data.multi_key_mode && data.multi_key_mode !== 'single') {
         addRequiredIssue(
           ctx,
@@ -737,7 +738,10 @@ export const channelFormSchema = z
           'Video API Base URL must be a valid HTTPS URL'
         )
       }
-      if (data.type === 10025 && !isOptionalHTTPSBaseURL(data.asset_base_url)) {
+      if (
+        (data.type === 10025 || data.type === 10027) &&
+        !isOptionalHTTPSBaseURL(data.asset_base_url)
+      ) {
         addRequiredIssue(
           ctx,
           'asset_base_url',
@@ -746,7 +750,7 @@ export const channelFormSchema = z
       }
       const projectName = data.asset_project_name?.trim() || ''
       if (
-        data.type === 10025 &&
+        (data.type === 10025 || data.type === 10027) &&
         projectName &&
         ([...projectName].length > 255 || /[\r\n]/.test(projectName))
       ) {
@@ -1082,7 +1086,7 @@ export function transformChannelToFormDefaults(
     // Channel extra settings
     ...extraSettings,
     asset_project_name:
-      channel.type === 10025
+      channel.type === 10025 || channel.type === 10027
         ? extraSettings.asset_project_name || 'default'
         : extraSettings.asset_project_name,
     // Type-specific settings
@@ -1143,7 +1147,7 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
       formData.video_cdn_base_url
     )
   }
-  if (formData.type === 10025) {
+  if (formData.type === 10025 || formData.type === 10027) {
     settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)
     settingObj.asset_region = formData.asset_region?.trim() || 'cn-beijing'
     settingObj.asset_project_name =

@@ -136,4 +136,41 @@ describe('Seedance channel', () => {
       assert.equal(channelFormSchema.safeParse(form).success, false)
     }
   })
+
+  test('configures DX Seedance independently with the same Bearer form contract', () => {
+    const dxType = SEEDANCE_CHANNEL_TYPES.dxSeedance
+    assert.deepEqual(CHANNEL_TYPE_OPTIONS.find((item) => item.value === dxType), {
+      value: dxType,
+      label: 'DX Seedance',
+    })
+    assert.equal(getDefaultBaseUrl(dxType), '')
+
+    const form = {
+      ...seedanceBearerForm(),
+      name: 'DX Seedance',
+      type: dxType,
+      base_url: 'https://video.example.com',
+      asset_base_url: 'https://material.example.com',
+    }
+    assert.equal(channelFormSchema.safeParse(form).success, true)
+    const settings = JSON.parse(buildSettingJSON(form))
+    assert.equal(settings.asset_base_url, 'https://material.example.com')
+    assert.equal(settings.asset_project_name, 'default')
+    assert.equal(settings.asset_region, 'cn-beijing')
+
+    const channel = {
+      name: 'DX Seedance',
+      type: dxType,
+      status: 1,
+      models: form.models,
+      group: 'default',
+      channel_info: {},
+      setting: '{}',
+    } as Channel
+    assert.equal(transformChannelToFormDefaults(channel).asset_project_name, 'default')
+    assert.equal(
+      channelFormSchema.safeParse({ ...form, multi_key_mode: 'batch' }).success,
+      false
+    )
+  })
 })
