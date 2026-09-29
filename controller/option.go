@@ -521,6 +521,10 @@ func UpdateOption(c *gin.Context) {
 	}
 	err = model.UpdateOption(option.Key, option.Value.(string))
 	if err != nil {
+		if model.IsPasskeyDomainOption(option.Key) {
+			writePasskeyDomainSettingsError(c, err)
+			return
+		}
 		common.ApiError(c, err)
 		return
 	}
