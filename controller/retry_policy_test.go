@@ -258,20 +258,6 @@ func TestNormalizeTaskSubmitOutcomePreservesAcceptedResultAfterClientCancellatio
 	require.Equal(t, 499, normalizedErr.StatusCode)
 }
 
-func TestPendingChannelFailureStopClearsWillRetry(t *testing.T) {
-	pending := &pendingChannelFailure{
-		decision: RetryDecision{Eligible: true, WillRetry: true},
-	}
-
-	pending.stop(RetryStopSafetyBudgetExceeded)
-
-	require.False(t, pending.decision.WillRetry)
-	require.Equal(t, RetryStopSafetyBudgetExceeded, pending.decision.StopReason)
-	retryInfo := buildRetryAttemptAdminInfo(nil, nil, nil, pending.decision)
-	require.Equal(t, false, retryInfo["will_retry"])
-	require.Equal(t, "safety_budget_exceeded", retryInfo["retry_stop_reason"])
-}
-
 func TestMarkChannelPendingAutoDisableExcludesBeforeSelection(t *testing.T) {
 	oldEnabled := common.AutomaticDisableChannelEnabled
 	common.AutomaticDisableChannelEnabled = true

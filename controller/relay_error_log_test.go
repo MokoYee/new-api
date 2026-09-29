@@ -78,13 +78,16 @@ func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing
 	}
 	apiErr := types.NewOpenAIError(errors.New("upstream failed"), types.ErrorCodeBadResponseStatusCode, http.StatusBadGateway)
 
-	decision := RetryDecision{UpstreamStatusCode: http.StatusBadGateway}
-	attempt := &AttemptSnapshot{UsedChannels: []string{"101"}}
-	processChannelError(ctx, channelSnapshot, apiErr, nil, attempt, decision, false)
+	decision := RetryDecision{Eligible: true, WillRetry: true, UpstreamStatusCode: http.StatusBadGateway}
+	attempt := &AttemptSnapshot{UsedChannels: []string{"101"}, Duration: 2 * time.Second}
+	pending := &pendingChannelFailure{channelError: channelSnapshot, err: apiErr, attempt: attempt, decision: decision}
+	pending.stop(RetryStopSafetyBudgetExceeded)
+	pending.record(ctx, nil)
 
 	var stored model.Log
 	require.NoError(t, database.First(&stored).Error)
 	assert.Equal(t, channelSnapshot.ChannelId, stored.ChannelId)
+	assert.Equal(t, 2, stored.UseTime)
 	storedOther, err := common.StrToMap(stored.Other)
 	require.NoError(t, err)
 	assert.Equal(t, float64(http.StatusBadGateway), storedOther["status_code"])
@@ -94,6 +97,10 @@ func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing
 	adminInfo, ok := storedOther["admin_info"].(map[string]any)
 	require.True(t, ok)
 	assert.Equal(t, []any{"101"}, adminInfo["use_channel"])
+	retryInfo, ok := adminInfo["retry"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, false, retryInfo["will_retry"])
+	assert.Equal(t, string(RetryStopSafetyBudgetExceeded), retryInfo["retry_stop_reason"])
 
 	logs, total, err := model.GetUserLogs(7, model.LogTypeError, 0, 0, "", "", 0, 10, "", "", "")
 	require.NoError(t, err)

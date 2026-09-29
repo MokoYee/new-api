@@ -643,6 +643,10 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 			startTime = time.Now()
 		}
 		useTimeSeconds := int(time.Since(startTime).Seconds())
+		if attempt != nil {
+			// 错误日志代表当前渠道 attempt，不能把后续重试耗时累计到本条记录。
+			useTimeSeconds = int(attempt.Duration / time.Second)
+		}
 		content := err.MaskSensitiveErrorWithStatusCode()
 		if c.Request != nil && c.Request.URL != nil &&
 			(relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) || relayconstant.IsOfficialVideoTaskDetailPath(c.Request.URL.Path)) {
@@ -830,7 +834,6 @@ func RelayMidjourney(c *gin.Context) {
 func RelayNotImplemented(c *gin.Context) {
 	err := types.OpenAIError{
 		Message: "API not implemented",
-		Type:    "new_api_error",
 		Param:   "",
 		Code:    "api_not_implemented",
 	}
