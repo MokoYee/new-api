@@ -138,7 +138,7 @@ describe('quota adjustment audit localization', () => {
     const english = buildAuditDetails(entry, i18n.t)
     expect(english.operation?.fields).toContainEqual({
       label: 'Exchange rate snapshot',
-      value: '1 USD · 6.75 · Manual input',
+      value: '6.75 · Input',
     })
     expect(english.operation?.summary).toBe('Increase quota $1')
 
@@ -146,9 +146,22 @@ describe('quota adjustment audit localization', () => {
     const chinese = buildAuditDetails(entry, i18n.t)
     expect(chinese.operation?.fields).toContainEqual({
       label: '汇率快照',
-      value: '1 USD · 6.75 · 手动填写',
+      value: '6.75 · 输入',
     })
     expect(chinese.operation?.summary).toBe('增加额度 $1')
+
+    const systemEntry = quotaAuditEntry('user.quota_add', {
+      quota: 500000,
+      exchange_rate_snapshot: {
+        exchange_rate: '6.8',
+        rate_source: 'system_setting',
+      },
+    })
+    const systemDetail = buildAuditDetails(systemEntry, i18n.t)
+    expect(systemDetail.operation?.fields).toContainEqual({
+      label: '汇率快照',
+      value: '6.8 · 默认',
+    })
   })
 
   test('preserves legacy formatted quota values without inventing balances', async () => {

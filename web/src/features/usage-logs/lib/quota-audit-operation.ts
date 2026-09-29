@@ -34,10 +34,7 @@ function quotaText(value: unknown, t: Translate): string {
   return t('Not recorded')
 }
 
-function exchangeRateSnapshotText(
-  value: unknown,
-  t: Translate
-): string | null {
+function exchangeRateSnapshotText(value: unknown, t: Translate): string | null {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     return null
   }
@@ -49,16 +46,8 @@ function exchangeRateSnapshotText(
   ) {
     return null
   }
-  const source =
-    snapshot.rate_source === 'manual' ? t('Manual input') : t('System default')
-  const amount = snapshot.amount
-  const currency = snapshot.currency
-  const amountText =
-    (typeof amount === 'string' || typeof amount === 'number') &&
-    (typeof currency === 'string' || typeof currency === 'number')
-      ? `${String(amount)} ${String(currency)} · `
-      : ''
-  return `${amountText}${String(rate)} · ${source}`
+  const source = snapshot.rate_source === 'manual' ? t('Input') : t('Default')
+  return `${String(rate)} · ${source}`
 }
 
 export function buildQuotaAuditOperation(

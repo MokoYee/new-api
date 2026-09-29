@@ -301,15 +301,9 @@ func TestManageUserDeleteReturnsImmediatelyAndUnknownActionFails(t *testing.T) {
 func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	previousExchangeRate := operation_setting.USDExchangeRate
-	previousQuotaPerUnit := common.QuotaPerUnit
-	previousDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
 	operation_setting.USDExchangeRate = 6.8
-	common.QuotaPerUnit = 500_000
-	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
 	t.Cleanup(func() {
 		operation_setting.USDExchangeRate = previousExchangeRate
-		common.QuotaPerUnit = previousQuotaPerUnit
-		operation_setting.GetGeneralSetting().QuotaDisplayType = previousDisplayType
 	})
 	testCases := []struct {
 		name            string
@@ -414,8 +408,8 @@ func TestManageUserQuotaAdjustmentCreatesTargetOwnedAudit(t *testing.T) {
 			require.True(t, ok)
 			assert.Equal(t, testCase.expectedRate, rateSnapshot["exchange_rate"])
 			assert.Equal(t, testCase.expectedSource, rateSnapshot["rate_source"])
-			assert.Equal(t, "USD", rateSnapshot["currency"])
-			assert.Equal(t, strconv.FormatFloat(float64(testCase.value)/500_000, 'f', -1, 64), rateSnapshot["amount"])
+			assert.NotContains(t, rateSnapshot, "amount")
+			assert.NotContains(t, rateSnapshot, "currency")
 			adminInfo, ok := other["admin_info"].(map[string]interface{})
 			require.True(t, ok)
 			assert.Equal(t, "root-operator", adminInfo["admin_username"])
@@ -476,14 +470,8 @@ func TestManageUserQuotaAdjustmentRejectsInvalidExchangeRateSnapshot(t *testing.
 func TestManageUserQuotaAdjustmentFallsBackForNonFiniteSystemExchangeRate(t *testing.T) {
 	db := setupManageUserTestDB(t)
 	previousExchangeRate := operation_setting.USDExchangeRate
-	previousQuotaPerUnit := common.QuotaPerUnit
-	previousDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
-	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeCNY
-	common.QuotaPerUnit = 500_000
 	t.Cleanup(func() {
 		operation_setting.USDExchangeRate = previousExchangeRate
-		common.QuotaPerUnit = previousQuotaPerUnit
-		operation_setting.GetGeneralSetting().QuotaDisplayType = previousDisplayType
 	})
 
 	for index, rate := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
@@ -520,7 +508,8 @@ func TestManageUserQuotaAdjustmentFallsBackForNonFiniteSystemExchangeRate(t *tes
 			require.True(t, ok)
 			assert.Equal(t, "1", rateSnapshot["exchange_rate"])
 			assert.Equal(t, "system_setting_fallback", rateSnapshot["rate_source"])
-			assert.Equal(t, "0.0005", rateSnapshot["amount"])
+			assert.NotContains(t, rateSnapshot, "amount")
+			assert.NotContains(t, rateSnapshot, "currency")
 		})
 	}
 }
