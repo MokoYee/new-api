@@ -26,9 +26,11 @@ import {
   sanitizeSystemName,
 } from '@/lib/constants'
 import {
+  DEFAULT_CUSTOMER_SERVICE_CONFIG,
   useSystemConfigStore,
   type CurrencyConfig,
   type CurrencyDisplayType,
+  type CustomerServiceConfig,
   type SystemConfig,
   DEFAULT_CURRENCY_CONFIG,
 } from '@/stores/system-config-store'
@@ -60,6 +62,58 @@ function toNumber(value: unknown, fallback: number): number {
     if (!Number.isNaN(parsed)) return parsed
   }
   return fallback
+}
+
+function mapCustomerServiceStatus(value: unknown): CustomerServiceConfig {
+  const status =
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? (value as Record<string, unknown>)
+      : undefined
+  const readString = (field: unknown, fallback: string): string =>
+    typeof field === 'string' ? field : fallback
+
+  let enabled = DEFAULT_CUSTOMER_SERVICE_CONFIG.enabled
+  if (typeof status?.enabled === 'boolean') {
+    enabled = status.enabled
+  } else if (typeof status?.enabled === 'string') {
+    enabled = status.enabled === 'true'
+  }
+
+  return {
+    enabled,
+    workTime: readString(
+      status?.work_time,
+      DEFAULT_CUSTOMER_SERVICE_CONFIG.workTime
+    ),
+    telegram: {
+      qrCodeUrl: readString(
+        status?.telegram_qrcode_url,
+        DEFAULT_CUSTOMER_SERVICE_CONFIG.telegram.qrCodeUrl
+      ),
+      label: readString(
+        status?.telegram_account,
+        DEFAULT_CUSTOMER_SERVICE_CONFIG.telegram.label
+      ),
+      contactUrl: readString(
+        status?.telegram_contact_url,
+        DEFAULT_CUSTOMER_SERVICE_CONFIG.telegram.contactUrl
+      ),
+    },
+    whatsapp: {
+      qrCodeUrl: readString(
+        status?.whatsapp_qrcode_url,
+        DEFAULT_CUSTOMER_SERVICE_CONFIG.whatsapp.qrCodeUrl
+      ),
+      label: readString(
+        status?.whatsapp_phone,
+        DEFAULT_CUSTOMER_SERVICE_CONFIG.whatsapp.label
+      ),
+      contactUrl: readString(
+        status?.whatsapp_contact_url,
+        DEFAULT_CUSTOMER_SERVICE_CONFIG.whatsapp.contactUrl
+      ),
+    },
+  }
 }
 
 /**
@@ -105,6 +159,7 @@ export function mapStatusDataToConfig(
       | boolean
       | undefined,
     currency,
+    customerService: mapCustomerServiceStatus(data.customer_service),
   }
 }
 

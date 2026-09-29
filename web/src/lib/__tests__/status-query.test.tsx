@@ -108,6 +108,38 @@ describe('shared status query deduplication', () => {
     })
   })
 
+  test('maps enabled customer service status to the widget config', () => {
+    expect(
+      mapStatusDataToConfig({
+        customer_service: {
+          enabled: true,
+          work_time: '09:00-18:00',
+          telegram_qrcode_url: 'https://example.com/telegram.png',
+          telegram_account: 'support_telegram',
+          telegram_contact_url: 'https://t.me/support_telegram',
+          whatsapp_qrcode_url: 'https://example.com/whatsapp.png',
+          whatsapp_phone: '8613800000000',
+          whatsapp_contact_url: 'https://wa.me/8613800000000',
+        },
+      })
+    ).toMatchObject({
+      customerService: {
+        enabled: true,
+        workTime: '09:00-18:00',
+        telegram: {
+          qrCodeUrl: 'https://example.com/telegram.png',
+          label: 'support_telegram',
+          contactUrl: 'https://t.me/support_telegram',
+        },
+        whatsapp: {
+          qrCodeUrl: 'https://example.com/whatsapp.png',
+          label: '8613800000000',
+          contactUrl: 'https://wa.me/8613800000000',
+        },
+      },
+    })
+  })
+
   test('migrates persisted legacy branding to an unloaded state', async () => {
     const migrate = useSystemConfigStore.persist.getOptions().migrate
     expect(migrate).toBeTypeOf('function')
