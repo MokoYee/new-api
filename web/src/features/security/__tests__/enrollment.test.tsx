@@ -341,7 +341,11 @@ it('consumes Passkey authorization at setup and activates using only the dedicat
   })
   const success = vi.spyOn(toast, 'success')
   const user = userEvent.setup()
-  render(<TwoFACard loading={false} />)
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <TwoFACard loading={false} />
+    </QueryClientProvider>
+  )
   await user.click(await screen.findByRole('button', { name: 'Enable' }))
   await screen.findByText(
     'We will prompt your device to confirm using biometrics or your hardware key.'
@@ -442,7 +446,11 @@ it('reports registration failure without treating a successful password check as
   const success = vi.spyOn(toast, 'success')
   const failure = vi.spyOn(toast, 'error')
   const user = userEvent.setup()
-  render(<PasskeyCard loading={false} />)
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PasskeyCard loading={false} />
+    </QueryClientProvider>
+  )
   const enable = await screen.findByRole('button', { name: 'Enable Passkey' })
   await waitFor(() => expect(enable).toBeEnabled())
   await user.click(enable)

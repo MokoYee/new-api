@@ -207,6 +207,7 @@ export function ModelPricingPanel(props: {
                   compact
                   billingExpr={effectivePricing.billing_expr}
                   usageSchema={entry.usage_schema}
+                  showExpression
                 />
               ) : (
                 effectivePricing.quota_type === 0 &&
