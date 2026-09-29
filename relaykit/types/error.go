@@ -12,7 +12,7 @@ import (
 
 type OpenAIError struct {
 	Message  string          `json:"message"`
-	Type     string          `json:"type"`
+	Type     string          `json:"type,omitempty"`
 	Param    string          `json:"param"`
 	Code     any             `json:"code"`
 	Metadata json.RawMessage `json:"metadata,omitempty"`
@@ -206,6 +206,9 @@ func (e *NewAPIError) ToOpenAIError() OpenAIError {
 			Code:    e.errorCode,
 		}
 	}
+	if result.Type == string(ErrorTypeNewAPIError) {
+		result.Type = ""
+	}
 	if e.errorCode != ErrorCodeCountTokenFailed {
 		result.Message = kitutil.MaskSensitiveInfo(result.Message)
 	}
@@ -234,6 +237,9 @@ func (e *NewAPIError) ToClaudeError() ClaudeError {
 			Message: e.Error(),
 			Type:    string(e.errorType),
 		}
+	}
+	if result.Type == string(ErrorTypeNewAPIError) {
+		result.Type = "api_error"
 	}
 	if e.errorCode != ErrorCodeCountTokenFailed {
 		result.Message = kitutil.MaskSensitiveInfo(result.Message)

@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -14,6 +15,38 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
+
+func TestLocalErrorTypeIsNotExposedToClients(t *testing.T) {
+	localErrors := []struct {
+		name  string
+		value *types.NewAPIError
+	}{
+		{name: "default status", value: types.NewError(errors.New("quota exhausted"), types.ErrorCodeInsufficientUserQuota)},
+		{name: "explicit status", value: types.NewErrorWithStatusCode(errors.New("quota exhausted"), types.ErrorCodeInsufficientUserQuota, http.StatusForbidden)},
+	}
+	for _, tc := range localErrors {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, types.ErrorTypeNewAPIError, tc.value.GetErrorType())
+
+			openAIBody, err := common.Marshal(tc.value.ToOpenAIError())
+			require.NoError(t, err)
+			require.JSONEq(t, `{"message":"quota exhausted","param":"","code":"insufficient_user_quota"}`, string(openAIBody))
+
+			claudeBody, err := common.Marshal(tc.value.ToClaudeError())
+			require.NoError(t, err)
+			require.JSONEq(t, `{"type":"api_error","message":"quota exhausted"}`, string(claudeBody))
+		})
+	}
+
+	upstreamError := types.WithOpenAIError(types.OpenAIError{
+		Message: "upstream unavailable",
+		Type:    "server_error",
+		Code:    "upstream_failure",
+	}, http.StatusBadGateway)
+	upstreamBody, err := common.Marshal(upstreamError.ToOpenAIError())
+	require.NoError(t, err)
+	require.JSONEq(t, `{"message":"upstream unavailable","type":"server_error","param":"","code":"upstream_failure"}`, string(upstreamBody))
+}
 
 func TestResetStatusCode(t *testing.T) {
 	t.Parallel()

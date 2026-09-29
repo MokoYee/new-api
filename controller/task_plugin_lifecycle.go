@@ -78,7 +78,6 @@ func RelayTaskPluginEndpoint(c *gin.Context, fallback gin.HandlerFunc) {
 	if !ok || pinned.Plugin == nil || pinned.Generation == nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{
 			"message": "Task protocol request failed",
-			"type":    "new_api_error",
 			"code":    "task_protocol_error",
 		}})
 		return
