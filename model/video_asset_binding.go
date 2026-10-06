@@ -107,6 +107,18 @@ func EnsureActiveVideoAssetBinding(asset *VideoAsset, targetTokenID, materialLib
 	}
 	var binding *VideoAssetBinding
 	err := DB.Transaction(func(tx *gorm.DB) error {
+		if isPrimary {
+			// 先锁主素材再锁快照，防止旧任务在并发修复完成后把有效快照覆盖回旧 ID。
+			var primary VideoAsset
+			result := lockForUpdate(tx).Select("id").Where("id = ? and token_id = ? and binding_version = ? and upstream_asset_id = ? and deleted_at = ?",
+				asset.ID, targetTokenID, asset.BindingVersion, NormalizeVideoAssetID(asset.UpstreamAssetID), 0).Limit(1).Find(&primary)
+			if result.Error != nil {
+				return result.Error
+			}
+			if result.RowsAffected == 0 {
+				return ErrVideoAssetBindingConflict
+			}
+		}
 		var current VideoAssetBinding
 		result := lockForUpdate(tx).
 			Where("source_asset_id = ? and target_token_id = ? and library_key = ?", NormalizeVideoAssetID(asset.PublicAssetID), targetTokenID, libraryKey).
@@ -133,7 +145,11 @@ func EnsureActiveVideoAssetBinding(asset *VideoAsset, targetTokenID, materialLib
 				return err
 			}
 		}
-		if current.Status == VideoAssetBindingStatusActive && NormalizeVideoAssetID(current.UpstreamAssetID) != NormalizeVideoAssetID(asset.UpstreamAssetID) &&
+		// WARNING: 惰性回填只补齐有效快照，恢复状态和未知写入不能被旧主绑定重置。
+		if current.Status != VideoAssetBindingStatusActive {
+			return ErrVideoAssetBindingConflict
+		}
+		if NormalizeVideoAssetID(current.UpstreamAssetID) != NormalizeVideoAssetID(asset.UpstreamAssetID) &&
 			!(current.IsPrimary && isPrimary) {
 			return ErrVideoAssetBindingConflict
 		}
@@ -369,13 +385,18 @@ func MarkVideoAssetBindingStale(id int, expectedAssetID, errorCode, errorMessage
 		Where("id = ? and status = ? and upstream_asset_id = ? and binding_lease_until <= ?", id,
 			VideoAssetBindingStatusActive, expectedAssetID, common.GetTimestamp()).
 		Updates(map[string]any{
-			"status":           VideoAssetBindingStatusStale,
-			"error_code":       strings.TrimSpace(errorCode),
-			"error":            strings.TrimSpace(errorMessage),
-			"last_verified_at": common.GetTimestamp(),
-			"next_poll_at":     0,
-			"binding_version":  gorm.Expr("binding_version + ?", 1),
-			"updated_at":       common.GetTimestamp(),
+			// 任务或详情已明确确认失效，旧 ID不能再作为可续查候选被陈旧 Active 响应复活。
+			"upstream_record_id": "",
+			"upstream_asset_id":  "",
+			"upstream_asset_url": "",
+			"create_started_at":  0,
+			"status":             VideoAssetBindingStatusStale,
+			"error_code":         strings.TrimSpace(errorCode),
+			"error":              strings.TrimSpace(errorMessage),
+			"last_verified_at":   common.GetTimestamp(),
+			"next_poll_at":       0,
+			"binding_version":    gorm.Expr("binding_version + ?", 1),
+			"updated_at":         common.GetTimestamp(),
 		})
 	return result.RowsAffected == 1, result.Error
 }

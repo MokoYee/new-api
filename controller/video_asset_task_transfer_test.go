@@ -19,23 +19,387 @@ For commercial licensing, please contact support@quantumnous.com
 package controller
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// videoMaterialTestTransport 在内存中模拟完整上游 HTTP协议，测试不依赖本机监听端口。
+type videoMaterialTestTransport http.HandlerFunc
+
+func (transport videoMaterialTestTransport) RoundTrip(request *http.Request) (*http.Response, error) {
+	recorder := httptest.NewRecorder()
+	transport(recorder, request)
+	return recorder.Result(), nil
+}
+
+// TestTaskUsesMaterialCreatedInReboundGroup 验证换绑、重建、修复及本地组均不会因内部补登记阻断任务。
+func TestTaskUsesMaterialCreatedInReboundGroup(t *testing.T) {
+	for _, dialect := range []struct{ name, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.name, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip(dialect.env + " is not configured")
+			}
+			for index, tc := range []struct {
+				name                                                               string
+				sourceType, targetType                                             int
+				sourceProvider, targetProvider                                     string
+				primary, rebuild, invalidGroup, leasedSnapshot, preparationFailure bool
+				lateRefresh, lateNotFound, verifiedGroup, unknownSnapshot          bool
+				taskTransfer, lateDelete                                           bool
+			}{
+				{name: "cross_provider", sourceType: constant.ChannelTypeVVDance, sourceProvider: model.VideoAssetProviderVVDance, targetType: constant.ChannelTypeSeedanceBearer, targetProvider: model.VideoAssetProviderSeedanceBearer},
+				{name: "dx_target", sourceType: constant.ChannelTypeVVDance, sourceProvider: model.VideoAssetProviderVVDance, targetType: constant.ChannelTypeDXSeedance, targetProvider: model.VideoAssetProviderDXSeedance},
+				{name: "task_transfer_reuses_group", sourceType: constant.ChannelTypeVVDance, sourceProvider: model.VideoAssetProviderVVDance, targetType: constant.ChannelTypeSeedanceBearer, targetProvider: model.VideoAssetProviderSeedanceBearer, taskTransfer: true},
+				{name: "same_provider_other_library", sourceType: constant.ChannelTypeSeedanceBearer, sourceProvider: model.VideoAssetProviderSeedanceBearer, targetType: constant.ChannelTypeSeedanceBearer, targetProvider: model.VideoAssetProviderSeedanceBearer},
+				{name: "local_group_repairs_legacy_id", sourceType: constant.ChannelTypeSeedanceBearer, sourceProvider: model.VideoAssetProviderSeedanceBearer, targetType: constant.ChannelTypeAIPing, targetProvider: model.VideoAssetProviderAIPing, invalidGroup: true},
+				{name: "primary_group_rebuilt", sourceType: constant.ChannelTypeTurboVideo, sourceProvider: model.VideoAssetProviderTurboVideo, targetType: constant.ChannelTypeTurboVideo, targetProvider: model.VideoAssetProviderTurboVideo, primary: true, rebuild: true},
+				{name: "transferred_group_rebuilt", sourceType: constant.ChannelTypeVVDance, sourceProvider: model.VideoAssetProviderVVDance, targetType: constant.ChannelTypeTurboVideo, targetProvider: model.VideoAssetProviderTurboVideo, rebuild: true},
+				{name: "in_flight_snapshot", sourceType: constant.ChannelTypeVVDance, sourceProvider: model.VideoAssetProviderVVDance, targetType: constant.ChannelTypeSeedanceBearer, targetProvider: model.VideoAssetProviderSeedanceBearer, leasedSnapshot: true},
+				{name: "unknown_snapshot_preserved", sourceType: constant.ChannelTypeSeedanceBearer, sourceProvider: model.VideoAssetProviderSeedanceBearer, targetType: constant.ChannelTypeSeedanceBearer, targetProvider: model.VideoAssetProviderSeedanceBearer, primary: true, unknownSnapshot: true},
+				{name: "empty_remote_group_id", sourceType: constant.ChannelTypeVVDance, sourceProvider: model.VideoAssetProviderVVDance, targetType: constant.ChannelTypeSeedanceBearer, targetProvider: model.VideoAssetProviderSeedanceBearer, invalidGroup: true},
+				{name: "group_failure_before_asset_write", sourceType: constant.ChannelTypeVVDance, sourceProvider: model.VideoAssetProviderVVDance, targetType: constant.ChannelTypeSeedanceBearer, targetProvider: model.VideoAssetProviderSeedanceBearer, preparationFailure: true},
+				{name: "late_refresh_after_repair", sourceType: constant.ChannelTypeVVDance, sourceProvider: model.VideoAssetProviderVVDance, targetType: constant.ChannelTypeSeedanceBearer, targetProvider: model.VideoAssetProviderSeedanceBearer, lateRefresh: true},
+				{name: "late_not_found_after_repair", sourceType: constant.ChannelTypeVVDance, sourceProvider: model.VideoAssetProviderVVDance, targetType: constant.ChannelTypeSeedanceBearer, targetProvider: model.VideoAssetProviderSeedanceBearer, lateRefresh: true, lateNotFound: true},
+				{name: "late_refresh_after_delete", sourceType: constant.ChannelTypeVVDance, sourceProvider: model.VideoAssetProviderVVDance, targetType: constant.ChannelTypeSeedanceBearer, targetProvider: model.VideoAssetProviderSeedanceBearer, lateDelete: true},
+				{name: "verified_group_requires_target_validation", sourceType: constant.ChannelTypeSeedanceBearer, sourceProvider: model.VideoAssetProviderSeedanceBearer, targetType: constant.ChannelTypeSeedanceBearer, targetProvider: model.VideoAssetProviderSeedanceBearer, verifiedGroup: true},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					if dialect.name == "sqlite" {
+						setupVideoAssetResolveTestDB(t)
+						if index == 0 {
+							var version string
+							require.NoError(t, model.DB.Raw("SELECT sqlite_version()").Scan(&version).Error)
+							t.Logf("database version: %s", version)
+						}
+					} else {
+						modelManagementDB(t, dialect.name, os.Getenv(dialect.env))
+					}
+					require.NoError(t, model.DB.AutoMigrate(&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{}, &model.VideoAsset{}))
+					const modelName = "doubao-seedance-2-0"
+					sourceID, targetID, thirdID := 2430+index*10, 2431+index*10, 2432+index*10
+					targetHost := fmt.Sprintf("%s-%d.target-material.example.com", dialect.name, index)
+					thirdHost := fmt.Sprintf("%s-%d.third-material.example.com", dialect.name, index)
+					var groupCreates, assetCreates, thirdCreates atomic.Int32
+					var failGroup atomic.Bool
+					var lateRefresh atomic.Bool
+					var lateDeletion atomic.Bool
+					publicAssetID := ""
+					targetGroupID := "source-group"
+					transport := videoMaterialTestTransport(func(w http.ResponseWriter, r *http.Request) {
+						w.Header().Set("Content-Type", "application/json")
+						var request struct {
+							ID           string `json:"Id"`
+							GroupID      string `json:"GroupId"`
+							TurboGroupID string `json:"group_id"`
+						}
+						if r.Method == http.MethodPost && r.Body != nil {
+							require.NoError(t, common.DecodeJson(r.Body, &request))
+						}
+						action := r.URL.Query().Get("Action")
+						turbo := tc.targetType == constant.ChannelTypeTurboVideo && r.URL.Host == targetHost
+						if turbo {
+							switch {
+							case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
+								action = "CreateAssetGroup"
+							case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+								action = "CreateAsset"
+							case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/assets/"):
+								action = "GetAsset"
+								request.ID = strings.TrimPrefix(r.URL.Path, "/api/v1/assets/")
+							}
+						}
+						switch action {
+						case "CreateAssetGroup":
+							count := groupCreates.Add(1)
+							if failGroup.Load() {
+								w.WriteHeader(http.StatusServiceUnavailable)
+								_, _ = io.WriteString(w, `{"ResponseMetadata":{"Error":{"Code":"ServiceUnavailable","Message":"temporarily unavailable"}}}`)
+								return
+							}
+							targetGroupID = fmt.Sprintf("target-group-%d", count)
+							if turbo {
+								_, _ = fmt.Fprintf(w, `{"id":%q}`, targetGroupID)
+							} else {
+								_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{},"Result":{"Id":%q}}`, targetGroupID)
+							}
+						case "CreateAsset":
+							id := ""
+							if r.URL.Host == thirdHost {
+								id = fmt.Sprintf("third-asset-%d", thirdCreates.Add(1))
+								assert.Empty(t, request.GroupID)
+							} else {
+								count := assetCreates.Add(1)
+								id = fmt.Sprintf("target-asset-%d", count)
+								if tc.rebuild && count == 1 {
+									w.WriteHeader(http.StatusForbidden)
+									_, _ = io.WriteString(w, `{"error":"group not owned: ownership: not found"}`)
+									return
+								}
+								if turbo {
+									assert.Equal(t, targetGroupID, request.TurboGroupID)
+								} else if tc.targetType == constant.ChannelTypeAIPing {
+									assert.Empty(t, request.GroupID)
+								} else {
+									assert.Equal(t, targetGroupID, request.GroupID)
+								}
+							}
+							if turbo {
+								_, _ = fmt.Fprintf(w, `{"id":%q,"status":"Active"}`, id)
+							} else {
+								_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{},"Result":{"Id":%q}}`, id)
+							}
+						case "GetAsset":
+							if lateDeletion.Swap(false) {
+								_, claimed, claimErr := model.ClaimVideoAssetDeletion(8, publicAssetID)
+								require.NoError(t, claimErr)
+								require.True(t, claimed)
+								deleted, deleteErr := model.CompleteVideoAssetDeletion(8, publicAssetID)
+								require.NoError(t, deleteErr)
+								require.True(t, deleted)
+							}
+							if lateRefresh.Swap(false) {
+								current, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(8, publicAssetID)
+								require.NoError(t, lookupErr)
+								require.True(t, found)
+								_, claimed, claimErr := model.ClaimVideoAssetRepair(8, publicAssetID, targetID, tc.targetProvider, current.UpstreamAssetID, current.BindingVersion, "concurrent-repair", common.GetTimestamp()+60)
+								require.NoError(t, claimErr)
+								require.True(t, claimed)
+								started, startErr := model.MarkVideoAssetRepairCreateStarted(8, publicAssetID, "concurrent-repair", current.BindingVersion)
+								require.NoError(t, startErr)
+								require.True(t, started)
+								saved, saveErr := model.SaveVideoAssetRepairCandidate(8, publicAssetID, "concurrent-repair", current.BindingVersion, "", "concurrent-asset", "asset://concurrent-asset")
+								require.NoError(t, saveErr)
+								require.True(t, saved)
+								completed, completeErr := model.CompleteVideoAssetRepair(8, publicAssetID, "concurrent-repair", current.BindingVersion, model.VideoAssetRepairBinding{ChannelID: targetID, Provider: tc.targetProvider, UpstreamAssetID: "concurrent-asset", UpstreamAssetURL: "asset://concurrent-asset", Status: model.VideoAssetStatusCompleted})
+								require.NoError(t, completeErr)
+								require.True(t, completed)
+								if tc.lateNotFound {
+									w.WriteHeader(http.StatusNotFound)
+									_, _ = io.WriteString(w, `{"ResponseMetadata":{"Error":{"Code":"NotFound","Message":"asset not found"}}}`)
+									return
+								}
+							}
+							if turbo {
+								_, _ = fmt.Fprintf(w, `{"id":%q,"status":"Active"}`, request.ID)
+							} else {
+								_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{},"Result":{"Id":%q,"Status":"Active"}}`, request.ID)
+							}
+						default:
+							http.NotFound(w, r)
+						}
+					})
+					client, err := service.GetHttpClientWithProxy("")
+					require.NoError(t, err)
+					previousTransport := client.Transport
+					client.Transport = transport
+					t.Cleanup(func() { client.Transport = previousTransport })
+					for _, channel := range []struct {
+						id, kind    int
+						group, host string
+					}{{sourceID, tc.sourceType, "legacy", "source-material.example.com"}, {targetID, tc.targetType, "default", targetHost}, {thirdID, constant.ChannelTypeAIPing, "third", thirdHost}} {
+						insertVideoAssetResolveChannel(t, channel.id, channel.group, modelName)
+						baseURL := "https://" + channel.host
+						if channel.kind == constant.ChannelTypeAIPing {
+							baseURL += "/api/v1"
+						}
+						settings, marshalErr := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: baseURL})
+						require.NoError(t, marshalErr)
+						require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channel.id).Updates(map[string]any{"type": channel.kind, "key": fmt.Sprintf("test-key-%s-%d", dialect.name, channel.id), "base_url": baseURL, "setting": string(settings)}).Error)
+					}
+					group := &model.VideoAssetGroup{PublicGroupID: fmt.Sprintf("group-origin-%d", index), UserID: 7, TokenID: 8, ChannelID: sourceID, Provider: tc.sourceProvider, UpstreamGroupID: "source-group", Name: "reference", Status: model.VideoAssetGroupStatusActive}
+					if tc.verifiedGroup {
+						group.GroupType = model.VideoAssetGroupTypeLivenessFace
+					}
+					if tc.primary {
+						group.ChannelID = targetID
+						group.Provider = tc.targetProvider
+					}
+					require.NoError(t, model.InsertVideoAssetGroup(group))
+					createCtx := newVideoAssetResolveContext(t, `{}`)
+					common.SetContextKey(createCtx, constant.ContextKeyUserQuota, 1)
+					record, materialErr := service.CreateUnifiedVideoAsset(createCtx, dto.VolcArkCreateAssetRequest{GroupID: group.PublicGroupID, URL: "https://cdn.example.com/reference.png", AssetType: "Image"})
+					if tc.verifiedGroup {
+						require.NotNil(t, materialErr)
+						assert.Equal(t, "asset_group_transfer_unsupported", materialErr.Code)
+						assert.Zero(t, groupCreates.Load(), "真人组不得降级为普通组")
+						assert.Zero(t, assetCreates.Load())
+						return
+					}
+					require.Nil(t, materialErr)
+					require.NotNil(t, record)
+					publicAssetID = record.Asset.PublicAssetID
+					assert.Equal(t, targetID, record.Asset.ChannelID)
+					for attempt := range 2 {
+						taskCtx := newVideoAssetResolveContext(t, fmt.Sprintf(`{"model":%q,"content":[{"type":"image_url","image_url":{"url":%q}}]}`, modelName, record.Asset.PublicAssetURL()))
+						taskCtx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+						require.Nil(t, resolveVideoAssetsForTask(taskCtx, &relaycommon.RelayInfo{OriginModelName: modelName}))
+						assert.Contains(t, readVideoAssetResolveBody(t, taskCtx), fmt.Sprintf("asset://target-asset-%d", assetCreates.Load()))
+						if attempt == 0 && tc.leasedSnapshot {
+							require.NoError(t, model.DB.Model(&model.VideoAssetBinding{}).Where("source_asset_id = ? and target_token_id = ? and library_key = ?", record.Asset.PublicAssetID, 8, record.Asset.MaterialLibraryKey).Updates(map[string]any{"status": model.VideoAssetBindingStatusCreating, "is_primary": false, "upstream_asset_id": "in-flight-candidate", "binding_lease_owner": "other-request", "binding_lease_until": common.GetTimestamp() + 60}).Error)
+						}
+						if attempt == 0 && tc.unknownSnapshot {
+							require.NoError(t, model.DB.Model(&model.VideoAssetBinding{}).Where("source_asset_id = ? and target_token_id = ? and library_key = ?", record.Asset.PublicAssetID, 8, record.Asset.MaterialLibraryKey).Updates(map[string]any{"status": model.VideoAssetBindingStatusUnknown, "upstream_asset_id": "", "create_started_at": common.GetTimestamp()}).Error)
+							require.NoError(t, model.DB.Model(&model.VideoAssetGroupMaterialBinding{}).Where("group_id = ? and library_key = ?", group.ID, record.Asset.MaterialLibraryKey).Updates(map[string]any{"status": model.VideoAssetGroupBindingStatusUnknown, "upstream_group_id": "", "create_started_at": common.GetTimestamp()}).Error)
+						}
+					}
+					if tc.unknownSnapshot {
+						snapshot, found, lookupErr := model.GetVideoAssetBinding(record.Asset.PublicAssetID, 8, record.Asset.MaterialLibraryKey)
+						require.NoError(t, lookupErr)
+						require.True(t, found)
+						assert.Equal(t, model.VideoAssetBindingStatusUnknown, snapshot.Status)
+						_, materialErr = service.CreateUnifiedVideoAsset(createCtx, dto.VolcArkCreateAssetRequest{GroupID: group.PublicGroupID, URL: "https://cdn.example.com/back.png", AssetType: "Image"})
+						require.NotNil(t, materialErr)
+						assert.Equal(t, "asset_group_create_result_unknown", materialErr.Code)
+						assert.Zero(t, groupCreates.Load(), "未知组写入不能自动重放")
+						assert.EqualValues(t, 1, assetCreates.Load())
+						return
+					}
+					if tc.lateDelete {
+						lateDeletion.Store(true)
+						refreshed, refreshErr := service.GetUnifiedVideoAssetForUnifiedAPI(createCtx, record.Asset.PublicAssetID, "")
+						require.NotNil(t, refreshErr)
+						assert.Equal(t, http.StatusNotFound, refreshErr.StatusCode, "并发删除应返回不存在，不能制造内部 500")
+						assert.Nil(t, refreshed)
+						return
+					}
+					if tc.lateRefresh {
+						lateRefresh.Store(true)
+						refreshed, refreshErr := service.GetUnifiedVideoAssetForUnifiedAPI(createCtx, record.Asset.PublicAssetID, "")
+						require.Nil(t, refreshErr)
+						require.NotNil(t, refreshed)
+						assert.Equal(t, "concurrent-asset", refreshed.Asset.UpstreamAssetID, "旧详情响应不得覆盖已完成的并发修复")
+						// 先补齐新主快照，再让旧任务尝试补登记，验证旧任务不会将新 ID覆盖回去。
+						require.Nil(t, service.TouchUnifiedVideoAssetsForTask(context.Background(), targetID, []*model.VideoAsset{refreshed.Asset}))
+						require.Nil(t, service.TouchUnifiedVideoAssetsForTask(context.Background(), targetID, []*model.VideoAsset{record.Asset}))
+						snapshot, found, lookupErr := model.GetVideoAssetBinding(record.Asset.PublicAssetID, 8, record.Asset.MaterialLibraryKey)
+						require.NoError(t, lookupErr)
+						require.True(t, found)
+						assert.Equal(t, "concurrent-asset", snapshot.UpstreamAssetID)
+					}
+					// WARNING: 普通本地组空 ID合法；远端普通组缺少 ID时必须在原目标库协调恢复。
+					if tc.invalidGroup {
+						invalidID := ""
+						if tc.targetType == constant.ChannelTypeAIPing {
+							invalidID = "legacy-wrong-group"
+						}
+						require.NoError(t, model.DB.Model(&model.VideoAssetGroupMaterialBinding{}).Where("group_id = ? and library_key = ?", group.ID, record.Asset.MaterialLibraryKey).Update("upstream_group_id", invalidID).Error)
+					}
+					thirdCtx := newVideoAssetResolveContext(t, `{}`)
+					common.SetContextKey(thirdCtx, constant.ContextKeyUserQuota, 1)
+					common.SetContextKey(thirdCtx, constant.ContextKeyUserGroup, "third")
+					common.SetContextKey(thirdCtx, constant.ContextKeyUsingGroup, "third")
+					thirdRecord, materialErr := service.CreateUnifiedVideoAsset(thirdCtx, dto.VolcArkCreateAssetRequest{GroupID: group.PublicGroupID, URL: "https://cdn.example.com/third.png", AssetType: "Image"})
+					require.Nil(t, materialErr)
+					require.NotNil(t, thirdRecord)
+					thirdBinding, found, err := model.GetVideoAssetGroupMaterialBinding(group.ID, thirdRecord.Asset.MaterialLibraryKey)
+					require.NoError(t, err)
+					require.True(t, found)
+					assert.Empty(t, thirdBinding.UpstreamGroupID)
+					assert.Equal(t, model.VideoAssetGroupBindingStatusActive, thirdBinding.Status)
+					_, materialErr = service.CreateUnifiedVideoAsset(createCtx, dto.VolcArkCreateAssetRequest{GroupID: group.PublicGroupID, URL: "https://cdn.example.com/back.png", AssetType: "Image"})
+					require.Nil(t, materialErr)
+					if tc.taskTransfer {
+						// 同用户跨 Token 的任务重传只更新目标缓存；恢复缺失目标素材仍复用本地组。
+						for range 2 {
+							replacements, transferErr := service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 9, thirdID, []*model.VideoAsset{record.Asset}, "request-third-transfer")
+							require.Nil(t, transferErr)
+							assert.Equal(t, "asset://third-asset-2", replacements[record.Asset.PublicAssetID])
+						}
+						completed, bindingRepairErr := service.RepairUnifiedVideoAssetBindingsForTask(context.Background(), 7, 9, thirdID, map[string]string{record.Asset.PublicAssetID: "third-asset-2"}, "request-third-repair")
+						require.Nil(t, bindingRepairErr)
+						assert.True(t, completed)
+						original, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(8, record.Asset.PublicAssetID)
+						require.NoError(t, lookupErr)
+						require.True(t, found)
+						assert.Equal(t, record.Asset.UpstreamAssetID, original.UpstreamAssetID)
+						assert.Equal(t, targetID, original.ChannelID)
+					}
+					if tc.preparationFailure {
+						require.NoError(t, model.DB.Model(&model.VideoAssetGroupMaterialBinding{}).Where("group_id = ? and library_key = ?", group.ID, record.Asset.MaterialLibraryKey).Updates(map[string]any{"status": model.VideoAssetGroupBindingStatusStale, "upstream_group_id": ""}).Error)
+						failGroup.Store(true)
+					}
+					stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, record.Asset.PublicAssetID)
+					require.NoError(t, err)
+					require.True(t, found)
+					beforeRepairCreates := assetCreates.Load()
+					repaired, repairErr := service.RepairUnifiedVideoAssets(context.Background(), 8, targetID, tc.targetProvider, map[string]string{stored.PublicAssetID: stored.UpstreamAssetID}, map[string]string{stored.PublicAssetID: stored.UpstreamAssetID}, "request-repair-effective-group")
+					stored, found, err = model.GetVideoAssetByTokenAndPublicID(8, record.Asset.PublicAssetID)
+					require.NoError(t, err)
+					require.True(t, found)
+					if tc.preparationFailure {
+						require.NotNil(t, repairErr)
+						assert.False(t, repaired)
+						assert.Equal(t, model.VideoAssetStatusStale, stored.Status)
+						assert.Zero(t, stored.RepairCreateStartedAt)
+						assert.Equal(t, beforeRepairCreates, assetCreates.Load(), "组准备失败时不得调用或标记素材创建")
+						return
+					}
+					require.Nil(t, repairErr)
+					require.True(t, repaired)
+					assert.Equal(t, beforeRepairCreates+1, assetCreates.Load())
+					assert.Equal(t, targetID, stored.ChannelID)
+					taskCtx := newVideoAssetResolveContext(t, fmt.Sprintf(`{"model":%q,"content":[{"type":"image_url","image_url":{"url":%q}}]}`, modelName, stored.PublicAssetURL()))
+					taskCtx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+					require.Nil(t, resolveVideoAssetsForTask(taskCtx, &relaycommon.RelayInfo{OriginModelName: modelName}))
+					assert.Contains(t, readVideoAssetResolveBody(t, taskCtx), "asset://"+stored.UpstreamAssetID)
+					storedGroup, found, err := model.GetVideoAssetGroupByTokenAndID(8, group.ID)
+					require.NoError(t, err)
+					require.True(t, found)
+					expectedPrimaryID := "source-group"
+					if tc.primary && tc.rebuild {
+						expectedPrimaryID = targetGroupID
+					}
+					assert.Equal(t, expectedPrimaryID, storedGroup.UpstreamGroupID)
+					assert.Equal(t, group.ChannelID, storedGroup.ChannelID)
+					binding, found, err := model.GetVideoAssetGroupMaterialBinding(group.ID, record.Asset.MaterialLibraryKey)
+					require.NoError(t, err)
+					require.True(t, found)
+					expectedTargetID := targetGroupID
+					if tc.targetType == constant.ChannelTypeAIPing {
+						expectedTargetID = ""
+					}
+					assert.Equal(t, expectedTargetID, binding.UpstreamGroupID)
+					expectedGroupCreates := int32(1)
+					if tc.targetType == constant.ChannelTypeAIPing {
+						expectedGroupCreates = 0
+					} else if tc.rebuild && !tc.primary || tc.invalidGroup {
+						expectedGroupCreates = 2
+					}
+					assert.Equal(t, expectedGroupCreates, groupCreates.Load(), "有效目标组应跨请求复用")
+					expectedThirdCreates := int32(1)
+					if tc.taskTransfer {
+						expectedThirdCreates = 3
+					}
+					assert.Equal(t, expectedThirdCreates, thirdCreates.Load())
+					if tc.leasedSnapshot {
+						var snapshot model.VideoAssetBinding
+						require.NoError(t, model.DB.Where("source_asset_id = ? and target_token_id = ? and library_key = ?", record.Asset.PublicAssetID, 8, record.Asset.MaterialLibraryKey).First(&snapshot).Error)
+						assert.Equal(t, "other-request", snapshot.BindingLeaseOwner)
+						assert.Equal(t, "in-flight-candidate", snapshot.UpstreamAssetID)
+					}
+				})
+			}
+		})
+	}
+}
 
 func TestRewriteVideoAssetValueForTaskAllowsSameUserCrossTokenOnlyDuringTaskResolution(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)

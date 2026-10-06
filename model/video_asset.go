@@ -418,12 +418,13 @@ func TouchVideoAssets(ids []int) error {
 	return nil
 }
 
-func UpdateVideoAssetMaterialLibrary(id, materialLibraryID int, libraryKey string) error {
+func UpdateVideoAssetMaterialLibrary(id, materialLibraryID int, libraryKey string, bindingVersion int64) error {
 	libraryKey = strings.TrimSpace(libraryKey)
-	if id <= 0 || materialLibraryID <= 0 || libraryKey == "" {
+	if id <= 0 || materialLibraryID <= 0 || libraryKey == "" || bindingVersion < 0 {
 		return gorm.ErrInvalidData
 	}
-	return DB.Model(&VideoAsset{}).Where("id = ? and deleted_at = ?", id, 0).
+	// 旧任务的惰性回填不能把已换绑素材的库信息改回历史值，未命中时交给后续请求补齐。
+	return DB.Model(&VideoAsset{}).Where("id = ? and binding_version = ? and deleted_at = ?", id, bindingVersion, 0).
 		Updates(map[string]any{
 			"material_library_id": materialLibraryID, "material_library_key": libraryKey,
 			"updated_at": common.GetTimestamp(),
@@ -620,6 +621,8 @@ type VideoAssetUpdate struct {
 	NextPollAt       *int64
 	PollAttempts     *int
 	RequireStatus    *string
+	// RequireBindingVersion 防止旧详情查询覆盖并发修复后的新绑定，即使前后状态都是 completed。
+	RequireBindingVersion *int64
 }
 
 // VideoAssetRepairBinding 是素材修复完成后准备原子替换的上游绑定。
@@ -976,14 +979,23 @@ func UpdateVideoAssetByTokenAndPublicID(tokenID int, publicAssetID string, updat
 	if update.RequireStatus != nil {
 		db = db.Where("status = ?", *update.RequireStatus)
 	}
+	if update.RequireBindingVersion != nil {
+		db = db.Where("binding_version = ?", *update.RequireBindingVersion)
+	}
 	result := db.Updates(updates)
 	if result.Error != nil || result.RowsAffected == 1 {
 		return result.RowsAffected == 1, result.Error
 	}
 	// MySQL 默认只统计实际变更行；幂等更新同值时需再确认资源确实存在。
 	asset, found, err := GetVideoAssetByTokenAndPublicID(tokenID, publicAssetID)
-	if err != nil || !found || update.RequireStatus == nil {
+	if err != nil || !found {
 		return found, err
+	}
+	if update.RequireBindingVersion != nil && asset.BindingVersion != *update.RequireBindingVersion {
+		return false, nil
+	}
+	if update.RequireStatus == nil {
+		return true, nil
 	}
 	if asset.Status == *update.RequireStatus {
 		return true, nil

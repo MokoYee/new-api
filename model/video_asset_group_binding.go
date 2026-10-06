@@ -151,13 +151,19 @@ func ensureActiveVideoAssetGroupMaterialBinding(group *VideoAssetGroup, material
 				return err
 			}
 		}
-		if current.Status == VideoAssetGroupBindingStatusActive && NormalizeVideoAssetGroupID(current.UpstreamGroupID) != upstreamGroupID {
+		// WARNING: 远端组的恢复必须走租约状态机，不能用旧主记录抹掉未知写入或待恢复状态。
+		if upstreamGroupID != "" && current.Status != VideoAssetGroupBindingStatusActive {
+			return ErrVideoAssetGroupBindingConflict
+		}
+		if current.Status == VideoAssetGroupBindingStatusActive && NormalizeVideoAssetGroupID(current.UpstreamGroupID) != upstreamGroupID &&
+			NormalizeVideoAssetGroupID(current.UpstreamGroupID) != "" && upstreamGroupID != "" {
 			return ErrVideoAssetGroupBindingConflict
 		}
 		if current.LeaseUntil > now && current.LeaseOwner != "" {
 			return ErrVideoAssetGroupBindingConflict
 		}
-		if upstreamGroupID == "" && current.Status == VideoAssetGroupBindingStatusActive &&
+		// 普通本地组没有上游实体，允许纠正历史误登记的 ID；真实上游组之间仍禁止盲目覆盖。
+		if upstreamGroupID == "" && NormalizeVideoAssetGroupID(current.UpstreamGroupID) == "" && current.Status == VideoAssetGroupBindingStatusActive &&
 			current.MaterialLibraryID == materialLibraryID && current.ChannelID == channelID && current.Provider == provider {
 			binding = &current
 			return nil
@@ -200,8 +206,9 @@ func ClaimVideoAssetGroupMaterialBinding(id, channelID, materialLibraryID int, p
 		return nil, false, unknown.Error
 	}
 	result := DB.Model(&VideoAssetGroupMaterialBinding{}).
-		Where("id = ? and status IN ? and lease_until <= ?", id,
-			[]string{VideoAssetGroupBindingStatusCreating, VideoAssetGroupBindingStatusFailed, VideoAssetGroupBindingStatusStale}, now).
+		Where("id = ? and lease_until <= ?", id, now).
+		Where("status IN ? OR (status = ? AND (upstream_group_id = ? OR upstream_group_id IS NULL))",
+			[]string{VideoAssetGroupBindingStatusCreating, VideoAssetGroupBindingStatusFailed, VideoAssetGroupBindingStatusStale}, VideoAssetGroupBindingStatusActive, "").
 		Updates(map[string]any{
 			"material_library_id": materialLibraryID, "channel_id": channelID, "provider": provider,
 			"status": VideoAssetGroupBindingStatusCreating, "lease_owner": owner, "lease_until": leaseUntil,
@@ -226,7 +233,15 @@ func MarkVideoAssetGroupMaterialBindingCreateStarted(id int, owner string) (bool
 	result := DB.Model(&VideoAssetGroupMaterialBinding{}).
 		Where("id = ? and status = ? and lease_owner = ? and lease_until > ?", id, VideoAssetGroupBindingStatusCreating, owner, now).
 		Updates(map[string]any{"create_started_at": now, "updated_at": now})
-	return result.RowsAffected == 1, result.Error
+	if result.Error != nil || result.RowsAffected == 1 {
+		return result.RowsAffected == 1, result.Error
+	}
+	var current VideoAssetGroupMaterialBinding
+	if err := DB.First(&current, id).Error; err != nil {
+		return false, err
+	}
+	return current.Status == VideoAssetGroupBindingStatusCreating && current.LeaseOwner == owner &&
+		current.LeaseUntil > now && current.CreateStartedAt > 0, nil
 }
 
 func CompleteVideoAssetGroupMaterialBinding(id int, owner, upstreamGroupID string) (bool, error) {
@@ -242,7 +257,15 @@ func CompleteVideoAssetGroupMaterialBinding(id int, owner, upstreamGroupID strin
 			"lease_owner": "", "lease_until": 0, "create_started_at": 0, "error_code": "", "error": "",
 			"binding_version": gorm.Expr("binding_version + ?", 1), "updated_at": common.GetTimestamp(),
 		})
-	return result.RowsAffected == 1, result.Error
+	if result.Error != nil || result.RowsAffected == 1 {
+		return result.RowsAffected == 1, result.Error
+	}
+	var current VideoAssetGroupMaterialBinding
+	if err := DB.First(&current, id).Error; err != nil {
+		return false, err
+	}
+	return current.Status == VideoAssetGroupBindingStatusActive && current.LeaseOwner == "" &&
+		NormalizeVideoAssetGroupID(current.UpstreamGroupID) == upstreamGroupID, nil
 }
 
 func UpdateActiveVideoAssetGroupMaterialBinding(groupID int, libraryKey, expectedGroupID, replacementGroupID string) (bool, error) {

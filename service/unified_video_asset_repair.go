@@ -129,9 +129,7 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 	}
 	groupsByID := make(map[int]*model.VideoAssetGroup, len(groups))
 	for _, group := range groups {
-		if group.ChannelID == targetChannelID && group.Provider == targetProvider && group.Status == model.VideoAssetGroupStatusActive {
-			groupsByID[group.ID] = group
-		}
+		groupsByID[group.ID] = group
 	}
 
 	leaseOwner := strings.TrimSpace(requestID) + ":" + strings.ToLower(common.GetRandomString(12))
@@ -141,6 +139,9 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 	repaired := false
 	for _, publicAssetID := range repairAssetIDs {
 		asset := assetsByID[publicAssetID]
+		if asset.GroupID > 0 && groupsByID[asset.GroupID] == nil {
+			return false, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
+		}
 		expectedUpstreamAssetID := normalizedExpected[publicAssetID]
 		currentUpstreamAssetID := model.NormalizeVideoAssetID(asset.UpstreamAssetID)
 		if currentUpstreamAssetID != expectedUpstreamAssetID {
@@ -357,16 +358,24 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 			}
 			return nil, newUnifiedVideoMaterialError("asset_reupload_required", "The asset source URL is no longer valid. Please upload the asset again.", http.StatusConflict, err)
 		}
-		createMarked, markErr := model.MarkVideoAssetRepairCreateStarted(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion)
-		if markErr != nil || !createMarked {
-			if markErr == nil {
-				markErr = fmt.Errorf("repair create stage CAS was not applied")
-			}
-			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", markErr)
-		}
 		var adapterErr *videoMaterialAdapterError
 		upstreamGroupID := ""
 		if group != nil {
+			library, libraryErr := resolveVideoMaterialLibrary(channel, adapter)
+			if libraryErr != nil {
+				if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusStale, "asset group binding is temporarily unavailable", true); stateErr != nil {
+					return nil, stateErr
+				}
+				return nil, unifiedVideoMaterialStorageError("asset_group_binding_lookup_failed", "The asset group binding could not be queried. Please try again later.", libraryErr)
+			}
+			var groupErr *UnifiedVideoMaterialError
+			group, groupErr = selectVideoAssetGroupMaterialBinding(ctx, group, channel, adapter, library, requestIDFromContext(ctx))
+			if groupErr != nil {
+				if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusStale, "asset group binding is temporarily unavailable", true); stateErr != nil {
+					return nil, stateErr
+				}
+				return nil, groupErr
+			}
 			upstreamGroupID = group.UpstreamGroupID
 		}
 		assetInput, fallbackGroupErr := ensureVideoMaterialFallbackAssetGroup(ctx, adapter, channel, asset.TokenID, videoMaterialAssetInput{
@@ -376,7 +385,18 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 			AssetType:       asset.AssetType,
 		})
 		if fallbackGroupErr != nil {
+			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusStale, "fallback asset group is temporarily unavailable", true); stateErr != nil {
+				return nil, stateErr
+			}
 			return nil, fallbackGroupErr
+		}
+		// WARNING: 组协调和兜底建组完成后才标记素材写入，避免未调用 CreateAsset 却进入结果未知状态。
+		createMarked, markErr := model.MarkVideoAssetRepairCreateStarted(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion)
+		if markErr != nil || !createMarked {
+			if markErr == nil {
+				markErr = fmt.Errorf("repair create stage CAS was not applied")
+			}
+			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", markErr)
 		}
 		// CreateAsset 不是天然幂等操作，调用上限必须短于修复租约，避免请求仍在执行时被其他实例接管。
 		createCtx, cancelCreate := context.WithTimeout(ctx, unifiedVideoAssetRepairCreateTimeout)
@@ -415,12 +435,6 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 			}
 			return nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The asset restoration result is unknown. Please upload it again.", http.StatusBadGateway, nil)
 		}
-		if groupErr := syncUnifiedVideoMaterialGroupBinding(group, binding); groupErr != nil {
-			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "replacement upstream group binding could not be saved", false); stateErr != nil {
-				return nil, stateErr
-			}
-			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", groupErr)
-		}
 		saved, saveErr := saveUnifiedVideoAssetRepairCandidate(asset, leaseOwner, binding)
 		if saveErr != nil || !saved {
 			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairUnknown, "upstream asset was created but its binding could not be saved", false); stateErr != nil {
@@ -430,6 +444,13 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 				saveErr = fmt.Errorf("repair candidate CAS was not applied")
 			}
 			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", saveErr)
+		}
+		if groupErr := syncUnifiedVideoMaterialGroupBinding(ctx, group, binding); groupErr != nil {
+			// 已知上游素材 ID先保存；组元数据暂时失败时下次继续查询候选，不重复创建素材。
+			if _, expireErr := model.ExpireVideoAssetRepairLease(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion); expireErr != nil {
+				return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", expireErr)
+			}
+			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", groupErr)
 		}
 	}
 

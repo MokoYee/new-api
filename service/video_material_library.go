@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -79,27 +80,40 @@ func videoMaterialLibraryChannelIDs(library *resolvedVideoMaterialLibrary, curre
 	return model.ListMaterialLibraryChannelIDs(library.record.ID, library.record.Provider, current.Id)
 }
 
-func registerPrimaryVideoAssetGroupBinding(channel *model.Channel, adapter videoMaterialAdapter, group *model.VideoAssetGroup) (*model.VideoAssetGroupMaterialBinding, error) {
-	if _, local := adapter.(videoMaterialLocalGroupProvider); local && group != nil && group.GroupType == model.VideoAssetGroupTypeAIGC {
-		library, err := resolveVideoMaterialLibrary(channel, adapter)
-		if err != nil {
-			return nil, err
-		}
-		return model.EnsureLocalVideoAssetGroupMaterialBinding(group, library.record.ID, library.key, channel.Id, adapter.Provider())
-	}
-	if group == nil || strings.TrimSpace(group.UpstreamGroupID) == "" {
+func registerPrimaryVideoAssetGroupBinding(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, group *model.VideoAssetGroup) (*model.VideoAssetGroupMaterialBinding, error) {
+	// WARNING: 子素材可以创建在另一素材库，不能将逻辑组的原始上游 ID登记到子素材渠道。
+	if group == nil || group.ChannelID != channel.Id || group.Provider != adapter.Provider() {
 		return nil, nil
 	}
 	library, err := resolveVideoMaterialLibrary(channel, adapter)
 	if err != nil {
 		return nil, err
 	}
-	return model.EnsureActiveVideoAssetGroupMaterialBinding(
-		group, library.record.ID, library.key, channel.Id, adapter.Provider(), group.UpstreamGroupID,
-	)
+	current, found, err := model.GetVideoAssetGroupMaterialBinding(group.ID, library.key)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		// 已有快照由恢复状态机管理，惰性回填不能覆盖重建结果、租约或未知写入状态。
+		return current, nil
+	}
+	var binding *model.VideoAssetGroupMaterialBinding
+	if _, local := adapter.(videoMaterialLocalGroupProvider); local && group.GroupType == model.VideoAssetGroupTypeAIGC {
+		binding, err = model.EnsureLocalVideoAssetGroupMaterialBinding(group, library.record.ID, library.key, channel.Id, adapter.Provider())
+	} else if strings.TrimSpace(group.UpstreamGroupID) != "" {
+		binding, err = model.EnsureActiveVideoAssetGroupMaterialBinding(
+			group, library.record.ID, library.key, channel.Id, adapter.Provider(), group.UpstreamGroupID,
+		)
+	}
+	if errors.Is(err, model.ErrVideoAssetGroupBindingConflict) {
+		// 主记录已持久化，补快照与另一请求竞争不应阻断创建结果或视频提交。
+		logger.LogWarn(ctx, fmt.Sprintf("video material group snapshot deferred token_id=%d group_id=%s channel_id=%d reason=binding_conflict", group.TokenID, group.PublicGroupID, channel.Id))
+		return nil, nil
+	}
+	return binding, err
 }
 
-func registerPrimaryVideoAssetBinding(channel *model.Channel, adapter videoMaterialAdapter, asset *model.VideoAsset) (*model.VideoAssetBinding, error) {
+func registerPrimaryVideoAssetBinding(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, asset *model.VideoAsset) (*model.VideoAssetBinding, error) {
 	if asset == nil || !strings.EqualFold(strings.TrimSpace(asset.Status), model.VideoAssetStatusCompleted) ||
 		model.NormalizeVideoAssetID(asset.UpstreamAssetID) == "" {
 		return nil, nil
@@ -108,12 +122,18 @@ func registerPrimaryVideoAssetBinding(channel *model.Channel, adapter videoMater
 	if err != nil {
 		return nil, err
 	}
-	if err := model.UpdateVideoAssetMaterialLibrary(asset.ID, library.record.ID, library.key); err != nil {
+	if err := model.UpdateVideoAssetMaterialLibrary(asset.ID, library.record.ID, library.key, asset.BindingVersion); err != nil {
 		return nil, err
 	}
-	return model.EnsureActiveVideoAssetBinding(
+	binding, err := model.EnsureActiveVideoAssetBinding(
 		asset, asset.TokenID, library.record.ID, library.key, channel.Id, adapter.Provider(), true,
 	)
+	if errors.Is(err, model.ErrVideoAssetBindingConflict) {
+		// 当前主素材已经可用；不得覆盖另一节点租约，也不因可延后的补登记阻断用户。
+		logger.LogWarn(ctx, fmt.Sprintf("video material asset snapshot deferred token_id=%d asset_id=%s channel_id=%d reason=binding_conflict", asset.TokenID, asset.PublicAssetID, channel.Id))
+		return nil, nil
+	}
+	return binding, err
 }
 
 func applyUnifiedVideoMaterialGroupRegions(ctx context.Context, groups []*model.VideoAssetGroup) {
@@ -251,7 +271,7 @@ func TouchUnifiedVideoAssetsForTask(ctx context.Context, channelID int, assets [
 		if asset == nil || asset.ChannelID != channelID || asset.Provider != adapter.Provider() {
 			continue
 		}
-		if _, err := registerPrimaryVideoAssetBinding(channel, adapter, asset); err != nil {
+		if _, err := registerPrimaryVideoAssetBinding(ctx, channel, adapter, asset); err != nil {
 			return unifiedVideoMaterialStorageError("asset_binding_save_failed", "The asset binding could not be saved. Please try again later.", err)
 		}
 		if asset.GroupID > 0 {
@@ -267,7 +287,7 @@ func TouchUnifiedVideoAssetsForTask(ctx context.Context, channelID int, assets [
 		}
 	}
 	for _, group := range groups {
-		if _, err := registerPrimaryVideoAssetGroupBinding(channel, adapter, group); err != nil {
+		if _, err := registerPrimaryVideoAssetGroupBinding(ctx, channel, adapter, group); err != nil {
 			return unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", err)
 		}
 	}

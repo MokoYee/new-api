@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
 )
 
 const (
@@ -678,7 +679,7 @@ func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 	}
 	group.Status = model.VideoAssetGroupStatusActive
 	group.Error = ""
-	if _, err := registerPrimaryVideoAssetGroupBinding(channel, adapter, group); err != nil {
+	if _, err := registerPrimaryVideoAssetGroupBinding(c.Request.Context(), channel, adapter, group); err != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", err)
 	}
 	applyUnifiedVideoMaterialGroupRegions(c.Request.Context(), []*model.VideoAssetGroup{group})
@@ -808,6 +809,11 @@ func UpdateUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkUpdateAssetGrou
 	channel, adapter, channelErr := loadBoundUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider)
 	if channelErr != nil {
 		selectedGroup, channel, adapter, channelErr = loadOrRebindTurboVideoCompatibleGroupChannel(c, group)
+		if channelErr != nil {
+			return nil, channelErr
+		}
+	} else {
+		selectedGroup, channel, adapter, channelErr = ensureUnifiedVideoAssetGroupChannel(c, group, channel, adapter)
 		if channelErr != nil {
 			return nil, channelErr
 		}
@@ -1043,7 +1049,9 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 			return nil, unifiedVideoMaterialGroupNotFound("The asset group does not exist or is not accessible.")
 		}
 		channel, adapter, channelErr = loadUnifiedVideoMaterialChannel(c, group.ChannelID, group.Provider, true)
-		if channelErr != nil && policy.allowCompatibleGroupRebind {
+		if channelErr == nil {
+			group, channel, adapter, channelErr = ensureUnifiedVideoAssetGroupChannel(c, group, channel, adapter)
+		} else if policy.allowCompatibleGroupRebind {
 			if policy.allowGroupProviderSwitch {
 				group, channel, adapter, channelErr = loadOrRebindTurboVideoCompatibleGroupChannel(c, group)
 			} else {
@@ -1196,7 +1204,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 		}
 		return nil, unifiedVideoMaterialUpstreamError("asset_create_failed", "The asset could not be created. Check the request parameters and try again.", adapterErr)
 	}
-	if groupErr := syncUnifiedVideoMaterialGroupBinding(group, binding); groupErr != nil {
+	if groupErr := syncUnifiedVideoMaterialGroupBinding(c.Request.Context(), group, binding); groupErr != nil {
 		// 上游素材已经创建成功，先保存素材映射，保证同一幂等键可以恢复成功结果，
 		// 再向调用方报告组绑定持久化异常，避免重复调用上游 CreateAsset。
 		if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding, ""); applyErr != nil {
@@ -1207,7 +1215,7 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 	if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding, ""); applyErr != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", applyErr)
 	}
-	if _, err := registerPrimaryVideoAssetBinding(channel, adapter, asset); err != nil {
+	if _, err := registerPrimaryVideoAssetBinding(c.Request.Context(), channel, adapter, asset); err != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_binding_save_failed", "The asset binding could not be saved. Please try again later.", err)
 	}
 	applyUnifiedVideoMaterialAssetRegions(c.Request.Context(), []*model.VideoAsset{asset})
@@ -1398,9 +1406,10 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 	binding, adapterErr := adapter.RefreshAsset(c.Request.Context(), channel, asset)
 	if adapterErr != nil && adapterErr.NotFound {
 		updated, updateErr := model.UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, model.VideoAssetUpdate{
-			Status:        common.GetPointer("stale"),
-			Error:         common.GetPointer("upstream asset is not available"),
-			RequireStatus: common.GetPointer(asset.Status),
+			Status:                common.GetPointer("stale"),
+			Error:                 common.GetPointer("upstream asset is not available"),
+			RequireStatus:         common.GetPointer(asset.Status),
+			RequireBindingVersion: common.GetPointer(asset.BindingVersion),
 		})
 		if updateErr != nil {
 			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", updateErr)
@@ -1408,6 +1417,15 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		if updated {
 			asset.Status = "stale"
 			asset.Error = "upstream asset is not available"
+		} else {
+			latest, exists, lookupErr := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+			if lookupErr != nil {
+				return nil, unifiedVideoMaterialStorageError("asset_get_failed", "The asset could not be queried. Please try again later.", lookupErr)
+			}
+			if exists && latest.BindingVersion != asset.BindingVersion && latest.Status == model.VideoAssetStatusCompleted {
+				// 旧上游 ID的 NotFound 不能否定并发修复后已确认可用的新绑定。
+				return &UnifiedVideoAssetRecord{Asset: latest, Group: group}, nil
+			}
 		}
 		if strictUpstreamNotFound {
 			return nil, unifiedVideoMaterialAssetNotFound("The asset does not exist or is not accessible.")
@@ -1426,6 +1444,9 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		return nil, unifiedVideoMaterialUpstreamError("asset_get_failed", "The asset could not be queried. Please try again later.", adapterErr)
 	} else if binding != nil {
 		if applyErr := applyUnifiedVideoMaterialBinding(c.Request.Context(), asset, binding, ""); applyErr != nil {
+			if errors.Is(applyErr, gorm.ErrRecordNotFound) {
+				return nil, unifiedVideoMaterialAssetNotFound("The asset does not exist or is not accessible.")
+			}
 			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", applyErr)
 		}
 	}
@@ -1629,26 +1650,31 @@ func ensureUnifiedVideoAssetGroupChannel(c *gin.Context, group *model.VideoAsset
 	if err != nil {
 		return nil, nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, err)
 	}
-	upstreamGroupID, bindingErr := ensureTaskVideoAssetGroupBinding(
-		c.Request.Context(), targetChannel, targetAdapter,
-		&model.VideoAsset{TokenID: group.TokenID, GroupID: group.ID}, library,
-		c.GetString(common.RequestIdKey),
-	)
+	selected, bindingErr := selectVideoAssetGroupMaterialBinding(c.Request.Context(), group, targetChannel, targetAdapter, library, c.GetString(common.RequestIdKey))
 	if bindingErr != nil {
 		return nil, nil, nil, bindingErr
 	}
-	selected := *group
-	selected.ChannelID = targetChannel.Id
-	selected.Provider = targetAdapter.Provider()
-	selected.UpstreamGroupID = upstreamGroupID
-	selected.SelectedMaterialLibraryID = library.record.ID
-	selected.SelectedMaterialLibraryKey = library.key
 	logger.LogInfo(c.Request.Context(), fmt.Sprintf(
 		"video material group binding selected token_id=%d group_id=%s source_channel_id=%d target_channel_id=%d target_provider=%s library_id=%d",
 		group.TokenID, group.PublicGroupID, group.ChannelID, targetChannel.Id, targetAdapter.Provider(),
 		library.record.ID,
 	))
-	return &selected, targetChannel, targetAdapter, nil
+	return selected, targetChannel, targetAdapter, nil
+}
+
+// selectVideoAssetGroupMaterialBinding 为创建、更新和修复选择同一目标素材库快照，保留逻辑组原绑定。
+func selectVideoAssetGroupMaterialBinding(ctx context.Context, group *model.VideoAssetGroup, channel *model.Channel, adapter videoMaterialAdapter, library *resolvedVideoMaterialLibrary, requestID string) (*model.VideoAssetGroup, *UnifiedVideoMaterialError) {
+	upstreamGroupID, bindingErr := ensureTaskVideoAssetGroupBinding(ctx, channel, adapter, group, library, requestID)
+	if bindingErr != nil {
+		return nil, bindingErr
+	}
+	selected := *group
+	selected.ChannelID = channel.Id
+	selected.Provider = adapter.Provider()
+	selected.UpstreamGroupID = upstreamGroupID
+	selected.SelectedMaterialLibraryID = library.record.ID
+	selected.SelectedMaterialLibraryKey = library.key
+	return &selected, nil
 }
 
 func loadVideoMaterialChannelBinding(channelID int, provider string) (*model.Channel, videoMaterialAdapter, error) {
@@ -1743,15 +1769,16 @@ func applyUnifiedVideoMaterialBinding(ctx context.Context, asset *model.VideoAss
 		status = "pending"
 	}
 	update := model.VideoAssetUpdate{
-		UpstreamRecordID: common.GetPointer(binding.UpstreamRecordID),
-		UpstreamAssetID:  common.GetPointer(binding.UpstreamAssetID),
-		UpstreamAssetURL: common.GetPointer(binding.UpstreamAssetURL),
-		Status:           common.GetPointer(status),
-		RawResponse:      common.GetPointer(binding.RawResponse),
-		ErrorCode:        common.GetPointer(binding.ErrorCode),
-		Error:            common.GetPointer(binding.Error),
-		NextPollAt:       common.GetPointer(binding.NextPollAt),
-		RequireStatus:    common.GetPointer(asset.Status),
+		UpstreamRecordID:      common.GetPointer(binding.UpstreamRecordID),
+		UpstreamAssetID:       common.GetPointer(binding.UpstreamAssetID),
+		UpstreamAssetURL:      common.GetPointer(binding.UpstreamAssetURL),
+		Status:                common.GetPointer(status),
+		RawResponse:           common.GetPointer(binding.RawResponse),
+		ErrorCode:             common.GetPointer(binding.ErrorCode),
+		Error:                 common.GetPointer(binding.Error),
+		NextPollAt:            common.GetPointer(binding.NextPollAt),
+		RequireStatus:         common.GetPointer(asset.Status),
+		RequireBindingVersion: common.GetPointer(asset.BindingVersion),
 	}
 	replacementPublicAssetID = model.NormalizeVideoAssetID(replacementPublicAssetID)
 	if replacementPublicAssetID != "" && replacementPublicAssetID != asset.PublicAssetID {
@@ -1762,6 +1789,20 @@ func applyUnifiedVideoMaterialBinding(ctx context.Context, asset *model.VideoAss
 		return err
 	}
 	if !updated {
+		if model.NormalizeVideoAssetID(asset.UpstreamAssetID) != "" {
+			latest, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+			if lookupErr != nil {
+				return lookupErr
+			}
+			if !found {
+				return gorm.ErrRecordNotFound
+			}
+			if latest.BindingVersion != asset.BindingVersion || latest.Status != asset.Status {
+				// 详情查询落后于修复或删除时返回最新记录，不能回写旧快照或制造内部 500。
+				*asset = *latest
+				return nil
+			}
+		}
 		return fmt.Errorf("asset binding update was not applied")
 	}
 	if replacementPublicAssetID != "" {
@@ -1800,7 +1841,7 @@ func markVideoMaterialCreateFailure(ctx context.Context, tokenID int, publicAsse
 
 // syncUnifiedVideoMaterialGroupBinding 保存适配器自动创建或重建后的上游组 ID。
 // 无归组素材没有平台组记录，继续保持 GroupID=0，兜底组仅作为上游实现细节存在。
-func syncUnifiedVideoMaterialGroupBinding(group *model.VideoAssetGroup, binding *videoMaterialAssetBinding) error {
+func syncUnifiedVideoMaterialGroupBinding(ctx context.Context, group *model.VideoAssetGroup, binding *videoMaterialAssetBinding) error {
 	if group == nil || binding == nil {
 		return nil
 	}
@@ -1816,7 +1857,23 @@ func syncUnifiedVideoMaterialGroupBinding(group *model.VideoAssetGroup, binding 
 			return err
 		}
 		if !updated {
-			return fmt.Errorf("replacement material library group binding was not applied")
+			current, found, lookupErr := model.GetVideoAssetGroupMaterialBinding(group.ID, group.SelectedMaterialLibraryKey)
+			if lookupErr != nil {
+				return lookupErr
+			}
+			// 上游素材已成功创建；组补登记输给并发操作时保留新素材映射，不覆盖租约或重复上传。
+			logger.LogWarn(ctx, fmt.Sprintf("video material group replacement deferred token_id=%d group_id=%s channel_id=%d", group.TokenID, group.PublicGroupID, group.ChannelID))
+			if found && current.Status == model.VideoAssetGroupBindingStatusActive && strings.TrimSpace(current.UpstreamGroupID) != "" {
+				group.UpstreamGroupID = current.UpstreamGroupID
+			}
+			return nil
+		}
+		// 同渠道已确认的重建同步主记录；跨渠道投影不满足旧绑定 CAS，原组不会被迁移。
+		_, _, err = model.RebindActiveVideoAssetGroup(group.TokenID, group.PublicGroupID,
+			model.VideoAssetGroupBinding{ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: group.UpstreamGroupID},
+			model.VideoAssetGroupBinding{ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: upstreamGroupID})
+		if err != nil {
+			return err
 		}
 		group.UpstreamGroupID = upstreamGroupID
 		return nil

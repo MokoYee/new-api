@@ -114,7 +114,10 @@ func refreshPendingUnifiedVideoAssetForTask(ctx context.Context, target *videoMa
 	}
 
 	expectedStatus := asset.Status
-	update := model.VideoAssetUpdate{RequireStatus: common.GetPointer(expectedStatus)}
+	update := model.VideoAssetUpdate{
+		RequireStatus:         common.GetPointer(expectedStatus),
+		RequireBindingVersion: common.GetPointer(asset.BindingVersion),
+	}
 	if adapterErr != nil && adapterErr.NotFound {
 		update.Status = common.GetPointer(model.VideoAssetStatusStale)
 		update.ErrorCode = common.GetPointer("")

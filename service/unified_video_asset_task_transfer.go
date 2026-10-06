@@ -20,6 +20,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -175,7 +176,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				sourceLibrary, libraryErr := resolveVideoMaterialLibrary(sourceChannel, sourceAdapter)
 				if libraryErr == nil && sourceLibrary.key == library.key {
 					if source.ID > 0 {
-						if updateErr := model.UpdateVideoAssetMaterialLibrary(source.ID, sourceLibrary.record.ID, sourceLibrary.key); updateErr != nil {
+						if updateErr := model.UpdateVideoAssetMaterialLibrary(source.ID, sourceLibrary.record.ID, sourceLibrary.key, source.BindingVersion); updateErr != nil {
 							return nil, nil, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The source asset binding could not be updated. Please try again later.", updateErr)
 						}
 					}
@@ -183,17 +184,24 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 						source, targetTokenID, library.record.ID, library.key, channel.Id, adapter.Provider(),
 						targetTokenID == source.TokenID,
 					)
+					primarySnapshotConflict := errors.Is(err, model.ErrVideoAssetBindingConflict)
+					if primarySnapshotConflict {
+						// 首次回填期间可能已有节点建立目标快照；重新读取并走验证/租约流程。
+						cached, found, err = model.GetVideoAssetBinding(publicAssetID, targetTokenID, library.key)
+					}
 					if err != nil {
 						return nil, nil, unifiedVideoMaterialStorageError("asset_binding_create_failed", "The target asset binding could not be saved. Please try again later.", err)
 					}
-					found = cached != nil
-					reusedPrimaryBinding = found
+					if !primarySnapshotConflict {
+						found = cached != nil
+					}
+					reusedPrimaryBinding = found && !primarySnapshotConflict
 				}
 			}
 		}
 	}
 	if reusedPrimaryBinding {
-		return taskVideoAssetBindingFromModel(cached), taskVideoAssetBindingProbe(source, targetTokenID, channel, adapter.Provider(), taskVideoAssetBindingFromModel(cached)), nil
+		return taskVideoAssetBindingFromModel(cached), taskVideoAssetBindingProbe(source, channel, adapter.Provider(), taskVideoAssetBindingFromModel(cached)), nil
 	}
 	if !found {
 		cached = &model.VideoAssetBinding{
@@ -231,7 +239,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 			return nil, nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The target asset transfer result is unknown. Please retry the video task later.", http.StatusBadGateway, nil)
 		}
 		if cached.Status == model.VideoAssetBindingStatusActive && model.IsVideoAssetBindingCandidate(cached) {
-			probe := taskVideoAssetBindingProbe(source, targetTokenID, channel, adapter.Provider(), taskVideoAssetBindingFromModel(cached))
+			probe := taskVideoAssetBindingProbe(source, channel, adapter.Provider(), taskVideoAssetBindingFromModel(cached))
 			refreshed, adapterErr := adapter.RefreshAsset(ctx, channel, probe)
 			if adapterErr != nil {
 				if !adapterErr.NotFound {
@@ -299,8 +307,8 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 		if claimedOK {
 			if model.IsVideoAssetBindingCandidate(claimed) {
 				binding := taskVideoAssetBindingFromModel(claimed)
-				candidateProbe := taskVideoAssetBindingProbe(source, targetTokenID, channel, adapter.Provider(), binding)
-				completed, recreate, waitErr := waitAndPersistTaskVideoAssetBinding(ctx, channel, adapter, claimed, owner, source, targetTokenID, binding)
+				candidateProbe := taskVideoAssetBindingProbe(source, channel, adapter.Provider(), binding)
+				completed, recreate, waitErr := waitAndPersistTaskVideoAssetBinding(ctx, channel, adapter, claimed, owner, source, binding)
 				if waitErr != nil {
 					return nil, candidateProbe, waitErr
 				}
@@ -324,7 +332,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 					}
 					continue
 				}
-				return completed, taskVideoAssetBindingProbe(source, targetTokenID, channel, adapter.Provider(), completed), nil
+				return completed, taskVideoAssetBindingProbe(source, channel, adapter.Provider(), completed), nil
 			}
 
 			sourceURL, sourceErr := validateUnifiedVideoMaterialURL(input.URL)
@@ -333,12 +341,25 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				return nil, nil, newUnifiedVideoMaterialError("asset_reupload_required", "The source asset URL is unavailable. Please upload the asset again.", http.StatusConflict, sourceErr)
 			}
 			input.URL = sourceURL
-			upstreamGroupID, groupErr := ensureTaskVideoAssetGroupBinding(ctx, channel, adapter, source, library, requestID)
-			if groupErr != nil {
-				_, _ = model.ReleaseVideoAssetBindingLease(claimed.ID, owner)
-				return nil, nil, groupErr
+			var selectedGroup *model.VideoAssetGroup
+			if source.GroupID > 0 {
+				group, groupFound, groupLookupErr := model.GetVideoAssetGroupByTokenAndID(source.TokenID, source.GroupID)
+				if groupLookupErr != nil {
+					_, _ = model.ReleaseVideoAssetBindingLease(claimed.ID, owner)
+					return nil, nil, unifiedVideoMaterialStorageError("asset_group_get_failed", "The asset group could not be queried. Please try again later.", groupLookupErr)
+				}
+				if !groupFound {
+					_, _ = model.ReleaseVideoAssetBindingLease(claimed.ID, owner)
+					return nil, nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
+				}
+				var groupErr *UnifiedVideoMaterialError
+				selectedGroup, groupErr = selectVideoAssetGroupMaterialBinding(ctx, group, channel, adapter, library, requestID)
+				if groupErr != nil {
+					_, _ = model.ReleaseVideoAssetBindingLease(claimed.ID, owner)
+					return nil, nil, groupErr
+				}
+				input.UpstreamGroupID = selectedGroup.UpstreamGroupID
 			}
-			input.UpstreamGroupID = upstreamGroupID
 			resolvedInput, fallbackErr := ensureVideoMaterialFallbackAssetGroup(ctx, adapter, channel, targetTokenID, input)
 			if fallbackErr != nil {
 				_, _ = model.ReleaseVideoAssetBindingLease(claimed.ID, owner)
@@ -399,9 +420,13 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 			if !saved {
 				return nil, nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The target asset transfer result is unknown. Please retry the video task later.", http.StatusBadGateway, nil)
 			}
-			completed, recreate, waitErr := waitAndPersistTaskVideoAssetBinding(ctx, channel, adapter, claimed, owner, source, targetTokenID, created)
+			if groupSyncErr := syncUnifiedVideoMaterialGroupBinding(ctx, selectedGroup, created); groupSyncErr != nil {
+				_, _ = model.ReleaseVideoAssetBindingLease(claimed.ID, owner)
+				return nil, nil, unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", groupSyncErr)
+			}
+			completed, recreate, waitErr := waitAndPersistTaskVideoAssetBinding(ctx, channel, adapter, claimed, owner, source, created)
 			if waitErr != nil {
-				return nil, taskVideoAssetBindingProbe(source, targetTokenID, channel, adapter.Provider(), created), waitErr
+				return nil, taskVideoAssetBindingProbe(source, channel, adapter.Provider(), created), waitErr
 			}
 			if recreate {
 				cached, bindingErr = reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
@@ -423,7 +448,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				}
 				continue
 			}
-			return completed, taskVideoAssetBindingProbe(source, targetTokenID, channel, adapter.Provider(), completed), nil
+			return completed, taskVideoAssetBindingProbe(source, channel, adapter.Provider(), completed), nil
 		}
 
 		if !time.Now().Before(deadline) {
@@ -497,16 +522,12 @@ func logTaskVideoAssetSourceURLFallback(ctx context.Context, source *model.Video
 	logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, "source_detail_fallback_"+result, "", reason)
 }
 
-func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, source *model.VideoAsset, library *resolvedVideoMaterialLibrary, requestID string) (string, *UnifiedVideoMaterialError) {
-	if source == nil || source.GroupID <= 0 {
+func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, group *model.VideoAssetGroup, library *resolvedVideoMaterialLibrary, requestID string) (string, *UnifiedVideoMaterialError) {
+	if group == nil {
 		return "", nil
 	}
-	group, found, err := model.GetVideoAssetGroupByTokenAndID(source.TokenID, source.GroupID)
-	if err != nil {
-		return "", unifiedVideoMaterialStorageError("asset_group_get_failed", "The asset group could not be queried. Please try again later.", err)
-	}
-	if !found || group == nil {
-		return "", unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
+	if group.Status != model.VideoAssetGroupStatusActive {
+		return "", newUnifiedVideoMaterialError("asset_group_not_active", "The asset group is not active.", http.StatusConflict, nil)
 	}
 	if library == nil || library.record == nil {
 		return "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel is currently unavailable.", http.StatusConflict, nil)
@@ -516,14 +537,14 @@ func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channe
 		return "", unifiedVideoMaterialStorageError("asset_group_binding_lookup_failed", "The asset group binding could not be queried. Please try again later.", err)
 	}
 	if _, local := adapter.(videoMaterialLocalGroupProvider); local && group.GroupType == model.VideoAssetGroupTypeAIGC {
-		if group.Status != model.VideoAssetGroupStatusActive {
-			return "", newUnifiedVideoMaterialError("asset_group_not_active", "The asset group is not active.", http.StatusConflict, nil)
-		}
 		if bindingFound && binding.Status == model.VideoAssetGroupBindingStatusActive && binding.UpstreamGroupID == "" &&
 			binding.MaterialLibraryID == library.record.ID && binding.ChannelID == channel.Id && binding.Provider == adapter.Provider() {
 			return "", nil
 		}
 		if _, err := model.EnsureLocalVideoAssetGroupMaterialBinding(group, library.record.ID, library.key, channel.Id, adapter.Provider()); err != nil {
+			if errors.Is(err, model.ErrVideoAssetGroupBindingConflict) {
+				return "", newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset group is still being restored. Please retry the video task later.", http.StatusConflict, nil)
+			}
 			return "", unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", err)
 		}
 		return "", nil
@@ -538,10 +559,17 @@ func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channe
 					binding, err = model.EnsureActiveVideoAssetGroupMaterialBinding(
 						group, library.record.ID, library.key, channel.Id, adapter.Provider(), group.UpstreamGroupID,
 					)
+					primarySnapshotConflict := errors.Is(err, model.ErrVideoAssetGroupBindingConflict)
+					if primarySnapshotConflict {
+						// 旧组回填落后于并发重建时，最新目标快照仍是本次请求的正确来源。
+						binding, bindingFound, err = model.GetVideoAssetGroupMaterialBinding(group.ID, library.key)
+					}
 					if err != nil {
 						return "", unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", err)
 					}
-					bindingFound = binding != nil
+					if !primarySnapshotConflict {
+						bindingFound = binding != nil
+					}
 				}
 			}
 		}
@@ -553,19 +581,23 @@ func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channe
 			binding, err = model.EnsureActiveVideoAssetGroupMaterialBinding(
 				group, library.record.ID, library.key, channel.Id, adapter.Provider(), binding.UpstreamGroupID,
 			)
+			if errors.Is(err, model.ErrVideoAssetGroupBindingConflict) {
+				binding, bindingFound, err = model.GetVideoAssetGroupMaterialBinding(group.ID, library.key)
+			}
 			if err != nil {
 				return "", unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", err)
 			}
-			if binding == nil {
-				return "", unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", fmt.Errorf("active asset group binding is missing after synchronization"))
-			}
 		}
-		return strings.TrimSpace(binding.UpstreamGroupID), nil
+		if bindingFound && binding.Status == model.VideoAssetGroupBindingStatusActive && strings.TrimSpace(binding.UpstreamGroupID) != "" {
+			return strings.TrimSpace(binding.UpstreamGroupID), nil
+		}
+		// 并发投影已进入恢复状态时继续走租约协调，不把正常 CAS 竞争转成内部 500。
+	}
+	// WARNING: 真人组必须已有该目标素材库的认证绑定，不能用普通建组伪造认证结果。
+	if group.GroupType == model.VideoAssetGroupTypeLivenessFace {
+		return "", newUnifiedVideoMaterialError("asset_group_transfer_unsupported", "Liveness face asset groups cannot be transferred without a verified target group binding.", http.StatusConflict, nil)
 	}
 	if !bindingFound {
-		if group.GroupType == model.VideoAssetGroupTypeLivenessFace && group.Provider != adapter.Provider() {
-			return "", newUnifiedVideoMaterialError("asset_group_transfer_unsupported", "Liveness face asset groups cannot be transferred to this material provider.", http.StatusConflict, nil)
-		}
 		binding = &model.VideoAssetGroupMaterialBinding{
 			GroupID: group.ID, LibraryKey: library.key, MaterialLibraryID: library.record.ID,
 			ChannelID: channel.Id, Provider: adapter.Provider(), Status: model.VideoAssetGroupBindingStatusCreating,
@@ -693,12 +725,12 @@ func mergeTaskVideoAssetBinding(cached *model.VideoAssetBinding, binding *videoM
 	return &merged
 }
 
-func taskVideoAssetBindingProbe(source *model.VideoAsset, targetTokenID int, channel *model.Channel, provider string, binding *videoMaterialAssetBinding) *model.VideoAsset {
+func taskVideoAssetBindingProbe(source *model.VideoAsset, channel *model.Channel, provider string, binding *videoMaterialAssetBinding) *model.VideoAsset {
 	if source == nil || channel == nil || binding == nil {
 		return nil
 	}
 	probe := *source
-	probe.TokenID = targetTokenID
+	// 查询对象仍代表源逻辑素材，其 GroupID只能按源 Token 读取；目标 Token隔离由绑定缓存负责。
 	probe.ChannelID = channel.Id
 	probe.Provider = provider
 	probe.UpstreamRecordID = binding.UpstreamRecordID
@@ -710,7 +742,7 @@ func taskVideoAssetBindingProbe(source *model.VideoAsset, targetTokenID int, cha
 	return &probe
 }
 
-func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, cached *model.VideoAssetBinding, owner string, source *model.VideoAsset, targetTokenID int, binding *videoMaterialAssetBinding) (*videoMaterialAssetBinding, bool, *UnifiedVideoMaterialError) {
+func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, cached *model.VideoAssetBinding, owner string, source *model.VideoAsset, binding *videoMaterialAssetBinding) (*videoMaterialAssetBinding, bool, *UnifiedVideoMaterialError) {
 	deadline := time.Now().Add(taskVideoAssetTransferPollTimeout)
 	binding = mergeTaskVideoAssetBinding(cached, binding)
 	for {
@@ -740,7 +772,7 @@ func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Cha
 			return nil, false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being restored. Please retry the video task later.", http.StatusConflict, nil)
 		}
 
-		probe := taskVideoAssetBindingProbe(source, targetTokenID, channel, adapter.Provider(), binding)
+		probe := taskVideoAssetBindingProbe(source, channel, adapter.Provider(), binding)
 		refreshed, adapterErr := adapter.RefreshAsset(ctx, channel, probe)
 		if adapterErr != nil {
 			if adapterErr.NotFound {
