@@ -265,7 +265,7 @@ func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy 
 	}
 	target := baseURL + fmt.Sprintf(fetchPath, url.PathEscape(strings.TrimSpace(taskID)))
 	if a.taskPath != "" {
-		target = baseURL + a.taskPath + "/" + url.PathEscape(strings.TrimSpace(taskID))
+		target = baseURL + strings.TrimRight(a.taskPath, "/") + "/" + url.PathEscape(strings.TrimSpace(taskID))
 	}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
 	if err != nil {

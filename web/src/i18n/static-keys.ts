@@ -27,6 +27,7 @@ export const STATIC_I18N_KEYS = [
   'Layer decomposition input after the first free image',
   'For this channel, map the model name in client requests to the model name sent upstream.',
   // Channel provider labels, descriptions and presentation badges.
+  'Sophnet Seedance',
   'Zhipu GLM',
   'Connect to the OpenAI API or compatible services',
   'Generate Midjourney images through MjProxy',

@@ -16,8 +16,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { describe, test } from 'vitest'
+
 import assert from 'node:assert/strict'
+
+import { describe, test } from 'vitest'
 
 import { SEEDANCE_CHANNEL_TYPES } from '../../components/drawers/provider-extensions/seedance-channel-config'
 import { CHANNEL_TYPE_OPTIONS } from '../../constants'
@@ -139,10 +141,13 @@ describe('Seedance channel', () => {
 
   test('configures DX Seedance independently with the same Bearer form contract', () => {
     const dxType = SEEDANCE_CHANNEL_TYPES.dxSeedance
-    assert.deepEqual(CHANNEL_TYPE_OPTIONS.find((item) => item.value === dxType), {
-      value: dxType,
-      label: 'DX Seedance',
-    })
+    assert.deepEqual(
+      CHANNEL_TYPE_OPTIONS.find((item) => item.value === dxType),
+      {
+        value: dxType,
+        label: 'DX Seedance',
+      }
+    )
     assert.equal(getDefaultBaseUrl(dxType), '')
 
     const form = {
@@ -167,10 +172,43 @@ describe('Seedance channel', () => {
       channel_info: {},
       setting: '{}',
     } as Channel
-    assert.equal(transformChannelToFormDefaults(channel).asset_project_name, 'default')
+    assert.equal(
+      transformChannelToFormDefaults(channel).asset_project_name,
+      'default'
+    )
     assert.equal(
       channelFormSchema.safeParse({ ...form, multi_key_mode: 'batch' }).success,
       false
     )
+  })
+
+  test('configures Sophnet with isolated material settings and single credentials', () => {
+    const sophnetType = SEEDANCE_CHANNEL_TYPES.sophnet
+    assert.deepEqual(
+      CHANNEL_TYPE_OPTIONS.find((item) => item.value === sophnetType),
+      { value: sophnetType, label: 'Sophnet Seedance' }
+    )
+    const form = {
+      ...seedanceBearerForm(),
+      name: 'Sophnet Seedance',
+      type: sophnetType,
+      models: 'sophvideo-2.0',
+      base_url: 'https://video.example.com',
+      asset_base_url: 'https://material.example.com',
+    }
+    assert.equal(channelFormSchema.safeParse(form).success, true)
+    const settings = JSON.parse(buildSettingJSON(form))
+    assert.equal(settings.asset_base_url, form.asset_base_url)
+    assert.equal(settings.asset_project_name, 'default')
+    assert.equal(settings.asset_region, 'cn-beijing')
+    for (const invalid of [
+      { ...form, multi_key_mode: 'batch' },
+      { ...form, key: 'one|two' },
+      { ...form, base_url: 'http://video.example.com' },
+      { ...form, asset_base_url: 'http://material.example.com' },
+      { ...form, asset_project_name: 'project\nother' },
+    ]) {
+      assert.equal(channelFormSchema.safeParse(invalid).success, false)
+    }
   })
 })

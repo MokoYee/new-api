@@ -136,13 +136,18 @@ func (seedanceBearerVideoMaterialAdapter) refreshPendingAssetOnTaskSubmit() {}
 // EnsureFallbackAssetGroup 为 Bearer Seedance 无组素材获取同一 Token、同一物理素材库下
 // 可复用的隐藏上游素材组。组名固定，避免随机后缀命中上游内容安全关键词。
 func (a seedanceBearerVideoMaterialAdapter) EnsureFallbackAssetGroup(ctx context.Context, channel *model.Channel, tokenID int) (string, *videoMaterialAdapterError) {
+	return a.ensureFallbackAssetGroup(ctx, channel, tokenID, a)
+}
+
+// ensureFallbackAssetGroup 保持隐藏组与实际适配器的素材库身份一致，防止跨渠道复用。
+func (a seedanceBearerVideoMaterialAdapter) ensureFallbackAssetGroup(ctx context.Context, channel *model.Channel, tokenID int, adapter videoMaterialAdapter) (string, *videoMaterialAdapterError) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if tokenID <= 0 {
 		return "", &videoMaterialAdapterError{Cause: fmt.Errorf("token identity is required"), StatusCode: http.StatusBadRequest}
 	}
-	library, err := resolveVideoMaterialLibrary(channel, a)
+	library, err := resolveVideoMaterialLibrary(channel, adapter)
 	if err != nil {
 		return "", &videoMaterialAdapterError{Cause: err}
 	}

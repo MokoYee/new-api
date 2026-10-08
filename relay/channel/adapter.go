@@ -134,6 +134,11 @@ type VideoAssetErrorClassifier interface {
 	ConfirmedMissingVideoAssetBindings(taskErr *taskdto.TaskError, bindings map[string]string) map[string]string
 }
 
+// TaskSubmitOutcomeClassifier 允许适配器标记无法确认受理状态的提交失败，统一层禁止重放。
+type TaskSubmitOutcomeClassifier interface {
+	TaskSubmitOutcomeUnknown(taskErr *taskdto.TaskError) bool
+}
+
 type OpenAIVideoConverter interface {
 	ConvertToOpenAIVideo(originTask *model.Task) ([]byte, error)
 }

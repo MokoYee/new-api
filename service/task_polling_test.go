@@ -805,10 +805,12 @@ func TestTaskBillingTokenCountUsesProviderCompletionTokens(t *testing.T) {
 	usage := &relaycommon.TaskInfo{CompletionTokens: 110000, TotalTokens: 120000}
 	vvdanceTask := &model.Task{Platform: constant.TaskPlatform("10021")}
 	seedanceBearerTask := &model.Task{Platform: constant.TaskPlatform("10025")}
+	sophnetTask := &model.Task{Platform: constant.TaskPlatform("10028")}
 	genericTask := &model.Task{Platform: constant.TaskPlatform("10001")}
 
 	assert.Equal(t, 110000, taskBillingTokenCount(vvdanceTask, usage))
 	assert.Equal(t, 110000, taskBillingTokenCount(seedanceBearerTask, usage))
+	assert.Equal(t, 110000, taskBillingTokenCount(sophnetTask, usage))
 	assert.Equal(t, 120000, taskBillingTokenCount(genericTask, usage))
 }
 

@@ -1184,6 +1184,7 @@ func RelayTask(c *gin.Context) {
 	if taskErr != nil {
 		logSeedanceTaskRequestSnapshot(c, nil, relayInfo, taskErr)
 		if !(retrySafetyEnabled() && requestContextDone(c)) {
+			taskErr = publicVideoTaskAssetError(taskErr, relayInfo)
 			respondTaskError(c, taskErr)
 		}
 	}
@@ -1344,6 +1345,10 @@ func normalizeTaskSubmitOutcome(c *gin.Context, result *relay.TaskSubmitResult, 
 	if retrySafetyEnabled() && requestContextDone(c) {
 		return clientAbortedTaskError(c)
 	}
+	if classifier, ok := relay.GetTaskAdaptor(relay.GetTaskPlatform(c)).(relaychannel.TaskSubmitOutcomeClassifier); ok &&
+		classifier.TaskSubmitOutcomeUnknown(taskErr) {
+		taskErr.NoRetry = true
+	}
 	return taskErr
 }
 
@@ -1465,6 +1470,29 @@ func normalizeUpstreamTaskError(taskErr *taskdto.TaskError, requestID string) *t
 }
 
 var videoTaskRequestIDPattern = regexp.MustCompile(`(?i)\brequest[ _-]?id\s*:\s*[a-z0-9_-]+`)
+var videoTaskIdentifierPattern = regexp.MustCompile(`[a-zA-Z0-9_-]+`)
+
+// publicVideoTaskAssetError 仅在修复与重试结束后转换已知私有绑定，不影响适配器的精确错误分类。
+func publicVideoTaskAssetError(taskErr *taskdto.TaskError, info *relaycommon.RelayInfo) *taskdto.TaskError {
+	if taskErr == nil || info == nil || info.TaskRelayInfo == nil || len(info.TaskRelayInfo.VideoAssetRepairBindings) == 0 {
+		return taskErr
+	}
+	publicIDs := make(map[string]string, len(info.TaskRelayInfo.VideoAssetRepairBindings))
+	for publicID, upstreamID := range info.TaskRelayInfo.VideoAssetRepairBindings {
+		if id := model.NormalizeVideoAssetID(upstreamID); id != "" {
+			publicIDs[id] = model.NormalizeVideoAssetID(publicID)
+		}
+	}
+	publicError := *taskErr
+	// 按完整标识匹配，不能把另一个素材 ID 的前缀或子串错误映射为本次素材。
+	publicError.Message = videoTaskIdentifierPattern.ReplaceAllStringFunc(taskErr.Message, func(id string) string {
+		if publicID := publicIDs[id]; publicID != "" {
+			return publicID
+		}
+		return id
+	})
+	return &publicError
+}
 
 // publicVideoTaskErrorMessage 保留业务错误原因，只替换正文中的上游请求标识。
 func publicVideoTaskErrorMessage(message, requestID string) string {

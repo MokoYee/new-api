@@ -49,6 +49,7 @@ import (
 	jspluginadaptor "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	"github.com/QuantumNous/new-api/relay/channel/task/kling"
 	taskseedancebearer "github.com/QuantumNous/new-api/relay/channel/task/seedancebearer"
+	tasksophnet "github.com/QuantumNous/new-api/relay/channel/task/sophnet"
 	tasksora "github.com/QuantumNous/new-api/relay/channel/task/sora"
 	"github.com/QuantumNous/new-api/relay/channel/task/suno"
 	taskturbovideo "github.com/QuantumNous/new-api/relay/channel/task/turbovideo"
@@ -229,6 +230,8 @@ func GetLegacyTaskAdaptor(platform constant.TaskPlatform) channel.LegacyTaskAdap
 		return &taskaiping.TaskAdaptor{}
 	case constant.ChannelTypeDXSeedance:
 		return &taskdxseedance.TaskAdaptor{}
+	case constant.ChannelTypeSophnet:
+		return &tasksophnet.TaskAdaptor{}
 	default:
 		return nil
 	}

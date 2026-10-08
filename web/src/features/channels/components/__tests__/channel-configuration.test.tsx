@@ -1573,6 +1573,7 @@ test('an operator without sensitive write permission can discover saved models a
 test.each([
   [10021, 'API Secret *', 'Unified Material Region'],
   [10025, 'Material Base URL', 'Unified Material Region'],
+  [10028, 'Material Base URL', 'Unified Material Region'],
   [10026, 'Video API Base URL *', 'Unified Material Region'],
 ] as const)(
   'editing Seedance channel %s retains material configuration and credentials',

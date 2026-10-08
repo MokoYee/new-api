@@ -24,6 +24,7 @@ export const SEEDANCE_CHANNEL_TYPES = {
   seedanceBearer: 10025,
   aiPing: 10026,
   dxSeedance: 10027,
+  sophnet: 10028,
 } as const
 
 type SeedanceChannelEditorConfig = {
@@ -130,6 +131,20 @@ const SEEDANCE_CHANNEL_EDITOR_CONFIGS: Record<
     hidesAddMode: true,
   },
   [SEEDANCE_CHANNEL_TYPES.dxSeedance]: {
+    supportsMultiKeyAddMode: false,
+    usesCompositeCredential: false,
+    requiresApiSecret: false,
+    requiresMaterialCredential: false,
+    requiresAssetBaseUrl: false,
+    requiresAssetRegion: false,
+    requiresAssetProjectName: false,
+    requiresAssetPoolId: false,
+    usesCustomEndpointFields: true,
+    usesCustomCredentialFields: false,
+    keepsAssetFieldsEditableWhenSensitiveLocked: false,
+    hidesAddMode: true,
+  },
+  [SEEDANCE_CHANNEL_TYPES.sophnet]: {
     supportsMultiKeyAddMode: false,
     usesCompositeCredential: false,
     requiresApiSecret: false,

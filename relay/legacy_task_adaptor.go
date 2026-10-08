@@ -157,6 +157,13 @@ func (a *legacyTaskAdaptorBridge) ConfirmedMissingVideoAssetBindings(taskErr *ta
 	return nil
 }
 
+func (a *legacyTaskAdaptorBridge) TaskSubmitOutcomeUnknown(taskErr *taskdto.TaskError) bool {
+	if classifier, ok := a.legacy.(relaychannel.TaskSubmitOutcomeClassifier); ok {
+		return classifier.TaskSubmitOutcomeUnknown(taskErr)
+	}
+	return false
+}
+
 func (a *legacyTaskAdaptorBridge) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	if converter, ok := a.legacy.(relaychannel.OpenAIVideoConverter); ok {
 		return converter.ConvertToOpenAIVideo(task)

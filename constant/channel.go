@@ -69,6 +69,7 @@ const (
 	ChannelTypeSeedanceBearer = 10025
 	ChannelTypeAIPing         = 10026
 	ChannelTypeDXSeedance     = 10027
+	ChannelTypeSophnet        = 10028
 )
 
 var ChannelBaseURLs = map[int]string{
@@ -136,6 +137,7 @@ var ChannelBaseURLs = map[int]string{
 	ChannelTypeSeedanceBearer: "",
 	ChannelTypeAIPing:         "",
 	ChannelTypeDXSeedance:     "",
+	ChannelTypeSophnet:        "",
 }
 
 // GetChannelBaseURL returns the built-in base URL for a channel type.
@@ -211,6 +213,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeSeedanceBearer: "Seedance",
 	ChannelTypeAIPing:         "AI-Ping",
 	ChannelTypeDXSeedance:     "DX Seedance",
+	ChannelTypeSophnet:        "Sophnet Seedance",
 }
 
 func GetChannelTypeName(channelType int) string {

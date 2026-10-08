@@ -486,6 +486,7 @@ export const channelFormSchema = z
         10025,
         10026,
         10027,
+        10028,
       ].includes(data.type) &&
       !normalizeBaseUrl(data.base_url)
     ) {
@@ -706,7 +707,12 @@ export const channelFormSchema = z
       }
     }
 
-    if (data.type === 10025 || data.type === 10026 || data.type === 10027) {
+    if (
+      data.type === 10025 ||
+      data.type === 10026 ||
+      data.type === 10027 ||
+      data.type === 10028
+    ) {
       if (data.multi_key_mode && data.multi_key_mode !== 'single') {
         addRequiredIssue(
           ctx,
@@ -739,7 +745,7 @@ export const channelFormSchema = z
         )
       }
       if (
-        (data.type === 10025 || data.type === 10027) &&
+        (data.type === 10025 || data.type === 10027 || data.type === 10028) &&
         !isOptionalHTTPSBaseURL(data.asset_base_url)
       ) {
         addRequiredIssue(
@@ -750,7 +756,7 @@ export const channelFormSchema = z
       }
       const projectName = data.asset_project_name?.trim() || ''
       if (
-        (data.type === 10025 || data.type === 10027) &&
+        (data.type === 10025 || data.type === 10027 || data.type === 10028) &&
         projectName &&
         ([...projectName].length > 255 || /[\r\n]/.test(projectName))
       ) {
@@ -1086,7 +1092,7 @@ export function transformChannelToFormDefaults(
     // Channel extra settings
     ...extraSettings,
     asset_project_name:
-      channel.type === 10025 || channel.type === 10027
+      channel.type === 10025 || channel.type === 10027 || channel.type === 10028
         ? extraSettings.asset_project_name || 'default'
         : extraSettings.asset_project_name,
     // Type-specific settings
@@ -1147,7 +1153,11 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
       formData.video_cdn_base_url
     )
   }
-  if (formData.type === 10025 || formData.type === 10027) {
+  if (
+    formData.type === 10025 ||
+    formData.type === 10027 ||
+    formData.type === 10028
+  ) {
     settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)
     settingObj.asset_region = formData.asset_region?.trim() || 'cn-beijing'
     settingObj.asset_project_name =

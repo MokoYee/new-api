@@ -662,7 +662,8 @@ export function SeedanceEndpointFields(props: SeedanceEndpointFieldsProps) {
   }
   if (
     props.channelType === SEEDANCE_CHANNEL_TYPES.seedanceBearer ||
-    props.channelType === SEEDANCE_CHANNEL_TYPES.dxSeedance
+    props.channelType === SEEDANCE_CHANNEL_TYPES.dxSeedance ||
+    props.channelType === SEEDANCE_CHANNEL_TYPES.sophnet
   ) {
     return (
       <SeedanceBearerEndpointFields sensitiveLocked={props.sensitiveLocked} />

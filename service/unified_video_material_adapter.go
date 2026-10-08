@@ -245,6 +245,7 @@ var videoMaterialAdapterRegistry = []videoMaterialAdapterRegistration{
 	{ChannelType: constant.ChannelTypeSeedanceBearer, Factory: func() videoMaterialAdapter { return seedanceBearerVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeAIPing, Factory: func() videoMaterialAdapter { return aipingVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeDXSeedance, Factory: newDXSeedanceVideoMaterialAdapter},
+	{ChannelType: constant.ChannelTypeSophnet, Factory: newSophnetVideoMaterialAdapter},
 }
 
 // IsUnifiedVideoMaterialProvider 判断素材记录是否属于已注册的统一素材适配器。

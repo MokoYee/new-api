@@ -1026,7 +1026,8 @@ export function ChannelMutateDrawer({
 
     if (
       currentType === SEEDANCE_CHANNEL_TYPES.seedanceBearer ||
-      currentType === SEEDANCE_CHANNEL_TYPES.dxSeedance
+      currentType === SEEDANCE_CHANNEL_TYPES.dxSeedance ||
+      currentType === SEEDANCE_CHANNEL_TYPES.sophnet
     ) {
       if (!form.getValues('asset_project_name')) {
         form.setValue('asset_project_name', 'default')

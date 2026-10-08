@@ -112,6 +112,7 @@ export function getChannelTypeIcon(type: number): string {
     10025: 'Doubao', // Seedance Bearer
     10026: 'Doubao', // AI-Ping
     10027: 'Doubao', // DX Seedance
+    10028: 'Doubao', // Sophnet
 
     // Tools & Platforms
     37: 'Dify', // Dify

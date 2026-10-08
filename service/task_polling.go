@@ -1558,7 +1558,8 @@ func taskBillingTokenCount(task *model.Task, taskResult *relaycommon.TaskInfo) i
 	if task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeVVDance)) ||
 		task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSeedanceBearer)) ||
 		task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeAIPing)) ||
-		task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeDXSeedance)) {
+		task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeDXSeedance)) ||
+		task.Platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSophnet)) {
 		return taskResult.CompletionTokens
 	}
 	return taskResult.TotalTokens

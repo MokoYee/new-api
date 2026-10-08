@@ -42,7 +42,7 @@ func requiresTieredVideoTaskBilling(c *gin.Context, info *relaycommon.RelayInfo)
 		info.ChannelType == constant.ChannelTypeECloudDance ||
 		info.ChannelType == constant.ChannelTypeBytePlusDance ||
 		info.ChannelType == constant.ChannelTypeSeedanceBearer || info.ChannelType == constant.ChannelTypeAIPing ||
-		info.ChannelType == constant.ChannelTypeDXSeedance
+		info.ChannelType == constant.ChannelTypeDXSeedance || info.ChannelType == constant.ChannelTypeSophnet
 }
 
 // PrepareVideoTaskBillingRequest 提取与渠道无关的视频计费维度，并只保留计费必需字段。
