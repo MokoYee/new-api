@@ -5638,6 +5638,7 @@
     "This expression does not price each combination exactly once, so it opens as a raw expression. Sparse or custom pricing stays in this editor.": "Biểu thức này không định giá chính xác một lần cho từng tổ hợp, vì vậy nó được mở dưới dạng biểu thức thô. Cách định giá không đầy đủ hoặc tùy chỉnh vẫn được giữ trong trình chỉnh sửa này.",
     "This expression exceeds the browser simulation limits.": "Biểu thức này vượt quá giới hạn mô phỏng của trình duyệt.",
     "This expression is too complex for the visual editor. Please switch to expression mode to edit.": "Biểu thức này quá phức tạp cho trình sửa trực quan. Hãy chuyển sang chế độ biểu thức để chỉnh sửa.",
+    "This expression needs more context to estimate the cost. Use Request simulation below.": "Biểu thức này cần thêm ngữ cảnh để ước tính chi phí. Hãy dùng phần mô phỏng yêu cầu bên dưới.",
     "This external account is already bound.": "Tài khoản bên ngoài này đã được liên kết.",
     "This FAQ entry will be removed from the list.": "Mục FAQ này sẽ bị xóa khỏi danh sách.",
     "This feature is experimental. Configuration format and behavior may change.": "Tính năng này đang ở giai đoạn thử nghiệm. Định dạng cấu hình và hành vi có thể thay đổi.",

@@ -82,6 +82,7 @@ import {
   type TimeCondition,
   type TimeFunc,
 } from '@/features/pricing/lib/billing-expr'
+import { evaluateBillingExpression } from '@/features/pricing/lib/billing-expression/runtime'
 import {
   parseVisualBillingDocument,
   serializeVisualBillingDocument,
@@ -90,12 +91,10 @@ import {
 import {
   type ExtraTokenValues,
   createDefaultVisualConfig,
-  evalExprLocally,
   buildEstimatorTokens,
   exprUsesExtraVars,
   generateExprFromVisualConfig,
 } from '@/features/pricing/lib/tier-expr'
-import { cn } from '@/lib/utils'
 
 import {
   BillingTimeProbeFields,
@@ -753,11 +752,11 @@ function CostEstimator({ effectiveExpr, fullExpr, currency }: EstimatorProps) {
 
   const result = useMemo(
     () =>
-      evalExprLocally(effectiveExpr, promptTokens, completionTokens, extras, {
+      evaluateBillingExpression(effectiveExpr.trim() || '0', {
         tokens,
         now: billingTime === undefined ? undefined : new Date(billingTime),
       }),
-    [effectiveExpr, promptTokens, completionTokens, extras, tokens, billingTime]
+    [effectiveExpr, tokens, billingTime]
   )
 
   return (
@@ -836,19 +835,25 @@ function CostEstimator({ effectiveExpr, fullExpr, currency }: EstimatorProps) {
           })}
         </div>
       )}
-      <div
-        className={cn(
-          'rounded-md border p-3 text-sm',
-          result.error
-            ? 'border-destructive/50 bg-destructive/10 text-destructive'
-            : 'border-primary/50 bg-primary/10'
-        )}
-      >
-        {result.error ? (
-          <span>
-            {t('Expression error')}: {result.error}
-          </span>
-        ) : (
+      {/* 缺少预估上下文不代表表达式无效，也不能用默认参数猜测档位和费用。 */}
+      {result.status === 'missing_context' && (
+        <Alert role='status'>
+          <AlertDescription>
+            {t(
+              'This expression needs more context to estimate the cost. Use Request simulation below.'
+            )}
+          </AlertDescription>
+        </Alert>
+      )}
+      {result.status !== 'success' && result.status !== 'missing_context' && (
+        <Alert variant='destructive'>
+          <AlertDescription>
+            {t('Expression error')}: {result.diagnostic.detail}
+          </AlertDescription>
+        </Alert>
+      )}
+      {result.status === 'success' && (
+        <div className='border-primary/50 bg-primary/10 rounded-md border p-3 text-sm'>
           <div className='flex items-center gap-2'>
             <span className='font-medium'>
               {t('Estimated cost')}:{' '}
@@ -861,8 +866,8 @@ function CostEstimator({ effectiveExpr, fullExpr, currency }: EstimatorProps) {
               </Badge>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
       <RequestSimulation
         expression={fullExpr}
         tokens={tokens}

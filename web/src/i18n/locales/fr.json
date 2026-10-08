@@ -5638,6 +5638,7 @@
     "This expression does not price each combination exactly once, so it opens as a raw expression. Sparse or custom pricing stays in this editor.": "Cette expression ne définit pas exactement un prix pour chaque combinaison ; elle s’ouvre donc dans l’éditeur d’expression brute. Les tarifs partiels ou personnalisés restent dans cet éditeur.",
     "This expression exceeds the browser simulation limits.": "Cette expression dépasse les limites de simulation du navigateur.",
     "This expression is too complex for the visual editor. Please switch to expression mode to edit.": "Cette expression est trop complexe pour l'éditeur visuel. Passez en mode expression pour la modifier.",
+    "This expression needs more context to estimate the cost. Use Request simulation below.": "Cette expression nécessite plus de contexte pour estimer le coût. Utilisez la simulation de requête ci-dessous.",
     "This external account is already bound.": "Ce compte externe est déjà lié.",
     "This FAQ entry will be removed from the list.": "Cette entrée de FAQ sera retirée de la liste.",
     "This feature is experimental. Configuration format and behavior may change.": "Cette fonctionnalité est expérimentale. Le format de configuration et le comportement peuvent changer.",

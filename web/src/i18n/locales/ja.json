@@ -5638,6 +5638,7 @@
     "This expression does not price each combination exactly once, so it opens as a raw expression. Sparse or custom pricing stays in this editor.": "この式では各組み合わせの料金がちょうど1回ずつ定義されていないため、生の式として開きます。疎な料金設定やカスタム料金設定はこのエディターに保持されます。",
     "This expression exceeds the browser simulation limits.": "この式はブラウザーのシミュレーション上限を超えています。",
     "This expression is too complex for the visual editor. Please switch to expression mode to edit.": "この式はビジュアルエディタでは扱いにくいです。式モードに切り替えて編集してください。",
+    "This expression needs more context to estimate the cost. Use Request simulation below.": "この式の料金見積もりには追加のコンテキストが必要です。下のリクエストシミュレーションを使用してください。",
     "This external account is already bound.": "この外部アカウントはすでに連携されています。",
     "This FAQ entry will be removed from the list.": "この FAQ 項目はリストから削除されます。",
     "This feature is experimental. Configuration format and behavior may change.": "この機能は実験的です。設定フォーマットや動作は変更される可能性があります。",

@@ -5638,6 +5638,7 @@
     "This expression does not price each combination exactly once, so it opens as a raw expression. Sparse or custom pricing stays in this editor.": "此表达式未对每种组合恰好定价一次，因此将以原始表达式模式打开。稀疏或自定义定价会保留在此编辑器中。",
     "This expression exceeds the browser simulation limits.": "此表达式超出了浏览器模拟的限制。",
     "This expression is too complex for the visual editor. Please switch to expression mode to edit.": "此表达式对可视化编辑器过于复杂，请切换到表达式模式进行编辑。",
+    "This expression needs more context to estimate the cost. Use Request simulation below.": "此表达式需要更多上下文才能预估费用，请使用下方的请求模拟。",
     "This external account is already bound.": "此第三方账户已被绑定。",
     "This FAQ entry will be removed from the list.": "此 FAQ 条目将从列表中移除。",
     "This feature is experimental. Configuration format and behavior may change.": "此功能为实验性功能。配置格式和行为可能会发生变化。",
