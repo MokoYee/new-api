@@ -906,8 +906,11 @@ func RelayTask(c *gin.Context) {
 	isOfficialVideoTask := relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
 	isVolcArkVideoTask := relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path)
 	var volcArkContext *model.VolcArkTaskContext
-	if isVolcArkVideoTask {
+	if isOfficialVideoTask {
+		// 统一接口与 Ark 接口共用任务快照，保证查询响应能够返回创建时的 draft 值。
 		volcArkContext = buildVolcArkTaskContext(c)
+	}
+	if isVolcArkVideoTask {
 		callbackURL, callbackErr := service.NormalizeVideoTaskCallbackURL(volcArkContext.CallbackURL)
 		if callbackErr != nil {
 			taskErr := service.TaskErrorWrapperLocal(callbackErr, "invalid_callback_url", http.StatusBadRequest)

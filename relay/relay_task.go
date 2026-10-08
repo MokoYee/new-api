@@ -953,6 +953,12 @@ func TaskModel2VideoGenerationTask(task *model.Task) *taskdto.VideoGenerationTas
 		CreatedAt: createdAt,
 		UpdatedAt: updatedAt,
 	}
+	// 上游查询值优先；未返回时沿用创建请求快照，显式 false 也必须保留。
+	if draft, ok := firstVolcArkTaskDataBool(task.Data, "draft"); ok {
+		response.Draft = draft
+	} else if context := task.PrivateData.VolcArkContext; context != nil {
+		response.Draft = context.Draft
+	}
 	if task.Status == model.TaskStatusSuccess {
 		videoURL := strings.TrimSpace(task.GetResultURL())
 		if videoURL == "" {

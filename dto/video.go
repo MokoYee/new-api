@@ -57,6 +57,7 @@ type VideoGenerationTaskResponse struct {
 	Content   *VideoGenerationTaskContent `json:"content"`
 	Usage     *VideoGenerationTaskUsage   `json:"usage"`
 	Error     *VideoGenerationTaskError   `json:"error"`
+	Draft     bool                        `json:"draft"`
 }
 
 // VideoGenerationTaskContent 保存成功任务的视频结果。

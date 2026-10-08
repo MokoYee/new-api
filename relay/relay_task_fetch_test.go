@@ -411,6 +411,41 @@ func TestUnifiedVideoTaskStatusDoesNotExposeQueuedState(t *testing.T) {
 	}
 }
 
+func TestUnifiedVideoTaskResponseIncludesDraft(t *testing.T) {
+	tests := []struct {
+		name      string
+		context   *model.VolcArkTaskContext
+		data      string
+		wantDraft bool
+	}{
+		{name: "request snapshot true", context: &model.VolcArkTaskContext{Draft: true}, wantDraft: true},
+		{name: "request snapshot false", context: &model.VolcArkTaskContext{Draft: false}},
+		{name: "upstream true overrides snapshot", context: &model.VolcArkTaskContext{Draft: false}, data: `{"draft":true}`, wantDraft: true},
+		{name: "upstream false overrides snapshot", context: &model.VolcArkTaskContext{Draft: true}, data: `{"draft":false}`, wantDraft: false},
+		{name: "historical task defaults false"},
+		{name: "nested upstream response", context: &model.VolcArkTaskContext{Draft: false}, data: `{"data":{"draft":true}}`, wantDraft: true},
+	}
+
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			task := &model.Task{
+				TaskID: "task-draft",
+				PrivateData: model.TaskPrivateData{
+					VolcArkContext: testCase.context,
+				},
+				Data: []byte(testCase.data),
+			}
+			response := TaskModel2VideoGenerationTask(task)
+			assert.Equal(t, testCase.wantDraft, response.Draft)
+			assert.Equal(t, TaskModel2VolcArkVideoTask(task).Draft, response.Draft)
+			body, err := common.Marshal(response)
+			require.NoError(t, err)
+			assert.Equal(t, testCase.wantDraft, gjson.GetBytes(body, "draft").Bool())
+			assert.True(t, gjson.GetBytes(body, "draft").Exists())
+		})
+	}
+}
+
 func TestLegacyVideoTaskFetchReturnsCompatibleSanitizedResponse(t *testing.T) {
 	originalDB := model.DB
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
