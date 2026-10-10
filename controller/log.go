@@ -39,7 +39,7 @@ func parseLogStatsTimeRange(c *gin.Context) (int64, int64, bool) {
 		common.ApiErrorMsg(c, "invalid time range")
 		return 0, 0, false
 	}
-	if endTimestamp-startTimestamp >= int64((logStatsMaxRangeDays*24*time.Hour)/time.Second) {
+	if endTimestamp-startTimestamp > int64((logStatsMaxRangeDays*24*time.Hour)/time.Second) {
 		common.ApiErrorMsg(c, "time range cannot exceed 31 days")
 		return 0, 0, false
 	}

@@ -14,17 +14,20 @@ import (
 func TestParseLogStatsTimeRangeRejectsUnboundedAndOversizedQueries(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	tests := []struct {
-		name      string
-		query     string
-		message   string
-		wantValid bool
+		name        string
+		query       string
+		message     string
+		wantValid   bool
+		wantStart   int64
+		wantEnd     int64
 	}{
 		{name: "missing start", query: "end_timestamp=2000", message: "start_timestamp and end_timestamp are required"},
 		{name: "invalid start", query: "start_timestamp=bad&end_timestamp=2000", message: "invalid start_timestamp"},
 		{name: "invalid end", query: "start_timestamp=1000&end_timestamp=bad", message: "invalid end_timestamp"},
 		{name: "reversed", query: "start_timestamp=2000&end_timestamp=1000", message: "invalid time range"},
-		{name: "too large", query: "start_timestamp=1&end_timestamp=2678401", message: "time range cannot exceed 31 days"},
-		{name: "valid", query: "start_timestamp=1000&end_timestamp=2000", wantValid: true},
+		{name: "exactly 31 days", query: "start_timestamp=1&end_timestamp=2678401", wantValid: true, wantStart: 1, wantEnd: 2678401},
+		{name: "too large", query: "start_timestamp=1&end_timestamp=2678402", message: "time range cannot exceed 31 days"},
+		{name: "valid", query: "start_timestamp=1000&end_timestamp=2000", wantValid: true, wantStart: 1000, wantEnd: 2000},
 	}
 
 	for _, test := range tests {
@@ -37,8 +40,8 @@ func TestParseLogStatsTimeRangeRejectsUnboundedAndOversizedQueries(t *testing.T)
 
 			assert.Equal(t, test.wantValid, valid)
 			if test.wantValid {
-				assert.EqualValues(t, 1000, start)
-				assert.EqualValues(t, 2000, end)
+				assert.EqualValues(t, test.wantStart, start)
+				assert.EqualValues(t, test.wantEnd, end)
 				return
 			}
 			assert.Zero(t, start)

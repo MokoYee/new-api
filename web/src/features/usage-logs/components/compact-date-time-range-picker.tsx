@@ -47,6 +47,13 @@ function fromInputValue(value: string): Date | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date
 }
 
+function normalizeEndTime(date?: Date): Date | undefined {
+  if (!date) return undefined
+  const end = new Date(date)
+  end.setSeconds(59, 999)
+  return end
+}
+
 export function CompactDateTimeRangePicker({
   start,
   end,
@@ -61,9 +68,8 @@ export function CompactDateTimeRangePicker({
   const label = useMemo(() => {
     if (!start && !end) return t('Date Range')
     // The popover's <input type="datetime-local"> only supports minute
-    // precision, so seconds are always 00 (manual pick) or 59 (preset
-    // end-of-day). Hide them in the trigger label to keep the button
-    // width compact while still showing the meaningful timestamp.
+    // precision. Manual end times are normalized to the end of that minute;
+    // hide seconds in the trigger label to keep the button compact.
     const startText = start ? dayjs(start).format('YYYY-MM-DD HH:mm') : '-'
     const endText = end ? dayjs(end).format('YYYY-MM-DD HH:mm') : '-'
     return `${startText} ~ ${endText}`
@@ -86,9 +92,11 @@ export function CompactDateTimeRangePicker({
   }
 
   const applyDraft = () => {
+    const nextStart = fromInputValue(draftStart)
+    const nextEnd = normalizeEndTime(fromInputValue(draftEnd))
     onChange({
-      start: fromInputValue(draftStart),
-      end: fromInputValue(draftEnd),
+      start: nextStart,
+      end: nextEnd,
     })
     setOpen(false)
   }
