@@ -132,7 +132,6 @@ func volcArkTaskErrorResponse(taskErr *dto.TaskError) (int, dto.VolcArkTaskError
 			response.Error.Param = &param
 		}
 	}
-	response.Error.Message = publicVideoTaskErrorMessage(response.Error.Message, taskErr.RequestID)
 	return statusCode, response
 }
 

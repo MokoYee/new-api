@@ -1441,7 +1441,6 @@ func normalizeUpstreamTaskError(taskErr *taskdto.TaskError, requestID string) *t
 	}
 	upstreamError := gjson.Parse(strings.TrimSpace(taskErr.Message))
 	if !upstreamError.IsObject() {
-		response.Message = publicVideoTaskErrorMessage(response.Message, requestID)
 		return response
 	}
 	mapped := false
@@ -1476,7 +1475,6 @@ func normalizeUpstreamTaskError(taskErr *taskdto.TaskError, requestID string) *t
 	if !messageMapped {
 		response.Message = response.Code
 	}
-	response.Message = publicVideoTaskErrorMessage(response.Message, requestID)
 	data := upstreamError.Get("data")
 	if !data.Exists() {
 		data = upstreamError.Get("error.data")
@@ -1487,7 +1485,6 @@ func normalizeUpstreamTaskError(taskErr *taskdto.TaskError, requestID string) *t
 	return response
 }
 
-var videoTaskRequestIDPattern = regexp.MustCompile(`(?i)\brequest[ _-]?id\s*:\s*[a-z0-9_-]+`)
 var videoTaskIdentifierPattern = regexp.MustCompile(`[a-zA-Z0-9_-]+`)
 
 // publicVideoTaskAssetError 仅在修复与重试结束后转换已知私有绑定，不影响适配器的精确错误分类。
@@ -1510,17 +1507,6 @@ func publicVideoTaskAssetError(taskErr *taskdto.TaskError, info *relaycommon.Rel
 		return id
 	})
 	return &publicError
-}
-
-// publicVideoTaskErrorMessage 保留业务错误原因，只替换正文中的上游请求标识。
-func publicVideoTaskErrorMessage(message, requestID string) string {
-	if requestID == "" {
-		return message
-	}
-	return videoTaskRequestIDPattern.ReplaceAllStringFunc(message, func(match string) string {
-		prefix, _, _ := strings.Cut(match, ":")
-		return prefix + ": " + requestID
-	})
 }
 
 func decideTaskRetry(c *gin.Context, info *relaycommon.RelayInfo, taskErr *taskdto.TaskError, retryTimes int) RetryDecision {

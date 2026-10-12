@@ -127,8 +127,16 @@ func TestVideoTaskErrorLogsUsePublicProtocol(t *testing.T) {
 				name:    "aiping sensitive text",
 				body:    `{"aiping_id":"private-aiping-trace","error":{"code":"InputTextSensitiveContentDetected","message":"The request failed because the input text 'content[0]' may contain sensitive information. Request id: upstream-private-id","param":"content[0]","type":"BadRequest"}}`,
 				code:    "InputTextSensitiveContentDetected",
-				message: "The request failed because the input text 'content[0]' may contain sensitive information. Request id: platform-request-id",
+				message: "The request failed because the input text 'content[0]' may contain sensitive information. Request id: upstream-private-id",
 				param:   "content[0]",
+			},
+			{
+				// 保留用户提供的音频拒绝 RID，客户端和用量日志必须返回同一上游原因。
+				name:    "input audio sensitive content keeps upstream request id",
+				body:    `{"error":{"code":"InputAudioSensitiveContentDetected","message":"The request failed because the input audio 'content[5]' may contain sensitive information. Request id: 02179165202658796188f7c040816dd3fe5310871d7143ae24851","param":"content[5]","type":"BadRequest"}}`,
+				code:    "InputAudioSensitiveContentDetected",
+				message: "The request failed because the input audio 'content[5]' may contain sensitive information. Request id: 02179165202658796188f7c040816dd3fe5310871d7143ae24851",
+				param:   "content[5]",
 			},
 			{
 				name:    "vv invalid duration",
@@ -140,7 +148,14 @@ func TestVideoTaskErrorLogsUsePublicProtocol(t *testing.T) {
 				name:    "dotted business code",
 				body:    `{"error":{"code":"InputImageSensitiveContentDetected.PrivacyInformation","message":"The input image may contain real person. (request id: upstream-private-id)"}}`,
 				code:    "InputImageSensitiveContentDetected.PrivacyInformation",
-				message: "The input image may contain real person. (request id: platform-request-id)",
+				message: "The input image may contain real person. (request id: upstream-private-id)",
+			},
+			{
+				name:    "unstructured message keeps upstream request id",
+				body:    "The request was rejected. Request id: upstream-original-id",
+				code:    "fail_to_fetch_task",
+				arkCode: "InvalidParameter",
+				message: "The request was rejected. Request id: upstream-original-id",
 			},
 			{
 				name:    "unrecognized envelope does not leak private fields",
@@ -186,9 +201,13 @@ func TestVideoTaskErrorLogsUsePublicProtocol(t *testing.T) {
 				require.True(t, ok)
 				assert.Equal(t, "status_code=400", prefix)
 				assert.JSONEq(t, recorder.Body.String(), payload)
-				for _, private := range []string{"aiping_id", "private-aiping-trace", "upstream-private-id", `"success"`} {
+				for _, private := range []string{"aiping_id", "private-aiping-trace", `"success"`} {
 					assert.NotContains(t, recorder.Body.String(), private)
 					assert.NotContains(t, stored.Content, private)
+				}
+				if tt.name == "unrecognized envelope does not leak private fields" {
+					assert.NotContains(t, recorder.Body.String(), "upstream-private-id")
+					assert.NotContains(t, stored.Content, "upstream-private-id")
 				}
 				logs, _, err := model.GetUserLogs(7, model.LogTypeError, 0, 0, "", "", 0, 1, "", "", "")
 				require.NoError(t, err)
