@@ -20,6 +20,7 @@ func resolveVolcArkDraftTaskReferences(c *gin.Context) *taskdto.TaskError {
 	if c == nil {
 		return nil
 	}
+	tokenID := c.GetInt("token_id")
 	storage, err := common.GetBodyStorage(c)
 	if err != nil {
 		return service.TaskErrorWrapperLocal(err, "read_request_body_failed", http.StatusBadRequest)
@@ -62,9 +63,9 @@ func resolveVolcArkDraftTaskReferences(c *gin.Context) *taskdto.TaskError {
 			if lookupErr != nil {
 				return service.TaskErrorWrapper(lookupErr, "get_draft_task_failed", http.StatusInternalServerError)
 			}
-			if !exists || task == nil {
+			if !exists || task == nil || (tokenID > 0 && task.PrivateData.TokenId != tokenID) {
 				return service.TaskErrorWrapperLocal(
-					fmt.Errorf("draft task %s does not exist or is not owned by the current user", publicTaskID),
+					fmt.Errorf("draft task %s does not exist or is not owned by the current user token", publicTaskID),
 					"draft_task_not_found",
 					http.StatusBadRequest,
 				)

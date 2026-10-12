@@ -62,10 +62,11 @@ func TestResolveVolcArkDraftTaskReferencesMapsPublicTaskID(t *testing.T) {
 		UserId: 71,
 		PrivateData: model.TaskPrivateData{
 			UpstreamTaskID: "upstream-draft-1",
+			TokenId:        701,
 		},
 	}).Error)
 
-	newContext := func(userID int, taskID string) *gin.Context {
+	newContext := func(userID int, tokenID int, taskID string) *gin.Context {
 		recorder := httptest.NewRecorder()
 		ctx, _ := gin.CreateTestContext(recorder)
 		ctx.Request = httptest.NewRequest(http.MethodPost, relayconstant.OfficialVideoTaskPath, strings.NewReader(`{
@@ -78,11 +79,12 @@ func TestResolveVolcArkDraftTaskReferencesMapsPublicTaskID(t *testing.T) {
 		}`))
 		ctx.Request.Header.Set("Content-Type", "application/json")
 		ctx.Set("id", userID)
+		ctx.Set("token_id", tokenID)
 		return ctx
 	}
 
 	t.Run("rewrite owned task", func(t *testing.T) {
-		ctx := newContext(71, "cgt-draft-1")
+		ctx := newContext(71, 701, "cgt-draft-1")
 		require.Nil(t, resolveVolcArkDraftTaskReferences(ctx))
 		storage, err := common.GetBodyStorage(ctx)
 		require.NoError(t, err)
@@ -94,7 +96,15 @@ func TestResolveVolcArkDraftTaskReferencesMapsPublicTaskID(t *testing.T) {
 	})
 
 	t.Run("reject task owned by another user", func(t *testing.T) {
-		ctx := newContext(72, "cgt-draft-1")
+		ctx := newContext(72, 701, "cgt-draft-1")
+		taskErr := resolveVolcArkDraftTaskReferences(ctx)
+		require.NotNil(t, taskErr)
+		assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+		assert.Equal(t, "draft_task_not_found", taskErr.Code)
+	})
+
+	t.Run("reject task owned by another token", func(t *testing.T) {
+		ctx := newContext(71, 702, "cgt-draft-1")
 		taskErr := resolveVolcArkDraftTaskReferences(ctx)
 		require.NotNil(t, taskErr)
 		assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
