@@ -41,4 +41,10 @@ describe('channel type options for task plugin bind', () => {
       options.some((option) => option.value === CHANNEL_TYPE_TASK_PLUGIN)
     ).toBe(true)
   })
+
+  test('does not expose the retired ECloudDance channel', () => {
+    expect(CHANNEL_TYPE_OPTIONS.some((option) => option.value === 10022)).toBe(
+      false
+    )
+  })
 })

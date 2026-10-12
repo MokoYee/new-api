@@ -41,7 +41,6 @@ import (
 	taskbyteplusdance "github.com/QuantumNous/new-api/relay/channel/task/byteplusdance"
 	taskdoubao "github.com/QuantumNous/new-api/relay/channel/task/doubao"
 	taskdxseedance "github.com/QuantumNous/new-api/relay/channel/task/dxseedance"
-	taskeclouddance "github.com/QuantumNous/new-api/relay/channel/task/eclouddance"
 	taskGemini "github.com/QuantumNous/new-api/relay/channel/task/gemini"
 	taskgenericvideo "github.com/QuantumNous/new-api/relay/channel/task/genericvideo"
 	"github.com/QuantumNous/new-api/relay/channel/task/hailuo"
@@ -220,8 +219,6 @@ func GetLegacyTaskAdaptor(platform constant.TaskPlatform) channel.LegacyTaskAdap
 		return &taskturbovideo.TaskAdaptor{}
 	case constant.ChannelTypeVVDance:
 		return &taskvvdance.TaskAdaptor{}
-	case constant.ChannelTypeECloudDance:
-		return &taskeclouddance.TaskAdaptor{}
 	case constant.ChannelTypeBytePlusDance:
 		return &taskbyteplusdance.TaskAdaptor{}
 	case constant.ChannelTypeSeedanceBearer:

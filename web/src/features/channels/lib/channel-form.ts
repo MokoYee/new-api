@@ -480,7 +480,6 @@ export const channelFormSchema = z
         CHANNEL_TYPE_TASK_PLUGIN,
         10020,
         10021,
-        10022,
         10023,
         10024,
         10025,
@@ -544,79 +543,6 @@ export const channelFormSchema = z
           ctx,
           'asset_region',
           'Material Region must contain 1 to 63 lowercase letters, numbers, or hyphens'
-        )
-      }
-    }
-
-    if (data.type === 10022) {
-      const credentialFields = [
-        data.key?.trim(),
-        data.material_access_key?.trim(),
-        data.material_secret_key?.trim(),
-      ]
-      const providedCount = credentialFields.filter(Boolean).length
-      if (providedCount > 0 && providedCount < credentialFields.length) {
-        if (!credentialFields[0]) {
-          addRequiredIssue(ctx, 'key', 'Video API Key is required')
-        }
-        if (!credentialFields[1]) {
-          addRequiredIssue(
-            ctx,
-            'material_access_key',
-            'Material AccessKey is required'
-          )
-        }
-        if (!credentialFields[2]) {
-          addRequiredIssue(
-            ctx,
-            'material_secret_key',
-            'Material SecretKey is required'
-          )
-        }
-      }
-      if (data.multi_key_mode && data.multi_key_mode !== 'single') {
-        addRequiredIssue(
-          ctx,
-          'multi_key_mode',
-          'ECloudDance channels only support single credential mode'
-        )
-      }
-      if (
-        /[|\r\n]/.test(data.key || '') ||
-        /[|\r\n]/.test(data.material_access_key || '') ||
-        /[|\r\n]/.test(data.material_secret_key || '')
-      ) {
-        addRequiredIssue(
-          ctx,
-          'key',
-          'ECloudDance credentials cannot contain separators or line breaks'
-        )
-      }
-      if (!isOptionalHTTPSBaseURL(data.base_url)) {
-        addRequiredIssue(
-          ctx,
-          'base_url',
-          'Video API Base URL must be a valid HTTPS URL'
-        )
-      }
-      if (!normalizeBaseUrl(data.asset_base_url)) {
-        addRequiredIssue(
-          ctx,
-          'asset_base_url',
-          'Material Base URL is required for ECloudDance'
-        )
-      } else if (!isOptionalHTTPSOrigin(data.asset_base_url)) {
-        addRequiredIssue(
-          ctx,
-          'asset_base_url',
-          'Material Base URL must be an HTTPS origin without a path'
-        )
-      }
-      if (!/^[A-Za-z0-9._-]{1,128}$/.test(data.asset_pool_id?.trim() || '')) {
-        addRequiredIssue(
-          ctx,
-          'asset_pool_id',
-          'Material Pool ID must contain 1 to 128 letters, numbers, dots, underscores, or hyphens'
         )
       }
     }
@@ -1141,10 +1067,6 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
   if (formData.type === 10021 && formData.asset_region?.trim()) {
     settingObj.asset_region = formData.asset_region.trim()
   }
-  if (formData.type === 10022) {
-    settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)
-    settingObj.asset_pool_id = formData.asset_pool_id?.trim() || ''
-  }
   if (formData.type === 10023) {
     settingObj.asset_base_url = normalizeBaseUrl(formData.asset_base_url)
     settingObj.asset_region = formData.asset_region?.trim() || 'ap-southeast-1'
@@ -1349,7 +1271,7 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
   let key = formData.key
   if (formData.type === 10021) {
     key = `${formData.key.trim()}|${formData.api_secret?.trim() || ''}`
-  } else if (formData.type === 10022 || formData.type === 10023) {
+  } else if (formData.type === 10023) {
     key = `${formData.key.trim()}|${formData.material_access_key?.trim() || ''}|${formData.material_secret_key?.trim() || ''}`
   }
 
@@ -1433,7 +1355,7 @@ export function transformFormDataToUpdatePayload(
     if (formData.key?.trim() && formData.api_secret?.trim()) {
       payload.key = `${formData.key.trim()}|${formData.api_secret.trim()}`
     }
-  } else if (formData.type === 10022 || formData.type === 10023) {
+  } else if (formData.type === 10023) {
     if (
       formData.key?.trim() &&
       formData.material_access_key?.trim() &&

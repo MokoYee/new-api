@@ -166,7 +166,6 @@ func TestVideoMaterialSourceURLDownloadFailureRequiresExactUpstreamCode(t *testi
 		want bool
 	}{
 		{name: "ark download failure", code: "InvalidParameter.DownloadFailed", want: true},
-		{name: "ecloud download failure", code: "SOURCE_DOWNLOAD_FAILED", want: true},
 		{name: "permission denied", code: "Forbidden", want: false},
 		{name: "generic invalid parameter", code: "InvalidParameter", want: false},
 		{name: "empty code", code: "", want: false},

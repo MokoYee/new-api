@@ -354,6 +354,12 @@ func TestValidateChannelRejectsOversizedSingleGroup(t *testing.T) {
 	require.ErrorContains(t, validateChannel(channel, false), "单个渠道分组名称不能超过")
 }
 
+func TestValidateChannelRejectsRetiredECloudDance(t *testing.T) {
+	channel := &model.Channel{Type: constant.ChannelTypeECloudDance}
+
+	require.ErrorContains(t, validateChannel(channel, true), "ECloudDance 渠道已下线")
+}
+
 func TestValidateVVDanceChannel(t *testing.T) {
 	baseURL := "https://example.com"
 	valid := &model.Channel{

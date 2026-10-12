@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 export const SEEDANCE_CHANNEL_TYPES = {
   turboVideo: 10020,
   vvDance: 10021,
-  eCloudDance: 10022,
   bytePlusDance: 10023,
   seedanceBearer: 10025,
   aiPing: 10026,
@@ -87,20 +86,6 @@ const SEEDANCE_CHANNEL_EDITOR_CONFIGS: Record<
     usesCustomCredentialFields: true,
     keepsAssetFieldsEditableWhenSensitiveLocked: false,
     hidesAddMode: true,
-  },
-  [SEEDANCE_CHANNEL_TYPES.eCloudDance]: {
-    supportsMultiKeyAddMode: false,
-    usesCompositeCredential: true,
-    requiresApiSecret: false,
-    requiresMaterialCredential: true,
-    requiresAssetBaseUrl: true,
-    requiresAssetRegion: false,
-    requiresAssetProjectName: false,
-    requiresAssetPoolId: true,
-    usesCustomEndpointFields: true,
-    usesCustomCredentialFields: true,
-    keepsAssetFieldsEditableWhenSensitiveLocked: false,
-    hidesAddMode: false,
   },
   [SEEDANCE_CHANNEL_TYPES.bytePlusDance]: {
     supportsMultiKeyAddMode: false,

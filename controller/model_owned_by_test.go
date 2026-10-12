@@ -40,11 +40,6 @@ func TestChannelOwnerNameUsesAdaptorChannelName(t *testing.T) {
 			expected:    "azure",
 		},
 		{
-			name:        "seedance provider uses public protocol owner",
-			channelType: constant.ChannelTypeECloudDance,
-			expected:    string(constant.EndpointTypeSeedance),
-		},
-		{
 			name:        "byteplus provider uses public protocol owner",
 			channelType: constant.ChannelTypeBytePlusDance,
 			expected:    string(constant.EndpointTypeSeedance),

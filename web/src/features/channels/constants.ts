@@ -87,6 +87,8 @@ export const CHANNEL_TYPES = {
   10001: 'GenericVideo',
   10020: 'TurboVideo',
   10021: 'VVDanceVideo',
+  // Retired channel types remain named for historical records but are not
+  // exposed as selectable providers.
   10022: 'ECloudDance',
   10023: 'Ark Seedance',
   10025: 'Seedance',
@@ -193,7 +195,7 @@ export const CHANNEL_PROVIDER_PRESENTATION: Partial<
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [
   1, 14, 24, 33, 43, 3, 41, 17, 45, 25, 26, 23, 48, 60, 58, 59, 61, 42, 34, 20,
   4, 40, 27, 15, 46, 18, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 57, 22, 21, 44,
-  2, 5, 36, 50, 51, 52, 53, 54, 55, 56, 10001, 10020, 10021, 10022, 10023,
+  2, 5, 36, 50, 51, 52, 53, 54, 55, 56, 10001, 10020, 10021, 10023,
   10025, 10026, 10027, 10028,
 ]
 
@@ -202,14 +204,14 @@ export const CHANNEL_TYPE_OPTIONS: { value: number; label: string }[] = (() => {
   const seen = new Set<number>()
   for (const id of CHANNEL_TYPE_DISPLAY_ORDER) {
     const label = CHANNEL_TYPES[id as keyof typeof CHANNEL_TYPES]
-    if (label) {
+    if (label && id !== 10022) {
       ordered.push({ value: id, label })
       seen.add(id)
     }
   }
   for (const [key, label] of Object.entries(CHANNEL_TYPES)) {
     const id = Number(key)
-    if (id !== 0 && !seen.has(id)) {
+    if (id !== 0 && id !== 10022 && !seen.has(id)) {
       ordered.push({ value: id, label })
     }
   }

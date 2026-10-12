@@ -85,9 +85,6 @@ func videoMaterialSettingHasSensitiveChanges(channel *PatchChannel, origin *mode
 		case constant.ChannelTypeTurboVideo:
 			delete(setting, "asset_base_url")
 			delete(setting, "video_cdn_base_url")
-		case constant.ChannelTypeECloudDance:
-			delete(setting, "asset_base_url")
-			delete(setting, "asset_pool_id")
 		case constant.ChannelTypeBytePlusDance:
 			delete(setting, "asset_base_url")
 			delete(setting, "asset_region")

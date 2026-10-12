@@ -189,67 +189,6 @@ function TurboVideoEndpointFields(props: { sensitiveLocked: boolean }) {
   )
 }
 
-function ECloudDanceEndpointFields() {
-  const { t } = useTranslation()
-  const form = useFormContext<ChannelFormValues>()
-
-  return (
-    <>
-      <FormField
-        control={form.control}
-        name='base_url'
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel>{t('Video API Base URL *')}</FormLabel>
-            <FormControl>
-              <Input
-                placeholder='https://zhenze-huhehaote.cmecloud.cn/api/v3'
-                {...field}
-              />
-            </FormControl>
-            <FormDescription>
-              {t('Base URL for encrypted ECloudDance video task requests.')}
-            </FormDescription>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-      <FormField
-        control={form.control}
-        name='asset_base_url'
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel>{t('Material Base URL *')}</FormLabel>
-            <FormControl>
-              <Input placeholder='https://ecloud.10086.cn' {...field} />
-            </FormControl>
-            <FormDescription>
-              {t('Base URL for ECloudDance material group and asset requests.')}
-            </FormDescription>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-      <FormField
-        control={form.control}
-        name='asset_pool_id'
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel>{t('Material Pool ID *')}</FormLabel>
-            <FormControl>
-              <Input placeholder='CIDC-CORE-00' {...field} />
-            </FormControl>
-            <FormDescription>
-              {t('Pool ID sent with every ECloudDance material request.')}
-            </FormDescription>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
-    </>
-  )
-}
-
 function BytePlusDanceEndpointFields(props: { sensitiveLocked: boolean }) {
   const { t } = useTranslation()
   const form = useFormContext<ChannelFormValues>()
@@ -652,9 +591,6 @@ export function SeedanceEndpointFields(props: SeedanceEndpointFieldsProps) {
   if (props.channelType === SEEDANCE_CHANNEL_TYPES.turboVideo) {
     return <TurboVideoEndpointFields sensitiveLocked={props.sensitiveLocked} />
   }
-  if (props.channelType === SEEDANCE_CHANNEL_TYPES.eCloudDance) {
-    return <ECloudDanceEndpointFields />
-  }
   if (props.channelType === SEEDANCE_CHANNEL_TYPES.bytePlusDance) {
     return (
       <BytePlusDanceEndpointFields sensitiveLocked={props.sensitiveLocked} />
@@ -680,7 +616,6 @@ export function SeedanceCredentialFields(props: SeedanceCredentialFieldsProps) {
     return <VVDanceCredentialFields {...props} />
   }
   if (
-    props.channelType === SEEDANCE_CHANNEL_TYPES.eCloudDance ||
     props.channelType === SEEDANCE_CHANNEL_TYPES.bytePlusDance
   ) {
     return <MaterialBackedCredentialFields {...props} />

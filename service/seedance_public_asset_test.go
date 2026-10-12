@@ -41,7 +41,6 @@ func TestSeedancePublicAssetVerificationCapabilitiesAreExplicit(t *testing.T) {
 		{name: "BytePlus", adapter: bytePlusDanceVideoMaterialAdapter{}, supported: true},
 		{name: "SeedanceBearer", adapter: seedanceBearerVideoMaterialAdapter{}, supported: true},
 		{name: "Turbo", adapter: turboVideoMaterialAdapter{}},
-		{name: "ECloud", adapter: ecloudDanceVideoMaterialAdapter{}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

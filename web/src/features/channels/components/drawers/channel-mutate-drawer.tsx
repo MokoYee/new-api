@@ -994,18 +994,6 @@ export function ChannelMutateDrawer({
     }
 
     // Type 18 (Xunfei) - set default other (version)
-    if (currentType === SEEDANCE_CHANNEL_TYPES.eCloudDance) {
-      if (!form.getValues('base_url')) {
-        form.setValue('base_url', 'https://zhenze-huhehaote.cmecloud.cn/api/v3')
-      }
-      if (!form.getValues('asset_base_url')) {
-        form.setValue('asset_base_url', 'https://ecloud.10086.cn')
-      }
-      if (!form.getValues('asset_pool_id')) {
-        form.setValue('asset_pool_id', 'CIDC-CORE-00')
-      }
-    }
-
     if (currentType === SEEDANCE_CHANNEL_TYPES.bytePlusDance) {
       if (!form.getValues('base_url')) {
         form.setValue(

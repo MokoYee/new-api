@@ -728,10 +728,6 @@ func TestBytePlusAdapterIsRegisteredForUnifiedMaterialFlow(t *testing.T) {
 	assert.True(t, supportsGroupUpdate)
 	assert.True(t, supportsAssetUpdate)
 
-	_, ecloudSupportsGroupUpdate := videoMaterialAdapterForProvider(model.VideoAssetProviderECloudDance).(videoMaterialGroupUpdater)
-	_, ecloudSupportsAssetUpdate := videoMaterialAdapterForProvider(model.VideoAssetProviderECloudDance).(videoMaterialAssetUpdater)
-	assert.False(t, ecloudSupportsGroupUpdate)
-	assert.False(t, ecloudSupportsAssetUpdate)
 }
 
 func TestNormalizeUnifiedVideoMaterialProjectNameDefaultsOnlyWhenAbsent(t *testing.T) {

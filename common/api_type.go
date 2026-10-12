@@ -88,6 +88,11 @@ func ChannelType2APIType(channelType int) (int, bool) {
 		if channelType == constant.ChannelTypeTaskPlugin {
 			return -1, false
 		}
+		// ECloudDance has been retired. Keep its numeric type readable for
+		// historical records, but never fall back to the OpenAI adaptor.
+		if channelType == constant.ChannelTypeECloudDance {
+			return -1, false
+		}
 		return constant.APITypeOpenAI, false
 	}
 	return apiType, true

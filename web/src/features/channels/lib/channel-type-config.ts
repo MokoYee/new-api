@@ -194,16 +194,6 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       models: 'Seedance model IDs exposed by this channel',
     },
   },
-  10022: {
-    id: 10022,
-    name: CHANNEL_TYPES[10022],
-    icon: 'openai',
-    hints: {
-      baseUrl: 'ECloudDance video API base URL',
-      key: 'ECloudDance video API key and material credentials',
-      models: 'Seedance model IDs exposed by this channel',
-    },
-  },
   10023: {
     id: 10023,
     name: CHANNEL_TYPES[10023],

@@ -21,7 +21,6 @@ func TestPublicTaskPlatformHidesSeedanceAdapterType(t *testing.T) {
 		{name: "official", channelType: constant.ChannelTypeDoubaoVideo},
 		{name: "compatible", channelType: constant.ChannelTypeTurboVideo},
 		{name: "domestic adapter", channelType: constant.ChannelTypeVVDance},
-		{name: "cloud adapter", channelType: constant.ChannelTypeECloudDance},
 		{name: "byteplus adapter", channelType: constant.ChannelTypeBytePlusDance},
 		{name: "seedanceBearer adapter", channelType: constant.ChannelTypeSeedanceBearer},
 	}

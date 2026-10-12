@@ -17,7 +17,6 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	aipingpkg "github.com/QuantumNous/new-api/pkg/aiping"
 	byteplusdancepkg "github.com/QuantumNous/new-api/pkg/byteplusdance"
-	eclouddancepkg "github.com/QuantumNous/new-api/pkg/eclouddance"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	seedancebearerpkg "github.com/QuantumNous/new-api/pkg/seedancebearer"
 	vvdancepkg "github.com/QuantumNous/new-api/pkg/vvdance"
@@ -466,6 +465,9 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 	if channel == nil {
 		return fmt.Errorf("channel cannot be empty")
 	}
+	if channel.Type == constant.ChannelTypeECloudDance {
+		return fmt.Errorf("ECloudDance 渠道已下线")
+	}
 	if err := service.ValidateStatusCodeMapping(channel.GetStatusCodeMapping()); err != nil {
 		return fmt.Errorf("状态码映射格式错误：%s", err.Error())
 	}
@@ -512,25 +514,6 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 		}
 		if channel.ChannelInfo.IsMultiKey {
 			return fmt.Errorf("VVDance 不支持多密钥模式")
-		}
-	}
-	if channel.Type == constant.ChannelTypeECloudDance {
-		if channel.BaseURL == nil || strings.TrimRight(strings.TrimSpace(*channel.BaseURL), "/") == "" {
-			return fmt.Errorf("ECloudDance 视频 API 地址不能为空")
-		}
-		if _, err := eclouddancepkg.NormalizeHTTPSBaseURL(*channel.BaseURL); err != nil {
-			return fmt.Errorf("ECloudDance 视频 API 地址格式错误：%s", err.Error())
-		}
-		if err := validateECloudDanceMaterialSettings(channel); err != nil {
-			return err
-		}
-		if isAdd || strings.TrimSpace(channel.Key) != "" {
-			if _, err := eclouddancepkg.ParseCredentials(channel.Key); err != nil {
-				return fmt.Errorf("ECloudDance 凭证格式错误：%s", err.Error())
-			}
-		}
-		if channel.ChannelInfo.IsMultiKey {
-			return fmt.Errorf("ECloudDance 不支持多密钥模式")
 		}
 	}
 	if channel.Type == constant.ChannelTypeBytePlusDance {
@@ -655,20 +638,6 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 		}
 	}
 
-	return nil
-}
-
-func validateECloudDanceMaterialSettings(channel *model.Channel) error {
-	setting := channel.GetSetting()
-	if strings.TrimSpace(setting.AssetBaseURL) == "" {
-		return fmt.Errorf("ECloudDance 素材库地址不能为空")
-	}
-	if _, err := eclouddancepkg.NormalizeHTTPSOrigin(setting.AssetBaseURL); err != nil {
-		return fmt.Errorf("ECloudDance 素材库地址格式错误：%s", err.Error())
-	}
-	if err := eclouddancepkg.ValidateMaterialPoolID(setting.AssetPoolID); err != nil {
-		return fmt.Errorf("ECloudDance 素材池 ID 格式错误：%s", err.Error())
-	}
 	return nil
 }
 
@@ -809,7 +778,6 @@ func AddChannel(c *gin.Context) {
 		return
 	}
 	if (addChannelRequest.Channel.Type == constant.ChannelTypeVVDance ||
-		addChannelRequest.Channel.Type == constant.ChannelTypeECloudDance ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeBytePlusDance ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeSeedanceBearer ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeAIPing ||
@@ -1234,7 +1202,7 @@ func UpdateChannel(c *gin.Context) {
 		}
 	}
 	if _, settingProvided := requestData["setting"]; settingProvided &&
-		(channel.Type == constant.ChannelTypeTurboVideo || channel.Type == constant.ChannelTypeECloudDance ||
+		(channel.Type == constant.ChannelTypeTurboVideo ||
 			channel.Type == constant.ChannelTypeBytePlusDance || channel.Type == constant.ChannelTypeSeedanceBearer ||
 			channel.Type == constant.ChannelTypeDXSeedance || channel.Type == constant.ChannelTypeSophnet) && !typeProvided {
 		// 普通管理员只提交 setting 时，首次通用校验尚未继承渠道类型，
@@ -1252,12 +1220,6 @@ func UpdateChannel(c *gin.Context) {
 				"message": "TurboVideo 素材库地址不能为空",
 			})
 			return
-		}
-		if channel.Type == constant.ChannelTypeECloudDance {
-			if err := validateECloudDanceMaterialSettings(&channel.Channel); err != nil {
-				c.JSON(http.StatusOK, gin.H{"success": false, "message": err.Error()})
-				return
-			}
 		}
 		if channel.Type == constant.ChannelTypeBytePlusDance {
 			if err := validateBytePlusDanceMaterialSettings(&channel.Channel); err != nil {
@@ -1292,7 +1254,7 @@ func UpdateChannel(c *gin.Context) {
 
 	// Always copy the original ChannelInfo so that fields like IsMultiKey and MultiKeySize are retained.
 	channel.ChannelInfo = originChannel.ChannelInfo
-	if (originChannel.Type == constant.ChannelTypeVVDance || originChannel.Type == constant.ChannelTypeECloudDance ||
+	if (originChannel.Type == constant.ChannelTypeVVDance ||
 		originChannel.Type == constant.ChannelTypeBytePlusDance ||
 		originChannel.Type == constant.ChannelTypeSeedanceBearer || originChannel.Type == constant.ChannelTypeAIPing ||
 		originChannel.Type == constant.ChannelTypeDXSeedance || originChannel.Type == constant.ChannelTypeSophnet) &&
@@ -1330,25 +1292,6 @@ func UpdateChannel(c *gin.Context) {
 				"success": false,
 				"message": "VVDance 凭证格式错误：" + err.Error(),
 			})
-			return
-		}
-	}
-	if channel.Type == constant.ChannelTypeECloudDance {
-		hasKeyMode := channel.KeyMode != nil && strings.TrimSpace(*channel.KeyMode) != ""
-		hasMultiKeyMode := channel.MultiKeyMode != nil && strings.TrimSpace(*channel.MultiKeyMode) != "" && *channel.MultiKeyMode != "single"
-		if channel.ChannelInfo.IsMultiKey || hasKeyMode || hasMultiKeyMode {
-			c.JSON(http.StatusOK, gin.H{"success": false, "message": "ECloudDance 不支持多密钥或密钥追加模式"})
-			return
-		}
-		if strings.TrimSpace(channel.Key) == "" {
-			if originChannel.Type != constant.ChannelTypeECloudDance {
-				c.JSON(http.StatusOK, gin.H{"success": false, "message": "切换为 ECloudDance 渠道时必须同时填写视频 API Key、素材 AccessKey 和素材 SecretKey"})
-				return
-			}
-			channel.Key = originChannel.Key
-		}
-		if _, err := eclouddancepkg.ParseCredentials(channel.Key); err != nil {
-			c.JSON(http.StatusOK, gin.H{"success": false, "message": "ECloudDance 凭证格式错误：" + err.Error()})
 			return
 		}
 	}
