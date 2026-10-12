@@ -157,6 +157,13 @@ func (a *legacyTaskAdaptorBridge) ConfirmedMissingVideoAssetBindings(taskErr *ta
 	return nil
 }
 
+func (a *legacyTaskAdaptorBridge) RequiresVideoAssetLookup(taskErr *taskdto.TaskError) bool {
+	if classifier, ok := a.legacy.(relaychannel.VideoAssetErrorLookupClassifier); ok {
+		return classifier.RequiresVideoAssetLookup(taskErr)
+	}
+	return false
+}
+
 func (a *legacyTaskAdaptorBridge) TaskSubmitOutcomeUnknown(taskErr *taskdto.TaskError) bool {
 	if classifier, ok := a.legacy.(relaychannel.TaskSubmitOutcomeClassifier); ok {
 		return classifier.TaskSubmitOutcomeUnknown(taskErr)

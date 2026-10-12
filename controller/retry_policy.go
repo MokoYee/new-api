@@ -18,20 +18,21 @@ import (
 type RetryStopReason string
 
 const (
-	RetryStopNone                 RetryStopReason = ""
-	RetryStopClientAborted        RetryStopReason = "client_aborted"
-	RetryStopPayloadStarted       RetryStopReason = "payload_started"
-	RetryStopRealtimeEstablished  RetryStopReason = "realtime_established"
-	RetryStopSafetyBudgetExceeded RetryStopReason = "safety_budget_exceeded"
-	RetryStopAffinity             RetryStopReason = "channel_affinity"
-	RetryStopSpecificChannel      RetryStopReason = "specific_channel"
-	RetryStopRetryExhausted       RetryStopReason = "retry_exhausted"
-	RetryStopStatusNotConfigured  RetryStopReason = "status_not_configured"
-	RetryStopLocalError           RetryStopReason = "local_error"
-	RetryStopNoEligibleChannel    RetryStopReason = "no_eligible_channel"
-	RetryStopTaskSubmitAmbiguous  RetryStopReason = "task_submit_ambiguous_not_configured"
-	RetryStopVideoAssetRepaired   RetryStopReason = "video_asset_repair_retried"
-	RetryStopTaskAccepted         RetryStopReason = "task_already_accepted"
+	RetryStopNone                  RetryStopReason = ""
+	RetryStopClientAborted         RetryStopReason = "client_aborted"
+	RetryStopPayloadStarted        RetryStopReason = "payload_started"
+	RetryStopRealtimeEstablished   RetryStopReason = "realtime_established"
+	RetryStopSafetyBudgetExceeded  RetryStopReason = "safety_budget_exceeded"
+	RetryStopAffinity              RetryStopReason = "channel_affinity"
+	RetryStopSpecificChannel       RetryStopReason = "specific_channel"
+	RetryStopRetryExhausted        RetryStopReason = "retry_exhausted"
+	RetryStopStatusNotConfigured   RetryStopReason = "status_not_configured"
+	RetryStopLocalError            RetryStopReason = "local_error"
+	RetryStopNoEligibleChannel     RetryStopReason = "no_eligible_channel"
+	RetryStopTaskSubmitAmbiguous   RetryStopReason = "task_submit_ambiguous_not_configured"
+	RetryStopVideoAssetRepaired    RetryStopReason = "video_asset_repair_retried"
+	RetryStopVideoAssetUnconfirmed RetryStopReason = "video_asset_missing_unconfirmed"
+	RetryStopTaskAccepted          RetryStopReason = "task_already_accepted"
 )
 
 type RetryDecision struct {

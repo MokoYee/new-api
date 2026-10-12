@@ -70,7 +70,22 @@ func (a sophnetVideoMaterialAdapter) CreateAsset(ctx context.Context, channel *m
 }
 func (a sophnetVideoMaterialAdapter) RefreshAsset(ctx context.Context, channel *model.Channel, asset *model.VideoAsset) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
 	binding, adapterErr := a.bearer.RefreshAsset(ctx, channel, asset)
-	if adapterErr != nil || binding == nil {
+	if adapterErr != nil {
+		var envelope struct {
+			ResponseMetadata struct {
+				Action string `json:"Action"`
+				Error  *struct {
+					Code string `json:"Code"`
+				} `json:"Error"`
+			} `json:"ResponseMetadata"`
+		}
+		// WARNING: 空 404、权限错误和网关路由错误不能证明素材被回收，必须有 GetAsset 的结构化拒绝。
+		adapterErr.NotFound = adapterErr.StatusCode == http.StatusNotFound && !adapterErr.OutcomeUnknown &&
+			common.Unmarshal(adapterErr.ResponseBody, &envelope) == nil && envelope.ResponseMetadata.Action == "GetAsset" &&
+			envelope.ResponseMetadata.Error != nil && envelope.ResponseMetadata.Error.Code == "NotFound.asset_id"
+		return nil, adapterErr
+	}
+	if binding == nil {
 		return binding, adapterErr
 	}
 	var envelope seedanceBearerMaterialEnvelope

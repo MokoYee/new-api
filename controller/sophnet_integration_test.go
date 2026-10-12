@@ -26,6 +26,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -39,6 +40,10 @@ const (
 	sophnetTestGroupID   = "hbg-s7qxRbFxN9sa86ZifdCQ"
 	sophnetTestAssetID   = "hb-52snK7vjPaw9S55Oc4Xk"
 	sophnetMissingAsset  = "{\"error\":{\"code\":\"InvalidParameter\",\"message\":\"The parameter `content[1].image_url.url` specified in the request is not valid: The specified asset asset-does-not-exist-20991231 is not found. Request id: 021790241021697a71fb5caa63bcd7df8c9e328d4d305c2ec8644\",\"param\":\"content[1].image_url.url\",\"type\":\"BadRequest\"}}"
+	// 20261010 实测：已登记的 hb ID 被删除后，任务报错点名隐藏的 Ark ID；随机 hb ID 则返回无错误码的包装体。
+	sophnetDeletedAsset        = "{\"error\":{\"code\":\"InvalidParameter\",\"message\":\"The parameter `content[1].image_url.url` specified in the request is not valid: The specified asset asset-20261010190544-xfh99 is not found. Request id: 0217916303805734e2842eb712e854fa24899212a499930eab732\",\"param\":\"content[1].image_url.url\",\"type\":\"BadRequest\"}}"
+	sophnetWrappedMissingAsset = `{"error":{"code":"","message":"素材不存在或无权访问 (request id: 20261010110133275555696ZxmTWWcl)","type":"new_api_error"}}`
+	sophnetAssetNotFound       = `{"ResponseMetadata":{"Action":"GetAsset","Error":{"Code":"NotFound.asset_id","Data":{"__Message.parameter":"asset_id","__Message.resourceContent":"asset-20261010190544-xfh99","__Message.resourceType":"asset"},"Message":"The specified asset asset-20261010190544-xfh99 is not found."},"Region":"cn-beijing","RequestId":"20261010190618DFA4A62D051A55AB7D79","Service":"ark","Version":"2024-01-01"}}`
 )
 
 func TestSophnetMaterialIntegration(t *testing.T) {
@@ -326,6 +331,7 @@ func TestSophnetTaskContract(t *testing.T) {
 func TestSophnetMissingAssetClassification(t *testing.T) {
 	classifier := relay.GetTaskAdaptor(constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSophnet))).(interface {
 		ConfirmedMissingVideoAssetBindings(*dto.TaskError, map[string]string) map[string]string
+		RequiresVideoAssetLookup(*dto.TaskError) bool
 	})
 	bindings := map[string]string{"asset-public": "asset-does-not-exist-20991231"}
 	for _, test := range []struct {
@@ -333,13 +339,19 @@ func TestSophnetMissingAssetClassification(t *testing.T) {
 		status int
 		body   string
 		match  bool
+		lookup bool
 	}{
-		{name: "真实拒绝报文", status: 400, body: sophnetMissingAsset, match: true},
+		{name: "真实拒绝报文", status: 400, body: sophnetMissingAsset, match: true, lookup: true},
+		{name: "隐藏ArkID不能直接修复", status: 400, body: sophnetDeletedAsset, lookup: true},
+		{name: "包装错误不能直接修复", status: 400, body: sophnetWrappedMissingAsset, lookup: true},
+		{name: "权限拒绝不能查证重传", status: 403, body: sophnetWrappedMissingAsset},
+		{name: "相似文案不能查证重传", status: 400, body: strings.ReplaceAll(sophnetWrappedMissingAsset, "素材不存在或无权访问", "素材审核失败")},
+		{name: "额度耗尽不能查证重传", status: 422, body: `{"status":43008,"message":"该 apikey 本周期配额已用尽","result":null,"error":{"code":"APIKEY_QUOTA_EXCEEDED"}}`},
 		{name: "未知结果", status: 500, body: sophnetMissingAsset},
 		{name: "空拒绝体", status: 404},
 		{name: "模糊错误码", status: 400, body: strings.ReplaceAll(sophnetMissingAsset, "InvalidParameter", "InvalidParameter.Other")},
 		{name: "参数不一致", status: 400, body: strings.ReplaceAll(sophnetMissingAsset, `"param":"content[1].image_url.url"`, `"param":"content[0].image_url.url"`)},
-		{name: "素材 ID 子串", status: 400, body: strings.ReplaceAll(sophnetMissingAsset, "asset-does-not-exist-20991231", "asset-does-not-exist-20991231-more")},
+		{name: "素材 ID 子串", status: 400, body: strings.ReplaceAll(sophnetMissingAsset, "asset-does-not-exist-20991231", "asset-does-not-exist-20991231-more"), lookup: true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			matched := classifier.ConfirmedMissingVideoAssetBindings(&dto.TaskError{Code: "fail_to_fetch_task", StatusCode: test.status, Message: test.body}, bindings)
@@ -348,12 +360,101 @@ func TestSophnetMissingAssetClassification(t *testing.T) {
 			} else {
 				assert.Empty(t, matched)
 			}
+			assert.Equal(t, test.lookup, classifier.RequiresVideoAssetLookup(&dto.TaskError{Code: "fail_to_fetch_task", StatusCode: test.status, Message: test.body}))
+		})
+	}
+}
+
+// TestSophnetAssetLookupSafety 验证候选拒绝只核查一次，未确认删除时不创建素材、不重放任务。
+func TestSophnetAssetLookupSafety(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		status      int
+		body        string
+		checkFailed bool
+	}{
+		{name: "素材仍存在", status: 200, body: `{"Result":{"Id":"hb-existing","Status":"Active"}}`},
+		{name: "无权限", status: 403, body: sophnetAssetNotFound, checkFailed: true},
+		{name: "空404", status: 404, checkFailed: true},
+		{name: "路由404", status: 404, body: `{"ResponseMetadata":{"Action":"GetAsset","Error":{"Code":"NotFound.route"}}}`, checkFailed: true},
+		{name: "其他操作的404", status: 404, body: strings.ReplaceAll(sophnetAssetNotFound, "GetAsset", "DeleteAsset"), checkFailed: true},
+		{name: "服务端错误", status: 500, body: sophnetAssetNotFound, checkFailed: true},
+		{name: "成功体缺少素材", status: 200, body: `{}`, checkFailed: true},
+		{name: "返回另一个素材", status: 200, body: `{"Result":{"Id":"hb-other","Status":"Active"}}`, checkFailed: true},
+		{name: "缺少明确状态", status: 200, body: `{"Result":{"Id":"hb-existing"}}`, checkFailed: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setupVideoAssetResolveTestDB(t)
+			var queries, writes atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("Action") != "GetAsset" {
+					writes.Add(1)
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				queries.Add(1)
+				assert.Equal(t, sophnetTestAssetPath, r.URL.Path)
+				assert.Equal(t, "Bearer test-key", r.Header.Get("Authorization"))
+				w.WriteHeader(test.status)
+				_, _ = io.WriteString(w, test.body)
+			}))
+			t.Cleanup(server.Close)
+			aipTestClient(t, server)
+			channel := &model.Channel{Id: 703, Type: constant.ChannelTypeSophnet, Key: "test-key", Status: common.ChannelStatusEnabled, BaseURL: common.GetPointer(server.URL)}
+			require.NoError(t, model.DB.Create(channel).Error)
+			ctx := aipContext(720, "default")
+			ctx.Set("channel_type", constant.ChannelTypeSophnet)
+			info := &relaycommon.RelayInfo{
+				ChannelMeta: &relaycommon.ChannelMeta{ChannelType: channel.Type, ChannelId: channel.Id, ChannelBaseUrl: server.URL, ApiKey: channel.Key},
+				TaskRelayInfo: &relaycommon.TaskRelayInfo{
+					VideoAssetRepairOriginalBody:   []byte(`{"model":"sophvideo-2.0"}`),
+					VideoAssetRepairBindings:       map[string]string{"asset-public": "hb-existing"},
+					VideoAssetRepairTargetChannel:  channel.Id,
+					VideoAssetRepairTargetProvider: model.VideoAssetProviderSophnet,
+				},
+			}
+			taskErr := &dto.TaskError{Code: "fail_to_fetch_task", StatusCode: 400, Message: sophnetWrappedMissingAsset}
+			retry, repairErr := retryVideoAssetMapping(ctx, info, taskErr)
+			assert.False(t, retry)
+			if test.checkFailed {
+				require.NotNil(t, repairErr)
+				assert.Equal(t, "asset_repair_check_failed", repairErr.Code)
+			} else {
+				assert.Nil(t, repairErr)
+			}
+			decision := decideTaskRetry(ctx, info, taskErr, 2)
+			assert.False(t, decision.WillRetry)
+			assert.Equal(t, RetryStopVideoAssetUnconfirmed, decision.StopReason)
+			retry, repairErr = retryVideoAssetMapping(ctx, info, taskErr)
+			assert.False(t, retry)
+			assert.Nil(t, repairErr)
+			assert.EqualValues(t, 1, queries.Load())
+			assert.Zero(t, writes.Load())
 		})
 	}
 }
 
 // TestSophnetRepairReplayBilling 验证真实任务提交链路只修复一次，平台任务 ID 和扣费保持一致。
 func TestSophnetRepairReplayBilling(t *testing.T) {
+	for _, rejection := range []struct {
+		name   string
+		body   string
+		cached bool
+	}{
+		{name: "原协议点名私有绑定", body: strings.ReplaceAll(sophnetMissingAsset, "asset-does-not-exist-20991231", sophnetTestAssetID)},
+		{name: "隐藏ArkID需要查询确认", body: sophnetDeletedAsset},
+		{name: "无错误码包装需要查询确认", body: sophnetWrappedMissingAsset},
+		{name: "跨Token缓存绑定删除", body: sophnetDeletedAsset, cached: true},
+	} {
+		t.Run(rejection.name, func(t *testing.T) {
+			testSophnetRepairReplayBilling(t, rejection.body, rejection.cached)
+		})
+	}
+}
+
+// testSophnetRepairReplayBilling 在同一账务夹具中覆盖直接拒绝和需要二次查询的拒绝。
+func testSophnetRepairReplayBilling(t *testing.T, rejection string, cached bool) {
+	t.Helper()
 	if dsn := os.Getenv("TEST_POSTGRES_DSN"); dsn != "" {
 		modelManagementDB(t, "postgres", dsn)
 	} else {
@@ -372,6 +473,8 @@ func TestSophnetRepairReplayBilling(t *testing.T) {
 	// 主动配置这些响应可重试，验证适配器的未知结果保护优先于管理员通用策略。
 	operation_setting.AutomaticTaskRetryStatusCodeRanges = []operation_setting.StatusCodeRange{{Start: 200, End: 599}}
 	t.Cleanup(func() {
+		// 余额恢复发生在退款事务提交后，缓存收尾仍可能运行；等待后台任务退出后才能恢复全局配置。
+		require.Eventually(t, func() bool { return gopool.WorkerCount() == 0 }, 5*time.Second, 10*time.Millisecond, "等待异步退款完成")
 		common.BatchUpdateEnabled, common.RedisEnabled, common.LogConsumeEnabled = previousBatch, previousRedis, previousLogs
 		common.RetryTimes = previousRetryTimes
 		operation_setting.AutomaticTaskRetryStatusCodeRanges = previousRetryRanges
@@ -382,9 +485,10 @@ func TestSophnetRepairReplayBilling(t *testing.T) {
 		map[string]string{modelName: billing_setting.BillingModeTieredExpr},
 		map[string]string{modelName: `tier("base", c * 0.04)`},
 	)
-	var submits, creates atomic.Int32
+	var submits, creates, queries atomic.Int32
 	var rejectStatus atomic.Int32
 	var rejectReplay atomic.Bool
+	var seedCachedBinding atomic.Bool
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		assert.Equal(t, "Bearer test-key", r.Header.Get("Authorization"))
@@ -392,6 +496,9 @@ func TestSophnetRepairReplayBilling(t *testing.T) {
 			body, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
 			attempt := submits.Add(1)
+			if gjson.GetBytes(body, "content.2.image_url.url").Exists() {
+				assert.Equal(t, "asset://hb-healthy", gjson.GetBytes(body, "content.2.image_url.url").String())
+			}
 			if status := rejectStatus.Load(); status != 0 {
 				w.WriteHeader(int(status))
 				_, _ = io.WriteString(w, `{"error":null}`)
@@ -400,7 +507,7 @@ func TestSophnetRepairReplayBilling(t *testing.T) {
 			if attempt == 1 {
 				assert.Equal(t, "asset://"+sophnetTestAssetID, gjson.GetBytes(body, "content.1.image_url.url").String())
 				w.WriteHeader(http.StatusBadRequest)
-				_, _ = io.WriteString(w, strings.ReplaceAll(sophnetMissingAsset, "asset-does-not-exist-20991231", sophnetTestAssetID))
+				_, _ = io.WriteString(w, rejection)
 				return
 			}
 			assert.Equal(t, "asset://hb-repaired", gjson.GetBytes(body, "content.1.image_url.url").String())
@@ -418,9 +525,36 @@ func TestSophnetRepairReplayBilling(t *testing.T) {
 		case "CreateAssetGroup":
 			_, _ = io.WriteString(w, `{"Result":{"Id":"hbg-fallback"}}`)
 		case "CreateAsset":
+			var request struct {
+				URL string `json:"URL"`
+			}
+			require.NoError(t, common.DecodeJson(r.Body, &request))
+			assert.Equal(t, "https://source.example/reference.jpg", request.URL)
 			creates.Add(1)
+			if seedCachedBinding.Load() {
+				_, _ = fmt.Fprintf(w, `{"Result":{"Id":%q}}`, sophnetTestAssetID)
+				return
+			}
 			_, _ = io.WriteString(w, `{"Result":{"Id":"hb-repaired"}}`)
 		case "GetAsset":
+			queries.Add(1)
+			var request struct {
+				ID string `json:"Id"`
+			}
+			require.NoError(t, common.DecodeJson(r.Body, &request))
+			if request.ID == "hb-healthy" {
+				_, _ = io.WriteString(w, `{"Result":{"Id":"hb-healthy","Status":"Active"}}`)
+				return
+			}
+			if request.ID == sophnetTestAssetID {
+				if seedCachedBinding.Load() || submits.Load() == 0 {
+					_, _ = fmt.Fprintf(w, `{"Result":{"Id":%q,"Status":"Active"}}`, sophnetTestAssetID)
+					return
+				}
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, sophnetAssetNotFound)
+				return
+			}
 			_, _ = io.WriteString(w, `{"Result":{"Id":"hb-repaired","Status":"Active"}}`)
 		default:
 			t.Errorf("unexpected material action: %s", r.URL.Query().Get("Action"))
@@ -436,13 +570,32 @@ func TestSophnetRepairReplayBilling(t *testing.T) {
 	require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: modelName, ChannelId: channel.Id, Enabled: true, Priority: &priority, Weight: weight}).Error)
 	require.NoError(t, model.DB.Create(&model.User{Id: 7, Username: "sophnet-user", Status: common.UserStatusEnabled, Quota: initialQuota, Group: "default"}).Error)
 	require.NoError(t, model.DB.Create(&model.Token{Id: 720, UserId: 7, Key: "sophnet-token", Status: common.TokenStatusEnabled, RemainQuota: initialQuota}).Error)
-	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{PublicAssetID: "asset-public", UserID: 7, TokenID: 720, ChannelID: channel.Id,
+	sourceToken := 720
+	if cached {
+		sourceToken = 721
+	}
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{PublicAssetID: "asset-public", UserID: 7, TokenID: sourceToken, ChannelID: channel.Id,
 		Provider: model.VideoAssetProviderSophnet, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
 		SourceURL: "https://source.example/reference.jpg", UpstreamAssetID: sophnetTestAssetID, UpstreamAssetURL: "asset://" + sophnetTestAssetID}))
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{PublicAssetID: "asset-healthy", UserID: 7, TokenID: 720, ChannelID: channel.Id,
+		Provider: model.VideoAssetProviderSophnet, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+		SourceURL: "https://source.example/healthy.jpg", UpstreamAssetID: "hb-healthy", UpstreamAssetURL: "asset://hb-healthy"}))
+	if cached {
+		source, found, err := model.GetVideoAssetByTokenAndPublicID(sourceToken, "asset-public")
+		require.NoError(t, err)
+		require.True(t, found)
+		seedCachedBinding.Store(true)
+		bindings, transferErr := service.ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 720, channel.Id, []*model.VideoAsset{source}, "seed-cached-binding")
+		require.Nil(t, transferErr)
+		assert.Equal(t, "asset://"+sophnetTestAssetID, bindings["asset-public"])
+		seedCachedBinding.Store(false)
+		creates.Store(0)
+		queries.Store(0)
+	}
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, relayconstant.OfficialVideoTaskPath,
-		strings.NewReader(`{"model":"sophvideo-2.0","content":[{"type":"text","text":"test"},{"type":"image_url","image_url":{"url":"asset://asset-public"}}],"duration":5}`))
+		strings.NewReader(`{"model":"sophvideo-2.0","content":[{"type":"text","text":"test"},{"type":"image_url","image_url":{"url":"asset://asset-public"},"role":"first_frame"},{"type":"image_url","image_url":{"url":"asset://asset-healthy"},"role":"last_frame"}],"duration":5}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Set(common.RequestIdKey, "req-sophnet-repair")
 	c.Set("id", 7)
@@ -464,6 +617,27 @@ func TestSophnetRepairReplayBilling(t *testing.T) {
 	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
 	assert.EqualValues(t, 2, submits.Load())
 	assert.EqualValues(t, 1, creates.Load())
+	asset, found, err := model.GetVideoAssetByTokenAndPublicID(sourceToken, "asset-public")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "asset-public", asset.PublicAssetID)
+	if cached {
+		assert.Equal(t, sophnetTestAssetID, asset.UpstreamAssetID)
+		var binding model.VideoAssetBinding
+		require.NoError(t, model.DB.Where("source_asset_id = ? AND target_token_id = ?", "asset-public", 720).First(&binding).Error)
+		assert.Equal(t, "hb-repaired", binding.UpstreamAssetID)
+		assert.Equal(t, model.VideoAssetBindingStatusActive, binding.Status)
+	} else {
+		assert.Equal(t, "hb-repaired", asset.UpstreamAssetID)
+		assert.Positive(t, asset.BindingVersion)
+	}
+	assert.Equal(t, "https://source.example/reference.jpg", asset.SourceURL)
+	assert.Equal(t, model.VideoAssetStatusCompleted, asset.Status)
+	healthy, found, err := model.GetVideoAssetByTokenAndPublicID(720, "asset-healthy")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "hb-healthy", healthy.UpstreamAssetID)
+	assert.Equal(t, model.VideoAssetStatusCompleted, healthy.Status)
 	publicID := gjson.GetBytes(recorder.Body.Bytes(), "id").String()
 	assert.True(t, strings.HasPrefix(publicID, "task_"))
 	assert.NotContains(t, recorder.Body.String(), "6OrUKq7rn5ptdMHgL4N5i")
@@ -484,6 +658,22 @@ func TestSophnetRepairReplayBilling(t *testing.T) {
 	require.NoError(t, model.DB.First(&token, 720).Error)
 	assert.Equal(t, initialQuota-logs[0].Quota, token.RemainQuota)
 	assert.Equal(t, logs[0].Quota, token.UsedQuota)
+
+	// 后续请求继续使用原平台 ID，复用持久化的新绑定；跨 Token 保留既有校验，不能再次登记。
+	reuseContext := aipContext(720, "default")
+	reuseContext.Request = httptest.NewRequest(http.MethodPost, relayconstant.OfficialVideoTaskPath,
+		strings.NewReader(`{"model":"sophvideo-2.0","content":[{"type":"image_url","image_url":{"url":"asset://asset-public"}}],"duration":5}`))
+	reuseContext.Request.Header.Set("Content-Type", "application/json")
+	beforeQueries := queries.Load()
+	reuseInfo := &relaycommon.RelayInfo{OriginModelName: modelName}
+	require.Nil(t, resolveVideoAssetsForTask(reuseContext, reuseInfo))
+	reusedBody, err := io.ReadAll(reuseContext.Request.Body)
+	require.NoError(t, err)
+	assert.Equal(t, "asset://hb-repaired", gjson.GetBytes(reusedBody, "content.0.image_url.url").String())
+	if !cached {
+		assert.Equal(t, beforeQueries, queries.Load())
+	}
+	assert.EqualValues(t, 1, creates.Load())
 
 	// WARNING: 修复后的第二次提交仍被拒绝时必须停止补传，失败预扣由共享账务异步退回。
 	rejectReplay.Store(true)

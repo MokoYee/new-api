@@ -134,6 +134,12 @@ type VideoAssetErrorClassifier interface {
 	ConfirmedMissingVideoAssetBindings(taskErr *taskdto.TaskError, bindings map[string]string) map[string]string
 }
 
+// VideoAssetErrorLookupClassifier 标记任务已明确拒绝，但错误不能直接定位私有素材绑定的情况。
+// 统一层必须通过素材适配器逐项确认 NotFound，不能把候选拒绝直接当作失效证据。
+type VideoAssetErrorLookupClassifier interface {
+	RequiresVideoAssetLookup(taskErr *taskdto.TaskError) bool
+}
+
 // TaskSubmitOutcomeClassifier 允许适配器标记无法确认受理状态的提交失败，统一层禁止重放。
 type TaskSubmitOutcomeClassifier interface {
 	TaskSubmitOutcomeUnknown(taskErr *taskdto.TaskError) bool

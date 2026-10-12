@@ -1211,6 +1211,21 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 	adaptor.Init(info)
 	missingBindings := classifier.ConfirmedMissingVideoAssetBindings(taskErr, taskInfo.VideoAssetRepairBindings)
 	if len(missingBindings) == 0 {
+		lookupClassifier, supported := adaptor.(relaychannel.VideoAssetErrorLookupClassifier)
+		if supported && lookupClassifier.RequiresVideoAssetLookup(taskErr) {
+			// 模糊拒绝只触发一次只读核查；无确认结果时禁止普通重试再次提交同一素材。
+			taskInfo.VideoAssetRepairTried = true
+			var lookupErr *service.UnifiedVideoMaterialError
+			missingBindings, lookupErr = service.ConfirmMissingUnifiedVideoAssetBindingsForTask(
+				c.Request.Context(), taskInfo.VideoAssetRepairTargetChannel, taskInfo.VideoAssetRepairTargetProvider,
+				taskInfo.VideoAssetRepairBindings, c.GetString(common.RequestIdKey),
+			)
+			if lookupErr != nil {
+				return false, service.TaskErrorWrapperLocal(lookupErr, lookupErr.Code, lookupErr.StatusCode)
+			}
+		}
+	}
+	if len(missingBindings) == 0 {
 		return false, nil
 	}
 
@@ -1512,6 +1527,10 @@ func decideTaskRetry(c *gin.Context, info *relaycommon.RelayInfo, taskErr *taskd
 	// 插件已受理或已经返回流内容时，不得再次提交并产生重复任务。
 	if taskErr != nil && taskErr.NoRetry {
 		return RetryDecision{StopReason: RetryStopTaskAccepted, UpstreamStatusCode: taskErr.StatusCode}
+	}
+	if taskErr != nil && info != nil && info.TaskRelayInfo != nil &&
+		info.TaskRelayInfo.VideoAssetRepairTried && !info.TaskRelayInfo.VideoAssetRepairRetried {
+		return RetryDecision{StopReason: RetryStopVideoAssetUnconfirmed, UpstreamStatusCode: taskErr.StatusCode}
 	}
 	safetyEnabled, payloadStarted, elapsed, maxElapsed := retryPolicySafetyInput(c, info)
 	statusCode := 0

@@ -19,6 +19,15 @@ import (
 
 const taskPath = "/api/open-apis/projects/easyllms/videogenerator/volces/tasks/"
 
+type taskErrorEnvelope struct {
+	Error *struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+		Param   string `json:"param,omitempty"`
+		Type    string `json:"type,omitempty"`
+	} `json:"error"`
+}
+
 // TaskAdaptor 将 Sophnet 的私有路径和异常响应接入统一任务、计费及退款生命周期。
 type TaskAdaptor struct{ seedancebearer.TaskAdaptor }
 
@@ -42,14 +51,9 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, bod
 	if len(data) > 8<<20 {
 		return nil, fmt.Errorf("upstream error response exceeds size limit")
 	}
-	var envelope struct {
-		Error *struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-		} `json:"error"`
-	}
+	var envelope taskErrorEnvelope
 	if common.Unmarshal(data, &envelope) != nil || envelope.Error == nil ||
-		strings.TrimSpace(envelope.Error.Code) == "" || strings.TrimSpace(envelope.Error.Message) == "" ||
+		strings.TrimSpace(envelope.Error.Message) == "" ||
 		response.StatusCode >= http.StatusInternalServerError {
 		normalized := struct {
 			Error struct {
@@ -60,6 +64,13 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, bod
 		normalized.Error.Code = "upstream_task_error"
 		normalized.Error.Message = "The upstream video task request failed."
 		data, err = common.Marshal(normalized)
+		if err != nil {
+			return nil, fmt.Errorf("normalize upstream task error: %w", err)
+		}
+	} else if strings.TrimSpace(envelope.Error.Code) == "" {
+		// 上游包装体会丢失错误码；补稳定码但保留原因，供只读查询确认素材状态。
+		envelope.Error.Code = "upstream_task_error"
+		data, err = common.Marshal(envelope)
 		if err != nil {
 			return nil, fmt.Errorf("normalize upstream task error: %w", err)
 		}
@@ -100,6 +111,7 @@ func (a *TaskAdaptor) ParseTaskResult(body []byte) (*relaycommon.TaskInfo, error
 }
 
 var assetParameterPattern = regexp.MustCompile(`^content\[[0-9]+\]\.(image_url|video_url|audio_url)\.url$`)
+var wrappedAssetErrorPattern = regexp.MustCompile(`^素材不存在或无权访问 \(request id: [A-Za-z0-9_-]+\)$`)
 
 // TaskSubmitOutcomeUnknown 阻止网络失败、残缺成功体和服务端错误落入普通任务重试。
 // WARNING: HTTP 500 的 error=null 无法证明任务未受理，不能依赖管理员的通用重试配置重放。
@@ -123,28 +135,8 @@ func (*TaskAdaptor) TaskSubmitOutcomeUnknown(taskErr *dto.TaskError) bool {
 // ConfirmedMissingVideoAssetBindings 仅接受 20260924 报告的精确拒绝协议，并匹配本次私有绑定。
 // 统一层负责租约、补传和最多一次任务重放，适配器不能从模糊文案推断失效素材。
 func (*TaskAdaptor) ConfirmedMissingVideoAssetBindings(taskErr *dto.TaskError, bindings map[string]string) map[string]string {
-	if taskErr == nil || taskErr.StatusCode != http.StatusBadRequest || taskErr.Code != "fail_to_fetch_task" {
-		return nil
-	}
-	var envelope struct {
-		Error struct {
-			Code    string `json:"code"`
-			Message string `json:"message"`
-			Param   string `json:"param"`
-			Type    string `json:"type"`
-		} `json:"error"`
-	}
-	if common.UnmarshalJsonStr(taskErr.Message, &envelope) != nil || envelope.Error.Code != "InvalidParameter" ||
-		envelope.Error.Type != "BadRequest" || !assetParameterPattern.MatchString(envelope.Error.Param) {
-		return nil
-	}
-	prefix := "The parameter `" + envelope.Error.Param + "` specified in the request is not valid: The specified asset "
-	remainder, ok := strings.CutPrefix(envelope.Error.Message, prefix)
-	if !ok {
-		return nil
-	}
-	assetID, requestID, ok := strings.Cut(remainder, " is not found. Request id: ")
-	if !ok || strings.TrimSpace(requestID) == "" {
+	assetID := missingVideoAssetID(taskErr)
+	if assetID == "" {
 		return nil
 	}
 	matched := make(map[string]string)
@@ -157,6 +149,42 @@ func (*TaskAdaptor) ConfirmedMissingVideoAssetBindings(taskErr *dto.TaskError, b
 		return nil
 	}
 	return matched
+}
+
+// RequiresVideoAssetLookup 只接受实测的拒绝形态；隐藏 Ark ID 和无权限歧义均不能直接触发重传。
+func (*TaskAdaptor) RequiresVideoAssetLookup(taskErr *dto.TaskError) bool {
+	if missingVideoAssetID(taskErr) != "" {
+		return true
+	}
+	if taskErr == nil || taskErr.StatusCode != http.StatusBadRequest || taskErr.Code != "fail_to_fetch_task" {
+		return false
+	}
+	var envelope taskErrorEnvelope
+	return common.UnmarshalJsonStr(taskErr.Message, &envelope) == nil && envelope.Error != nil &&
+		(envelope.Error.Code == "" || envelope.Error.Code == "upstream_task_error") &&
+		envelope.Error.Type == "new_api_error" && wrappedAssetErrorPattern.MatchString(envelope.Error.Message)
+}
+
+// missingVideoAssetID 从精确 Ark 拒绝协议提取点名的 ID，不能假定它等于 Sophnet 的 hb 私有绑定。
+func missingVideoAssetID(taskErr *dto.TaskError) string {
+	if taskErr == nil || taskErr.StatusCode != http.StatusBadRequest || taskErr.Code != "fail_to_fetch_task" {
+		return ""
+	}
+	var envelope taskErrorEnvelope
+	if common.UnmarshalJsonStr(taskErr.Message, &envelope) != nil || envelope.Error == nil || envelope.Error.Code != "InvalidParameter" ||
+		envelope.Error.Type != "BadRequest" || !assetParameterPattern.MatchString(envelope.Error.Param) {
+		return ""
+	}
+	prefix := "The parameter `" + envelope.Error.Param + "` specified in the request is not valid: The specified asset "
+	remainder, ok := strings.CutPrefix(envelope.Error.Message, prefix)
+	if !ok {
+		return ""
+	}
+	assetID, requestID, ok := strings.Cut(remainder, " is not found. Request id: ")
+	if !ok || strings.TrimSpace(requestID) == "" || strings.TrimSpace(assetID) == "" {
+		return ""
+	}
+	return assetID
 }
 
 func (*TaskAdaptor) MatchesTaskModel(name string) bool {

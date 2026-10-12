@@ -16,6 +16,7 @@ import (
 const (
 	unifiedVideoAssetRepairLeaseDuration = 60 * time.Second
 	unifiedVideoAssetRepairCreateTimeout = 45 * time.Second
+	unifiedVideoAssetRepairLookupTimeout = 45 * time.Second
 	unifiedVideoAssetRepairWaitTimeout   = 10 * time.Second
 	unifiedVideoAssetRepairPollTimeout   = 15 * time.Second
 	unifiedVideoAssetRepairPollInterval  = 300 * time.Millisecond
@@ -35,6 +36,52 @@ type unifiedVideoAssetRepairLog struct {
 	NewAssetID      string `json:"new_upstream_asset_id,omitempty"`
 	Result          string `json:"result"`
 	Error           string `json:"error,omitempty"`
+}
+
+// ConfirmMissingUnifiedVideoAssetBindingsForTask 只读核查本次已经解析、授权并提交的目标库绑定。
+// 查询错误或不完整响应会阻断恢复，只有适配器确认 NotFound 的绑定才进入既有租约修复流程。
+func ConfirmMissingUnifiedVideoAssetBindingsForTask(ctx context.Context, targetChannelID int, expectedProvider string, bindings map[string]string, requestID string) (map[string]string, *UnifiedVideoMaterialError) {
+	if targetChannelID <= 0 || expectedProvider == "" || len(bindings) == 0 || len(bindings) > maxUnifiedVideoAssetRepairsPerTask {
+		return nil, invalidUnifiedVideoMaterialRequest(fmt.Errorf("invalid task asset lookup request"))
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if requestIDFromContext(ctx) == "" && requestID != "" {
+		ctx = context.WithValue(ctx, common.RequestIdKey, requestID)
+	}
+	ctx, cancel := context.WithTimeout(ctx, unifiedVideoAssetRepairLookupTimeout)
+	defer cancel()
+	ctx = WithUnifiedVideoMaterialUpstreamLogging(ctx, "CheckAsset")
+	channel, err := model.GetChannelById(targetChannelID, true)
+	if err != nil || channel == nil || channel.ChannelInfo.IsMultiKey {
+		return nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel is currently unavailable.", http.StatusConflict, err)
+	}
+	adapter := videoMaterialAdapterForChannel(channel)
+	if adapter == nil || adapter.Provider() != expectedProvider {
+		return nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel configuration has changed.", http.StatusConflict, nil)
+	}
+	if err := adapter.ValidateChannel(channel); err != nil {
+		return nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel is currently unavailable.", http.StatusConflict, err)
+	}
+	missing := make(map[string]string)
+	for publicID, upstreamID := range bindings {
+		if model.NormalizeVideoAssetID(publicID) == "" || model.NormalizeVideoAssetID(upstreamID) == "" {
+			return nil, invalidUnifiedVideoMaterialRequest(fmt.Errorf("invalid task asset lookup binding"))
+		}
+		binding, adapterErr := adapter.RefreshAsset(ctx, channel, &model.VideoAsset{UpstreamAssetID: upstreamID})
+		if adapterErr != nil {
+			if !adapterErr.NotFound || adapterErr.OutcomeUnknown {
+				return nil, newUnifiedVideoMaterialError("asset_repair_check_failed", "The asset state could not be confirmed. Please try again later.", http.StatusBadGateway, adapterErr)
+			}
+			missing[publicID] = upstreamID
+			continue
+		}
+		if binding == nil || model.NormalizeVideoAssetID(binding.UpstreamAssetID) != model.NormalizeVideoAssetID(upstreamID) {
+			return nil, newUnifiedVideoMaterialError("asset_repair_check_failed", "The asset state could not be confirmed. Please try again later.", http.StatusBadGateway, fmt.Errorf("upstream asset lookup returned an invalid binding"))
+		}
+	}
+	return missing, nil
 }
 
 // RepairUnifiedVideoAssets 在任务适配器确认具体素材失效后，将已登记的平台素材按需修复到目标渠道。
