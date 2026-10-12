@@ -44,13 +44,18 @@ type mediaURL struct {
 	URL string `json:"url"`
 }
 
+type draftTaskReference struct {
+	ID string `json:"id"`
+}
+
 type contentItem struct {
-	Type     string    `json:"type"`
-	Text     string    `json:"text,omitempty"`
-	ImageURL *mediaURL `json:"image_url,omitempty"`
-	VideoURL *mediaURL `json:"video_url,omitempty"`
-	AudioURL *mediaURL `json:"audio_url,omitempty"`
-	Role     string    `json:"role,omitempty"`
+	Type      string              `json:"type"`
+	Text      string              `json:"text,omitempty"`
+	ImageURL  *mediaURL           `json:"image_url,omitempty"`
+	VideoURL  *mediaURL           `json:"video_url,omitempty"`
+	AudioURL  *mediaURL           `json:"audio_url,omitempty"`
+	DraftTask *draftTaskReference `json:"draft_task,omitempty"`
+	Role      string              `json:"role,omitempty"`
 }
 
 type submitRequest struct {
@@ -146,6 +151,10 @@ func validateSubmitRequest(request *submitRequest) error {
 		case "audio_url":
 			if item.AudioURL == nil || strings.TrimSpace(item.AudioURL.URL) == "" {
 				return fmt.Errorf("content[%d].audio_url.url is required", index)
+			}
+		case "draft_task":
+			if item.DraftTask == nil || strings.TrimSpace(item.DraftTask.ID) == "" {
+				return fmt.Errorf("content[%d].draft_task.id is required", index)
 			}
 		default:
 			return fmt.Errorf("content[%d].type is invalid", index)

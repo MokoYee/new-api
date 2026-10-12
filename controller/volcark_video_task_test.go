@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -52,6 +53,53 @@ func TestBuildVolcArkTaskContextKeepsOnlyQueryFields(t *testing.T) {
 	serialized, err := common.Marshal(context)
 	require.NoError(t, err)
 	assert.NotContains(t, string(serialized), "private prompt")
+}
+
+func TestResolveVolcArkDraftTaskReferencesMapsPublicTaskID(t *testing.T) {
+	db := setupVolcArkTaskDeleteTestDB(t)
+	require.NoError(t, db.Create(&model.Task{
+		TaskID: "cgt-draft-1",
+		UserId: 71,
+		PrivateData: model.TaskPrivateData{
+			UpstreamTaskID: "upstream-draft-1",
+		},
+	}).Error)
+
+	newContext := func(userID int, taskID string) *gin.Context {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodPost, relayconstant.OfficialVideoTaskPath, strings.NewReader(`{
+			"model":"doubao-seedance-2-5-260628",
+			"content":[
+				{"type":"text","text":"正式提示词"},
+				{"type":"draft_task","draft_task":{"id":"`+taskID+`"}}
+			],
+			"future_field":{"keep":true}
+		}`))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ctx.Set("id", userID)
+		return ctx
+	}
+
+	t.Run("rewrite owned task", func(t *testing.T) {
+		ctx := newContext(71, "cgt-draft-1")
+		require.Nil(t, resolveVolcArkDraftTaskReferences(ctx))
+		storage, err := common.GetBodyStorage(ctx)
+		require.NoError(t, err)
+		body, err := storage.Bytes()
+		require.NoError(t, err)
+		assert.Equal(t, "upstream-draft-1", gjson.GetBytes(body, "content.1.draft_task.id").String())
+		assert.Equal(t, "正式提示词", gjson.GetBytes(body, "content.0.text").String())
+		assert.True(t, gjson.GetBytes(body, "future_field.keep").Bool())
+	})
+
+	t.Run("reject task owned by another user", func(t *testing.T) {
+		ctx := newContext(72, "cgt-draft-1")
+		taskErr := resolveVolcArkDraftTaskReferences(ctx)
+		require.NotNil(t, taskErr)
+		assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+		assert.Equal(t, "draft_task_not_found", taskErr.Code)
+	})
 }
 
 func TestBuildVolcArkTaskContextUsesOfficialDefaults(t *testing.T) {

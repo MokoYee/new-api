@@ -41,7 +41,7 @@ func newSeedanceBearerTaskAdaptor() *TaskAdaptor {
 func TestSeedanceBearerTaskValidationAcceptsDocumentedRequest(t *testing.T) {
 	ctx := newSeedanceBearerTaskContext(`{
 		"model":"doubao-seedance-2-5-260628",
-		"content":[{"type":"text","text":"生成一段视频"}],
+		"content":[{"type":"text","text":"生成一段视频"},{"type":"draft_task","draft_task":{"id":"cgt-draft-1"}}],
 		"generate_audio":false,
 		"duration":30,
 		"resolution":"720p",

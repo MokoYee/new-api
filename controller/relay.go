@@ -920,6 +920,13 @@ func RelayTask(c *gin.Context) {
 		}
 		relayInfo.TaskRelayInfo.CallbackURL = callbackURL
 	}
+	if isOfficialVideoTask {
+		if taskErr := resolveVolcArkDraftTaskReferences(c); taskErr != nil {
+			logSeedanceTaskRequestSnapshot(c, nil, relayInfo, taskErr)
+			respondTaskError(c, taskErr)
+			return
+		}
+	}
 
 	if taskErr := relay.ResolveOriginTask(c, relayInfo); taskErr != nil {
 		respondTaskError(c, taskErr)
