@@ -174,6 +174,17 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       models: 'dreamina-seedance-2-0-260128',
     },
   },
+  1003: {
+    id: 1003,
+    name: CHANNEL_TYPES[1003],
+    icon: 'Volcengine',
+    defaultBaseUrl: 'https://openspeech.bytedance.com',
+    hints: {
+      baseUrl: 'Default: https://openspeech.bytedance.com',
+      key: 'Volcengine API Key',
+      models: 'seed-audio-1.0',
+    },
+  },
   10020: {
     id: 10020,
     name: CHANNEL_TYPES[10020],

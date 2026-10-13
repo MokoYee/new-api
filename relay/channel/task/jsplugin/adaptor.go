@@ -35,17 +35,18 @@ import (
 )
 
 type requestDescriptor struct {
-	ResponseType   string            `json:"responseType"`
-	URL            string            `json:"url"`
-	Method         string            `json:"method"`
-	Headers        map[string]string `json:"headers"`
-	Body           any               `json:"body"`
-	Credentialless bool              `json:"credentialless"`
-	Action         string            `json:"action"`
-	Model          string            `json:"model"`
-	RewriteModel   string            `json:"rewriteModel"`
-	BodyType       string            `json:"bodyType"`
-	Parts          []requestPart     `json:"parts"`
+	ResponseType     string            `json:"responseType"`
+	MaxResponseBytes int64             `json:"maxResponseBytes"`
+	URL              string            `json:"url"`
+	Method           string            `json:"method"`
+	Headers          map[string]string `json:"headers"`
+	Body             any               `json:"body"`
+	Credentialless   bool              `json:"credentialless"`
+	Action           string            `json:"action"`
+	Model            string            `json:"model"`
+	RewriteModel     string            `json:"rewriteModel"`
+	BodyType         string            `json:"bodyType"`
+	Parts            []requestPart     `json:"parts"`
 }
 
 type requestPart struct {
@@ -56,10 +57,11 @@ type requestPart struct {
 }
 
 type submitResponse struct {
-	TaskID    string      `json:"taskId"`
-	TaskData  any         `json:"taskData"`
-	Immediate *taskResult `json:"immediate"`
-	State     any         `json:"state"`
+	TaskID           string      `json:"taskId"`
+	TaskData         any         `json:"taskData"`
+	Immediate        *taskResult `json:"immediate"`
+	State            any         `json:"state"`
+	PresentationData any         `json:"presentationData"`
 }
 type taskResult struct {
 	Code             int     `json:"code"`
@@ -80,6 +82,9 @@ const maxTaskArtifacts = 64
 
 // maxTaskPluginPersistedJSONBytes is the shared ceiling for taskData and plugin state.
 const maxTaskPluginPersistedJSONBytes = 1 << 20
+
+// 同步媒体接口可返回 Base64 大报文；只扩大当次响应预算，任务和状态仍限制为 1 MiB。
+const maxTaskPluginSubmitResponseBytes = 64 << 20
 
 type TaskAdaptor struct {
 	plugin         *pluginruntime.LoadedPlugin
@@ -451,15 +456,35 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, bod
 	return channel.DoTaskApiRequest(a, c, info, body)
 }
 
+// TaskSubmitOutcomeUnknown 标记不能确认是否已受理的失败，防止重复生成和重复计费。
+func (*TaskAdaptor) TaskSubmitOutcomeUnknown(taskErr *dto.TaskError) bool {
+	if taskErr == nil {
+		return false
+	}
+	switch taskErr.Code {
+	case "do_request_failed", "read_response_body_failed", "plugin_submit_response_failed", "plugin_submit_response_invalid":
+		return true
+	case "fail_to_fetch_task":
+		return (taskErr.StatusCode >= http.StatusOK && taskErr.StatusCode < http.StatusBadRequest) ||
+			taskErr.StatusCode == http.StatusRequestTimeout || taskErr.StatusCode >= http.StatusInternalServerError
+	default:
+		return false
+	}
+}
+
 func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *relaycommon.RelayInfo) (_ *channel.TaskSubmitResponse, taskErr *dto.TaskError) {
 	started := time.Now()
 	var responseBody any
 	var err error
 	streaming := a.submit != nil && a.submit.ResponseType == "sse"
+	responseLimit := int64(maxTaskPluginPersistedJSONBytes)
+	if a.submit != nil && a.submit.MaxResponseBytes > 0 {
+		responseLimit = a.submit.MaxResponseBytes
+	}
 	mediaType, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	acceptedStream := streaming || mediaType == "text/event-stream"
 	defer func() {
-		if acceptedStream && taskErr != nil {
+		if (acceptedStream || responseLimit > maxTaskPluginPersistedJSONBytes) && taskErr != nil {
 			taskErr.NoRetry = true
 		}
 	}()
@@ -473,8 +498,8 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 		responseBody, err = a.readSubmitEvents(c.Request.Context(), resp, a.submitContext(c, info))
 	} else {
 		var body []byte
-		body, err = io.ReadAll(io.LimitReader(resp.Body, maxTaskPluginPersistedJSONBytes+1))
-		if err == nil && len(body) > maxTaskPluginPersistedJSONBytes {
+		body, err = io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
+		if err == nil && int64(len(body)) > responseLimit {
 			err = fmt.Errorf("task submit response exceeds size limit")
 		}
 		responseBody = string(body)
@@ -539,6 +564,20 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 		UpstreamTaskID: parsed.TaskID,
 		TaskData:       taskData,
 		PluginState:    pluginState,
+	}
+	if parsed.PresentationData != nil {
+		// 当次媒体数据仅交给原生 presenter，必须在持久化和结算完成后才能返回。
+		// 不允许它绕过统一协议的输出投影，也不允许异步任务丢失查询所需的数据。
+		pinnedValue, _ := c.Get(pluginruntime.ContextKeyPinnedRoute)
+		pinnedRoute, native := pinnedValue.(pluginruntime.PinnedRoute)
+		if !native || pinnedRoute.Plugin != a.plugin || parsed.Immediate == nil || parsed.Immediate.Status != model.TaskStatusSuccess {
+			return nil, service.TaskErrorWrapperLocal(fmt.Errorf("presentationData requires an immediately completed native submission"), "plugin_submit_response_invalid", http.StatusBadGateway)
+		}
+		presentationData, marshalErr := common.Marshal(parsed.PresentationData)
+		if marshalErr != nil || int64(len(presentationData)) > responseLimit {
+			return nil, service.TaskErrorWrapperLocal(fmt.Errorf("task presentation data exceeds size limit"), "plugin_submit_response_invalid", http.StatusBadGateway)
+		}
+		response.PresentationData = presentationData
 	}
 	logger.LogDebug(c, "task_plugin subsystem=adaptor event=parse_submit_complete plugin=%q status=%d task_data_bytes=%d immediate=%t elapsed_ms=%d",
 		a.plugin.Meta.Key, resp.StatusCode, len(taskData), parsed.Immediate != nil, time.Since(started).Milliseconds())
@@ -1203,6 +1242,12 @@ func (a *TaskAdaptor) buildSubmit(c *gin.Context, info *relaycommon.RelayInfo) (
 	}
 	if descriptor.ResponseType == "" {
 		descriptor.ResponseType = "json"
+	}
+	if descriptor.MaxResponseBytes < 0 || descriptor.MaxResponseBytes > maxTaskPluginSubmitResponseBytes {
+		return nil, fmt.Errorf("maxResponseBytes must be between 1 and %d bytes when specified", maxTaskPluginSubmitResponseBytes)
+	}
+	if descriptor.MaxResponseBytes > 0 && descriptor.ResponseType != "json" {
+		return nil, fmt.Errorf("maxResponseBytes is only supported for JSON submissions")
 	}
 	allowed := a.plugin.Meta.SubmitResponseTypes
 	if len(allowed) == 0 {

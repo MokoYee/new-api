@@ -336,8 +336,9 @@ func DashboardListModels(c *gin.Context) {
 	for channelType, models := range channelId2Models {
 		modelsByChannel[channelType] = append([]string(nil), models...)
 	}
-	for channelType := 1; channelType <= constant.ChannelTypeDummy; channelType++ {
-		if plugin, ok := jsplugin.DefaultRegistry.GetByChannelType(channelType); ok {
+	// 插件保留段可能超过官方连续 ID 范围，按当前注册表生成模型能力。
+	for _, plugin := range jsplugin.DefaultRegistry.Generation().Plugins() {
+		for _, channelType := range plugin.Meta.ChannelTypes {
 			modelsByChannel[channelType] = append([]string(nil), plugin.Meta.Models...)
 		}
 	}

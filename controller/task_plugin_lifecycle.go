@@ -175,6 +175,8 @@ func executeTaskSubmissionWith(
 
 		stage = "submit"
 		result, taskErr = submit(c, relayInfo)
+		// 受理结果不明时复用统一任务判定，避免原生接口重试创建重复任务。
+		taskErr = normalizeTaskSubmitOutcome(c, result, taskErr)
 		if requestErr := c.Request.Context().Err(); requestErr != nil {
 			diagnostics.cancelled("after_submit", retryParam.GetRetry()+1)
 			taskErr = service.TaskErrorWrapperLocal(requestErr, "request_cancelled", http.StatusRequestTimeout)
@@ -304,7 +306,12 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 	}
 	if pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedRoute); exists {
 		if pinned, ok := pinnedValue.(pluginruntime.PinnedRoute); ok && pinned.Plugin != nil && pinned.Route.Render != "" {
-			view, err := service.BuildTaskPluginView(outcome.Task)
+			presentationTask := *outcome.Task
+			if outcome.Result != nil && len(outcome.Result.PresentationData) > 0 {
+				// 临时副本沿用公开 ID 重写与权限边界，不改变已经落库的任务摘要。
+				presentationTask.Data = outcome.Result.PresentationData
+			}
+			view, err := service.BuildTaskPluginView(&presentationTask)
 			requestValue, _ := c.Get(pluginruntime.ContextKeyRouteRequest)
 			requestContext, _ := requestValue.(pluginruntime.RouteRequestContext)
 			if err == nil {

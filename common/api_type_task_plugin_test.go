@@ -8,7 +8,9 @@ import (
 )
 
 func TestTaskPluginChannelHasNoOrdinaryAPIType(t *testing.T) {
-	apiType, ok := ChannelType2APIType(constant.ChannelTypeTaskPlugin)
-	assert.Equal(t, -1, apiType)
-	assert.False(t, ok)
+	for _, channelType := range []int{constant.ChannelTypeTaskPlugin, constant.ChannelTypeVolcSeedAudio} {
+		apiType, ok := ChannelType2APIType(channelType)
+		assert.Equal(t, -1, apiType)
+		assert.False(t, ok)
+	}
 }

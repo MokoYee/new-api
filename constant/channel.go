@@ -70,6 +70,9 @@ const (
 	ChannelTypeAIPing         = 10026
 	ChannelTypeDXSeedance     = 10027
 	ChannelTypeSophnet        = 10028
+
+	// 独立模型协议适配器保留段，避免与官方渠道和 10001+ 统一视频渠道冲突。
+	ChannelTypeVolcSeedAudio = 1003
 )
 
 var ChannelBaseURLs = map[int]string{
@@ -138,6 +141,8 @@ var ChannelBaseURLs = map[int]string{
 	ChannelTypeAIPing:         "",
 	ChannelTypeDXSeedance:     "",
 	ChannelTypeSophnet:        "",
+
+	ChannelTypeVolcSeedAudio: "https://openspeech.bytedance.com",
 }
 
 // GetChannelBaseURL returns the built-in base URL for a channel type.
@@ -214,6 +219,8 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeAIPing:         "AI-Ping",
 	ChannelTypeDXSeedance:     "DX Seedance",
 	ChannelTypeSophnet:        "Sophnet Seedance",
+
+	ChannelTypeVolcSeedAudio: "Volcengine Seed Audio",
 }
 
 func GetChannelTypeName(channelType int) string {

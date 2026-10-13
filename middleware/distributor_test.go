@@ -242,3 +242,87 @@ func TestSharedEndpointRebindsToSelectedType61Plugin(t *testing.T) {
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	assert.Contains(t, noAvailableChannelMessage(c, "default", "task-model"), "alpha, beta")
 }
+
+// 原生解码之后仍检查渠道分组、令牌模型权限和插件身份，不能跨分组兜底。
+func TestOfficialNativeTaskRoutesEnforceGroupsAndModels(t *testing.T) {
+	require.NoError(t, appI18n.Init())
+	previousDB, previousMemory := model.DB, common.MemoryCacheEnabled
+	previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+	previousMaster, previousSQLitePath := common.IsMasterNode, common.SQLitePath
+	// 使用启动入口初始化保留列名；关闭主节点迁移，只创建本测试所需表。
+	common.IsMasterNode, common.SQLitePath = false, ":memory:"
+	t.Setenv("SQL_DSN", "local")
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitDB())
+	db := model.DB
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
+	model.DB, common.MemoryCacheEnabled = db, false
+	t.Cleanup(func() {
+		model.DB, common.MemoryCacheEnabled = previousDB, previousMemory
+		common.SetDatabaseTypes(previousMain, previousLog)
+		common.IsMasterNode, common.SQLitePath = previousMaster, previousSQLitePath
+		sqlDB, err := db.DB()
+		require.NoError(t, err)
+		require.NoError(t, sqlDB.Close())
+	})
+	generation := jsplugin.DefaultRegistry.Generation()
+	for _, provider := range []struct {
+		key, model, path, body string
+		channelType            int
+	}{
+		{"seed-audio", "seed-audio-1.0", "/seed-audio/api/v3/tts/create", `{"model":"seed-audio-1.0","text_prompt":"hello"}`, constant.ChannelTypeVolcSeedAudio},
+		{"hailuo", "MiniMax-H3", "/minimax/v2/video_generation", `{"model":"MiniMax-H3","duration":5,"resolution":"768P","ratio":"16:9","content":[{"type":"text","text":"hello"}]}`, constant.ChannelTypeMiniMax},
+	} {
+		plugin, found := generation.Get(provider.key)
+		require.True(t, found)
+		var route jsplugin.Route
+		for _, candidate := range plugin.Meta.Routes {
+			if candidate.Method == http.MethodPost && candidate.Path == provider.path {
+				route = candidate
+				break
+			}
+		}
+		require.NotEmpty(t, route.Path)
+		selected := &model.Channel{Name: provider.key, Key: "private", Status: common.ChannelStatusEnabled, Type: provider.channelType, Models: provider.model, Group: "offered"}
+		require.NoError(t, db.Create(selected).Error)
+		unrelated := &model.Channel{Name: "unrelated", Key: "private", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeOpenAI, Models: provider.model, Group: "wrong-plugin"}
+		require.NoError(t, db.Create(unrelated).Error)
+		priority := int64(0)
+		require.NoError(t, db.Create([]model.Ability{
+			{Group: "offered", Model: provider.model, ChannelId: selected.Id, Enabled: true, Priority: &priority},
+			{Group: "wrong-plugin", Model: provider.model, ChannelId: unrelated.Id, Enabled: true, Priority: &priority},
+		}).Error)
+		for _, tc := range []struct {
+			name, group string
+			modelDenied bool
+			status      int
+		}{
+			{"allowed", "offered", false, http.StatusNoContent},
+			{"other group denied", "unoffered", false, http.StatusServiceUnavailable},
+			{"wrong plugin denied", "wrong-plugin", false, http.StatusServiceUnavailable},
+			{"model denied", "offered", true, http.StatusForbidden},
+		} {
+			t.Run(provider.key+"/"+tc.name, func(t *testing.T) {
+				engine := gin.New()
+				engine.POST(provider.path, func(c *gin.Context) {
+					common.SetContextKey(c, constant.ContextKeyUsingGroup, tc.group)
+					common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+					common.SetContextKey(c, constant.ContextKeyTokenModelLimitEnabled, tc.modelDenied)
+					common.SetContextKey(c, constant.ContextKeyTokenModelLimit, map[string]bool{"other-model": true})
+					c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Generation: generation, Plugin: plugin})
+					c.Set(jsplugin.ContextKeyPinnedRoute, jsplugin.PinnedRoute{Generation: generation, Plugin: plugin, Route: route})
+					c.Next()
+				}, PrepareTaskPluginRoute(), Distribute(), func(c *gin.Context) {
+					assert.Equal(t, selected.Id, c.GetInt("channel_id"))
+					assert.Equal(t, provider.channelType, c.GetInt("channel_type"))
+					c.Status(http.StatusNoContent)
+				})
+				request := httptest.NewRequest(http.MethodPost, provider.path, strings.NewReader(provider.body))
+				request.Header.Set("Content-Type", "application/json")
+				recorder := httptest.NewRecorder()
+				engine.ServeHTTP(recorder, request)
+				assert.Equal(t, tc.status, recorder.Code, recorder.Body.String())
+			})
+		}
+	}
+}

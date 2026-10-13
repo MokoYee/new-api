@@ -993,6 +993,10 @@ export function ChannelMutateDrawer({
       }
     }
 
+    if (currentType === 1003 && !form.getValues('base_url')) {
+      form.setValue('base_url', 'https://openspeech.bytedance.com')
+    }
+
     // Type 18 (Xunfei) - set default other (version)
     if (currentType === SEEDANCE_CHANNEL_TYPES.bytePlusDance) {
       if (!form.getValues('base_url')) {

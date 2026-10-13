@@ -7,7 +7,7 @@ export const meta = {
     en: "MiniMax Hailuo video generation (text-to-video, image-to-video, and MiniMax-H3 multimodal reference)",
     zh: "MiniMax 海螺视频生成（文生视频、图生视频、MiniMax-H3 多模态参考生视频）",
   },
-  version: "1.1.3",
+  version: "1.1.4",
   author: { name: "QuantumNous" },
   channelTypes: [35],
   models: [
@@ -54,17 +54,28 @@ export const meta = {
       unit: "second",
       description: { en: "Input video unit price", zh: "输入视频单价" },
     },
+    // H3 参考音频按总时长上限预扣，成功后以官方用量结算。
+    input_audio_seconds: {
+      type: "number",
+      unit: "second",
+      description: { en: "Input audio unit price", zh: "输入音频单价" },
+    },
   },
   usageExamples: [
-    { label: "2.3/02 768P 6s", facts: { seconds: 6, resolution: "768P", input_images: 0, input_video_seconds: 0 } },
-    { label: "2.3/02 768P 10s", facts: { seconds: 10, resolution: "768P", input_images: 0, input_video_seconds: 0 } },
-    { label: "2.3/02 1080P 6s", facts: { seconds: 6, resolution: "1080P", input_images: 0, input_video_seconds: 0 } },
-    { label: "02 512P 6s", facts: { seconds: 6, resolution: "512P", input_images: 0, input_video_seconds: 0 } },
-    { label: "02 512P 10s", facts: { seconds: 10, resolution: "512P", input_images: 0, input_video_seconds: 0 } },
-    { label: "01-series 720P 6s", facts: { seconds: 6, resolution: "720P", input_images: 0, input_video_seconds: 0 } },
-    { label: "H3 768P 5s", facts: { seconds: 5, resolution: "768P", input_images: 0, input_video_seconds: 0 } },
-    { label: "H3 2K 5s · 9 images", facts: { seconds: 5, resolution: "2K", input_images: 9, input_video_seconds: 0 } },
-    { label: "H3 2K 5s · input video", facts: { seconds: 5, resolution: "2K", input_images: 0, input_video_seconds: 15 } },
+    { label: "2.3/02 768P 6s", facts: { seconds: 6, resolution: "768P", input_images: 0, input_video_seconds: 0, input_audio_seconds: 0 } },
+    { label: "2.3/02 768P 10s", facts: { seconds: 10, resolution: "768P", input_images: 0, input_video_seconds: 0, input_audio_seconds: 0 } },
+    { label: "2.3/02 1080P 6s", facts: { seconds: 6, resolution: "1080P", input_images: 0, input_video_seconds: 0, input_audio_seconds: 0 } },
+    { label: "02 512P 6s", facts: { seconds: 6, resolution: "512P", input_images: 0, input_video_seconds: 0, input_audio_seconds: 0 } },
+    { label: "02 512P 10s", facts: { seconds: 10, resolution: "512P", input_images: 0, input_video_seconds: 0, input_audio_seconds: 0 } },
+    { label: "01-series 720P 6s", facts: { seconds: 6, resolution: "720P", input_images: 0, input_video_seconds: 0, input_audio_seconds: 0 } },
+    { label: "H3 768P 5s", facts: { seconds: 5, resolution: "768P", input_images: 0, input_video_seconds: 0, input_audio_seconds: 0 } },
+    { label: "H3 2K 5s · 9 images", facts: { seconds: 5, resolution: "2K", input_images: 9, input_video_seconds: 0, input_audio_seconds: 0 } },
+    { label: "H3 2K 5s · input video", facts: { seconds: 5, resolution: "2K", input_images: 0, input_video_seconds: 15, input_audio_seconds: 0 } },
+    { label: "H3 2K 5s · input audio", facts: { seconds: 5, resolution: "2K", input_images: 0, input_video_seconds: 0, input_audio_seconds: 15 } },
+  ],
+  routes: [
+    { method: "POST", path: "/minimax/v2/video_generation", type: "submit", models: ["MiniMax-H3"], decode: "createH3Task", render: "taskCreated" },
+    { method: "GET", path: "/minimax/v2/query/video_generation/:task_id", type: "query", render: "taskStatus" },
   ],
   protocols: [{ name: "openai_responses", supports: ["stream", "sync", "background"] }, "openai_video"],
 };
@@ -127,6 +138,7 @@ const H3_MAX_REFERENCE_IMAGES = 9;
 const H3_MAX_REFERENCE_VIDEOS = 3;
 const H3_MAX_REFERENCE_AUDIOS = 3;
 const H3_MAX_INPUT_VIDEO_SECONDS = 15;
+const H3_MAX_INPUT_AUDIO_SECONDS = 15;
 const H3_RATIOS = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
 
 // MiniMax-H3 speaks the /v2 video generation contract: a multimodal `content`
@@ -273,14 +285,16 @@ function h3HasVisualContent(content) {
   });
 }
 
-// ratio is mandatory upstream and `adaptive` is only meaningful when the
-// aspect ratio can be inherited from a visual input.
+// 官方多模态参考包含音频参考，只有纯文本输入禁止 adaptive。
 function h3Ratio(req, content) {
   const metadata = req.metadata || {};
   const ratio = trimmed(metadata.ratio);
-  if (!ratio) return h3HasVisualContent(content) ? "adaptive" : "16:9";
+  const hasMedia = content.some(function (item) {
+    return item && ["image_url", "video_url", "audio_url"].includes(item.type);
+  });
+  if (!ratio) return hasMedia ? "adaptive" : "16:9";
   if (!H3_RATIOS.includes(ratio)) throw new Error(H3_MODEL + " ratio must be one of " + H3_RATIOS.join(", "));
-  if (ratio === "adaptive" && !h3HasVisualContent(content)) throw new Error(H3_MODEL + " ratio adaptive requires an image or video input");
+  if (ratio === "adaptive" && !hasMedia) throw new Error(H3_MODEL + " ratio adaptive requires a media input");
   return ratio;
 }
 
@@ -448,9 +462,14 @@ export function extractUsage(ctx) {
       })
         ? H3_MAX_INPUT_VIDEO_SECONDS
         : 0,
+      input_audio_seconds: content.some(function (item) {
+        return item && item.type === "audio_url";
+      })
+        ? H3_MAX_INPUT_AUDIO_SECONDS
+        : 0,
     };
   }
-  return { seconds: outboundDuration(req), resolution: outboundResolution(req, model), input_images: 0, input_video_seconds: 0 };
+  return { seconds: outboundDuration(req), resolution: outboundResolution(req, model), input_images: 0, input_video_seconds: 0, input_audio_seconds: 0 };
 }
 
 export function buildQueryRequest(ctx) {
@@ -550,6 +569,7 @@ export function extractUsageOnComplete(_task, _taskResult, body) {
       { key: "seconds", value: usage.output_seconds, minimum: H3_MIN_DURATION, maximum: H3_MAX_DURATION, integer: false },
       { key: "input_images", value: usage.input_image_count, minimum: 0, maximum: H3_MAX_REFERENCE_IMAGES, integer: true },
       { key: "input_video_seconds", value: usage.input_seconds, minimum: 0, maximum: H3_MAX_INPUT_VIDEO_SECONDS, integer: false },
+      { key: "input_audio_seconds", value: usage.input_audio_seconds, minimum: 0, maximum: H3_MAX_INPUT_AUDIO_SECONDS, integer: false },
     ];
     // Omit malformed or out-of-contract upstream values so settlement keeps
     // the bounded submission estimate instead of accepting a new multiplier.
@@ -566,6 +586,42 @@ export function extractUsageOnComplete(_task, _taskResult, body) {
   if (!(width > 0) || !(height > 0)) return null;
   return { resolution: resolutionFor(width + "x" + height, "") };
 }
+
+// 原生 H3 入口保持官方报文，统一协议仍沿用已有转换、默认参数和计费生命周期。
+export const native = {
+  createH3Task: function (ctx) {
+    const body = ctx.body && ctx.body.kind === "json" ? ctx.body.value : null;
+    if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("JSON object body required");
+    if (!isH3(body.model)) throw new Error("model must be MiniMax-H3");
+    if (!Array.isArray(body.content)) throw new Error("content must be an array");
+    if (typeof body.duration !== "number" || !Number.isInteger(body.duration) || body.duration < H3_MIN_DURATION || body.duration > H3_MAX_DURATION)
+      throw new Error("duration must be an integer between 4 and 15 seconds");
+    if (!["768P", "2K"].includes(body.resolution)) throw new Error("resolution must be 768P or 2K");
+    validateH3Content(body.content);
+    const visual = h3HasVisualContent(body.content);
+    const hasMedia = body.content.some(function (item) {
+      return item && ["image_url", "video_url", "audio_url"].includes(item.type);
+    });
+    if (!hasMedia && (!body.ratio || body.ratio === "adaptive")) throw new Error("text-to-video ratio is required and cannot be adaptive");
+    if (body.ratio !== undefined && !H3_RATIOS.includes(body.ratio)) throw new Error("ratio is invalid");
+    const requestBody = { model: body.model, duration: body.duration, resolution: body.resolution, metadata: body };
+    return { kind: "submit", model: body.model, action: visual ? "image_to_video" : "text_to_video", requestBody: requestBody };
+  },
+  taskCreated: function (ctx, task) {
+    return Object.assign({}, task.data || {}, { task_id: task.task_id });
+  },
+  taskStatus: function (ctx, task) {
+    const data = task.data || {};
+    const statusMap = { NOT_START: "queued", SUBMITTED: "queued", QUEUED: "queued", IN_PROGRESS: "running", SUCCESS: "succeeded", FAILURE: "failed" };
+    const detail = Object.assign({}, data.task || {}, { id: task.task_id, status: statusMap[task.status] || "queued" });
+    if (task.status === "FAILURE" && data.task && data.task.status === "cancelled") detail.status = "cancelled";
+    if (task.fail_reason && !detail.error) detail.error = { message: task.fail_reason };
+    return { task: detail };
+  },
+  error: function (ctx, error) {
+    return { type: "error", error: { type: error.code, http_code: String(error.httpStatus), message: error.message } };
+  },
+};
 
 export const protocols = {
   openai_responses: {

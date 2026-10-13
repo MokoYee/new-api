@@ -24,6 +24,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	kittypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -33,13 +34,14 @@ import (
 )
 
 type TaskSubmitResult struct {
-	UpstreamTaskID string
-	TaskData       []byte
-	ClientResponse any
-	Platform       constant.TaskPlatform
-	Quota          int
-	Immediate      *relaycommon.TaskInfo
-	PluginState    []byte
+	UpstreamTaskID   string
+	TaskData         []byte
+	ClientResponse   any
+	Platform         constant.TaskPlatform
+	Quota            int
+	Immediate        *relaycommon.TaskInfo
+	PluginState      []byte
+	PresentationData []byte
 	//PerCallPrice   types.PriceData
 }
 
@@ -318,11 +320,18 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		noteTaskQuotaClamp(info, clamp)
 	}
 
-	// 7. 预扣费（仅首次 — 重试时 info.Billing 已存在，跳过）
+	// 7. 首次创建预扣会话；重试切换分组或渠道后，在调用上游前补足预扣。
 	if info.Billing == nil && !info.PriceData.FreeModel {
 		info.ForcePreConsume = true
 		if apiErr := service.PreConsumeBilling(c, info.PriceData.Quota, info); apiErr != nil {
 			return nil, service.TaskErrorFromAPIError(apiErr)
+		}
+	} else if info.Billing != nil && !info.PriceData.FreeModel {
+		if info.QuotaClamp != nil {
+			return nil, service.TaskErrorWrapperLocal(info.QuotaClamp, string(kittypes.ErrorCodeModelPriceError), http.StatusBadRequest)
+		}
+		if reserveErr := info.Billing.Reserve(info.PriceData.Quota); reserveErr != nil {
+			return nil, service.TaskErrorWrapperLocal(errors.New("insufficient quota for adjusted task cost"), string(kittypes.ErrorCodeInsufficientUserQuota), http.StatusForbidden)
 		}
 	}
 
@@ -399,13 +408,14 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	}
 
 	return &TaskSubmitResult{
-		UpstreamTaskID: parsed.UpstreamTaskID,
-		TaskData:       parsed.TaskData,
-		ClientResponse: parsed.ClientResponse,
-		Platform:       platform,
-		Quota:          finalQuota,
-		Immediate:      parsed.Immediate,
-		PluginState:    parsed.PluginState,
+		UpstreamTaskID:   parsed.UpstreamTaskID,
+		TaskData:         parsed.TaskData,
+		ClientResponse:   parsed.ClientResponse,
+		Platform:         platform,
+		Quota:            finalQuota,
+		Immediate:        parsed.Immediate,
+		PluginState:      parsed.PluginState,
+		PresentationData: parsed.PresentationData,
 	}, nil
 }
 

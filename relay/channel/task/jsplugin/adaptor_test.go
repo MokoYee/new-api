@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"mime/multipart"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -79,6 +81,84 @@ func TestTaskAdaptorRejectsDeprecatedClientResponse(t *testing.T) {
 	require.NotNil(t, taskErr)
 	require.Error(t, taskErr.Error)
 	assert.Contains(t, taskErr.Error.Error(), "must not return clientResponse")
+}
+
+// 响应预算只能扩大同步呈现，不能绕过原生路由隔离和持久化上限。
+func TestTaskAdaptorNativePresentationBoundaries(t *testing.T) {
+	const sourceTemplate = `
+export const meta = {apiVersion:1,key:"bounded-media",name:"Media",version:"1.0.0",author:{name:"Test"},models:["m"],fetchMode:"per_task",routes:[{method:"POST",path:"/media",type:"submit",decode:"decode",render:"created"}]};
+export const native = {decode:function(ctx){return {kind:"submit",model:"m",requestBody:ctx.body.value};},created:function(ctx,task){return task.data;}};
+export function buildSubmitRequest(ctx){return {url:ctx.baseUrl+"/create",maxResponseBytes:%s};}
+export function parseSubmitResponse(ctx,response){return %s;}
+export function buildQueryRequest(){return {}} export function parseTaskResult(){return {status:"UNKNOWN"}}
+`
+	for _, tc := range []struct {
+		name, budget, parsed, body, wantError string
+		pin                                   bool
+		buildError                            bool
+		noRetry                               bool
+	}{
+		{name: "negative budget", budget: "-1", parsed: `{taskId:"u"}`, buildError: true, wantError: "maxResponseBytes"},
+		{name: "excessive budget", budget: "67108865", parsed: `{taskId:"u"}`, buildError: true, wantError: "maxResponseBytes"},
+		{name: "fractional budget", budget: "1.5", parsed: `{taskId:"u"}`, buildError: true},
+		{name: "response over budget", budget: "1048577", parsed: `{taskId:"u"}`, body: strings.Repeat("a", 1048578), wantError: "size limit", noRetry: true},
+		{name: "unified presentation forbidden", budget: "2097152", parsed: `{taskId:"u",taskData:{},presentationData:{audio:"a"},immediate:{status:"SUCCESS"}}`, wantError: "native submission", noRetry: true},
+		{name: "asynchronous presentation forbidden", budget: "2097152", parsed: `{taskId:"u",taskData:{},presentationData:{audio:"a"}}`, pin: true, wantError: "native submission", noRetry: true},
+		{name: "failed presentation forbidden", budget: "2097152", parsed: `{taskId:"u",taskData:{},presentationData:{audio:"a"},immediate:{status:"FAILURE"}}`, pin: true, wantError: "native submission", noRetry: true},
+		{name: "presentation over budget", budget: "1024", parsed: `{taskId:"u",taskData:{},presentationData:{audio:"a".repeat(1025)},immediate:{status:"SUCCESS"}}`, pin: true, wantError: "presentation data exceeds"},
+		{name: "persisted data remains bounded", budget: "2097152", parsed: `{taskId:"u",taskData:{audio:"a".repeat(1048576)},presentationData:{audio:"a"},immediate:{status:"SUCCESS"}}`, pin: true, wantError: "task data exceeds", noRetry: true},
+		{name: "valid native presentation", budget: "2097152", parsed: `{taskId:"u",taskData:{summary:true},presentationData:{audio:"a"},immediate:{status:"SUCCESS"}}`, pin: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			plugin, err := pluginruntime.NewRegistry().Register(fmt.Sprintf(sourceTemplate, tc.budget, tc.parsed), pluginruntime.Options{})
+			require.NoError(t, err)
+			adaptor := New(plugin)
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://provider.example"}, OriginModelName: "m", TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "public"}}
+			adaptor.Init(info)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/media", nil)
+			c.Set("task_request", map[string]any{})
+			if tc.pin {
+				c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{Plugin: plugin, Route: plugin.Meta.Routes[0]})
+			}
+			_, err = adaptor.BuildRequestBody(c, info)
+			if tc.buildError {
+				require.Error(t, err)
+				if tc.wantError != "" {
+					assert.Contains(t, err.Error(), tc.wantError)
+				}
+				return
+			}
+			require.NoError(t, err)
+			body := tc.body
+			if body == "" {
+				body = `{}`
+			}
+			parsed, taskErr := adaptor.ParseResponse(c, &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(body))}, info)
+			if tc.wantError != "" {
+				require.NotNil(t, taskErr)
+				require.ErrorContains(t, taskErr.Error, tc.wantError)
+				assert.Nil(t, parsed)
+				if tc.noRetry {
+					assert.True(t, taskErr.NoRetry)
+				}
+				return
+			}
+			require.Nil(t, taskErr)
+			assert.JSONEq(t, `{"audio":"a"}`, string(parsed.PresentationData))
+			assert.JSONEq(t, `{"summary":true}`, string(parsed.TaskData))
+		})
+	}
+	adaptor := &TaskAdaptor{}
+	for _, tc := range []struct {
+		code    string
+		status  int
+		unknown bool
+	}{
+		{"do_request_failed", 500, true}, {"plugin_submit_response_invalid", 502, true}, {"fail_to_fetch_task", 503, true}, {"fail_to_fetch_task", 400, false}, {"build_request_failed", 500, false},
+	} {
+		assert.Equal(t, tc.unknown, adaptor.TaskSubmitOutcomeUnknown(&taskdto.TaskError{Code: tc.code, StatusCode: tc.status}))
+	}
 }
 
 func TestTaskAdaptorBuildsMultipartFromOpaqueFileReference(t *testing.T) {

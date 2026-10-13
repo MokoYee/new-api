@@ -105,6 +105,7 @@ export function getChannelTypeIcon(type: number): string {
     54: 'Doubao', // DoubaoVideo
     56: 'Replicate', // Replicate
     10001: 'OpenAI', // GenericVideo
+    1003: 'Volcengine', // Volcengine Seed Audio
     10020: 'Doubao', // TurboVideo
     10021: 'Doubao', // VVDance
     10022: 'Doubao', // ECloudDance

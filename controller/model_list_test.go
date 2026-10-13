@@ -34,6 +34,20 @@ type userModelsResponse struct {
 	Data    []string `json:"data"`
 }
 
+func TestDashboardListModelsIncludesOfficialTaskProviders(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	DashboardListModels(c)
+	var response struct {
+		Success bool             `json:"success"`
+		Data    map[int][]string `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	require.True(t, response.Success)
+	assert.Equal(t, []string{"seed-audio-1.0"}, response.Data[constant.ChannelTypeVolcSeedAudio])
+	assert.Contains(t, response.Data[constant.ChannelTypeMiniMax], "MiniMax-H3")
+}
+
 func setupModelListControllerTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 

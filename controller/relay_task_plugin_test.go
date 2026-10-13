@@ -68,6 +68,7 @@ export function buildSubmitRequest(){return {}} export function parseSubmitRespo
 	priceData := types.PriceData{}
 	priceData.AddOtherRatio("seconds", 5)
 	task := &model.Task{TaskID: "task_public", SubmitTime: 123}
+	task.PrivateData.UpstreamTaskID = "upstream_private"
 	task.SetData(map[string]any{"task_id": "upstream_private"})
 	outcome := &taskSubmissionOutcome{
 		Result:    &relay.TaskSubmitResult{},
@@ -83,9 +84,22 @@ export function buildSubmitRequest(){return {}} export function parseSubmitRespo
 
 	assert.JSONEq(t, `{
 		"data":{"task_id":"task_public"},
-		"upstream":{"task_id":"upstream_private"}
+		"upstream":{"task_id":"task_public"}
 	}`, recorder.Body.String())
 	assert.JSONEq(t, `{"seconds":5}`, recorder.Header().Get("X-New-Api-Other-Ratios"))
+
+	// 当次完整音频可呈现，但持久化摘要不能被替换，私有 ID 仍须遮蔽。
+	persistedData := string(task.Data)
+	outcome.Result.PresentationData = []byte(`{"task_id":"upstream_private","audio":"YQ=="}`)
+	recorder = httptest.NewRecorder()
+	c, _ = gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/vendor/jobs", strings.NewReader(`{"model":"model"}`))
+	c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{Plugin: plugin, Route: plugin.Meta.Routes[0]})
+	c.Set(pluginruntime.ContextKeyRouteRequest, pluginruntime.RouteRequestContext{Path: "/vendor/jobs", Method: http.MethodPost})
+	presentTaskSubmission(c, outcome)
+	assert.JSONEq(t, `{"data":{"task_id":"task_public"},"upstream":{"task_id":"task_public","audio":"YQ=="}}`, recorder.Body.String())
+	assert.Equal(t, persistedData, string(task.Data))
+	assert.NotContains(t, recorder.Body.String(), "upstream_private")
 }
 
 func TestPresentTaskSubmissionFallbackUsesPersistedPublicID(t *testing.T) {
@@ -541,6 +555,39 @@ func TestAcceptedSubmitStreamNeverRetries(t *testing.T) {
 	decision := decideTaskRetry(c, nil, &dto.TaskError{StatusCode: 502, LocalError: true, NoRetry: true}, 3)
 	assert.False(t, decision.WillRetry)
 	assert.Equal(t, RetryStopTaskAccepted, decision.StopReason)
+}
+
+// 原生入口遇到网络失败或残缺回执时只能退款，不能重新提交并重复扣费。
+func TestNativeTaskSubmissionUnknownOutcomeNeverReplays(t *testing.T) {
+	previousRetries, previousErrorLogs := common.RetryTimes, constant.ErrorLogEnabled
+	common.RetryTimes, constant.ErrorLogEnabled = 3, false
+	t.Cleanup(func() {
+		common.RetryTimes, constant.ErrorLogEnabled = previousRetries, previousErrorLogs
+	})
+	for _, pluginKey := range []string{"seed-audio", "hailuo"} {
+		for _, code := range []string{"do_request_failed", "plugin_submit_response_invalid", "fail_to_fetch_task"} {
+			t.Run(pluginKey+"/"+code, func(t *testing.T) {
+				events := []string{}
+				billing := &taskSubmissionTestBilling{events: &events}
+				c := taskSubmissionTestContext()
+				c.Set("task_plugin_key", pluginKey)
+				info := taskSubmissionRelayInfo(billing)
+				info.LockedChannel.(*model.Channel).AutoBan = common.GetPointer(0)
+				attempts := 0
+				outcome, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+					attempts++
+					return nil, service.TaskErrorWrapper(errors.New("upstream outcome unknown"), code, http.StatusBadGateway)
+				})
+				require.Nil(t, outcome)
+				require.NotNil(t, taskErr)
+				assert.True(t, taskErr.NoRetry)
+				assert.Equal(t, 1, attempts)
+				assert.Equal(t, []string{"refund"}, events)
+				assert.Equal(t, 1, billing.refunds)
+				assert.False(t, c.Writer.Written())
+			})
+		}
+	}
 }
 
 func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {

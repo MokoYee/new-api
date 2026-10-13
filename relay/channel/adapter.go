@@ -114,6 +114,8 @@ type TaskSubmitResponse struct {
 	ClientResponse any
 	Immediate      *relaycommon.TaskInfo
 	PluginState    []byte
+	// PresentationData 只供同步原生响应当次呈现，禁止持久化到任务或计费日志。
+	PresentationData []byte
 }
 
 // TaskBillingRequestPreparer 是任务适配器可选实现的计费上下文准备能力。

@@ -478,6 +478,7 @@ export const channelFormSchema = z
         45,
         CHANNEL_TYPE_NEW_API,
         CHANNEL_TYPE_TASK_PLUGIN,
+        1003,
         10020,
         10021,
         10023,

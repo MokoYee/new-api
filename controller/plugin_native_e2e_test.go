@@ -55,8 +55,12 @@ func (b *nativeRouteBilling) GetPreConsumedQuota() int {
 }
 
 func (b *nativeRouteBilling) Reserve(quota int) error {
+	// Reserve 接收目标额度，重复保留同一额度不得重复扣减余额。
+	if quota <= b.preConsumed {
+		return nil
+	}
 	b.events = append(b.events, "reserve")
-	if err := model.DecreaseUserQuota(b.userID, quota, true); err != nil {
+	if err := model.DecreaseUserQuota(b.userID, quota-b.preConsumed, true); err != nil {
 		return err
 	}
 	b.preConsumed = quota

@@ -1,10 +1,12 @@
 package relay
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -16,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
+	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -356,6 +359,150 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 			assert.Equal(t, float64(2), info.TieredBillingSnapshot.UsageFacts[field])
 			assert.Equal(t, 2*info.TieredBillingSnapshot.EstimatedQuotaAfterGroup, result.ActualQuotaAfterGroup)
 			assert.Equal(t, tc.wantExpr, info.TieredBillingSnapshot.ExprString)
+		})
+	}
+}
+
+// 两个模型插件使用相同的分组规则，完成结算必须沿用提交时冻结的倍率。
+func TestOfficialTaskBillingGroupsAndCompletion(t *testing.T) {
+	saveBillingConfig(t)
+	for _, provider := range []struct {
+		key, model, expr        string
+		request, completed      map[string]any
+		estimatedUSD, actualUSD float64
+	}{
+		{key: "seed-audio", model: "seed-audio-1.0", expr: `tier("base", u("seconds") * 0.01)`, estimatedUSD: 1.2, actualUSD: 0.25, completed: map[string]any{"seconds": float64(25)}},
+		{key: "hailuo", model: "MiniMax-H3", expr: `tier("base", u("seconds") * 0.01 + u("input_images") * 0.02 + u("input_video_seconds") * 0.03 + u("input_audio_seconds") * 0.04)`, estimatedUSD: 1.14, actualUSD: 0.68,
+			request: map[string]any{"model": "MiniMax-H3", "duration": float64(5), "metadata": map[string]any{"resolution": "768P", "content": []any{
+				map[string]any{"type": "text", "text": "hello"},
+				map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://cdn.example/a.png"}},
+				map[string]any{"type": "image_url", "role": "reference_image", "image_url": map[string]any{"url": "https://cdn.example/b.png"}},
+				map[string]any{"type": "video_url", "role": "reference_video", "video_url": map[string]any{"url": "https://cdn.example/input.mp4"}},
+				map[string]any{"type": "audio_url", "role": "reference_audio", "audio_url": map[string]any{"url": "https://cdn.example/input.mp3"}},
+			}}}, completed: map[string]any{"seconds": float64(8), "input_images": float64(3), "input_video_seconds": float64(10), "input_audio_seconds": float64(6)}},
+	} {
+		for _, group := range []struct {
+			name, user, requested, selected string
+			ratio                           float64
+		}{
+			{"ordinary", "basic", "retail", "retail", 0.75},
+			{"special", "vip", "retail", "retail", 0.4},
+			{"auto", "basic", "auto", "premium", 2},
+			{"auto special", "vip", "auto", "premium", 0.6},
+		} {
+			t.Run(provider.key+"/"+group.name, func(t *testing.T) {
+				require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"retail":0.75,"premium":2}`))
+				require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"retail":0.4,"premium":0.6}}`))
+				overrides, err := common.Marshal(map[string]string{provider.key + "::" + provider.model: provider.expr})
+				require.NoError(t, err)
+				require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{billing_setting.PluginBillingExprOption: string(overrides)}))
+				c, info := newTaskSubmitContext(t, provider.model, "")
+				c.Set("task_plugin_key", provider.key)
+				c.Set("task_request", provider.request)
+				if group.requested == "auto" {
+					c.Set("auto_group", group.selected)
+				}
+				info.UserGroup, info.UsingGroup = group.user, group.requested
+				info.OriginModelName = provider.model
+				info.ChannelMeta = &relaycommon.ChannelMeta{UpstreamModelName: provider.model}
+				adaptor := GetTaskAdaptor(constant.TaskPlatform(provider.key))
+				require.NotNil(t, adaptor)
+				adaptor.Init(info)
+				price, err := taskPriceDataPerCall(c, info, adaptor, provider.model)
+				require.NoError(t, err)
+				assert.Equal(t, group.selected, info.UsingGroup)
+				assert.Equal(t, group.ratio, price.GroupRatioInfo.GroupRatio)
+				assert.Equal(t, group.user == "vip", price.GroupRatioInfo.HasSpecialRatio)
+				assert.Equal(t, common.QuotaRound(provider.estimatedUSD*common.QuotaPerUnit*group.ratio), price.Quota)
+				require.NotNil(t, info.TieredBillingSnapshot)
+				assert.Equal(t, group.ratio, info.TieredBillingSnapshot.GroupRatio)
+				// 管理员改价不会改变已提交任务的分组倍率。
+				require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"retail":9,"premium":9}`))
+				require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{"vip":{"retail":9,"premium":9}}`))
+				settlement, _, err := service.EvaluateTaskCompletionUsage(info.TieredBillingSnapshot, provider.completed)
+				require.NoError(t, err)
+				assert.Equal(t, common.QuotaRound(provider.actualUSD*common.QuotaPerUnit*group.ratio), settlement.ActualQuotaAfterGroup)
+			})
+		}
+	}
+}
+
+type taskRetryReservation struct {
+	held, requested, calls int
+	err                    error
+}
+
+func (s *taskRetryReservation) Reserve(quota int) error {
+	s.requested = quota
+	s.calls++
+	if s.err != nil {
+		return s.err
+	}
+	s.held = max(s.held, quota)
+	return nil
+}
+func (s *taskRetryReservation) GetPreConsumedQuota() int { return s.held }
+func (*taskRetryReservation) Settle(int) error           { return nil }
+func (*taskRetryReservation) Refund(*gin.Context)        {}
+func (*taskRetryReservation) NeedsRefund() bool          { return false }
+
+// 更贵的自动分组必须先补足预扣；余额不足或额度溢出不能产生上游付费任务。
+func TestTaskRetryReservesBeforeUpstream(t *testing.T) {
+	service.InitHttpClient()
+	for _, tc := range []struct {
+		name, expr, wantError string
+		reserveErr            error
+	}{
+		{name: "higher group reserves", expr: `tier("base", u("seconds") * 0.01)`},
+		{name: "insufficient quota stops upstream", expr: `tier("base", u("seconds") * 0.01)`, reserveErr: errors.New("insufficient balance"), wantError: "insufficient_user_quota"},
+		{name: "saturated quota stops upstream", expr: `tier("base", u("seconds") * 100000000)`, wantError: "model_price_error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			saveBillingConfig(t)
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"premium":2}`))
+			require.NoError(t, ratio_setting.UpdateGroupGroupRatioByJSONString(`{}`))
+			overrides, err := common.Marshal(map[string]string{"seed-audio::seed-audio-1.0": tc.expr})
+			require.NoError(t, err)
+			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{billing_setting.PluginBillingExprOption: string(overrides)}))
+			var requests atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"url":"https://cdn.example/audio.mp3","original_duration":25}`))
+			}))
+			t.Cleanup(upstream.Close)
+			c, info := newTaskSubmitContext(t, "seed-audio-1.0", "")
+			plugin, exists := pluginruntime.DefaultRegistry.Get("seed-audio")
+			require.True(t, exists)
+			c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{Plugin: plugin, Route: plugin.Meta.Routes[0]})
+			c.Set("auto_group", "premium")
+			c.Set("task_plugin_key", "seed-audio")
+			c.Set("task_request", map[string]any{"model": "seed-audio-1.0", "text_prompt": "hello"})
+			common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, upstream.URL)
+			common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeVolcSeedAudio)
+			reservation := &taskRetryReservation{held: common.QuotaRound(1.2 * common.QuotaPerUnit), err: tc.reserveErr}
+			info.Billing = reservation
+			info.UserGroup, info.UsingGroup = "default", "auto"
+			info.OriginModelName = "seed-audio-1.0"
+			result, taskErr := RelayTaskSubmit(c, info)
+			if tc.wantError != "" {
+				require.NotNil(t, taskErr)
+				assert.Equal(t, tc.wantError, taskErr.Code)
+				assert.True(t, taskErr.LocalError)
+				assert.Nil(t, result)
+				assert.Zero(t, requests.Load())
+			} else {
+				require.Nil(t, taskErr)
+				require.NotNil(t, result)
+				assert.EqualValues(t, 1, requests.Load())
+				assert.Equal(t, common.QuotaRound(0.25*common.QuotaPerUnit*2), result.Quota)
+			}
+			if tc.wantError == "model_price_error" {
+				assert.Zero(t, reservation.calls)
+			} else {
+				assert.Equal(t, 1, reservation.calls)
+				assert.Equal(t, common.QuotaRound(1.2*common.QuotaPerUnit*2), reservation.requested)
+			}
 		})
 	}
 }
