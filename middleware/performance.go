@@ -6,45 +6,50 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 )
 
 // SystemPerformanceCheck 检查系统性能中间件
 func SystemPerformanceCheck() gin.HandlerFunc {
+	return systemPerformanceCheck(common.GetSystemStatus)
+}
+
+func systemPerformanceCheck(getStatus func() common.SystemStatus) gin.HandlerFunc {
 	return func(c *gin.Context) {
-		// 仅检查 Relay 接口 (/v1, /v1beta 等)
-		// 这里简单判断路径前缀，可以根据实际路由调整
 		path := c.Request.URL.Path
-		if strings.HasPrefix(path, "/v1/messages") {
-			if err := checkSystemPerformance(); err != nil {
+		// 任务详情读取本地结果，过载时仍需让客户端取回已完成任务；后续鉴权照常执行。
+		if c.Request.Method == http.MethodGet && constant.IsVolcArkVideoTaskDetailPath(path) {
+			c.Next()
+			return
+		}
+		if err := checkSystemPerformance(common.GetPerformanceMonitorConfig(), getStatus()); err != nil {
+			// Ark 会对客户端隐藏内部错误，先记录同一资源快照的拒绝原因，且不记录查询参数。
+			logger.LogWarn(c, "system_resource_overloaded method=%q path=%q code=%q status_code=%d reason=%q",
+				c.Request.Method, path, err.GetErrorCode(), err.StatusCode, err.Error())
+			if strings.HasPrefix(path, "/v1/messages") {
 				c.JSON(err.StatusCode, gin.H{
 					"error": err.ToClaudeError(),
 				})
-				c.Abort()
-				return
-			}
-		} else {
-			if err := checkSystemPerformance(); err != nil {
+			} else {
 				c.JSON(err.StatusCode, gin.H{
 					"error": err.ToOpenAIError(),
 				})
-				c.Abort()
-				return
 			}
+			c.Abort()
+			return
 		}
 		c.Next()
 	}
 }
 
 // checkSystemPerformance 检查系统性能是否超过阈值
-func checkSystemPerformance() *types.NewAPIError {
-	config := common.GetPerformanceMonitorConfig()
+func checkSystemPerformance(config common.PerformanceMonitorConfig, status common.SystemStatus) *types.NewAPIError {
 	if !config.Enabled {
 		return nil
 	}
-
-	status := common.GetSystemStatus()
 
 	// 检查 CPU
 	if config.CPUThreshold > 0 && int(status.CPUUsage) > config.CPUThreshold {
