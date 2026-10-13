@@ -55,6 +55,7 @@ import type {
   UsageStatsSortBy,
   UsageStatsTotals,
 } from '../types'
+import { LogUsernameFilterCombobox } from './log-username-filter-combobox'
 import {
   LogsFilterField,
   LogsFilterInput,
@@ -79,6 +80,7 @@ const emptyRows: UsageStatsRow[] = []
 interface IntradayFilters {
   modelName: string
   username: string
+  channelId: string
   userRemark: string
   tokenName: string
 }
@@ -86,6 +88,7 @@ interface IntradayFilters {
 const defaultFilters: IntradayFilters = {
   modelName: '',
   username: '',
+  channelId: '',
   userRemark: '',
   tokenName: '',
 }
@@ -122,6 +125,7 @@ export function IntradayUsageStatisticsTable(
       model_name: appliedFilters.modelName || undefined,
       token_name: appliedFilters.tokenName || undefined,
       username: appliedFilters.username || undefined,
+      channel_id: toPositiveNumber(appliedFilters.channelId),
       user_remark: appliedFilters.userRemark || undefined,
       sort_by: sortBy,
       sort_order: sortOrder,
@@ -275,14 +279,25 @@ export function IntradayUsageStatisticsTable(
   )
   const usernameFilter = (
     <LogsFilterField>
-      <LogsFilterInput
-        placeholder={t('Username')}
+      <LogUsernameFilterCombobox
+        dataScope='analytics'
         value={filters.username}
+        onValueChange={(value) =>
+          setFilters((current) => ({ ...current, username: value || '' }))
+        }
+      />
+    </LogsFilterField>
+  )
+  const channelFilter = (
+    <LogsFilterField>
+      <LogsFilterInput
+        placeholder={t('Channel ID')}
+        value={filters.channelId}
         onKeyDown={handleKeyDown}
         onChange={(event) =>
           setFilters((current) => ({
             ...current,
-            username: event.target.value,
+            channelId: event.target.value,
           }))
         }
       />
@@ -306,6 +321,7 @@ export function IntradayUsageStatisticsTable(
   const reportFilters = (
     <>
       {usernameFilter}
+      {channelFilter}
       {tokenNameFilter}
       {modelFilter}
     </>
@@ -389,6 +405,7 @@ export function IntradayUsageStatisticsTable(
           Number(filters.modelName !== '') +
           Number(filters.tokenName !== '') +
           Number(filters.username !== '') +
+          Number(filters.channelId !== '') +
           advancedFilterCount
         }
         onReset={handleReset}
@@ -545,7 +562,13 @@ function intradayFiltersEqual(left: IntradayFilters, right: IntradayFilters) {
   return (
     left.modelName === right.modelName &&
     left.username === right.username &&
+    left.channelId === right.channelId &&
     left.userRemark === right.userRemark &&
     left.tokenName === right.tokenName
   )
+}
+
+function toPositiveNumber(value: string): number | undefined {
+  const number = Number(value)
+  return Number.isInteger(number) && number > 0 ? number : undefined
 }

@@ -672,6 +672,7 @@ export interface UsageStatsParams {
 export interface IntradayUsageStatsParams {
   p?: number
   page_size?: number
+  channel_id?: number
   username?: string
   user_remark?: string
   token_name?: string
