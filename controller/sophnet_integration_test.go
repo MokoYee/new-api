@@ -26,7 +26,6 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
-	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -473,8 +472,7 @@ func testSophnetRepairReplayBilling(t *testing.T, rejection string, cached bool)
 	// 主动配置这些响应可重试，验证适配器的未知结果保护优先于管理员通用策略。
 	operation_setting.AutomaticTaskRetryStatusCodeRanges = []operation_setting.StatusCodeRange{{Start: 200, End: 599}}
 	t.Cleanup(func() {
-		// 余额恢复发生在退款事务提交后，缓存收尾仍可能运行；等待后台任务退出后才能恢复全局配置。
-		require.Eventually(t, func() bool { return gopool.WorkerCount() == 0 }, 5*time.Second, 10*time.Millisecond, "等待异步退款完成")
+		// 每次失败请求都已校验钱包和令牌退款；全局池含常驻通知清理任务，不能用清空池判断退款完成。
 		common.BatchUpdateEnabled, common.RedisEnabled, common.LogConsumeEnabled = previousBatch, previousRedis, previousLogs
 		common.RetryTimes = previousRetryTimes
 		operation_setting.AutomaticTaskRetryStatusCodeRanges = previousRetryRanges

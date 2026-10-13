@@ -127,6 +127,7 @@ func TestSeedanceBearerBuildRequestBodyMapsModelAndPreservesExplicitFalse(t *tes
 	ctx := newSeedanceBearerTaskContext(`{
 		"model":"public-seedance-model",
 		"content":[{"type":"text","text":"x"}],
+		"draft":false,
 		"generate_audio":false,
 		"watermark":false,
 		"priority":0,
@@ -146,6 +147,7 @@ func TestSeedanceBearerBuildRequestBodyMapsModelAndPreservesExplicitFalse(t *tes
 	assert.JSONEq(t, `{
 		"model":"doubao-seedance-2-5-260628",
 		"content":[{"type":"text","text":"x"}],
+		"draft":false,
 		"generate_audio":false,
 		"watermark":false,
 		"priority":0,

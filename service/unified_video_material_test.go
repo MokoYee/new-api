@@ -1096,6 +1096,14 @@ func TestUnifiedTurboVideoMaterialLifecycleUsesLocalPublicIDs(t *testing.T) {
 	require.NotNil(t, materialErr)
 	assert.Equal(t, "asset_not_found", materialErr.Code)
 
+	// 素材组更新需要渠道启用；后续禁用场景验证拒绝新资源及存量素材的查询、删除。
+	groupName := "campaign-renamed"
+	updatedGroup, materialErr := UpdateUnifiedVideoAssetGroup(ctx, dto.VolcArkUpdateAssetGroupRequest{
+		ID: group.PublicGroupID, Name: &groupName,
+	})
+	require.Nil(t, materialErr)
+	assert.Equal(t, groupName, updatedGroup.Name)
+
 	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("status", common.ChannelStatusManuallyDisabled).Error)
 	newResourceContext := newUnifiedVideoMaterialTestContext(t, 8, "default")
 	newResourceChannel, _, newResourceErr := SelectUnifiedVideoMaterialChannel(newResourceContext)
@@ -1111,13 +1119,6 @@ func TestUnifiedTurboVideoMaterialLifecycleUsesLocalPublicIDs(t *testing.T) {
 	assert.Equal(t, 1, ctx.GetInt("channel_id"))
 	assert.Equal(t, "turbo-material", ctx.GetString("channel_name"))
 	assert.Equal(t, model.VideoAssetProviderTurboVideo, ctx.GetString("video_material_provider"))
-
-	groupName := "campaign-renamed"
-	updatedGroup, materialErr := UpdateUnifiedVideoAssetGroup(ctx, dto.VolcArkUpdateAssetGroupRequest{
-		ID: group.PublicGroupID, Name: &groupName,
-	})
-	require.Nil(t, materialErr)
-	assert.Equal(t, groupName, updatedGroup.Name)
 
 	newName := "renamed"
 	updated, materialErr := UpdateUnifiedVideoAsset(ctx, dto.VolcArkUpdateAssetRequest{ID: record.Asset.PublicAssetID, Name: &newName})
