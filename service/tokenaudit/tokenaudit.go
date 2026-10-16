@@ -41,6 +41,8 @@ const (
 	defaultConnectTimeout             = 500 * time.Millisecond
 	defaultShutdownTimeout            = 5 * time.Second
 	estimatedEventOverhead            = 4096
+	largeBodyGrowthThreshold          = 1 << 20
+	maxInitialBodyCapacity            = largeBodyGrowthThreshold
 	releasedReservation               = int64(-1)
 	auditBatchIDHeader                = "X-Token-Audit-Batch-ID"
 	auditGatewayRequestIDsHeader      = "X-Token-Audit-Gateway-Request-IDs"
@@ -266,19 +268,22 @@ type Manager struct {
 	closed      bool
 	wg          sync.WaitGroup
 
-	activeBytes      atomic.Int64
-	instanceSequence atomic.Uint64
-	transportBatches atomic.Uint64
-	transport2xx     atomic.Uint64
-	transport4xx     atomic.Uint64
-	transport5xx     atomic.Uint64
-	transportTimeout atomic.Uint64
-	transportNetwork atomic.Uint64
-	transportEncode  atomic.Uint64
-	sendCtx          context.Context
-	sendCancel       context.CancelFunc
-	closeOnce        sync.Once
-	closeDone        chan struct{}
+	activeBytes           atomic.Int64
+	activeCaptures        atomic.Int64
+	instanceSequence      atomic.Uint64
+	transportBatches      atomic.Uint64
+	transport2xx          atomic.Uint64
+	transport4xx          atomic.Uint64
+	transport5xx          atomic.Uint64
+	transportTimeout      atomic.Uint64
+	transportNetwork      atomic.Uint64
+	transportEncode       atomic.Uint64
+	workerInFlightBatches atomic.Int64
+	workerInFlightBytes   atomic.Int64
+	sendCtx               context.Context
+	sendCancel            context.CancelFunc
+	closeOnce             sync.Once
+	closeDone             chan struct{}
 }
 
 func NewFromEnv() *Manager { return New(ConfigFromEnv()) }
@@ -413,6 +418,36 @@ func (m *Manager) TransportStats() TransportStats {
 	}
 }
 
+type RuntimeStats struct {
+	ActiveCaptures        int64 `json:"active_captures"`
+	ActiveBytes           int64 `json:"active_bytes"`
+	QueueDepth            int   `json:"queue_depth"`
+	QueueBytes            int64 `json:"queue_bytes"`
+	QueueCapacity         int   `json:"queue_capacity"`
+	WorkerInFlightBatches int64 `json:"worker_in_flight_batches"`
+	WorkerInFlightBytes   int64 `json:"worker_in_flight_bytes"`
+}
+
+// RuntimeStats returns a best-effort lifecycle snapshot for in-process
+// diagnostics. It does not expose body content or credentials.
+func (m *Manager) RuntimeStats() RuntimeStats {
+	if m == nil {
+		return RuntimeStats{}
+	}
+	m.mu.Lock()
+	stats := RuntimeStats{
+		QueueDepth:    len(m.queue),
+		QueueBytes:    m.queuedBytes,
+		QueueCapacity: cap(m.queue),
+	}
+	m.mu.Unlock()
+	stats.ActiveCaptures = m.activeCaptures.Load()
+	stats.ActiveBytes = m.activeBytes.Load()
+	stats.WorkerInFlightBatches = m.workerInFlightBatches.Load()
+	stats.WorkerInFlightBytes = m.workerInFlightBytes.Load()
+	return stats
+}
+
 func gatewayRequestID(c *gin.Context) string {
 	if c == nil {
 		return ""
@@ -475,6 +510,7 @@ func (m *Manager) newActiveReservation() *activeReservation {
 	}
 	reservation := &activeReservation{manager: m}
 	reservation.bytes.Store(estimatedEventOverhead)
+	m.activeCaptures.Add(1)
 	return reservation
 }
 
@@ -516,6 +552,7 @@ func (r *activeReservation) release() {
 	reserved := r.bytes.Swap(releasedReservation)
 	if reserved > 0 {
 		r.manager.activeBytes.Add(-reserved)
+		r.manager.activeCaptures.Add(-1)
 	}
 }
 
@@ -618,11 +655,26 @@ func stopTimer(timer *time.Timer) {
 }
 
 func (m *Manager) sendAndRelease(batch []queuedEvent) {
+	var batchBytes int64
+	for _, item := range batch {
+		batchBytes += item.reservedBytes
+	}
+	m.workerInFlightBatches.Add(1)
+	m.workerInFlightBytes.Add(batchBytes)
 	defer func() {
+		m.workerInFlightBatches.Add(-1)
+		m.workerInFlightBytes.Add(-batchBytes)
 		m.release(batch)
+		clearQueuedEvents(batch)
 		_ = recover()
 	}()
 	m.send(batch)
+}
+
+func clearQueuedEvents(batch []queuedEvent) {
+	for index := range batch {
+		batch[index] = queuedEvent{}
+	}
 }
 
 func (m *Manager) release(batch []queuedEvent) {
@@ -869,10 +921,10 @@ func (m *Manager) BeginCall(c *gin.Context) *Call {
 	if body == nil {
 		body = http.NoBody
 	}
-	call.requestCapture = newBodyCapture(reservation, m.config.MaxBodyBytes, knownEmpty)
+	call.requestCapture = newBodyCapture(reservation, m.config.MaxBodyBytes, knownEmpty, c.Request.ContentLength)
 	call.requestBody = &captureReadCloser{ReadCloser: body, capture: call.requestCapture}
 	c.Request.Body = call.requestBody
-	call.responseCapture = newBodyCapture(reservation, m.config.MaxBodyBytes, false)
+	call.responseCapture = newBodyCapture(reservation, m.config.MaxBodyBytes, false, 0)
 	call.responseWriter = &captureResponseWriter{ResponseWriter: c.Writer, capture: call.responseCapture}
 	c.Writer = call.responseWriter
 	setCurrentCall(c, call)
@@ -1020,7 +1072,7 @@ func (m *Manager) StartUpstreamExchange(c *gin.Context, request *http.Request, m
 		return nil
 	}
 	knownEmpty := request.Body == nil || request.Body == http.NoBody
-	exchange.requestCapture = newBodyCapture(exchange.reservation, m.config.MaxBodyBytes, knownEmpty)
+	exchange.requestCapture = newBodyCapture(exchange.reservation, m.config.MaxBodyBytes, knownEmpty, request.ContentLength)
 	if request.Body != nil {
 		exchange.requestBody = &captureReadCloser{ReadCloser: request.Body, capture: exchange.requestCapture}
 		request.Body = exchange.requestBody
@@ -1112,7 +1164,7 @@ func (e *Exchange) AttachResponse(response *http.Response) {
 	e.event.Response.Status = response.StatusCode
 	e.event.Response.Headers = safeResponseHeaders(response.Header)
 	knownEmpty := response.Body == nil || response.Body == http.NoBody
-	e.responseCapture = newBodyCapture(e.reservation, e.manager.config.MaxBodyBytes, knownEmpty)
+	e.responseCapture = newBodyCapture(e.reservation, e.manager.config.MaxBodyBytes, knownEmpty, response.ContentLength)
 	if response.Body == nil {
 		e.finish()
 		return
@@ -1175,8 +1227,44 @@ type bodyCapture struct {
 	complete    bool
 }
 
-func newBodyCapture(reservation *activeReservation, maxBytes int, complete bool) *bodyCapture {
-	return &bodyCapture{reservation: reservation, maxBytes: maxBytes, hasher: sha256.New(), complete: complete}
+func newBodyCapture(reservation *activeReservation, maxBytes int, complete bool, expectedBytes int64) *bodyCapture {
+	capture := &bodyCapture{reservation: reservation, maxBytes: maxBytes, hasher: sha256.New(), complete: complete}
+	if capture.complete {
+		return capture
+	}
+	if initialCapacity := bodyCapacityHint(expectedBytes, maxBytes); initialCapacity > 0 {
+		if reserved := reservation.reserveUpTo(initialCapacity); reserved > 0 {
+			capture.body = make([]byte, 0, reserved)
+		}
+	}
+	return capture
+}
+
+func bodyCapacityHint(expectedBytes int64, maxBytes int) int {
+	if maxBytes <= 0 || expectedBytes <= 0 {
+		return 0
+	}
+	if expectedBytes > int64(maxInitialBodyCapacity) {
+		expectedBytes = int64(maxInitialBodyCapacity)
+	}
+	if expectedBytes > int64(maxBytes) {
+		expectedBytes = int64(maxBytes)
+	}
+	return int(expectedBytes)
+}
+
+func nextBodyCapacity(currentCapacity, minimumCapacity, maxBytes int) int {
+	targetCapacity := currentCapacity * 2
+	if currentCapacity >= largeBodyGrowthThreshold {
+		targetCapacity = currentCapacity + currentCapacity/4
+	}
+	if targetCapacity < minimumCapacity {
+		targetCapacity = minimumCapacity
+	}
+	if targetCapacity > maxBytes {
+		targetCapacity = maxBytes
+	}
+	return targetCapacity
 }
 
 func (b *bodyCapture) observe(data []byte) {
@@ -1200,13 +1288,7 @@ func (b *bodyCapture) observe(data []byte) {
 
 	available := cap(b.body) - len(b.body)
 	if available < wanted {
-		targetCapacity := cap(b.body) * 2
-		if minimum := len(b.body) + wanted; targetCapacity < minimum {
-			targetCapacity = minimum
-		}
-		if targetCapacity > b.maxBytes {
-			targetCapacity = b.maxBytes
-		}
+		targetCapacity := nextBodyCapacity(cap(b.body), len(b.body)+wanted, b.maxBytes)
 		reserved := b.reservation.reserveUpTo(targetCapacity - cap(b.body))
 		if reserved > 0 {
 			grown := make([]byte, len(b.body), cap(b.body)+reserved)

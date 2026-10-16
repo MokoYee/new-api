@@ -1034,7 +1034,7 @@ func TestActiveMemoryAccountingUsesSliceCapacityAndReleasesIt(t *testing.T) {
 	manager := &Manager{config: config, url: parsed, queue: make(chan queuedEvent, 1)}
 	reservation := manager.newActiveReservation()
 	require.NotNil(t, reservation)
-	capture := newBodyCapture(reservation, config.MaxBodyBytes, false)
+	capture := newBodyCapture(reservation, config.MaxBodyBytes, false, 0)
 	capture.observe([]byte("a"))
 	capture.observe([]byte("bc"))
 
@@ -1042,6 +1042,252 @@ func TestActiveMemoryAccountingUsesSliceCapacityAndReleasesIt(t *testing.T) {
 	assert.Equal(t, int64(estimatedEventOverhead+cap(capture.body)), manager.activeBytes.Load())
 	reservation.release()
 	assert.Zero(t, manager.activeBytes.Load())
+}
+
+func TestBatchSlotsAreClearedAfterSendAndQueueBytesAreReleased(t *testing.T) {
+	parsed, err := url.Parse("http://127.0.0.1:1/audit")
+	require.NoError(t, err)
+	config := normalizeConfig(Config{
+		Enabled: true, AllowInsecureHTTP: true, QueueEvents: 2,
+		QueueBytes: 1 << 20, MaxEventBytes: 1 << 20, BatchEvents: 2,
+		BatchBytes: 1 << 20, Compression: "none",
+	})
+	manager := &Manager{config: config, url: parsed, queue: make(chan queuedEvent, 2)}
+	manager.sendCtx, manager.sendCancel = context.WithCancel(context.Background())
+	defer manager.sendCancel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	done := make(chan struct{})
+	manager.client = &http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
+		close(started)
+		<-release
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}, nil
+	})}
+
+	event := &Event{EventID: "batch-event", EventType: "token_call", Request: Request{Body: []byte("payload")}}
+	reserved := estimateEventBytes(event)
+	manager.queuedBytes = reserved
+	batch := []queuedEvent{{event: event, reservedBytes: reserved}, {event: &Event{EventID: "empty"}}}
+
+	go func() {
+		defer close(done)
+		manager.sendAndRelease(batch)
+	}()
+	<-started
+	inFlight := manager.RuntimeStats()
+	assert.Equal(t, int64(1), inFlight.WorkerInFlightBatches)
+	assert.Equal(t, reserved, inFlight.WorkerInFlightBytes)
+	assert.Equal(t, reserved, inFlight.QueueBytes)
+	close(release)
+	<-done
+
+	assert.Len(t, batch, 2)
+	assert.Equal(t, queuedEvent{}, batch[0])
+	assert.Equal(t, queuedEvent{}, batch[1])
+	assert.Zero(t, manager.queuedBytes)
+	stats := manager.RuntimeStats()
+	assert.Zero(t, stats.WorkerInFlightBatches)
+	assert.Zero(t, stats.WorkerInFlightBytes)
+}
+
+func TestRuntimeStatsReportsActiveAndQueueLifecycle(t *testing.T) {
+	parsed, err := url.Parse("http://127.0.0.1:1/audit")
+	require.NoError(t, err)
+	config := normalizeConfig(Config{
+		Enabled: true, AllowInsecureHTTP: true, QueueEvents: 2,
+		QueueBytes: 1 << 20, MaxEventBytes: 1 << 20,
+	})
+	manager := &Manager{config: config, url: parsed, queue: make(chan queuedEvent, 2)}
+	manager.sendCtx, manager.sendCancel = context.WithCancel(context.Background())
+	event := &Event{EventID: "queued", EventType: "token_call", Request: Request{Body: []byte("payload")}}
+	require.True(t, manager.Submit(event))
+
+	stats := manager.RuntimeStats()
+	assert.Zero(t, stats.ActiveCaptures)
+	assert.Zero(t, stats.ActiveBytes)
+	assert.Equal(t, 1, stats.QueueDepth)
+	assert.Equal(t, estimateEventBytes(event), stats.QueueBytes)
+	assert.Equal(t, 2, stats.QueueCapacity)
+}
+
+func TestBodyCaptureUsesSlowerGrowthForLargeBodies(t *testing.T) {
+	assert.Equal(t, 8, nextBodyCapacity(4, 5, 64))
+	assert.Equal(t, 17<<20+17<<20/4, nextBodyCapacity(17<<20, 17<<20+1, 32<<20))
+
+	largeCapacity := 1 << 20
+	targetCapacity := largeCapacity + largeCapacity/4
+	parsed, err := url.Parse("http://127.0.0.1:1/audit")
+	require.NoError(t, err)
+	config := normalizeConfig(Config{
+		Enabled: true, AllowInsecureHTTP: true, QueueEvents: 1,
+		QueueBytes: 1 << 20, ActiveMaxBytes: int64(estimatedEventOverhead + targetCapacity),
+		MaxEventBytes: 1 << 20, MaxBodyBytes: 2 << 20,
+	})
+	manager := &Manager{config: config, url: parsed, queue: make(chan queuedEvent, 1)}
+	reservation := manager.newActiveReservation()
+	require.NotNil(t, reservation)
+	capture := newBodyCapture(reservation, config.MaxBodyBytes, false, int64(largeCapacity))
+	require.Equal(t, largeCapacity, cap(capture.body))
+
+	capture.observe(make([]byte, largeCapacity))
+	capture.observe([]byte("x"))
+
+	assert.Equal(t, targetCapacity, cap(capture.body))
+	assert.Equal(t, largeCapacity+1, len(capture.body))
+	assert.Equal(t, int64(estimatedEventOverhead+targetCapacity), manager.activeBytes.Load())
+	reservation.release()
+	assert.Zero(t, manager.activeBytes.Load())
+	assert.Zero(t, manager.activeCaptures.Load())
+}
+
+func TestContentLengthIsOnlyACapacityHint(t *testing.T) {
+	t.Run("exact and zero hints", func(t *testing.T) {
+		parsed, err := url.Parse("http://127.0.0.1:1/audit")
+		require.NoError(t, err)
+		config := normalizeConfig(Config{
+			Enabled: true, AllowInsecureHTTP: true, QueueEvents: 1,
+			QueueBytes: 1 << 20, ActiveMaxBytes: estimatedEventOverhead + 16,
+			MaxEventBytes: 1 << 20, MaxBodyBytes: 16,
+		})
+		manager := &Manager{config: config, url: parsed, queue: make(chan queuedEvent, 1)}
+		reservation := manager.newActiveReservation()
+		require.NotNil(t, reservation)
+
+		exact := newBodyCapture(reservation, config.MaxBodyBytes, false, 8)
+		assert.Equal(t, 8, cap(exact.body))
+		assert.Equal(t, int64(estimatedEventOverhead+8), manager.activeBytes.Load())
+
+		withoutHint := newBodyCapture(reservation, config.MaxBodyBytes, false, 0)
+		assert.Zero(t, cap(withoutHint.body))
+		withoutHint.observe([]byte("abc"))
+		assert.Equal(t, 3, cap(withoutHint.body))
+
+		reservation.release()
+		assert.Zero(t, manager.activeBytes.Load())
+	})
+
+	t.Run("hint is capped by body limit", func(t *testing.T) {
+		parsed, err := url.Parse("http://127.0.0.1:1/audit")
+		require.NoError(t, err)
+		config := normalizeConfig(Config{
+			Enabled: true, AllowInsecureHTTP: true, QueueEvents: 1,
+			QueueBytes: 1 << 20, ActiveMaxBytes: estimatedEventOverhead + 8,
+			MaxEventBytes: 1 << 20, MaxBodyBytes: 8,
+		})
+		manager := &Manager{config: config, url: parsed, queue: make(chan queuedEvent, 1)}
+		reservation := manager.newActiveReservation()
+		require.NotNil(t, reservation)
+
+		capture := newBodyCapture(reservation, config.MaxBodyBytes, false, 16)
+		assert.Equal(t, 8, cap(capture.body))
+
+		capture.observe([]byte("123456789"))
+		body, descriptor, truncated := capture.snapshot(false)
+		assert.Equal(t, []byte("12345678"), body)
+		assert.True(t, truncated)
+		assert.False(t, descriptor.Complete)
+	})
+
+	t.Run("large hint is capped before body bytes are observed", func(t *testing.T) {
+		parsed, err := url.Parse("http://127.0.0.1:1/audit")
+		require.NoError(t, err)
+		config := normalizeConfig(Config{
+			Enabled: true, AllowInsecureHTTP: true, QueueEvents: 1,
+			QueueBytes: 1 << 20, ActiveMaxBytes: int64(estimatedEventOverhead + maxInitialBodyCapacity),
+			MaxEventBytes: 1 << 20, MaxBodyBytes: 2 << 20,
+		})
+		manager := &Manager{config: config, url: parsed, queue: make(chan queuedEvent, 1)}
+		reservation := manager.newActiveReservation()
+		require.NotNil(t, reservation)
+
+		capture := newBodyCapture(reservation, config.MaxBodyBytes, false, int64(1)<<62)
+		assert.Equal(t, maxInitialBodyCapacity, cap(capture.body))
+		assert.Equal(t, int64(estimatedEventOverhead+maxInitialBodyCapacity), manager.activeBytes.Load())
+
+		reservation.release()
+		assert.Zero(t, manager.activeBytes.Load())
+	})
+
+	t.Run("actual data may exceed the hint", func(t *testing.T) {
+		parsed, err := url.Parse("http://127.0.0.1:1/audit")
+		require.NoError(t, err)
+		config := normalizeConfig(Config{
+			Enabled: true, AllowInsecureHTTP: true, QueueEvents: 1,
+			QueueBytes: 1 << 20, ActiveMaxBytes: estimatedEventOverhead + 8,
+			MaxEventBytes: 1 << 20, MaxBodyBytes: 8,
+		})
+		manager := &Manager{config: config, url: parsed, queue: make(chan queuedEvent, 1)}
+		reservation := manager.newActiveReservation()
+		require.NotNil(t, reservation)
+
+		capture := newBodyCapture(reservation, config.MaxBodyBytes, false, 3)
+		capture.observe([]byte("abcdef"))
+		capture.markComplete()
+		body, descriptor, truncated := capture.snapshot(false)
+		assert.Equal(t, []byte("abcdef"), body)
+		assert.False(t, truncated)
+		assert.True(t, descriptor.Complete)
+	})
+
+	t.Run("partial active budget still fails open", func(t *testing.T) {
+		parsed, err := url.Parse("http://127.0.0.1:1/audit")
+		require.NoError(t, err)
+		config := normalizeConfig(Config{
+			Enabled: true, AllowInsecureHTTP: true, QueueEvents: 1,
+			QueueBytes: 1 << 20, ActiveMaxBytes: estimatedEventOverhead + 3,
+			MaxEventBytes: 1 << 20, MaxBodyBytes: 16,
+		})
+		manager := &Manager{config: config, url: parsed, queue: make(chan queuedEvent, 1)}
+		reservation := manager.newActiveReservation()
+		require.NotNil(t, reservation)
+
+		capture := newBodyCapture(reservation, config.MaxBodyBytes, false, 8)
+		assert.Equal(t, 3, cap(capture.body))
+		capture.observe([]byte("12345678"))
+		body, descriptor, truncated := capture.snapshot(false)
+		assert.Equal(t, []byte("123"), body)
+		assert.True(t, truncated)
+		assert.False(t, descriptor.Complete)
+		assert.Equal(t, int64(8), descriptor.ObservedSize)
+		assert.Equal(t, int64(3), descriptor.CapturedSize)
+	})
+}
+
+func TestContentLengthPreallocationCoversClientAndUpstreamCaptures(t *testing.T) {
+	server, received, _ := newCollectorServer()
+	defer server.Close()
+	manager := New(testConfig(server.URL))
+
+	gin.SetMode(gin.TestMode)
+	ginContext, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ginContext.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader("client-body"))
+	call := manager.StartCall(ginContext, CallMetadata{TokenID: 1})
+	require.NotNil(t, call)
+	assert.Equal(t, len("client-body"), cap(call.requestCapture.body))
+	assert.Zero(t, cap(call.responseCapture.body))
+
+	request := httptest.NewRequest(http.MethodPost, "https://upstream.example.test/v1/messages", strings.NewReader("upstream"))
+	request.ContentLength = int64(len("upstream"))
+	exchange := manager.StartUpstreamExchange(ginContext, request, UpstreamMetadata{Provider: "test"})
+	require.NotNil(t, exchange)
+	assert.Equal(t, len("upstream"), cap(exchange.requestCapture.body))
+
+	response := &http.Response{
+		StatusCode:    http.StatusOK,
+		Header:        make(http.Header),
+		Body:          io.NopCloser(strings.NewReader("response")),
+		ContentLength: int64(len("response")),
+	}
+	exchange.AttachResponse(response)
+	assert.Equal(t, len("response"), cap(exchange.responseCapture.body))
+	_, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+
+	call.Finish()
+	waitForEvents(t, received, 2)
+	closeManager(t, manager)
+	assert.Zero(t, manager.activeBytes.Load())
+	assert.Zero(t, manager.activeCaptures.Load())
 }
 
 func TestActiveReservationRollsBackGlobalBytesAccountedAfterRelease(t *testing.T) {
@@ -1060,7 +1306,9 @@ func TestActiveReservationRollsBackGlobalBytesAccountedAfterRelease(t *testing.T
 	require.Equal(t, int64(16), lateBytes)
 	reservation.release()
 	assert.Equal(t, lateBytes, manager.activeBytes.Load())
+	assert.Zero(t, manager.activeCaptures.Load())
 
 	assert.False(t, reservation.accountReserved(lateBytes))
 	assert.Zero(t, manager.activeBytes.Load())
+	assert.Zero(t, manager.activeCaptures.Load())
 }

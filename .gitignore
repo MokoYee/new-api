@@ -27,8 +27,9 @@ tiktoken_cache
 .claude
 .cursor
 
-# Local documentation and external API test fixtures; never include in commits.
-/docs/
+# Local documentation and external API test fixtures; only explicitly approved docs may be committed.
+/docs/*
+!/docs/token-audit-newapi-memory-issues-and-plan-2026-09-30.md
 /test-api/
 
 electron/node_modules
