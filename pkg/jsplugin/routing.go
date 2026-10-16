@@ -29,6 +29,8 @@ type Route struct {
 	Decode      string    `json:"decode,omitempty"`
 	Render      string    `json:"render,omitempty"`
 	TaskIDParam string    `json:"taskIdParam,omitempty"`
+	// Artifacts 仅供原生单任务查询使用，要求宿主注入签名产物地址。
+	Artifacts bool `json:"artifacts,omitempty"`
 	// Models restricts this route to the listed models. The host matches the
 	// canonical top-level "model" body field before any JS hook runs; empty
 	// means unrestricted. Must be a subset of meta.models.
@@ -685,6 +687,9 @@ func routePatternIntersectsNamespace(routePath, namespace string) bool {
 }
 
 func validateRoute(route *Route) error {
+	if route.Artifacts && route.Type != RouteTypeQuery {
+		return fmt.Errorf("plugin route artifacts requires a query route")
+	}
 	if route.Method != strings.ToUpper(strings.TrimSpace(route.Method)) {
 		return fmt.Errorf("plugin route method %q must use canonical uppercase spelling", route.Method)
 	}

@@ -755,6 +755,11 @@ func TestDeclarativeRouteValidationProtectsNamespacesAndCanonicalSyntax(t *testi
 			expectedError: "must declare decode and render",
 		},
 		{
+			name:          "artifact projection on submit",
+			route:         Route{Method: "POST", Path: "/vendor/jobs", Type: RouteTypeSubmit, Decode: "decode", Render: "created", Artifacts: true},
+			expectedError: "artifacts requires a query route",
+		},
+		{
 			name:          "dynamic missing decoder",
 			route:         Route{Method: "POST", Path: "/vendor/query", Type: RouteTypeDynamic, Render: "show"},
 			expectedError: "must declare decode and render",

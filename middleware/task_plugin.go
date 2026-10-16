@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
+	taskjsplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -1197,11 +1198,35 @@ func renderTaskPluginQuery(
 	}
 
 	var rendererInput any = views
+	rendererContext := requestContext.JSValue()
+	if pinned.Route.Artifacts {
+		c.Header("Cache-Control", "private, no-store")
+	}
 	if !multiple {
 		rendererInput = views[0]
+		// 原生公开 CDN 地址继续由插件呈现；仅声明需要代理的查询签发产物链接。
+		if pinned.Route.Artifacts && tasksByID[taskIDs[0]].Status == model.TaskStatusSuccess {
+			task := tasksByID[taskIDs[0]]
+			artifacts, projectionErr := taskjsplugin.New(pinned.Plugin).ListArtifacts(task)
+			if projectionErr != nil {
+				abortTaskPluginRouteError(c, http.StatusInternalServerError)
+				return
+			}
+			urls := make(map[string]any, len(artifacts))
+			for _, artifact := range artifacts {
+				contentURL, buildErr := service.BuildTaskArtifactContentURL(task.TaskID, artifact.Key)
+				if buildErr != nil {
+					logger.LogError(c, "build native task artifact URL failed: "+buildErr.Error())
+					abortTaskPluginRouteError(c, http.StatusInternalServerError)
+					return
+				}
+				urls[artifact.Key] = map[string]any{"key": artifact.Key, "type": artifact.Type, "url": contentURL, "mimeType": artifact.MimeType}
+			}
+			rendererContext["artifacts"] = urls
+		}
 	}
 	renderStarted := time.Now()
-	result, err := pinned.Plugin.Engine.CallPath(c.Request.Context(), "native", []string{renderer}, requestContext.JSValue(), rendererInput)
+	result, err := pinned.Plugin.Engine.CallPath(c.Request.Context(), "native", []string{renderer}, rendererContext, rendererInput)
 	if err != nil {
 		logger.LogDebug(
 			c,

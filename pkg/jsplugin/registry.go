@@ -1724,12 +1724,18 @@ func decodeRoutes(value any) ([]Route, error) {
 		}
 		for key := range object {
 			switch key {
-			case "method", "path", "type", "action", "decode", "render", "taskIdParam", "models":
+			case "method", "path", "type", "action", "decode", "render", "taskIdParam", "models", "artifacts":
 			default:
 				return nil, fmt.Errorf("plugin meta route %d has unknown field %q", index, key)
 			}
 		}
 		route := Route{}
+		if value, exists := object["artifacts"]; exists {
+			var ok bool
+			if route.Artifacts, ok = value.(bool); !ok {
+				return nil, fmt.Errorf("plugin meta route %d artifacts must be a boolean", index)
+			}
+		}
 		var err error
 		if route.Method, err = stringMetaField(object, "method"); err != nil {
 			return nil, err

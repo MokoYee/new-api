@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/textproto"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	builtinplugins "github.com/QuantumNous/new-api/plugins"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -1094,6 +1096,56 @@ export const native = {status: function(ctx, task) { return {id: task.task_id}; 
 		assert.Contains(t, recorder.Body.String(), `"code":"task_not_found"`)
 		assert.NotContains(t, recorder.Body.String(), taskID)
 	}
+}
+
+func TestAIHubNativeQueryReturnsSignedPublicContent(t *testing.T) {
+	setupTaskPluginRouteDB(t)
+	source, err := builtinplugins.Source("aihub")
+	require.NoError(t, err)
+	plugin := compileTaskRoutePlugin(t, source)
+	previousSecret, previousAddress := common.CryptoSecret, system_setting.TaskPublicAddress
+	common.CryptoSecret = "native-artifact-test-secret"
+	system_setting.TaskPublicAddress = "https://media.example/gateway"
+	t.Cleanup(func() {
+		common.CryptoSecret, system_setting.TaskPublicAddress = previousSecret, previousAddress
+	})
+	insertTaskPluginRouteTask(t, &model.Task{
+		TaskID: "public-1", UserId: 7, Platform: "aihub", Status: model.TaskStatusSuccess,
+		PrivateData: model.TaskPrivateData{UpstreamTaskID: "private-1"},
+		Data:        []byte(`{"task":{"id":"private-1","model":"MiniMax-H3","status":"succeeded","content":{"url":"https://aihub.example/v1/videos/private-1/content"},"usage":{"output_seconds":5}}}`),
+	})
+	router := gin.New()
+	router.GET("/aihub/v2/query/video_generation/:task_id", pinTaskPluginRoute(plugin, 1), func(c *gin.Context) {
+		c.Set("id", 7)
+		c.Next()
+	}, PrepareTaskPluginRoute())
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "https://untrusted-host.example/aihub/v2/query/video_generation/public-1", nil)
+	request.Header.Set("X-Forwarded-Host", "untrusted-proxy.example")
+	router.ServeHTTP(recorder, request)
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	assert.Equal(t, "private, no-store", recorder.Header().Get("Cache-Control"))
+	var response struct {
+		Task struct {
+			ID      string `json:"id"`
+			Content struct {
+				URL string `json:"url"`
+			} `json:"content"`
+			Usage struct {
+				Seconds int `json:"output_seconds"`
+			} `json:"usage"`
+		} `json:"task"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	assert.Equal(t, "public-1", response.Task.ID)
+	assert.Equal(t, 5, response.Task.Usage.Seconds)
+	contentURL, err := url.Parse(response.Task.Content.URL)
+	require.NoError(t, err)
+	assert.Equal(t, "media.example", contentURL.Host)
+	assert.Equal(t, "/gateway/v1/tasks/public-1/artifacts/video/content", contentURL.Path)
+	assert.True(t, service.VerifyTaskArtifactAccess(contentURL.Query().Get("access"), "public-1", "video"))
+	assert.NotContains(t, recorder.Body.String(), "private-1")
+	assert.NotContains(t, recorder.Body.String(), "aihub.example")
 }
 
 func TestRespondTaskPluginErrorNeverExposesInternalDetails(t *testing.T) {

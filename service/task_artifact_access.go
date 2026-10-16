@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -15,21 +17,19 @@ import (
 
 const (
 	TaskArtifactAccessQueryParameter = "access"
-	taskArtifactAccessVersion        = "v1"
-	taskArtifactAccessLength         = 43
+	taskArtifactAccessLifetime       = 7 * 24 * time.Hour
 	maxTaskArtifactTaskIDLength      = 191
 	maxTaskArtifactKeyLength         = 128
 )
 
 var ErrTaskArtifactAccessInvalid = errors.New("task artifact access is invalid")
 
-func taskArtifactAccessMessage(taskID, artifactKey string) []byte {
-	return []byte(taskArtifactAccessVersion + "\x00" + taskID + "\x00" + artifactKey)
+// IssueTaskArtifactAccess 签发仅限指定任务产物、有效期七天的访问凭证，不包含上游密钥。
+func IssueTaskArtifactAccess(taskID, artifactKey string) (string, error) {
+	return issueTaskArtifactAccessAt(taskID, artifactKey, time.Now())
 }
 
-// IssueTaskArtifactAccess creates a stable capability bound to exactly one
-// public task ID and artifact key. It contains no user or upstream data.
-func IssueTaskArtifactAccess(taskID, artifactKey string) (string, error) {
+func issueTaskArtifactAccessAt(taskID, artifactKey string, now time.Time) (string, error) {
 	taskID = strings.TrimSpace(taskID)
 	artifactKey = strings.TrimSpace(artifactKey)
 	if taskID == "" || len(taskID) > maxTaskArtifactTaskIDLength ||
@@ -39,29 +39,48 @@ func IssueTaskArtifactAccess(taskID, artifactKey string) (string, error) {
 	}
 
 	mac := hmac.New(sha256.New, []byte(common.CryptoSecret))
-	_, _ = mac.Write(taskArtifactAccessMessage(taskID, artifactKey))
-	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+	expires := strconv.FormatInt(now.Add(taskArtifactAccessLifetime).Unix(), 10)
+	_, _ = mac.Write([]byte("task-artifact:v2\x00" + taskID + "\x00" + artifactKey + "\x00" + expires))
+	return "v2." + expires + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
-// VerifyTaskArtifactAccess verifies the route binding without reading task,
-// user, or token state. Signature comparison is constant-time.
+// VerifyTaskArtifactAccess 在服务端校验到期时间和产物绑定，使用常量时间比较签名。
 func VerifyTaskArtifactAccess(access, taskID, artifactKey string) bool {
+	return verifyTaskArtifactAccessAt(access, taskID, artifactKey, time.Now())
+}
+
+func verifyTaskArtifactAccessAt(access, taskID, artifactKey string, now time.Time) bool {
 	taskID = strings.TrimSpace(taskID)
 	artifactKey = strings.TrimSpace(artifactKey)
-	if len(access) != taskArtifactAccessLength ||
+	if len(access) > 96 ||
 		taskID == "" || len(taskID) > maxTaskArtifactTaskIDLength ||
 		artifactKey == "" || len(artifactKey) > maxTaskArtifactKeyLength ||
 		common.CryptoSecret == "" {
 		return false
 	}
 
-	actualSignature, err := base64.RawURLEncoding.Strict().DecodeString(access)
+	// 兼容已发出的 v1 链接；新签发一律带有效期，v2 不能降级为旧签名校验。
+	message := "v1\x00" + taskID + "\x00" + artifactKey
+	signature := access
+	if strings.HasPrefix(access, "v2.") {
+		expires, encoded, found := strings.Cut(strings.TrimPrefix(access, "v2."), ".")
+		deadline, err := strconv.ParseInt(expires, 10, 64)
+		if !found || err != nil || strconv.FormatInt(deadline, 10) != expires || now.Unix() >= deadline {
+			return false
+		}
+		message = "task-artifact:v2\x00" + taskID + "\x00" + artifactKey + "\x00" + expires
+		signature = encoded
+	}
+	if len(signature) != 43 {
+		return false
+	}
+	actualSignature, err := base64.RawURLEncoding.Strict().DecodeString(signature)
 	if err != nil || len(actualSignature) != sha256.Size {
 		return false
 	}
 
 	mac := hmac.New(sha256.New, []byte(common.CryptoSecret))
-	_, _ = mac.Write(taskArtifactAccessMessage(taskID, artifactKey))
+	_, _ = mac.Write([]byte(message))
 	return hmac.Equal(actualSignature, mac.Sum(nil))
 }
 
@@ -92,7 +111,7 @@ func ValidateTaskArtifactBaseURL(raw string) error {
 	return nil
 }
 
-// BuildTaskArtifactContentURL returns an absolute, long-lived capability URL.
+// BuildTaskArtifactContentURL returns an absolute capability URL valid for seven days.
 // TaskPublicAddress wins when configured; ServerAddress is the only fallback.
 // Request Host headers are intentionally not involved.
 func BuildTaskArtifactContentURL(taskID, artifactKey string) (string, error) {
