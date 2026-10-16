@@ -1082,6 +1082,8 @@ type TaskSubmitReq struct {
 	Seconds               string                 `json:"seconds,omitempty"`
 	InputReference        string                 `json:"input_reference,omitempty"`
 	OmniReferenceTaskType *string                `json:"omni_reference_task_type,omitempty"`
+	Watermark             *dto.BoolValue         `json:"watermark,omitempty"`
+	BitrateMode           *string                `json:"bitrate_mode,omitempty"`
 	Input                 map[string]interface{} `json:"input,omitempty"`
 	Parameters            map[string]interface{} `json:"parameters,omitempty"`
 	Metadata              map[string]interface{} `json:"metadata,omitempty"`

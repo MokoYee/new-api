@@ -250,6 +250,9 @@ export function buildSubmitRequest(ctx) {
   const req = ctx.requestBody;
   const metadata = req.metadata || {};
   const body = Object.assign({ model: req.model || "", content: [] }, metadata);
+  for (const key of ["watermark", "bitrate_mode"]) {
+    if (Object.prototype.hasOwnProperty.call(req, key)) body[key] = req[key];
+  }
   const imageContent = [];
   const images = Array.isArray(req.images) ? req.images : [];
   for (const url of images) imageContent.push({ type: "image_url", image_url: { url: url } });
@@ -386,6 +389,9 @@ export const protocols = {
       const metadata = Object.assign({}, req.metadata || {});
       if (Object.prototype.hasOwnProperty.call(req, "resolution")) metadata.resolution = req.resolution;
       else if (req.size && !metadata.resolution) metadata.resolution = normalizeResolution(req.size);
+      for (const key of ["watermark", "bitrate_mode"]) {
+        if (Object.prototype.hasOwnProperty.call(req, key)) metadata[key] = req[key];
+      }
       const requestBody = { model: model, prompt: prompt, metadata: metadata };
       if (images.length) requestBody.images = images;
       if (Object.prototype.hasOwnProperty.call(req, "seconds")) requestBody.seconds = req.seconds;

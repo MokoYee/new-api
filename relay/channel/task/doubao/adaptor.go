@@ -62,6 +62,7 @@ type requestPayload struct {
 	Seed             *dto.IntValue  `json:"seed,omitempty"`
 	CameraFixed      *dto.BoolValue `json:"camera_fixed,omitempty"`
 	Watermark        *dto.BoolValue `json:"watermark,omitempty"`
+	BitrateMode      *string        `json:"bitrate_mode,omitempty"`
 }
 
 type responsePayload struct {
@@ -273,8 +274,10 @@ func (a *TaskAdaptor) GetChannelName() string {
 
 func (a *TaskAdaptor) convertToRequestPayload(req *relaycommon.TaskSubmitReq) (*requestPayload, error) {
 	r := requestPayload{
-		Model:   req.Model,
-		Content: []ContentItem{},
+		Model:       req.Model,
+		Content:     []ContentItem{},
+		Watermark:   req.Watermark,
+		BitrateMode: req.BitrateMode,
 	}
 
 	// Add images if present

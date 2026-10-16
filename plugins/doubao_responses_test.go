@@ -12,8 +12,10 @@ func TestDoubaoResponsesProtocol(t *testing.T) {
 				map[string]any{"type": "input_text", "text": "a running fox"},
 				map[string]any{"type": "input_image", "image_url": "https://cdn.example/frame.png"},
 			}}},
-			"seconds": 6,
-			"size":    "1920x1080",
+			"seconds":      6,
+			"size":         "1920x1080",
+			"watermark":    false,
+			"bitrate_mode": "high",
 		},
 		wantAction: "image_to_video",
 		wantRequest: map[string]any{
@@ -22,7 +24,9 @@ func TestDoubaoResponsesProtocol(t *testing.T) {
 			"images":  []any{"https://cdn.example/frame.png"},
 			"seconds": float64(6),
 			"metadata": map[string]any{
-				"resolution": "1080p",
+				"resolution":   "1080p",
+				"watermark":    false,
+				"bitrate_mode": "high",
 			},
 		},
 		wantUsageKeys:  []string{"resolution", "tokens", "video_input"},
