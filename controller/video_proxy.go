@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
@@ -82,6 +83,8 @@ func VideoProxy(c *gin.Context) {
 			fmt.Sprintf("Task is not completed yet, current status: %s", task.Status))
 		return
 	}
+	common.SetContextKey(c, constant.ContextKeyChannelId, task.ChannelId)
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, task.Properties.OriginModelName)
 
 	var descriptor *relaychannel.TaskContentRequest
 	if taskHasPluginExecution(task) {
@@ -218,6 +221,7 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 			message: "Artifact channel is unavailable", err: err,
 		}
 	}
+	common.SetContextKey(c, constant.ContextKeyChannelName, channel.Name)
 	proxy := strings.TrimSpace(channel.GetSetting().Proxy)
 	if err := validateTaskMediaURL(rawURL, proxy); err != nil {
 		return &taskMediaProxyError{
@@ -282,6 +286,7 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 		}
 	}
 	defer resp.Body.Close()
+	common.SetContextKey(c, constant.ContextKeyTaskArtifactUpstreamStatus, resp.StatusCode)
 
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusRequestedRangeNotSatisfiable:
@@ -293,7 +298,10 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 			return nil
 		}
 		if _, err := io.Copy(c.Writer, resp.Body); err != nil {
-			logger.LogError(c.Request.Context(), fmt.Sprintf("Failed to stream task media: %v", err))
+			return &taskMediaProxyError{
+				status: http.StatusBadGateway, code: "artifact_stream_failed",
+				message: "Failed to stream artifact content", err: err,
+			}
 		}
 		return nil
 	case http.StatusUnauthorized, http.StatusForbidden:
@@ -560,16 +568,17 @@ func setTaskMediaResponseSecurityHeaders(header http.Header) {
 }
 
 func writeTaskMediaProxyError(c *gin.Context, err error) {
-	if c.Writer.Written() {
-		logger.LogError(c.Request.Context(), err.Error())
-		return
-	}
 	var proxyErr *taskMediaProxyError
 	if !errors.As(err, &proxyErr) {
 		proxyErr = &taskMediaProxyError{
 			status: http.StatusBadGateway, code: "artifact_upstream_error",
 			message: "Failed to fetch artifact content", err: err,
 		}
+	}
+	common.SetContextKey(c, constant.ContextKeyTaskArtifactErrorCode, proxyErr.code)
+	if c.Writer.Written() {
+		// 响应头发出后不能改写为 JSON；由访问日志记录流中断，避免误报下载成功。
+		return
 	}
 	c.Header("Cache-Control", "private, no-store")
 	writeTaskArtifactError(c, proxyErr.status, proxyErr.code, proxyErr.message)

@@ -120,7 +120,7 @@ func TestAIHubH3ContractAndProtectedContent(t *testing.T) {
 			assert.Nil(t, facts)
 		}
 	}
-	// AIHub 地址使用密钥；外部 MiniMax 签名地址不携带 AIHub 密钥。
+	// AIHub 区域入口携带渠道密钥；官方公开 CDN 链接必须匿名下载。
 	adaptor := taskadaptor.New(plugin)
 	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://upstream.example/prefix", ApiKey: "private-key"}})
 	for _, tc := range []struct {
@@ -128,8 +128,10 @@ func TestAIHubH3ContractAndProtectedContent(t *testing.T) {
 		credentialless bool
 	}{
 		{"aihub", "https://upstream.example/v1/videos/private-1/content", false},
-		{"aihub default port", "https://UPSTREAM.example:443/v1/videos/private-1/content", false},
+		{"aihub separate artifact host", "https://api.chinarouter.net/v1/tasks/private-1/artifacts/video/content?access=signed", false},
+		{"aihub regional artifact host", "https://hkapi.chinarouter.net/v1/tasks/private-1/artifacts/video/content?access=signed", false},
 		{"minimax signed", "https://video-product.cdn.minimax.io/video.mp4?signature=private-signature", true},
+		{"minimax explicit default port", "https://VIDEO-PRODUCT.cdn.minimax.io:443/video.mp4?signature=private-signature", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			task := &model.Task{TaskID: "public-1", PrivateData: model.TaskPrivateData{UpstreamTaskID: "private-1"}, Data: []byte(`{"task":{"content":{"url":"` + tc.url + `"}}}`)}
@@ -142,23 +144,11 @@ func TestAIHubH3ContractAndProtectedContent(t *testing.T) {
 					assert.Empty(t, request.Headers)
 				} else {
 					assert.Equal(t, "Bearer private-key", request.Headers["Authorization"])
+					assert.Equal(t, "video/*", request.Headers["Accept"])
 				}
 				assert.Equal(t, method, request.Method)
 			}
 		})
-	}
-	for _, invalidURL := range []string{
-		"https://upstream.example.attacker.example/content",
-		"https://upstream.example@attacker.example/content",
-		"https://upstream.example:444/content",
-		"http://upstream.example/content",
-		"https://video-product.cdn.minimax.io.attacker.example/content",
-		"https://upstream.example\\@attacker.example/content",
-	} {
-		data, err := common.Marshal(map[string]any{"task": map[string]any{"content": map[string]any{"url": invalidURL}}})
-		require.NoError(t, err)
-		_, err = adaptor.BuildContentRequest(&model.Task{TaskID: "public-1", Data: data}, "video", channel.TaskArtifactClientRequest{Method: http.MethodGet})
-		require.Error(t, err, invalidURL)
 	}
 }
 

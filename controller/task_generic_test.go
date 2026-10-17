@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -335,6 +336,94 @@ func TestDisabledArtifactStorePreservesPluginUpstreamContent(t *testing.T) {
 	assert.Equal(t, "artifact-bytes", recorder.Body.String())
 	assert.Equal(t, "video/mp4", recorder.Header().Get("Content-Type"))
 	assert.Equal(t, "bytes 0-13/14", recorder.Header().Get("Content-Range"))
+}
+
+func TestAIHubArtifactDownloadRecordsUpstreamOutcomeWithoutSecrets(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		upstreamCode int
+		clientCode   int
+		errorCode    string
+		host         string
+	}{
+		{"download via token domain", http.StatusOK, http.StatusOK, "", "token.chinarouter.net"},
+		{"download via api domain", http.StatusOK, http.StatusOK, "", "api.chinarouter.net"},
+		{"missing", http.StatusNotFound, http.StatusNotFound, "artifact_gone", "api.chinarouter.net"},
+		{"expired", http.StatusGone, http.StatusNotFound, "artifact_gone", "api.chinarouter.net"},
+		{"auth failed", http.StatusForbidden, http.StatusNotFound, "artifact_upstream_auth_failed", "api.chinarouter.net"},
+		{"upstream busy", http.StatusTooManyRequests, http.StatusNotFound, "artifact_upstream_busy", "api.chinarouter.net"},
+		{"interrupted", http.StatusOK, http.StatusOK, "artifact_stream_failed", "api.chinarouter.net"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := setupGenericTaskTest(t)
+			allowPrivateTaskMediaTest(t)
+			logs := captureUnifiedVideoMaterialTestLogs(t)
+			previousSecret := common.CryptoSecret
+			previousMemoryCache := common.MemoryCacheEnabled
+			common.CryptoSecret = "artifact-download-test-secret"
+			common.MemoryCacheEnabled = false
+			t.Cleanup(func() {
+				common.CryptoSecret = previousSecret
+				common.MemoryCacheEnabled = previousMemoryCache
+			})
+
+			var receivedAuthorization string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				receivedAuthorization = r.Header.Get("Authorization")
+				w.Header().Set("Content-Type", "video/mp4")
+				if tc.errorCode == "artifact_stream_failed" {
+					// 声明的长度超过实际内容，稳定复现回源流中断。
+					w.Header().Set("Content-Length", "100")
+				}
+				w.WriteHeader(tc.upstreamCode)
+				_, _ = io.WriteString(w, "private-video-bytes")
+			}))
+			defer upstream.Close()
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", task.ChannelId).
+				Update("key", "provider-secret").Error)
+			task.Platform = constant.TaskPlatform("aihub")
+			task.PrivateData.UpstreamTaskID = "private-task"
+			task.PrivateData.Execution = &model.TaskExecutionSnapshot{TaskPlugin: &model.TaskPluginSnapshot{
+				Key: "aihub", Name: "AIHub", Version: "1.0.0", APIVersion: 1,
+			}}
+			task.SetData(map[string]any{"task": map[string]any{"content": map[string]any{
+				"url": upstream.URL + "/video?signature=upstream-signature-secret",
+			}}})
+			require.NoError(t, model.DB.Save(task).Error)
+			access, err := service.IssueTaskArtifactAccess(task.TaskID, "video")
+			require.NoError(t, err)
+			router := gin.New()
+			router.Use(middleware.RequestId(), middleware.VideoProxyLog("artifact"))
+			router.GET("/v1/tasks/:key/artifacts/:artifact_key/content",
+				middleware.TokenOrTaskArtifactAccessAuth("key", "artifact_key"), TaskArtifactContent)
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet,
+				"https://"+tc.host+"/v1/tasks/"+task.TaskID+"/artifacts/video/content?access="+url.QueryEscape(access), nil))
+
+			assert.Equal(t, tc.clientCode, recorder.Code)
+			assert.Equal(t, "Bearer provider-secret", receivedAuthorization)
+			if tc.clientCode == http.StatusOK {
+				assert.Equal(t, "private-video-bytes", recorder.Body.String())
+			} else {
+				assert.JSONEq(t, `{"error":{"message":"Task or artifact not found","type":"artifact_not_found","code":"artifact_not_found"}}`, recorder.Body.String())
+			}
+			output := logs.String()
+			assert.Contains(t, output, "| "+recorder.Header().Get(common.RequestIdKey)+" | video_client_request")
+			assert.Contains(t, output, "video_client_response")
+			assert.Contains(t, output, `public_task_id="task_generic" artifact_key="video"`)
+			assert.Contains(t, output, fmt.Sprintf("upstream_status_code=%d", tc.upstreamCode))
+			assert.Contains(t, output, fmt.Sprintf("error_code=%q", tc.errorCode))
+			if tc.clientCode == http.StatusOK {
+				assert.Contains(t, output, "bytes=19")
+			}
+			if tc.errorCode != "" {
+				assert.Contains(t, output, "[WARN]")
+			}
+			for _, secret := range []string{access, "provider-secret", "upstream-signature-secret", "private-video-bytes"} {
+				assert.NotContains(t, output, secret)
+			}
+		})
+	}
 }
 
 func TestProjectedTaskArtifactValidationRejectsAmbiguousIdentity(t *testing.T) {

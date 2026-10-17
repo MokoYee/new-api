@@ -37,16 +37,18 @@ func TestTaskArtifactAccessIsRedactedAndVerifiedBeforeHandler(t *testing.T) {
 			c.Status(http.StatusNoContent)
 		},
 	)
-	request := httptest.NewRequest(
-		http.MethodGet,
-		"/v1/tasks/task-1/artifacts/video-main/content?access="+urlQueryEscape(access)+"&keep=kept",
-		nil,
-	)
-	request.RemoteAddr = "192.0.2.1:1234"
-	recorder := httptest.NewRecorder()
-	router.ServeHTTP(recorder, request)
-
-	assert.Equal(t, http.StatusNoContent, recorder.Code)
+	// 不同入口域名复用同一签名，匿名客户无需提供 API Key。
+	for _, host := range []string{"token.chinarouter.net", "api.chinarouter.net", "hkapi.example", "usapi.example"} {
+		request := httptest.NewRequest(
+			http.MethodGet,
+			"https://"+host+"/v1/tasks/task-1/artifacts/video-main/content?access="+urlQueryEscape(access)+"&keep=kept",
+			nil,
+		)
+		request.RemoteAddr = "192.0.2.1:1234"
+		recorder := httptest.NewRecorder()
+		router.ServeHTTP(recorder, request)
+		assert.Equal(t, http.StatusNoContent, recorder.Code, host)
+	}
 }
 
 func TestTaskArtifactAccessRejectsTamperedAndEmptyCapabilitiesAsNotFound(t *testing.T) {

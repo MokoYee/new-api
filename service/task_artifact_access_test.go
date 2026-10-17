@@ -1,13 +1,8 @@
 package service
 
 import (
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/base64"
 	"net/url"
-	"strings"
 	"testing"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -22,39 +17,21 @@ func TestTaskArtifactAccessBindsTaskAndKey(t *testing.T) {
 
 	access, err := IssueTaskArtifactAccess("task-1", "video-main")
 	require.NoError(t, err)
-	assert.True(t, VerifyTaskArtifactAccess(access, "task-1", "video-main"))
-	assert.False(t, VerifyTaskArtifactAccess(access, "task-2", "video-main"))
-	assert.False(t, VerifyTaskArtifactAccess(access, "task-1", "video-other"))
-	assert.False(t, VerifyTaskArtifactAccess(access+"x", "task-1", "video-main"))
-
+	reissued, err := IssueTaskArtifactAccess("task-1", "video-main")
+	require.NoError(t, err)
+	assert.Equal(t, access, reissued)
+	// 固定旧链接的签名时间已过去，取消有效期后仍可访问同一任务的制品。
+	issuedVersioned := "v2.1700000000.w73ZNElh8iCoGKab7xc8bXGHq7IJ8gXgBmM0pamFQTo"
+	for _, token := range []string{access, issuedVersioned} {
+		assert.True(t, VerifyTaskArtifactAccess(token, "task-1", "video-main"))
+		assert.False(t, VerifyTaskArtifactAccess(token, "task-2", "video-main"))
+		assert.False(t, VerifyTaskArtifactAccess(token, "task-1", "video-other"))
+		assert.False(t, VerifyTaskArtifactAccess(token+"x", "task-1", "video-main"))
+	}
+	assert.False(t, VerifyTaskArtifactAccess("v2.1700000001.w73ZNElh8iCoGKab7xc8bXGHq7IJ8gXgBmM0pamFQTo", "task-1", "video-main"))
 	common.CryptoSecret = "another-node-secret"
 	assert.False(t, VerifyTaskArtifactAccess(access, "task-1", "video-main"))
-}
-
-func TestTaskArtifactAccessExpiryAndLegacyCompatibility(t *testing.T) {
-	previousSecret := common.CryptoSecret
-	common.CryptoSecret = "task-artifact-expiry-test-secret"
-	t.Cleanup(func() { common.CryptoSecret = previousSecret })
-	now := time.Unix(1800000000, 0)
-	access, err := issueTaskArtifactAccessAt("task-1", "video", now)
-	require.NoError(t, err)
-	assert.True(t, verifyTaskArtifactAccessAt(access, "task-1", "video", now.Add(7*24*time.Hour-time.Second)))
-	assert.False(t, verifyTaskArtifactAccessAt(access, "task-1", "video", now.Add(7*24*time.Hour)))
-	assert.False(t, verifyTaskArtifactAccessAt(access, "task-1", "video", now.Add(8*24*time.Hour)))
-	parts := strings.Split(access, ".")
-	require.Len(t, parts, 3)
-	assert.False(t, verifyTaskArtifactAccessAt("v2.1900000000."+parts[2], "task-1", "video", now))
-	assert.False(t, verifyTaskArtifactAccessAt(parts[2], "task-1", "video", now))
-	for _, invalid := range []string{"v2.invalid." + parts[2], "v3." + parts[1] + "." + parts[2], "v2.01800604800." + parts[2]} {
-		assert.False(t, verifyTaskArtifactAccessAt(invalid, "task-1", "video", now))
-	}
-	// 旧链接继续可用，但 v2 签名不能被截取后当成旧链接绕过有效期。
-	mac := hmac.New(sha256.New, []byte(common.CryptoSecret))
-	_, err = mac.Write([]byte("v1\x00task-1\x00video"))
-	require.NoError(t, err)
-	legacy := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-	assert.True(t, verifyTaskArtifactAccessAt(legacy, "task-1", "video", now))
-	assert.False(t, verifyTaskArtifactAccessAt(legacy, "task-2", "video", now))
+	assert.False(t, VerifyTaskArtifactAccess(issuedVersioned, "task-1", "video-main"))
 }
 
 func TestBuildTaskArtifactContentURLUsesConfiguredAddressAndPreservesPrefix(t *testing.T) {

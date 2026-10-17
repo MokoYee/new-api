@@ -42,6 +42,7 @@ type requestDescriptor struct {
 	Headers          map[string]string `json:"headers"`
 	Body             any               `json:"body"`
 	Credentialless   bool              `json:"credentialless"`
+	AllowCrossOrigin bool              `json:"allowCrossOrigin"`
 	Action           string            `json:"action"`
 	Model            string            `json:"model"`
 	RewriteModel     string            `json:"rewriteModel"`
@@ -998,9 +999,14 @@ func (a *TaskAdaptor) BuildContentRequest(task *model.Task, artifactKey string, 
 		if len(descriptor.Headers) != 0 || descriptor.Body != nil {
 			return nil, fmt.Errorf("credentialless artifact requests cannot contain headers or a body")
 		}
+	}
+	if descriptor.Credentialless || descriptor.AllowCrossOrigin {
+		// 独立区域或 CDN 可以使用不同域名；宿主仍统一执行 SSRF、重定向和代理回环检查。
 		parsedURL, parseErr := url.Parse(descriptor.URL)
-		if parseErr != nil || parsedURL.Host == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-			return nil, fmt.Errorf("credentialless artifact request URL must be absolute HTTP(S)")
+		if parseErr != nil || parsedURL.Host == "" ||
+			(parsedURL.Scheme != "http" && parsedURL.Scheme != "https") ||
+			parsedURL.User != nil || parsedURL.Fragment != "" {
+			return nil, fmt.Errorf("artifact request URL must be absolute HTTP(S) without userinfo or fragment")
 		}
 	} else if err = pluginruntime.ValidateRequestURL(descriptor.URL, a.info.ChannelBaseUrl, a.plugin.Meta.AllowedHosts); err != nil {
 		return nil, err

@@ -211,31 +211,22 @@ export function listArtifacts(task) {
   return task.status === "SUCCESS" ? [{ key: "video", type: "video", mimeType: "video/mp4" }] : [];
 }
 
-// 运行时没有浏览器 URL API；仅接受无用户信息的 HTTP(S) 来源，归一化默认端口后精确比较。
-function artifactOrigin(value) {
-  if (typeof value !== "string" || /[\s\\]/.test(value)) return "";
-  const match = /^(https?):\/\/(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::([0-9]+))?(?:[/?#]|$)/i.exec(value);
-  if (!match) return "";
-  const scheme = match[1].toLowerCase();
-  const port = match[3] === undefined ? (scheme === "https" ? 443 : 80) : Number(match[3]);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return "";
-  return scheme + "://" + match[2].toLowerCase() + ":" + port;
-}
-
 export function buildContentRequest(ctx) {
   if (ctx.artifactKey !== "video" || !ctx.upstreamTaskId) throw new Error("artifact_not_found");
   const task = ctx.data && ctx.data.task;
   const contentURL = task && task.content && typeof task.content.url === "string" ? task.content.url : "";
   if (!contentURL) throw new Error("artifact_not_found");
-  const contentOrigin = artifactOrigin(contentURL);
-  const baseOrigin = artifactOrigin(ctx.baseUrl);
-  if (!contentOrigin || !baseOrigin) throw new Error("artifact_not_found");
-  if (contentOrigin === baseOrigin) {
-    return { url: contentURL, method: ctx.clientRequest.method, headers: { Accept: "video/*", Authorization: "Bearer " + ctx.apiKey } };
+  // 文档约定官方公开 CDN 直接匿名下载，避免把 AIHub 密钥发给第三方。
+  if (/^https:\/\/video-product\.cdn\.minimax\.io(?::443)?(?:[/?]|$)/i.test(contentURL)) {
+    return { url: contentURL, method: ctx.clientRequest.method, credentialless: true };
   }
-  if (contentOrigin !== "https://video-product.cdn.minimax.io:443") throw new Error("unsupported artifact origin");
-  // 外部 MiniMax 签名地址不携带 AIHub 密钥；跨域重定向也由宿主保持无密钥。
-  return { url: contentURL, method: ctx.clientRequest.method, credentialless: true };
+  // AIHub 下载入口可能使用独立区域域名；回源携带渠道密钥，客户只访问本站代理。
+  return {
+    url: contentURL,
+    method: ctx.clientRequest.method,
+    headers: { Accept: "video/*", Authorization: "Bearer " + ctx.apiKey },
+    allowCrossOrigin: true,
+  };
 }
 
 export const native = {

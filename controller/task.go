@@ -259,6 +259,7 @@ func writeTaskArtifactProjectionError(c *gin.Context, err error) {
 
 func writeTaskArtifactError(c *gin.Context, status int, code, message string) {
 	c.Header("Cache-Control", "private, no-store")
+	common.SetContextKey(c, constant.ContextKeyTaskArtifactErrorCode, code)
 	if middleware.IsTaskArtifactAccess(c) {
 		status = http.StatusNotFound
 		code = "artifact_not_found"
@@ -281,6 +282,8 @@ func TaskArtifactContent(c *gin.Context) {
 		writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
 		return
 	}
+	common.SetContextKey(c, constant.ContextKeyChannelId, task.ChannelId)
+	common.SetContextKey(c, constant.ContextKeyOriginalModel, task.Properties.OriginModelName)
 	artifactKey := strings.TrimSpace(c.Param("artifact_key"))
 	if !taskArtifactKeyPattern.MatchString(artifactKey) {
 		writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")

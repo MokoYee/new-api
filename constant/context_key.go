@@ -41,6 +41,10 @@ const (
 	ContextKeyChannelMultiKeyIndex     ContextKey = "channel_multi_key_index"
 	ContextKeyChannelKey               ContextKey = "channel_key"
 
+	// 制品访问日志保留真实回源结果，匿名响应仍使用统一错误信息。
+	ContextKeyTaskArtifactUpstreamStatus ContextKey = "task_artifact_upstream_status"
+	ContextKeyTaskArtifactErrorCode      ContextKey = "task_artifact_error_code"
+
 	ContextKeyAutoGroup           ContextKey = "auto_group"
 	ContextKeyAutoGroupIndex      ContextKey = "auto_group_index"
 	ContextKeyAutoGroupRetryIndex ContextKey = "auto_group_retry_index"

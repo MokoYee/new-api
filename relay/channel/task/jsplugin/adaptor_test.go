@@ -527,6 +527,27 @@ export function buildContentRequest(ctx) { return {url:"https://cdn.example/vide
 	assert.Equal(t, "https://cdn.example/video.mp4", descriptor.URL)
 }
 
+func TestTaskAdaptorAllowsCredentialedCrossOriginArtifactRequest(t *testing.T) {
+	source := strings.Replace(mockPlugin, `export function listArtifacts() { return []; }
+export function buildContentRequest() { throw new Error("artifact_not_found"); }`, `export function listArtifacts() { return [{key:"video",type:"video"}]; }
+export function buildContentRequest(ctx) {
+  return {url:"https://regional.example/video.mp4?signature=signed",method:ctx.clientRequest.method,headers:{Authorization:"Bearer secret"},allowCrossOrigin:true};
+}`, 1)
+	plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})
+	require.NoError(t, err)
+	adaptor := New(plugin)
+	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://provider.example"}})
+	descriptor, err := adaptor.BuildContentRequest(
+		&model.Task{TaskID: "task", Data: []byte(`{}`)},
+		"video",
+		channel.TaskArtifactClientRequest{Method: http.MethodGet},
+	)
+	require.NoError(t, err)
+	require.NotNil(t, descriptor)
+	assert.Equal(t, "https://regional.example/video.mp4?signature=signed", descriptor.URL)
+	assert.Equal(t, "Bearer secret", descriptor.Headers["Authorization"])
+}
+
 func TestTaskAdaptorMapsJSContract(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	service.InitHttpClient()

@@ -29,7 +29,6 @@ const taskArtifactTypes = new Set(['image', 'video', 'audio', 'file'])
 const safeArtifactKeyPattern = /^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$/
 const taskArtifactContentPathPattern =
   /\/v1\/tasks\/[^/]+\/artifacts\/[^/]+\/content$/
-const taskArtifactAccessTokenPattern = /^[A-Za-z0-9_-]{43}$/
 const maxTaskArtifacts = 64
 export type TaskPreviewMode = 'plugin' | 'legacy-suno' | 'legacy-video' | 'none'
 
@@ -87,11 +86,12 @@ function parseContentUrl(value: unknown): string {
     ) {
       throw new TaskArtifactApiError('invalid_content_url')
     }
-    const accessToken = url.searchParams.get('access')
+    // 签名内容由后端校验，前端只检查访问链接结构，避免与签名格式耦合。
+    const accessTokens = url.searchParams.getAll('access')
     if (
-      accessToken == null ||
-      !taskArtifactAccessTokenPattern.test(accessToken) ||
-      url.search !== `?access=${accessToken}`
+      accessTokens.length !== 1 ||
+      !accessTokens[0]?.trim() ||
+      [...url.searchParams.keys()].some((key) => key !== 'access')
     ) {
       throw new TaskArtifactApiError('invalid_content_url')
     }

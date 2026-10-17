@@ -28,6 +28,7 @@ func SetTaskRouter(router *gin.Engine) {
 	taskContentRouter := router.Group("/v1/tasks")
 	taskContentRouter.Use(
 		middleware.RouteTag("relay"),
+		middleware.VideoProxyLog("artifact"),
 		middleware.TokenOrTaskArtifactAccessAuth("key", "artifact_key"),
 	)
 	{

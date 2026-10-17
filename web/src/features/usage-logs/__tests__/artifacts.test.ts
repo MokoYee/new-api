@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
+
 import { describe, test } from 'vitest'
 
 import {
@@ -29,12 +30,14 @@ import {
 import type { TaskLog } from '../types'
 
 const artifactAccessToken = `${'A'.repeat(41)}-_`
+const versionedArtifactAccessToken = `v2.1790000000.${artifactAccessToken}`
 
 function artifactContentUrl(
   artifactKey: string,
-  baseUrl = 'https://media.example.com/media-prefix'
+  baseUrl = 'https://media.example.com/media-prefix',
+  accessToken = artifactAccessToken
 ): string {
-  return `${baseUrl}/v1/tasks/task-public/artifacts/${artifactKey}/content?access=${artifactAccessToken}`
+  return `${baseUrl}/v1/tasks/task-public/artifacts/${artifactKey}/content?access=${encodeURIComponent(accessToken)}`
 }
 
 function taskFixture(overrides: Partial<TaskLog> = {}): TaskLog {
@@ -156,6 +159,37 @@ describe('task artifact projection', () => {
     )
   })
 
+  test.each([
+    versionedArtifactAccessToken,
+    'server-issued.opaque-signature',
+    'server-issued+signature/with=padding',
+  ])(
+    'preserves server-issued access tokens without parsing their format: %s',
+    (accessToken) => {
+      const contentUrl = artifactContentUrl(
+        'video-main',
+        'https://media.example.com/media-prefix',
+        accessToken
+      )
+
+      assert.deepEqual(
+        parseTaskArtifactsResponse({
+          success: true,
+          data: {
+            artifacts: [
+              { key: 'video-main', type: 'video', content_url: contentUrl },
+            ],
+          },
+        }),
+        {
+          artifacts: [
+            { key: 'video-main', type: 'video', content_url: contentUrl },
+          ],
+        }
+      )
+    }
+  )
+
   test('rejects failed, malformed, or duplicate artifact results', () => {
     assert.throws(
       () =>
@@ -239,7 +273,9 @@ describe('task artifact projection', () => {
       'https://media.example.com/video.mp4',
       `https://media.example.com/v1/videos/task-public/content?access=${artifactAccessToken}`,
       `https://media.example.com/v1/tasks/task-public/artifacts/video-main/content?token=${artifactAccessToken}`,
-      `https://media.example.com/v1/tasks/task-public/artifacts/video-main/content?access=${'A'.repeat(42)}`,
+      'https://media.example.com/v1/tasks/task-public/artifacts/video-main/content',
+      'https://media.example.com/v1/tasks/task-public/artifacts/video-main/content?access=',
+      'https://media.example.com/v1/tasks/task-public/artifacts/video-main/content?access=%20',
       `${validContentUrl}&access=${artifactAccessToken}`,
       `${validContentUrl}&download=1`,
     ]

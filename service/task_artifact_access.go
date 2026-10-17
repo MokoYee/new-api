@@ -7,9 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -17,19 +15,20 @@ import (
 
 const (
 	TaskArtifactAccessQueryParameter = "access"
-	taskArtifactAccessLifetime       = 7 * 24 * time.Hour
+	taskArtifactAccessVersion        = "v1"
+	taskArtifactAccessLength         = 43
 	maxTaskArtifactTaskIDLength      = 191
 	maxTaskArtifactKeyLength         = 128
 )
 
 var ErrTaskArtifactAccessInvalid = errors.New("task artifact access is invalid")
 
-// IssueTaskArtifactAccess 签发仅限指定任务产物、有效期七天的访问凭证，不包含上游密钥。
-func IssueTaskArtifactAccess(taskID, artifactKey string) (string, error) {
-	return issueTaskArtifactAccessAt(taskID, artifactKey, time.Now())
+func taskArtifactAccessMessage(taskID, artifactKey string) []byte {
+	return []byte(taskArtifactAccessVersion + "\x00" + taskID + "\x00" + artifactKey)
 }
 
-func issueTaskArtifactAccessAt(taskID, artifactKey string, now time.Time) (string, error) {
+// IssueTaskArtifactAccess 为指定任务和制品签发长期有效的访问凭证，不包含用户或上游密钥。
+func IssueTaskArtifactAccess(taskID, artifactKey string) (string, error) {
 	taskID = strings.TrimSpace(taskID)
 	artifactKey = strings.TrimSpace(artifactKey)
 	if taskID == "" || len(taskID) > maxTaskArtifactTaskIDLength ||
@@ -39,17 +38,12 @@ func issueTaskArtifactAccessAt(taskID, artifactKey string, now time.Time) (strin
 	}
 
 	mac := hmac.New(sha256.New, []byte(common.CryptoSecret))
-	expires := strconv.FormatInt(now.Add(taskArtifactAccessLifetime).Unix(), 10)
-	_, _ = mac.Write([]byte("task-artifact:v2\x00" + taskID + "\x00" + artifactKey + "\x00" + expires))
-	return "v2." + expires + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
+	_, _ = mac.Write(taskArtifactAccessMessage(taskID, artifactKey))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
-// VerifyTaskArtifactAccess 在服务端校验到期时间和产物绑定，使用常量时间比较签名。
+// VerifyTaskArtifactAccess 使用常量时间比较签名，仅校验任务和制品绑定，不绑定访问域名。
 func VerifyTaskArtifactAccess(access, taskID, artifactKey string) bool {
-	return verifyTaskArtifactAccessAt(access, taskID, artifactKey, time.Now())
-}
-
-func verifyTaskArtifactAccessAt(access, taskID, artifactKey string, now time.Time) bool {
 	taskID = strings.TrimSpace(taskID)
 	artifactKey = strings.TrimSpace(artifactKey)
 	if len(access) > 96 ||
@@ -59,19 +53,18 @@ func verifyTaskArtifactAccessAt(access, taskID, artifactKey string, now time.Tim
 		return false
 	}
 
-	// 兼容已发出的 v1 链接；新签发一律带有效期，v2 不能降级为旧签名校验。
-	message := "v1\x00" + taskID + "\x00" + artifactKey
+	message := taskArtifactAccessMessage(taskID, artifactKey)
 	signature := access
-	if strings.HasPrefix(access, "v2.") {
-		expires, encoded, found := strings.Cut(strings.TrimPrefix(access, "v2."), ".")
-		deadline, err := strconv.ParseInt(expires, 10, 64)
-		if !found || err != nil || strconv.FormatInt(deadline, 10) != expires || now.Unix() >= deadline {
+	if versioned, ok := strings.CutPrefix(access, "v2."); ok {
+		// 已返回的带时间链接也沿用长期访问规则，只校验原签名，避免客户必须更换链接。
+		expires, encoded, found := strings.Cut(versioned, ".")
+		if !found || expires == "" {
 			return false
 		}
-		message = "task-artifact:v2\x00" + taskID + "\x00" + artifactKey + "\x00" + expires
+		message = []byte("task-artifact:v2\x00" + taskID + "\x00" + artifactKey + "\x00" + expires)
 		signature = encoded
 	}
-	if len(signature) != 43 {
+	if len(signature) != taskArtifactAccessLength {
 		return false
 	}
 	actualSignature, err := base64.RawURLEncoding.Strict().DecodeString(signature)
@@ -80,7 +73,7 @@ func verifyTaskArtifactAccessAt(access, taskID, artifactKey string, now time.Tim
 	}
 
 	mac := hmac.New(sha256.New, []byte(common.CryptoSecret))
-	_, _ = mac.Write([]byte(message))
+	_, _ = mac.Write(message)
 	return hmac.Equal(actualSignature, mac.Sum(nil))
 }
 
@@ -111,9 +104,8 @@ func ValidateTaskArtifactBaseURL(raw string) error {
 	return nil
 }
 
-// BuildTaskArtifactContentURL returns an absolute capability URL valid for seven days.
-// TaskPublicAddress wins when configured; ServerAddress is the only fallback.
-// Request Host headers are intentionally not involved.
+// BuildTaskArtifactContentURL 使用配置的对外地址生成长期有效的制品代理链接。
+// 优先使用 TaskPublicAddress，未配置时使用 ServerAddress，不读取请求 Host。
 func BuildTaskArtifactContentURL(taskID, artifactKey string) (string, error) {
 	taskID = strings.TrimSpace(taskID)
 	artifactKey = strings.TrimSpace(artifactKey)
