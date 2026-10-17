@@ -1008,22 +1008,28 @@ func decodeMeta(value any) (Meta, error) {
 	if meta.Version, err = stringMetaField(object, "version"); err != nil {
 		return Meta{}, err
 	}
-	author, ok := object["author"].(map[string]any)
-	if !ok {
-		return Meta{}, fmt.Errorf("plugin meta author must be an object")
-	}
-	for field := range author {
-		if field != "name" && field != "url" {
-			return Meta{}, fmt.Errorf("plugin meta author has unknown field %q", field)
-		}
-	}
-	if meta.Author.Name, err = stringMetaField(author, "name"); err != nil {
-		return Meta{}, err
-	}
-	if rawURL, exists := author["url"]; exists {
-		meta.Author.URL, ok = rawURL.(string)
+	if rawAuthor, exists := object["author"]; exists {
+		author, ok := rawAuthor.(map[string]any)
 		if !ok {
-			return Meta{}, fmt.Errorf("plugin meta author field %q must be a string", "url")
+			return Meta{}, fmt.Errorf("plugin meta author must be an object")
+		}
+		for field := range author {
+			if field != "name" && field != "url" {
+				return Meta{}, fmt.Errorf("plugin meta author has unknown field %q", field)
+			}
+		}
+		if meta.Author.Name, err = stringMetaField(author, "name"); err != nil {
+			return Meta{}, err
+		}
+		// 作者可以省略；显式声明作者时仍须提供有效姓名。
+		if strings.TrimSpace(meta.Author.Name) == "" {
+			return Meta{}, fmt.Errorf("plugin meta author name is required")
+		}
+		if rawURL, exists := author["url"]; exists {
+			meta.Author.URL, ok = rawURL.(string)
+			if !ok {
+				return Meta{}, fmt.Errorf("plugin meta author field %q must be a string", "url")
+			}
 		}
 	}
 	if meta.BaseURL, err = stringMetaField(object, "baseUrl"); err != nil {
@@ -1214,15 +1220,17 @@ func normalizeV1Meta(meta *Meta) error {
 	if err := validateLocalizedText(meta.Description, "description", maxMetaDescriptionRunes); err != nil {
 		return err
 	}
-	meta.Author.Name = strings.TrimSpace(meta.Author.Name)
-	if meta.Author.Name == "" {
-		return fmt.Errorf("plugin meta author name is required")
-	}
-	meta.Author.URL = strings.TrimSpace(meta.Author.URL)
-	if meta.Author.URL != "" {
-		parsedURL, err := url.Parse(meta.Author.URL)
-		if err != nil || parsedURL.Host == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
-			return fmt.Errorf("plugin meta author url must be an absolute HTTP(S) URL")
+	if meta.Author != (AuthorMeta{}) {
+		meta.Author.Name = strings.TrimSpace(meta.Author.Name)
+		if meta.Author.Name == "" {
+			return fmt.Errorf("plugin meta author name is required")
+		}
+		meta.Author.URL = strings.TrimSpace(meta.Author.URL)
+		if meta.Author.URL != "" {
+			parsedURL, err := url.Parse(meta.Author.URL)
+			if err != nil || parsedURL.Host == "" || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") {
+				return fmt.Errorf("plugin meta author url must be an absolute HTTP(S) URL")
+			}
 		}
 	}
 	meta.BaseURL = strings.TrimSpace(meta.BaseURL)

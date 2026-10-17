@@ -93,15 +93,34 @@ export function parseTaskResult() { return {}; }
 	require.ErrorContains(t, err, "must not contain control characters")
 }
 
-func TestRegistryRequiresValidPluginAuthor(t *testing.T) {
+func TestRegistryValidatesOptionalPluginAuthor(t *testing.T) {
 	missing := strings.Replace(
 		routingTestPluginSource("missing-author", 0, `["model"]`, "", ""),
 		`author: {name: "Test"},`,
 		"",
 		1,
 	)
-	_, err := CompilePlugin(missing, Options{})
-	require.ErrorContains(t, err, "author must be an object")
+	plugin, err := CompilePlugin(missing, Options{})
+	require.NoError(t, err)
+	assert.Empty(t, plugin.Meta.Author)
+	require.NoError(t, ValidateV1Meta(plugin.Meta))
+
+	// 允许不署名，但不能借此绕过已声明作者的格式校验。
+	for _, tc := range []struct{ declaration, message string }{
+		{`author: null,`, "author must be an object"},
+		{`author: "Test",`, "author must be an object"},
+		{`author: {},`, "author name is required"},
+		{`author: {name: " "},`, "author name is required"},
+		{`author: {url: "https://example.com"},`, "author name is required"},
+		{`author: {name: "Test", url: 1},`, "must be a string"},
+		{`author: {name: "Test", email: "test@example.com"},`, "unknown field"},
+	} {
+		t.Run(tc.declaration, func(t *testing.T) {
+			source := strings.Replace(routingTestPluginSource("author-check", 0, `["model"]`, "", ""), `author: {name: "Test"},`, tc.declaration, 1)
+			_, err := CompilePlugin(source, Options{})
+			require.ErrorContains(t, err, tc.message)
+		})
+	}
 
 	meta := Meta{
 		APIVersion: 1,

@@ -4,7 +4,6 @@ export const meta = {
   name: "AIHub",
   description: { en: "MiniMax-H3 multimodal video generation via AIHub", zh: "通过 AIHub 生成 MiniMax-H3 多模态视频" },
   version: "1.0.0",
-  author: { name: "BotSmart" },
   website: "https://aihubrouter.com",
   baseUrl: "https://aihubrouter.com",
   models: ["MiniMax-H3"],
