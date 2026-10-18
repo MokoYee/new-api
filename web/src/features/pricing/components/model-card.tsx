@@ -39,7 +39,10 @@ import {
 import { parseTags } from '../lib/filters'
 import { isTokenBasedModel } from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice } from '../lib/price'
-import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
+import {
+  taskUsagePriceLabel,
+  taskUsageUnitLabel,
+} from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
 import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
@@ -132,11 +135,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
               if (entry.labelKind !== 'schema') {
                 label = t(entry.shortLabel)
               } else {
-                label = taskPriceLabel(
-                  entry.description,
-                  entry.shortLabel,
-                  i18n.language
-                )
+                label = taskUsagePriceLabel(entry, i18n.language, t)
               }
               return (
                 <div

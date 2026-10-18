@@ -330,6 +330,7 @@ export type TaskTier = {
   conditions: { field: string; value: string }[]
   constant: number
   unitPrices: Record<string, number>
+  freeUnits?: Record<string, number>
 }
 
 function taskConditions(
@@ -369,7 +370,8 @@ function taskConditions(
 function taskTier(
   node: ExpressionNode,
   conditions: TaskTier['conditions'],
-  schema: BillingUsageSchema
+  schema: BillingUsageSchema,
+  allowFreeUnits: boolean
 ): TaskTier | null {
   if (
     node.kind !== 'call' ||
@@ -382,6 +384,7 @@ function taskTier(
   let constant = 0
   let hasConstant = false
   const unitPrices: Record<string, number> = {}
+  const freeUnits: Record<string, number> = {}
   for (let term of flattenBinary(node.args[1], '+')) {
     const literal = nonnegativePriceLiteral(term)
     if (literal !== null) {
@@ -400,15 +403,45 @@ function taskTier(
     if (
       term.kind !== 'binary' ||
       term.operator !== '*' ||
-      term.left.kind !== 'call' ||
-      term.left.name !== 'u' ||
-      term.left.args[0].kind !== 'literal' ||
-      typeof term.left.args[0].value !== 'string' ||
       nonnegativePriceLiteral(term.right) === null
     ) {
       return null
     }
-    const field = term.left.args[0].value
+    let quantity = term.left
+    // 仅展示识别免费用量，不让只支持线性价格的编辑器丢失这一计费条件。
+    let allowance = 0
+    if (
+      allowFreeUnits &&
+      quantity.kind === 'call' &&
+      quantity.name === 'max' &&
+      quantity.args.length === 2
+    ) {
+      const remainder = quantity.args[0]
+      if (
+        quantity.args[1]?.kind !== 'literal' ||
+        quantity.args[1].value !== 0 ||
+        remainder?.kind !== 'binary' ||
+        remainder.operator !== '-' ||
+        remainder.right.kind !== 'literal' ||
+        typeof remainder.right.value !== 'number' ||
+        !Number.isFinite(remainder.right.value) ||
+        remainder.right.value < 0
+      ) {
+        return null
+      }
+      allowance = remainder.right.value
+      quantity = remainder.left
+    }
+    if (
+      quantity.kind !== 'call' ||
+      quantity.name !== 'u' ||
+      quantity.args.length !== 1 ||
+      quantity.args[0]?.kind !== 'literal' ||
+      typeof quantity.args[0].value !== 'string'
+    ) {
+      return null
+    }
+    const field = quantity.args[0].value
     const definition = schema[field]
     if (
       definition?.type !== 'number' ||
@@ -419,16 +452,24 @@ function taskTier(
     }
     if ((definition.unit === 'token') !== scaled) return null
     unitPrices[field] = nonnegativePriceLiteral(term.right) ?? 0
+    if (allowance > 0) freeUnits[field] = allowance
   }
   if (Object.keys(unitPrices).length === 0) return null
-  return { label: node.args[0].value, conditions, constant, unitPrices }
+  return {
+    label: node.args[0].value,
+    conditions,
+    constant,
+    unitPrices,
+    ...(Object.keys(freeUnits).length > 0 ? { freeUnits } : {}),
+  }
 }
 
 /** Keep task summaries limited to schema-backed enum tiers and canonical scaled units. */
 export function readTaskTierChain(
   node: ExpressionNode,
   schema: BillingUsageSchema,
-  includeBoolean: boolean
+  includeBoolean: boolean,
+  allowFreeUnits = false
 ): TaskTier[] | null {
   const tiers: TaskTier[] = []
   let remaining = node
@@ -439,12 +480,12 @@ export function readTaskTierChain(
       includeBoolean
     )
     if (!conditions) return null
-    const tier = taskTier(remaining.yes, conditions, schema)
+    const tier = taskTier(remaining.yes, conditions, schema, allowFreeUnits)
     if (!tier) return null
     tiers.push(tier)
     remaining = remaining.no
   }
-  const fallback = taskTier(remaining, [], schema)
+  const fallback = taskTier(remaining, [], schema, allowFreeUnits)
   if (!fallback) return null
   return [...tiers, fallback]
 }

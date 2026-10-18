@@ -44,6 +44,22 @@ export function taskPriceLabel(
   return resolveLocalizedText(localized, language) || field
 }
 
+/** 用量单价的简要标签，保留免费用量，避免卡片把免费部分误示为收费。 */
+export function taskUsagePriceLabel(
+  entry: {
+    description?: LocalizedTextValue
+    shortLabel: string
+    freeUnits?: number
+  },
+  language: string,
+  t: (key: string, options?: Record<string, unknown>) => string
+): string {
+  const label = taskPriceLabel(entry.description, entry.shortLabel, language)
+  return entry.freeUnits
+    ? `${label} · ${t('Free allowance: {{count}}', { count: entry.freeUnits })}`
+    : label
+}
+
 export function taskEnumLabel(
   definition: BillingUsageFieldSchema | undefined,
   value: string,
@@ -65,9 +81,10 @@ export function taskPricingConditions(
   conditions: TaskTierCondition[],
   schema: BillingUsageSchema | undefined,
   language: string,
-  t: (key: string) => string
+  t: (key: string, options?: Record<string, unknown>) => string,
+  freeUnits?: Record<string, number>
 ): string {
-  return conditions
+  const labels = conditions
     .map(({ field, value }) => {
       const definition = schema?.[field]
       const label = taskPriceLabel(definition?.description, field, language)
@@ -77,7 +94,13 @@ export function taskPricingConditions(
       const optionLabel = taskEnumLabel(definition, value, language)
       return optionLabel !== value ? optionLabel : `${label}: ${optionLabel}`
     })
-    .join(' · ')
+    .filter(Boolean)
+  for (const [field, count] of Object.entries(freeUnits ?? {})) {
+    labels.push(
+      `${taskPriceLabel(schema?.[field]?.description, field, language)}: ${t('Free allowance: {{count}}', { count })}`
+    )
+  }
+  return labels.join(' · ')
 }
 
 export function hasSimpleTaskPricing(model: PricingModel): boolean {
@@ -94,5 +117,5 @@ export function hasSimpleTaskPricing(model: PricingModel): boolean {
     split.billingExpr,
     model.billing_usage_schema
   )
-  return tiers.length === 1
+  return tiers.length === 1 && !tiers[0].freeUnits
 }

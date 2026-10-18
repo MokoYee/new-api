@@ -90,6 +90,7 @@ import { getTaskPricingDisplayTiers } from '../lib/task-matrix-display'
 import {
   hasSimpleTaskPricing,
   taskPriceLabel,
+  taskUsagePriceLabel,
   taskUsageUnitLabel,
   taskPricingConditions,
 } from '../lib/task-price-display'
@@ -121,11 +122,7 @@ function DynamicPriceEntryLabel(props: { entry: DynamicPriceEntry }) {
   if (props.entry.labelKind === 'schema') {
     return (
       <span className='break-words whitespace-normal'>
-        {taskPriceLabel(
-          props.entry.description,
-          props.entry.shortLabel,
-          i18n.language
-        )}
+        {taskUsagePriceLabel(props.entry, i18n.language, t)}
       </span>
     )
   }
@@ -1229,7 +1226,7 @@ function ProviderGroupPricingSection(
     )
 
     return (
-      <section>
+      <section className='max-w-full min-w-0 overflow-hidden'>
         {!props.hideTitle && (
           <SectionTitle>{t('Pricing by Group')}</SectionTitle>
         )}
@@ -1249,88 +1246,106 @@ function ProviderGroupPricingSection(
                     {ratio}x
                   </span>
                 </div>
-                <StaticDataTable
-                  className='rounded-none border-0'
-                  tableClassName='text-sm'
-                  headerRowClassName='hover:bg-transparent'
-                  data={dynamicTiers}
-                  getRowKey={(tier, tierIndex) =>
-                    `${group}-${tier.label || tierIndex}`
-                  }
-                  columns={[
-                    ...(hasSimpleTaskPricing(props.model)
-                      ? []
-                      : [
-                          {
-                            id: 'tier',
-                            header: props.model.billing_usage_schema
-                              ? t('Applicable conditions')
-                              : t('Tier'),
-                            className: thClass,
-                            cellClassName:
-                              'text-muted-foreground py-2.5 whitespace-normal break-words',
-                            cell: (tier: DynamicPricingTier) => {
-                              if ('unitPrices' in tier) {
-                                return (
-                                  taskPricingConditions(
-                                    (tier as ParsedTaskTier).conditions,
-                                    props.model.billing_usage_schema,
-                                    i18n.language,
-                                    t
-                                  ) ||
-                                  t(
-                                    dynamicTiers.length > 1
-                                      ? 'Other cases'
-                                      : 'All requests'
+                {props.model.billing_usage_schema &&
+                !hasSimpleTaskPricing(props.model) ? (
+                  <div className='p-3'>
+                    <DynamicPricingBreakdown
+                      compact
+                      billingExpr={props.model.billing_expr}
+                      usageSchema={props.model.billing_usage_schema}
+                      taskPriceOptions={{
+                        showRechargePrice,
+                        priceRate: props.priceRate,
+                        usdExchangeRate: props.usdExchangeRate,
+                        groupRatioMultiplier: ratio,
+                      }}
+                    />
+                  </div>
+                ) : (
+                  <StaticDataTable
+                    className='rounded-none border-0'
+                    tableClassName='text-sm'
+                    headerRowClassName='hover:bg-transparent'
+                    data={dynamicTiers}
+                    getRowKey={(tier, tierIndex) =>
+                      `${group}-${tier.label || tierIndex}`
+                    }
+                    columns={[
+                      ...(hasSimpleTaskPricing(props.model)
+                        ? []
+                        : [
+                            {
+                              id: 'tier',
+                              header: props.model.billing_usage_schema
+                                ? t('Applicable conditions')
+                                : t('Tier'),
+                              className: thClass,
+                              cellClassName:
+                                'text-muted-foreground py-2.5 whitespace-normal break-words',
+                              cell: (tier: DynamicPricingTier) => {
+                                if ('unitPrices' in tier) {
+                                  return (
+                                    taskPricingConditions(
+                                      (tier as ParsedTaskTier).conditions,
+                                      props.model.billing_usage_schema,
+                                      i18n.language,
+                                      t,
+                                      (tier as ParsedTaskTier).freeUnits
+                                    ) ||
+                                    t(
+                                      dynamicTiers.length > 1
+                                        ? 'Other cases'
+                                        : 'All requests'
+                                    )
                                   )
-                                )
-                              }
-                              if (tier.conditionText) {
-                                return `${tier.label}: ${formatBillingCondition(tier.conditionText, t, i18n.language) ?? tier.conditionText}`
-                              }
-                              return tier.label || t('Default')
+                                }
+                                if (tier.conditionText) {
+                                  return `${tier.label}: ${formatBillingCondition(tier.conditionText, t, i18n.language) ?? tier.conditionText}`
+                                }
+                                return tier.label || t('Default')
+                              },
                             },
-                          },
-                        ]),
-                    ...priceFields.map((fieldEntry) => {
-                      const unitLabelKey =
-                        getDynamicPriceUnitLabelKey(fieldEntry)
-                      let unitLabel = taskUsageUnitLabel(
-                        fieldEntry,
-                        i18n.language,
-                        unitLabelKey ? t(unitLabelKey) : ''
-                      )
-                      if (!unitLabel && hasRequestPrice) {
-                        unitLabel = t('{{unit}} tokens', {
-                          unit: tokenUnitLabel,
-                        })
-                      }
-                      const fieldLabel =
-                        fieldEntry.labelKind === 'schema' ? (
-                          <DynamicPriceEntryLabel entry={fieldEntry} />
-                        ) : (
-                          t(fieldEntry.shortLabel)
+                          ]),
+                      ...priceFields.map((fieldEntry) => {
+                        const unitLabelKey =
+                          getDynamicPriceUnitLabelKey(fieldEntry)
+                        let unitLabel = taskUsageUnitLabel(
+                          fieldEntry,
+                          i18n.language,
+                          unitLabelKey ? t(unitLabelKey) : ''
                         )
-                      return {
-                        id: fieldEntry.field,
-                        header: unitLabel ? (
-                          <>
-                            {fieldLabel}
-                            {` / ${unitLabel}`}
-                          </>
-                        ) : (
-                          fieldLabel
-                        ),
-                        className: `${thClass} text-right`,
-                        cellClassName: 'py-2.5 text-right font-mono',
-                        cell: (tier: (typeof dynamicTiers)[number]) =>
-                          formattedPricesByTier
-                            .get(tier)
-                            ?.get(fieldEntry.field) ?? '-',
-                      }
-                    }),
-                  ]}
-                />
+                        if (!unitLabel && hasRequestPrice) {
+                          unitLabel = t('{{unit}} tokens', {
+                            unit: tokenUnitLabel,
+                          })
+                        }
+                        const fieldLabel =
+                          fieldEntry.labelKind === 'schema' ? (
+                            <DynamicPriceEntryLabel entry={fieldEntry} />
+                          ) : (
+                            t(fieldEntry.shortLabel)
+                          )
+                        return {
+                          id: fieldEntry.field,
+                          header: unitLabel ? (
+                            <>
+                              {fieldLabel}
+                              {` / ${unitLabel}`}
+                            </>
+                          ) : (
+                            fieldLabel
+                          ),
+                          className: `${thClass} text-right`,
+                          cellClassName: 'py-2.5 text-right font-mono',
+                          cell: (tier: (typeof dynamicTiers)[number]) =>
+                            formattedPricesByTier
+                              .get(tier)
+                              ?.get(fieldEntry.field) ?? '-',
+                        }
+                      }),
+                    ]}
+                  />
+                )}
                 {usageExampleRows.length > 0 ? (
                   <div className='border-t'>
                     <div className='text-muted-foreground px-3 pt-2 text-[10px] font-medium tracking-wider uppercase'>

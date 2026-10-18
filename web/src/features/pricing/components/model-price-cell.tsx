@@ -32,7 +32,10 @@ import {
 } from '../lib/dynamic-price'
 import { isTokenBasedModel } from '../lib/model-helpers'
 import { formatPrice, formatRequestPrice } from '../lib/price'
-import { taskUsageUnitLabel } from '../lib/task-price-display'
+import {
+  taskUsageUnitLabel,
+  taskUsagePriceLabel,
+} from '../lib/task-price-display'
 import type { PricingModel, TokenUnit } from '../types'
 
 export type ModelPriceCellOptions = {
@@ -136,7 +139,7 @@ export function ModelPriceCell(props: {
         return {
           label:
             entry.labelKind === 'schema'
-              ? entry.shortLabel
+              ? taskUsagePriceLabel(entry, i18n.language, t)
               : t(entry.shortLabel),
           value: `${entry.formattedRange ?? entry.formatted}${suffix}`,
         }

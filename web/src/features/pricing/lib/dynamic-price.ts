@@ -67,6 +67,7 @@ export type DynamicPriceOptions = {
 export type DynamicPriceLabelKind = 'i18n' | 'schema'
 
 export type DynamicPriceEntry = {
+  freeUnits?: number
   isPrimary?: boolean
   key: string
   field: string
@@ -276,7 +277,12 @@ export function getDynamicPricingTiers(
     model.billing_expr || ''
   )
   if (isTaskUsagePricingModel(model)) {
-    return parseTaskTiersFromExpr(billingExpr, model.billing_usage_schema, true)
+    return parseTaskTiersFromExpr(
+      billingExpr,
+      model.billing_usage_schema,
+      true,
+      true
+    )
   }
   return parseTiersFromExpr(billingExpr)
 }
@@ -338,6 +344,9 @@ export function getDynamicPriceEntries(
           unit: definition.unit,
           unitLabel: definition.unitLabel,
           description: definition.description,
+          ...(tier.freeUnits?.[field]
+            ? { freeUnits: tier.freeUnits[field] }
+            : {}),
         } satisfies DynamicPriceEntry,
       ]
     })
@@ -621,6 +630,9 @@ export function getDynamicPricingSummary(
         const key = `${entry.field}:${entry.unit}`
         const range = ranges.get(key)
         const merged = range?.entry ?? { ...entry, key }
+        if (range && merged.freeUnits !== entry.freeUnits) {
+          delete merged.freeUnits
+        }
         if (
           !merged.unitLabel ||
           (typeof merged.unitLabel === 'object' &&
@@ -791,6 +803,17 @@ export function getDynamicPricingSummary(
       }
     }
     entries = entries.map((entry) => {
+      // 卡片只展示各档位共同的免费用量，差异留在详细规则中逐项列明。
+      if (
+        tiers.some(
+          (tier) =>
+            isTaskPricingTier(tier) &&
+            tier.freeUnits?.[entry.field] !== entry.freeUnits
+        )
+      ) {
+        entry = { ...entry }
+        delete entry.freeUnits
+      }
       const range = priceRanges.get(entry.field)
       if (!range) return entry
       return {

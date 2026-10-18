@@ -33,6 +33,7 @@ import { DynamicPricingBreakdown } from '../components/dynamic-pricing-breakdown
 import { ModelCard } from '../components/model-card'
 import { ModelDetailsContent } from '../components/model-details'
 import { ModelPriceCell } from '../components/model-price-cell'
+import { tryParseTaskVisualConfig } from '../lib/task-expr'
 import { getTaskPricingDisplayTiers } from '../lib/task-matrix-display'
 import {
   hasSimpleTaskPricing,
@@ -592,11 +593,11 @@ it('switches provider group prices, localized conditions and examples, and shows
   panel = screen.getByRole('tabpanel', { name: 'Beta' })
   expect(within(panel).getByText('Beta sample')).toBeVisible()
   expect(within(panel).queryByText('Alpha sample')).not.toBeInTheDocument()
-  expect(within(panel).getByText('Professional mode')).toBeVisible()
-  expect(within(panel).getByText('$3')).toBeVisible()
-  expect(within(panel).getByText('$6')).toBeVisible()
+  expect(panel).toHaveTextContent('Professional mode')
+  expect(panel).toHaveTextContent('$3/credit')
+  expect(panel).toHaveTextContent('$6/credit')
   await act(() => i18next.changeLanguage('zhCN'))
-  expect(within(panel).getByText('专业模式')).toBeVisible()
+  expect(panel).toHaveTextContent('专业模式')
   await act(() => i18next.changeLanguage('en'))
   await user.click(screen.getByRole('tab', { name: 'Gamma' }))
   panel = screen.getByRole('tabpanel', { name: 'Gamma' })
@@ -653,4 +654,109 @@ it('shows provider count, price range and missing-price status in both list and 
   )
   expect(screen.getByText('0.4 – 0.8/s')).toBeVisible()
   expect(screen.getByText('$0.4 – $0.8')).toBeVisible()
+})
+
+const h3Schema: BillingUsageSchema = {
+  seconds: {
+    type: 'number',
+    unit: 'second',
+    description: { en: 'Video generation unit price', zh: '视频生成单价' },
+  },
+  input_images: {
+    type: 'number',
+    unit: 'count',
+    description: { en: 'Input image unit price', zh: '输入图片单价' },
+  },
+  input_video_seconds: {
+    type: 'number',
+    unit: 'second',
+    description: { en: 'Input video unit price', zh: '输入视频单价' },
+  },
+  resolution: {
+    enum: ['768P', '2K'],
+    description: { en: 'Output video resolution', zh: '输出视频分辨率' },
+  },
+}
+const h3Expression =
+  'u("resolution") == "2K" ? tier("2K", u("seconds") * 0.117647058823529 + max(u("input_images") - 5, 0) * 0.0294117647058824 + u("input_video_seconds") * 0.117647058823529) : tier("768P", u("seconds") * 0.0735294117647059 + max(u("input_images") - 5, 0) * 0.0294117647058824 + u("input_video_seconds") * 0.0735294117647059)'
+
+it('visualizes H3 resolution prices and free images in log breakdowns and marketplace group prices', async () => {
+  const tiers = getTaskPricingDisplayTiers(h3Expression, h3Schema)
+  expect(tiers).toHaveLength(2)
+  expect(tiers.map((tier) => tier.freeUnits)).toEqual([
+    { input_images: 5 },
+    { input_images: 5 },
+  ])
+  expect(tiers[1].conditions).toEqual([{ field: 'resolution', value: '768P' }])
+  // 仅支持线性价格的编辑器不能丢失免费条件后覆盖管理员原式。
+  expect(tryParseTaskVisualConfig(h3Expression, h3Schema)).toBeNull()
+  expect(
+    getTaskPricingDisplayTiers(
+      h3Expression.replaceAll(' - 5, 0)', ' + 5, 0)'),
+      h3Schema
+    )
+  ).toEqual([])
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { data: { groups: [] } } })
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  })
+  clients.push(client)
+  const h3: PricingModel = {
+    ...model,
+    model_name: 'MiniMax-H3',
+    billing_expr: h3Expression,
+    billing_usage_schema: h3Schema,
+  }
+  render(
+    <QueryClientProvider client={client}>
+      <div data-testid='h3-log'>
+        <DynamicPricingBreakdown
+          compact
+          billingExpr={h3Expression}
+          usageSchema={h3Schema}
+          matchedTierLabel='768P'
+          usageFacts={{
+            resolution: '768P',
+            seconds: 5,
+            input_images: 0,
+            input_video_seconds: 0,
+          }}
+        />
+      </div>
+      <div data-testid='h3-card'>
+        <ModelCard model={h3} onClick={() => {}} />
+      </div>
+      <div data-testid='h3-market'>
+        <ModelDetailsContent
+          model={h3}
+          groupRatio={{ default: 2 }}
+          usableGroup={{ default: { desc: '', ratio: 2 } }}
+          endpointMap={{}}
+          autoGroups={[]}
+          priceRate={1}
+          usdExchangeRate={6.8}
+          tokenUnit='M'
+        />
+      </div>
+    </QueryClientProvider>
+  )
+  const log = screen.getByTestId('h3-log')
+  expect(log).toHaveTextContent('Free allowance: 5')
+  expect(log).toHaveTextContent('$0.117647/s')
+  expect(log).toHaveTextContent('$0.073529/s')
+  expect(log).toHaveTextContent('Matched')
+  expect(log).not.toHaveTextContent('Original Expression')
+  expect(screen.getByTestId('h3-card')).not.toHaveTextContent(
+    'Special billing expression'
+  )
+  expect(screen.getByTestId('h3-card')).toHaveTextContent('Free allowance: 5')
+  const market = screen.getByTestId('h3-market')
+  expect(market).toHaveTextContent('Free allowance: 5')
+  expect(market).toHaveTextContent('$0.235294')
+  expect(market).toHaveTextContent('$0.147059')
+  expect(market).not.toHaveTextContent('Unable to parse structured pricing')
+  i18next.addResourceBundle('zh', 'translation', zhLocale.translation)
+  await act(() => i18next.changeLanguage('zh'))
+  expect(log).toHaveTextContent('免费用量：5')
+  expect(market).toHaveTextContent('免费用量：5')
 })

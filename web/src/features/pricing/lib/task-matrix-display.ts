@@ -61,7 +61,7 @@ export function getTaskPricingDisplayTiers(
   expression: string | null | undefined,
   schema: BillingUsageSchema | null | undefined
 ): ParsedTaskTier[] {
-  const tiers = parseTaskTiersFromExpr(expression || '', schema, true)
+  const tiers = parseTaskTiersFromExpr(expression || '', schema, true, true)
   const fallback = tiers.at(-1)
   if (!schema || tiers.length < 2 || !fallback) return tiers
   const previous = tiers.slice(0, -1)

@@ -288,6 +288,7 @@ export type ParsedTaskTier = {
   conditions: TaskTierCondition[]
   constant: number
   unitPrices: Record<string, number>
+  freeUnits?: Record<string, number>
 }
 
 // ---------------------------------------------------------------------------
@@ -807,14 +808,20 @@ export function getCurrentTimePricingTiers(
 export function parseTaskTiersFromExpr(
   exprStr: string,
   schema: BillingUsageSchema | null | undefined,
-  includeBooleanConditions = false
+  includeBooleanConditions = false,
+  allowFreeUnits = false
 ): ParsedTaskTier[] {
   if (!exprStr || !schema || Object.keys(schema).length === 0) return []
   const { billingExpr } = splitBillingExprAndRequestRules(exprStr)
   const compiled = compileBillingExpression(billingExpr)
   if (compiled.status !== 'ready') return []
   return (
-    readTaskTierChain(compiled.ast, schema, includeBooleanConditions) ??
+    readTaskTierChain(
+      compiled.ast,
+      schema,
+      includeBooleanConditions,
+      allowFreeUnits
+    ) ??
     parseLegacyTaskTiersFromExpr(billingExpr, schema, includeBooleanConditions)
   )
 }

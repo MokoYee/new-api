@@ -371,6 +371,7 @@
     "AILS": "AILS",
     "AK/SK mode: use AccessKey|SecretAccessKey|Region": "Режим AK/SK: используйте AccessKey|SecretAccessKey|Region",
     "Ali": "Alibaba Байлянь",
+    "Free allowance: {{count}}": "Бесплатный объём: {{count}}",
     "Volcengine Seed Audio": "Seed Audio Volcengine",
     "Alipay": "Alipay",
     "All": "Все",

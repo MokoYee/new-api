@@ -98,7 +98,10 @@ type DynamicPricingBreakdownProps = {
   usageSchema?: BillingUsageSchema
   taskPriceOptions?: Pick<
     DynamicPriceOptions,
-    'showRechargePrice' | 'priceRate' | 'usdExchangeRate'
+    | 'showRechargePrice'
+    | 'priceRate'
+    | 'usdExchangeRate'
+    | 'groupRatioMultiplier'
   >
   /**
    * Settlement usage facts from the consume log. Used to highlight the
@@ -201,8 +204,13 @@ function formatBreakdownConditionSummary(
     return formatConditionSummary(tier.conditions, t)
   }
   return (
-    taskPricingConditions(tier.conditions, schema, language, t) ||
-    t(tierCount > 1 ? 'Other cases' : 'All requests')
+    taskPricingConditions(
+      tier.conditions,
+      schema,
+      language,
+      t,
+      tier.freeUnits
+    ) || t(tierCount > 1 ? 'Other cases' : 'All requests')
   )
 }
 
@@ -723,7 +731,12 @@ export function DynamicPricingBreakdown({
   const requestRuleKeyOccurrences = new Map<string, number>()
 
   return (
-    <section className={cn('min-w-0', !compact && 'py-3 sm:py-4')}>
+    <section
+      className={cn(
+        '@container max-w-full min-w-0 overflow-hidden',
+        !compact && 'py-3 sm:py-4'
+      )}
+    >
       {!compact && !usageSchema && (
         <div className='mb-3 flex items-start gap-2 sm:mb-4'>
           <span className='mt-0.5 inline-flex size-6 items-center justify-center rounded-lg bg-amber-100 text-amber-700 shadow-sm dark:bg-amber-500/20 dark:text-amber-300'>
@@ -753,7 +766,7 @@ export function DynamicPricingBreakdown({
               {t('Tiered price table')}
             </div>
           )}
-          <div className='space-y-1.5 sm:hidden'>
+          <div className='space-y-1.5 @min-[40rem]:hidden'>
             {tiers.map((tier) => {
               const condSummary = formatBreakdownConditionSummary(
                 tier,
@@ -853,7 +866,7 @@ export function DynamicPricingBreakdown({
             })}
           </div>
           <StaticDataTable
-            className='hidden rounded-none border-0 sm:block'
+            className='hidden max-w-full min-w-0 rounded-none border-0 @min-[40rem]:block'
             tableClassName={
               compact
                 ? '[&_tbody>tr]:h-10 [&_td]:text-xs [&_td_*]:text-xs [&_th]:text-xs [&_th_*]:text-xs'
