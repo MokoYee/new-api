@@ -574,6 +574,15 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 }
 
 func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo, attempt *AttemptSnapshot, decision RetryDecision, writeConsoleLog bool) {
+	var miniMaxError *taskdto.MiniMaxTaskErrorResponse
+	if c.Request != nil && c.Request.URL != nil && c.Request.URL.Path == "/v2/video_generation" {
+		if response, valid := taskdto.ParseMiniMaxTaskError(err.StatusCode, []byte(err.Error())); valid {
+			miniMaxError = &response
+			if response.RequestID != "" {
+				c.Set(common.UpstreamRequestIdKey, response.RequestID)
+			}
+		}
+	}
 	captureGatewayTelemetryAttempt(c, attempt, err, decision)
 	if writeConsoleLog {
 		logger.LogError(c, fmt.Sprintf("channel error (channel #%d, upstream status: %d, client status: %d): %s", channelError.ChannelId, decision.UpstreamStatusCode, err.StatusCode, common.LocalLogPreview(err.Error())))
@@ -595,6 +604,11 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		other.SetPublic("error_code", err.GetErrorCode())
 		other.SetPublic("status_code", err.StatusCode)
 		other.SetPublic("upstream_status_code", decision.UpstreamStatusCode)
+		if miniMaxError != nil {
+			other.SetPublic("error_type", miniMaxError.Error.Type)
+			other.SetPublic("error_code", miniMaxError.Error.Type)
+			other.SetPublic("http_code", miniMaxError.Error.HTTPCode)
+		}
 		adminInfo := make(map[string]any)
 		adminInfo["channel_id"] = channelId
 		adminInfo["channel_name"] = channelError.ChannelName
@@ -1383,6 +1397,20 @@ func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
 	requestID := c.GetString(common.RequestIdKey)
 	taskErr.RequestID = requestID
 	upstreamHTTPError := !taskErr.LocalError && taskErr.Code == "fail_to_fetch_task"
+	if path == "/v2/video_generation" && upstreamHTTPError {
+		body := taskErr.Message
+		if taskErr.Error != nil {
+			// Message 可能经过通用脱敏；官方契约从原始错误中读取，避免改写上游请求 ID。
+			body = taskErr.Error.Error()
+		}
+		if response, valid := taskdto.ParseMiniMaxTaskError(taskErr.StatusCode, []byte(body)); valid {
+			if response.RequestID != "" {
+				c.Set(common.UpstreamRequestIdKey, response.RequestID)
+			}
+			c.Data(taskErr.StatusCode, "application/json; charset=utf-8", []byte(body))
+			return
+		}
+	}
 	upstreamResponseLogged := upstreamHTTPError && relayconstant.IsOfficialVideoTaskCollectionPath(path)
 	sanitizeOfficialError := !upstreamHTTPError && taskErr.StatusCode >= http.StatusInternalServerError
 	sanitizedCode := ""

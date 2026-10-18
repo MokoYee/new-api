@@ -11,51 +11,51 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-type volcArkTaskResponseWriter struct {
+type taskContractResponseWriter struct {
 	gin.ResponseWriter
 	body   bytes.Buffer
 	status int
 }
 
-func (writer *volcArkTaskResponseWriter) WriteHeader(statusCode int) {
+func (writer *taskContractResponseWriter) WriteHeader(statusCode int) {
 	if writer.status == 0 {
 		writer.status = statusCode
 	}
 }
 
-func (writer *volcArkTaskResponseWriter) Write(data []byte) (int, error) {
+func (writer *taskContractResponseWriter) Write(data []byte) (int, error) {
 	if writer.status == 0 {
 		writer.status = http.StatusOK
 	}
 	return writer.body.Write(data)
 }
 
-func (writer *volcArkTaskResponseWriter) WriteString(data string) (int, error) {
+func (writer *taskContractResponseWriter) WriteString(data string) (int, error) {
 	return writer.Write([]byte(data))
 }
 
-func (writer *volcArkTaskResponseWriter) Status() int {
+func (writer *taskContractResponseWriter) Status() int {
 	if writer.status == 0 {
 		return http.StatusOK
 	}
 	return writer.status
 }
 
-func (writer *volcArkTaskResponseWriter) Size() int {
+func (writer *taskContractResponseWriter) Size() int {
 	return writer.body.Len()
 }
 
-func (writer *volcArkTaskResponseWriter) Written() bool {
+func (writer *taskContractResponseWriter) Written() bool {
 	return writer.status != 0 || writer.body.Len() > 0
 }
 
-func (writer *volcArkTaskResponseWriter) WriteHeaderNow() {
+func (writer *taskContractResponseWriter) WriteHeaderNow() {
 	if writer.status == 0 {
 		writer.status = http.StatusOK
 	}
 }
 
-func (writer *volcArkTaskResponseWriter) Flush() {
+func (writer *taskContractResponseWriter) Flush() {
 	writer.WriteHeaderNow()
 }
 
@@ -63,7 +63,7 @@ func (writer *volcArkTaskResponseWriter) Flush() {
 func VolcArkTaskContract() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		originalWriter := c.Writer
-		capture := &volcArkTaskResponseWriter{ResponseWriter: originalWriter}
+		capture := &taskContractResponseWriter{ResponseWriter: originalWriter}
 		c.Writer = capture
 		// 异常退出时交还真实响应器，避免全局兜底写进未刷出的临时缓冲区。
 		defer func() { c.Writer = originalWriter }()

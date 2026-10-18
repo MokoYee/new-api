@@ -14,6 +14,8 @@ func TestHostProtocolRegistryDrivesProtocolRoutesOnce(t *testing.T) {
 	SetTaskPluginProtocolRouter(engine)
 
 	expected := []string{
+		"POST /v2/video_generation",
+		"GET /v2/query/video_generation/:task_id",
 		"POST /v1/responses",
 		"GET /v1/responses/:response_id",
 	}

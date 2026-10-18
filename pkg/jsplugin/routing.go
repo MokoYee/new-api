@@ -42,9 +42,11 @@ type Route struct {
 // Supports names the request forms a mode-bearing protocol accepts; decode
 // and normalize rewrite it into host-table order.
 type ProtocolClaim struct {
-	Name       string   `json:"name"`
-	Models     []string `json:"models,omitempty"`
-	Supports   []string `json:"supports,omitempty"`
+	Name     string   `json:"name"`
+	Models   []string `json:"models,omitempty"`
+	Supports []string `json:"supports,omitempty"`
+	// Artifacts 由原生 MiniMax 协议按需声明，公开 CDN 插件不依赖本站产物地址配置。
+	Artifacts  bool `json:"artifacts,omitempty"`
 	objectForm bool
 }
 
@@ -81,6 +83,10 @@ type HostProtocolDefinition struct {
 }
 
 var hostProtocols = []HostProtocolDefinition{
+	{Name: "minimax_video", Operations: []HostProtocolOperation{
+		{Name: "create", Methods: []string{http.MethodPost}, Path: "/v2/video_generation", BodyKinds: []BodyKind{BodyJSON}, ModelField: "model", RequiredProtocolMembers: []string{"decodeRequest", "renderCreated"}},
+		{Name: "retrieve", Methods: []string{http.MethodGet}, Path: "/v2/query/video_generation/:task_id", BodyKinds: []BodyKind{BodyNone}, RequiredProtocolMembers: []string{"render"}},
+	}},
 	{Name: "openai_responses", Operations: []HostProtocolOperation{
 		{Name: "create", Methods: []string{http.MethodPost}, Path: "/v1/responses", BodyKinds: []BodyKind{BodyJSON}, ModelField: "model", RequiredProtocolMembers: []string{"decodeRequest"}, Modes: []ProtocolMode{{Name: "stream", Hook: "renderEvents"}, {Name: "sync", Hook: "renderFinal"}, {Name: "background", Hook: "renderFinal"}}},
 		{Name: "retrieve", Methods: []string{http.MethodGet}, Path: "/v1/responses/:response_id", BodyKinds: []BodyKind{BodyNone}},

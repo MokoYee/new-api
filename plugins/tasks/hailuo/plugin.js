@@ -77,7 +77,7 @@ export const meta = {
     { method: "POST", path: "/minimax/v2/video_generation", type: "submit", models: ["MiniMax-H3"], decode: "createH3Task", render: "taskCreated" },
     { method: "GET", path: "/minimax/v2/query/video_generation/:task_id", type: "query", render: "taskStatus" },
   ],
-  protocols: [{ name: "openai_responses", supports: ["stream", "sync", "background"] }, "openai_video"],
+  protocols: [{ name: "openai_responses", supports: ["stream", "sync", "background"] }, "openai_video", { name: "minimax_video", models: ["MiniMax-H3"] }],
 };
 
 function trimmed(value) {
@@ -624,6 +624,18 @@ export const native = {
 };
 
 export const protocols = {
+  // 无前缀入口使用原生输入输出；渠道分发由宿主完成。
+  minimax_video: {
+    decodeRequest: function (ctx) {
+      return native.createH3Task(ctx);
+    },
+    renderCreated: function (ctx, task) {
+      return native.taskCreated(ctx, task);
+    },
+    render: function (ctx, task) {
+      return native.taskStatus(ctx, task);
+    },
+  },
   openai_responses: {
     decodeRequest: function (ctx) {
       if (!ctx.body || ctx.body.kind !== "json") throw new Error("JSON body required");

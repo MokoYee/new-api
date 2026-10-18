@@ -2,6 +2,7 @@ package router
 
 import (
 	"fmt"
+	"net/http"
 
 	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
@@ -46,8 +47,24 @@ func taskPluginProtocolHandlers(protocol, operation string) ([]gin.HandlerFunc, 
 			middleware.PinTaskPluginEndpoint(), middleware.TaskPluginEndpointOnly(middleware.ModelRequestRateLimit()), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(),
 			func(c *gin.Context) { controller.RelayTaskPluginEndpoint(c, controller.RelayTask) },
 		}, nil
+	case "minimax_video.create":
+		return []gin.HandlerFunc{
+			middleware.RouteTag("relay"), middleware.MiniMaxTaskContract(), middleware.TokenAuth(), middleware.SystemPerformanceCheck(),
+			middleware.PinTaskPluginEndpoint(),
+			func(c *gin.Context) {
+				// 此入口没有其他协议的回退处理，未被插件声明的模型必须在分发前拒绝。
+				if _, claimed := c.Get(pluginruntime.ContextKeyPinnedEndpoint); !claimed {
+					c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_request_error", "message": "Unsupported MiniMax video model"}})
+					return
+				}
+				c.Next()
+			},
+			middleware.ModelRequestRateLimit(), middleware.PrepareTaskPluginEndpoint(), middleware.Distribute(), controller.RelayTask,
+		}, nil
 	case "openai_responses.retrieve":
 		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), controller.RetrieveTaskPluginResponse}, nil
+	case "minimax_video.retrieve":
+		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.MiniMaxTaskContract(), middleware.TokenAuth(), controller.RetrieveMiniMaxVideoTask}, nil
 	case "openai_video.retrieve":
 		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), middleware.Distribute(), controller.RelayTaskFetch}, nil
 	case "openai_video.content":

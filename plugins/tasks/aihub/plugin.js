@@ -18,11 +18,11 @@ export const meta = {
     { label: "768P 5s", facts: { seconds: 5, resolution: "768P", input_images: 0, input_video_seconds: 0 } },
     { label: "2K 15s", facts: { seconds: 15, resolution: "2K", input_images: 0, input_video_seconds: 0 } },
   ],
-  routes: [
-    { method: "POST", path: "/aihub/v2/video_generation", type: "submit", models: ["MiniMax-H3"], decode: "createTask", render: "taskCreated" },
-    { method: "GET", path: "/aihub/v2/query/video_generation/:task_id", type: "query", render: "taskStatus", artifacts: true },
+  protocols: [
+    { name: "openai_responses", supports: ["stream", "sync", "background"] },
+    "openai_video",
+    { name: "minimax_video", models: ["MiniMax-H3"], artifacts: true },
   ],
-  protocols: [{ name: "openai_responses", supports: ["stream", "sync", "background"] }, "openai_video"],
 };
 
 const AIHUB_CHANNELS = ["h3-global", "h3-cn", "h3-vod"];
@@ -307,6 +307,18 @@ function videoText(ctx) {
 }
 
 export const protocols = {
+  // 无前缀入口使用原生输入输出；渠道分发由宿主完成。
+  minimax_video: {
+    decodeRequest: function (ctx) {
+      return native.createTask(ctx);
+    },
+    renderCreated: function (ctx, task) {
+      return native.taskCreated(ctx, task);
+    },
+    render: function (ctx, task) {
+      return native.taskStatus(ctx, task);
+    },
+  },
   openai_video: {
     decodeRequest: decodeUnified,
     render: function (_ctx, task) { return { id: task.task_id, object: "video" }; },

@@ -35,8 +35,6 @@ func TestBuiltInVendorPluginsDeclareNativeRoutesAndLegacyChannelTypes(t *testing
 		{"POST", "/doubao/api/v3/contents/generations/tasks", "doubao", jsplugin.RouteTypeSubmit, "", "taskCreated"},
 		{"GET", "/doubao/api/v3/contents/generations/tasks/:task_id", "doubao", jsplugin.RouteTypeQuery, "", "taskStatus"},
 		{"POST", "/seed-audio/api/v3/tts/create", "seed-audio", jsplugin.RouteTypeSubmit, "", "taskCreated"},
-		{"POST", "/aihub/v2/video_generation", "aihub", jsplugin.RouteTypeSubmit, "", "taskCreated"},
-		{"GET", "/aihub/v2/query/video_generation/:task_id", "aihub", jsplugin.RouteTypeQuery, "", "taskStatus"},
 		{"POST", "/minimax/v2/video_generation", "hailuo", jsplugin.RouteTypeSubmit, "", "taskCreated"},
 		{"GET", "/minimax/v2/query/video_generation/:task_id", "hailuo", jsplugin.RouteTypeQuery, "", "taskStatus"},
 	}

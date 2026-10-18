@@ -6,6 +6,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -16,8 +18,10 @@ import (
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -245,4 +249,113 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 	assert.Contains(t, queryRecorder.Body.String(), `"task_status":"succeed"`)
 	assert.NotContains(t, queryRecorder.Body.String(), "kling-private-1")
 	assert.NotContains(t, queryRecorder.Body.String(), upstream.URL)
+}
+
+// TestMiniMaxSharedNativeProtocol 保护无供应商前缀的输入、渠道选择、任务归属和产物协议。
+func TestMiniMaxSharedNativeProtocol(t *testing.T) {
+	previousDB := model.DB
+	previousSecret, previousAddress := common.CryptoSecret, system_setting.TaskPublicAddress
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, database.AutoMigrate(&model.Task{}))
+	model.DB = database
+	common.CryptoSecret = "native-artifact-test-secret"
+	system_setting.TaskPublicAddress = "https://media.example/gateway"
+	t.Cleanup(func() {
+		model.DB = previousDB
+		common.CryptoSecret, system_setting.TaskPublicAddress = previousSecret, previousAddress
+		sqlDB, closeErr := database.DB()
+		require.NoError(t, closeErr)
+		require.NoError(t, sqlDB.Close())
+	})
+	generation := pluginruntime.DefaultRegistry.Generation()
+	require.NotNil(t, generation)
+	candidates := generation.LookupEndpointCandidates(http.MethodPost, "/v2/video_generation", "MiniMax-H3")
+	require.Len(t, candidates, 2)
+	assert.Equal(t, "aihub", candidates[0].Plugin.Meta.Key)
+	assert.Equal(t, "hailuo", candidates[1].Plugin.Meta.Key)
+
+	for _, key := range []string{"aihub", "hailuo"} {
+		t.Run(key, func(t *testing.T) {
+			plugin, found := generation.Get(key)
+			require.True(t, found)
+			channel := model.Channel{Id: 12, Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled}
+			channel.SetSetting(dto.ChannelSettings{TaskPluginKey: key})
+			if key == "hailuo" {
+				channel.Type = constant.ChannelTypeMiniMax
+			}
+			payload := `{"model":"MiniMax-H3","content":[{"type":"text","text":"a lake"}],"duration":5,"resolution":"768P","ratio":"16:9","watermark":false}`
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v2/video_generation", strings.NewReader(payload))
+			c.Request.Header.Set("Content-Type", "application/json")
+			middleware.PinTaskPluginEndpoint()(c)
+			middleware.PrepareTaskPluginEndpoint()(c)
+			require.False(t, c.IsAborted(), recorder.Body.String())
+			require.Nil(t, middleware.SetupContextForSelectedChannel(c, &channel, "MiniMax-H3"))
+			pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedEndpoint)
+			require.True(t, exists)
+			assert.Equal(t, key, pinnedValue.(pluginruntime.PinnedEndpoint).Plugin.Meta.Key)
+			assert.True(t, taskPluginRequestUsesNativeLifecycle(c))
+			// 最终插件重新解码后仍保留原始报文及显式 false；不得转换成 OpenAI 视频输入。
+			protocolValue, _ := c.Get(pluginruntime.ContextKeyProtocolRequest)
+			protocolCtx := protocolValue.(pluginruntime.ProtocolRequestContext)
+			decoded, decodeErr := plugin.Engine.CallPath(c.Request.Context(), "protocols", []string{"minimax_video", "decodeRequest"}, protocolCtx.JSValue())
+			require.NoError(t, decodeErr)
+			request := decoded.(map[string]any)["requestBody"].(map[string]any)
+			metadata, marshalErr := common.Marshal(request["metadata"])
+			require.NoError(t, marshalErr)
+			assert.JSONEq(t, payload, string(metadata))
+
+			task := &model.Task{TaskID: "task_" + key, UserId: 7, Platform: constant.TaskPlatform(key), Status: model.TaskStatusSuccess,
+				Properties:  model.Properties{OriginModelName: "MiniMax-H3", UpstreamModelName: "MiniMax-H3"},
+				PrivateData: model.TaskPrivateData{UpstreamTaskID: "private-1"},
+				Data:        []byte(`{"task":{"id":"private-1","model":"MiniMax-H3","status":"succeeded","content":{"url":"https://video-product.cdn.minimax.io/video.mp4"},"usage":{"output_seconds":5}}}`)}
+			require.NoError(t, database.Create(task).Error)
+			// 创建响应只返回当前插件的 MiniMax 原生报文和公开任务 ID。
+			presentTaskSubmission(c, &taskSubmissionOutcome{Task: &model.Task{TaskID: task.TaskID}, RelayInfo: &relaycommon.RelayInfo{}})
+			assert.JSONEq(t, `{"task_id":"`+task.TaskID+`"}`, recorder.Body.String())
+
+			router := gin.New()
+			router.GET("/v2/query/video_generation/:task_id", func(c *gin.Context) {
+				common.SetContextKey(c, constant.ContextKeyUserId, 7)
+				c.Next()
+			}, RetrieveMiniMaxVideoTask)
+			recorder = httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "https://untrusted.example/v2/query/video_generation/"+task.TaskID, nil))
+			require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+			var response struct {
+				Task struct {
+					ID      string `json:"id"`
+					Status  string `json:"status"`
+					Content struct {
+						URL string `json:"url"`
+					} `json:"content"`
+					Usage struct {
+						Seconds int `json:"output_seconds"`
+					} `json:"usage"`
+				} `json:"task"`
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			assert.Equal(t, task.TaskID, response.Task.ID)
+			assert.Equal(t, "succeeded", response.Task.Status)
+			assert.Equal(t, 5, response.Task.Usage.Seconds)
+			assert.Equal(t, "private, no-store", recorder.Header().Get("Cache-Control"))
+			if key == "aihub" {
+				contentURL, parseErr := url.Parse(response.Task.Content.URL)
+				require.NoError(t, parseErr)
+				assert.Equal(t, "media.example", contentURL.Host)
+				assert.Equal(t, "/gateway/v1/tasks/"+task.TaskID+"/artifacts/video/content", contentURL.Path)
+				assert.True(t, service.VerifyTaskArtifactAccess(contentURL.Query().Get("access"), task.TaskID, "video"))
+			} else {
+				assert.Equal(t, "https://video-product.cdn.minimax.io/video.mp4", response.Task.Content.URL)
+			}
+			assert.NotContains(t, recorder.Body.String(), "private-1")
+			// 同一地址只能查询当前用户的 MiniMax H3 任务。
+			require.NoError(t, database.Model(task).Update("user_id", 8).Error)
+			recorder = httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v2/query/video_generation/"+task.TaskID, nil))
+			assert.Equal(t, http.StatusNotFound, recorder.Code)
+		})
+	}
 }

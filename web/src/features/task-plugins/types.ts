@@ -25,6 +25,7 @@ export type TaskPluginProtocolClaim =
   | string
   | {
       name: string
+      artifacts?: boolean
       models?: string[]
       supports?: ('stream' | 'sync' | 'background')[]
     }

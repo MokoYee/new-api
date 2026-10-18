@@ -1802,7 +1802,7 @@ func decodeProtocolClaims(object map[string]any, name string) ([]ProtocolClaim, 
 		case map[string]any:
 			for key := range entry {
 				switch key {
-				case "name", "models", "supports":
+				case "name", "models", "supports", "artifacts":
 				default:
 					return nil, fmt.Errorf("plugin meta protocol %d has unknown field %q", index, key)
 				}
@@ -1811,6 +1811,13 @@ func decodeProtocolClaims(object map[string]any, name string) ([]ProtocolClaim, 
 			var err error
 			if claim.Name, err = stringMetaField(entry, "name"); err != nil {
 				return nil, err
+			}
+			if value, exists := entry["artifacts"]; exists {
+				artifacts, valid := value.(bool)
+				if !valid || claim.Name != "minimax_video" {
+					return nil, fmt.Errorf("plugin meta protocol %d artifacts requires a boolean on minimax_video", index)
+				}
+				claim.Artifacts = artifacts
 			}
 			if _, exists := entry["models"]; exists {
 				if claim.Models, err = strictStringSlice(entry, "models"); err != nil {

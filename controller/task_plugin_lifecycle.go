@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -35,7 +36,7 @@ func taskPluginRequestUsesNativeLifecycle(c *gin.Context) bool {
 		return false
 	}
 	pinned, ok := value.(pluginruntime.PinnedEndpoint)
-	return ok && pinned.Protocol == "openai_video" && pinned.Operation.Name == "create"
+	return ok && (pinned.Protocol == "openai_video" || pinned.Protocol == "minimax_video") && pinned.Operation.Name == "create"
 }
 
 // relayTaskPluginNative 是官方插件原生路由的入口。
@@ -174,6 +175,8 @@ func executeTaskSubmissionWith(
 		c.Request.Body = io.NopCloser(bodyStorage)
 
 		stage = "submit"
+		// 每次渠道尝试重新捕获上游 ID，避免失败重试串用上一渠道的请求标识。
+		c.Set(common.UpstreamRequestIdKey, "")
 		result, taskErr = submit(c, relayInfo)
 		// 受理结果不明时复用统一任务判定，避免原生接口重试创建重复任务。
 		taskErr = normalizeTaskSubmitOutcome(c, result, taskErr)
@@ -192,10 +195,15 @@ func executeTaskSubmissionWith(
 		attempt.Finish(decision, relayInfo)
 		attempt.ClientStatusCode = taskErr.StatusCode
 		if !taskErr.LocalError {
+			apiErr := types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)
+			if taskErr.Code == "fail_to_fetch_task" && constant.ErrorLogEnabled && constant.ErrorLogDetailEnabled &&
+				taskErr.StatusCode >= http.StatusBadRequest && taskErr.StatusCode < http.StatusInternalServerError {
+				apiErr.SetResponseBody(service.TruncateForErrorDetail([]byte(taskErr.Error.Error())))
+			}
 			processChannelError(c,
 				*types.NewChannelError(selected.Id, selected.Type, selected.Name, selected.ChannelInfo.IsMultiKey,
 					common.GetContextKeyString(c, constant.ContextKeyChannelKey), selected.GetAutoBan()),
-				types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode),
+				apiErr,
 				relayInfo, attempt, decision, true)
 		}
 		diagnostics.attemptFailed(retryParam.GetRetry()+1, selected, taskErr, decision.WillRetry)
@@ -328,6 +336,10 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 		}
 	}
 	if pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedEndpoint); exists {
+		if pinned, ok := pinnedValue.(pluginruntime.PinnedEndpoint); ok && pinned.Protocol == "minimax_video" && pinned.Operation.Name == "create" {
+			renderMiniMaxVideoTask(c, pinned, outcome.Task, "renderCreated")
+			return
+		}
 		if pinned, ok := pinnedValue.(pluginruntime.PinnedEndpoint); ok && pinned.Protocol == "openai_video" && pinned.Operation.Name == "create" {
 			newTaskPluginSubmitDiagnostics(c).present(outcome.Task, "openai_video_create")
 			c.JSON(http.StatusOK, outcome.Task.ToOpenAIVideo())
@@ -354,4 +366,77 @@ func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 		return
 	}
 	respondTaskError(c, taskErr)
+}
+
+// RetrieveMiniMaxVideoTask 按当前用户的任务记录选择插件，不再由客户端指定供应商路径。
+func RetrieveMiniMaxVideoTask(c *gin.Context) {
+	task, exists, err := model.GetByTaskId(common.GetContextKeyInt(c, constant.ContextKeyUserId), c.Param("task_id"))
+	if err != nil {
+		logger.LogError(c, "MiniMax video task lookup failed: "+err.Error())
+		respondPluginProtocolError(c, http.StatusInternalServerError, "task_lookup_failed", "Task query failed")
+		return
+	}
+	if !exists || task == nil {
+		respondPluginProtocolError(c, http.StatusNotFound, "task_not_found", "Task not found")
+		return
+	}
+	plugin, generation, found := resolveTaskPluginForProtocolRetrieve(task.Platform)
+	if !found || plugin == nil {
+		respondPluginProtocolError(c, http.StatusNotFound, "task_not_found", "Task not found")
+		return
+	}
+	// WARNING：同平台的其他任务不能被投影成 MiniMax H3 原生任务。
+	claimed := false
+	for _, claim := range plugin.Meta.Protocols {
+		if claim.Name == "minimax_video" && (len(claim.Models) == 0 || slices.Contains(claim.Models, task.Properties.UpstreamModelName) || slices.Contains(claim.Models, task.Properties.OriginModelName)) {
+			claimed = true
+			break
+		}
+	}
+	if !claimed {
+		respondPluginProtocolError(c, http.StatusNotFound, "task_not_found", "Task not found")
+		return
+	}
+	c.Header("Cache-Control", "private, no-store")
+	pinned := pluginruntime.PinnedEndpoint{Plugin: plugin, Generation: generation, Protocol: "minimax_video", Model: task.Properties.OriginModelName}
+	renderMiniMaxVideoTask(c, pinned, task, "render")
+}
+
+// renderMiniMaxVideoTask 复用插件的官方报文投影；AIHub 注入本站代理，官方插件仍返回公开 CDN。
+func renderMiniMaxVideoTask(c *gin.Context, pinned pluginruntime.PinnedEndpoint, task *model.Task, renderer string) {
+	view, err := service.BuildTaskPluginView(task)
+	if err != nil {
+		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task response unavailable")
+		return
+	}
+	value, err := taskPluginProtocolJSONValue(view)
+	if err != nil {
+		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task response unavailable")
+		return
+	}
+	request := pluginruntime.ProtocolRequestContext{
+		RouteRequestContext: pluginruntime.RouteRequestContext{Path: c.Request.URL.Path, Method: c.Request.Method, Params: map[string]string{"task_id": task.TaskID}, Body: map[string]any{"kind": "none"}},
+		Protocol:            pinned.Protocol, Model: pinned.Model,
+	}
+	ctx := request.JSValue()
+	for _, claim := range pinned.Plugin.Meta.Protocols {
+		if claim.Name != pinned.Protocol || !claim.Artifacts || renderer != "render" {
+			continue
+		}
+		ctx, err = taskPluginProtocolRendererContext(request, pinned, task, service.BuildTaskArtifactContentURL)
+		if err != nil {
+			logger.LogError(c, "MiniMax video artifact projection failed: "+err.Error())
+			respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task response unavailable")
+			return
+		}
+		break
+	}
+	body, err := pinned.Plugin.Engine.CallPath(c.Request.Context(), "protocols", []string{pinned.Protocol, renderer}, ctx, value)
+	if err != nil {
+		logger.LogError(c, "MiniMax video presenter failed: "+err.Error())
+		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task response unavailable")
+		return
+	}
+	logger.LogDebug(c, "task_plugin subsystem=protocol event=render_complete plugin=%q protocol=minimax_video public_task_id=%q renderer=%q", pinned.Plugin.Meta.Key, task.TaskID, renderer)
+	c.JSON(http.StatusOK, body)
 }

@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"bytes"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -11,8 +13,12 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	taskdto "github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
+	"github.com/QuantumNous/new-api/service"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -51,6 +57,132 @@ func setupRelayErrorLogDB(t *testing.T) *gorm.DB {
 
 	require.NoError(t, database.Create(&model.User{Id: 7, Username: "log-owner", Group: "default"}).Error)
 	return database
+}
+
+// 贯穿真实提交失败、错误日志落库和响应中间件，保证两个请求 ID 可独立检索。
+func TestMiniMaxTaskUpstreamErrorsPreserveContractAndLogs(t *testing.T) {
+	database := setupRelayErrorLogDB(t)
+	previousDetail, previousRetry := constant.ErrorLogDetailEnabled, common.RetryTimes
+	constant.ErrorLogDetailEnabled, common.RetryTimes = true, 0
+	t.Cleanup(func() { constant.ErrorLogDetailEnabled, common.RetryTimes = previousDetail, previousRetry })
+	for _, tt := range []struct {
+		status int
+		typ    string
+	}{
+		{400, "bad_request_error"}, {401, "authorized_error"}, {402, "insufficient_balance_error"},
+		{422, "unprocessable_entity_error"}, {429, "rate_limit_error"}, {500, "server_error"}, {529, "overloaded_error"},
+	} {
+		t.Run(tt.typ, func(t *testing.T) {
+			upstreamID := fmt.Sprintf("upstream-%d", tt.status)
+			body := fmt.Sprintf(`{"type":"error","error":{"type":%q,"message":"provider rejected the request (2013)","http_code":%q},"request_id":%q,"extra":"preserved"}`,
+				tt.typ, fmt.Sprint(tt.status), upstreamID)
+			engine := gin.New()
+			engine.Use(middleware.RequestId(), middleware.MiniMaxTaskContract())
+			engine.POST("/v2/video_generation", func(c *gin.Context) {
+				c.Set("id", 7)
+				c.Set("username", "log-owner")
+				c.Set("original_model", "MiniMax-H3")
+				c.Set(common.UpstreamRequestIdKey, "previous-attempt-id")
+				info := &relaycommon.RelayInfo{
+					OriginModelName: "MiniMax-H3", UsingGroup: "default",
+					TaskRelayInfo: &relaycommon.TaskRelayInfo{LockedChannel: &model.Channel{Id: 101, Type: constant.ChannelTypeTaskPlugin}},
+				}
+				outcome, taskErr := executeTaskSubmissionWith(c, info, func(c *gin.Context, _ *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *taskdto.TaskError) {
+					assert.Empty(t, c.GetString(common.UpstreamRequestIdKey))
+					return nil, service.TaskErrorWrapper(errors.New(body), "fail_to_fetch_task", tt.status)
+				})
+				require.Nil(t, outcome)
+				require.NotNil(t, taskErr)
+				respondTaskSubmissionError(c, taskErr)
+			})
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodPost, "/v2/video_generation", strings.NewReader(`{"model":"MiniMax-H3"}`))
+			request.Header.Set("Authorization", "Bearer test-secret")
+			engine.ServeHTTP(recorder, request)
+			assert.Equal(t, tt.status, recorder.Code)
+			assert.Equal(t, body, recorder.Body.String())
+			localID := recorder.Header().Get(common.RequestIdKey)
+			require.NotEmpty(t, localID)
+			assert.NotEqual(t, upstreamID, localID)
+			var stored model.Log
+			require.NoError(t, database.Where("request_id = ? AND upstream_request_id = ?", localID, upstreamID).First(&stored).Error)
+			assert.Equal(t, tt.typ, gjson.Get(stored.Other, "error_type").String())
+			assert.Equal(t, fmt.Sprint(tt.status), gjson.Get(stored.Other, "http_code").String())
+			assert.Equal(t, tt.typ, gjson.Get(stored.Other, "error_code").String())
+			assert.Contains(t, stored.Content, upstreamID)
+			assert.Contains(t, stored.Content, `"type":"error"`)
+			if tt.status < 500 {
+				assert.Equal(t, body, gjson.Get(stored.Other, "admin_info.error_detail.response_body").String())
+			}
+			assert.NotContains(t, stored.Other, "test-secret")
+		})
+	}
+}
+
+// 网关拒绝与查询失败也必须遵循官方信封，成功及异步失败快照保持原样。
+func TestMiniMaxTaskContractForGatewayAndQueryResponses(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tt := range []struct {
+		name, body, typ string
+		status, want    int
+	}{
+		{"authentication", `{"error":{"message":"Invalid token","code":"invalid_token"}}`, "authorized_error", 401, 401},
+		{"validation", `{"code":"invalid_request","message":"content is required"}`, "bad_request_error", 400, 400},
+		{"balance", `{"code":"insufficient_user_quota","message":"Insufficient quota"}`, "insufficient_balance_error", 403, 402},
+		{"permission", `{"error":{"message":"Access denied"}}`, "permission_error", 403, 403},
+		{"query missing", `{"error":{"code":"task_not_found","message":"Task not found"}}`, "not_found_error", 404, 404},
+		{"rate limit", `{"message":"Too many requests"}`, "rate_limit_error", 429, 429},
+		{"internal error", `{"error":{"message":"private database connection failed"}}`, "server_error", 500, 500},
+		{"overload", `{"code":"system_memory_overloaded","message":"private memory 95%"}`, "overloaded_error", 503, 503},
+		{"invalid upstream envelope", `{"type":"error","error":{"type":"server_error","message":"private failure","http_code":500}}`, "server_error", 500, 500},
+		{"success", `{"task":{"id":"task-public","status":"succeeded","content":{"url":"https://cdn.example/video.mp4"}}}`, "", 200, 200},
+		{"async failure", `{"task":{"id":"task-public","status":"failed","error":{"code":"2013","message":"rejected"}}}`, "", 200, 200},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			engine := gin.New()
+			engine.Use(middleware.RequestId(), middleware.MiniMaxTaskContract())
+			engine.GET("/v2/query/video_generation/:task_id", func(c *gin.Context) {
+				c.Header("Content-Length", "99999")
+				c.Data(tt.status, "text/plain", []byte(tt.body))
+				c.Abort()
+			})
+			recorder := httptest.NewRecorder()
+			engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v2/query/video_generation/task-public", nil))
+			assert.Equal(t, tt.want, recorder.Code)
+			assert.Empty(t, recorder.Header().Get("Content-Length"))
+			if tt.typ == "" {
+				assert.Equal(t, tt.body, recorder.Body.String())
+				return
+			}
+			response := gjson.ParseBytes(recorder.Body.Bytes())
+			assert.Equal(t, "error", response.Get("type").String())
+			assert.Equal(t, tt.typ, response.Get("error.type").String())
+			assert.Equal(t, fmt.Sprint(tt.want), response.Get("error.http_code").String())
+			assert.Equal(t, recorder.Header().Get(common.RequestIdKey), response.Get("request_id").String())
+			assert.Contains(t, recorder.Header().Get("Content-Type"), "application/json")
+			assert.NotContains(t, recorder.Body.String(), "private")
+		})
+	}
+
+	var output bytes.Buffer
+	common.LogWriterMu.Lock()
+	previousWriter := gin.DefaultErrorWriter
+	gin.DefaultErrorWriter = &output
+	common.LogWriterMu.Unlock()
+	t.Cleanup(func() {
+		common.LogWriterMu.Lock()
+		gin.DefaultErrorWriter = previousWriter
+		common.LogWriterMu.Unlock()
+	})
+	engine := gin.New()
+	engine.Use(middleware.RequestId(), middleware.MiniMaxTaskContract())
+	engine.POST("/v2/video_generation", middleware.TokenAuth(), func(c *gin.Context) { t.Fatal("unauthenticated request reached controller") })
+	recorder := httptest.NewRecorder()
+	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v2/video_generation", nil))
+	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
+	assert.Equal(t, "authorized_error", gjson.Get(recorder.Body.String(), "error.type").String())
+	assert.Contains(t, output.String(), "minimax_task_error")
+	assert.Contains(t, output.String(), recorder.Header().Get(common.RequestIdKey))
 }
 
 func TestProcessChannelErrorUsesSnapshotWithoutLeakingChannelMetadata(t *testing.T) {
