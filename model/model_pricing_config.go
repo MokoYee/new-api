@@ -266,12 +266,14 @@ func GetModelPricingSnapshot(names []string) (*ModelPricingSnapshot, error) {
 	sort.Strings(names)
 	result := &ModelPricingSnapshot{Entries: make([]ModelPricingEntry, 0, len(names)), Options: make(map[string]string), EmptyVersion: ModelPricingVersion(PricingValues{})}
 	generation := jsplugin.DefaultRegistry.Generation()
+	aliases := loadFreshTaskAliasView(generation)
 	for _, name := range names {
 		configured := modelPricingValues(values, name)
 		entry := ModelPricingEntry{ModelName: name, Version: ModelPricingVersion(configured), Configured: configured,
 			ModelPricingDescription: ModelPricingDescription{Effective: effectiveModelPricing(values, name)}}
 		entry.CacheWriteMode = ResolveCacheWriteMode(name, configured)
 		entry.BillingDetails = ResolveLegacyBillingDetails(name, entry.Effective, configured)
+		entry.UsageSchema = nativeTaskUsageSchemaInView(name, aliases)
 		if plugin, ok := generation.GetByModel(name); ok {
 			entry.UsageSchema, _ = plugin.Meta.UsageForModel(name)
 		} else if target, ok := ResolveTaskModelAlias(generation, name); ok {
@@ -362,6 +364,10 @@ func ValidateModelPricing(name string, values PricingValues) error {
 // Writes pass the locked database snapshot here, so allowing an unchanged stale
 // override cannot bypass validation through an out-of-date process-local cache.
 func validateModelPricing(name string, values, previous PricingValues) error {
+	return validateModelPricingWithAliases(name, values, previous, loadFreshTaskAliasView(jsplugin.DefaultRegistry.Generation()))
+}
+
+func validateModelPricingWithAliases(name string, values, previous PricingValues, aliases *taskAliasView) error {
 	if strings.TrimSpace(name) == "" {
 		return errors.New("model name is required")
 	}
@@ -416,7 +422,9 @@ func validateModelPricing(name string, values, previous PricingValues) error {
 				return fmt.Errorf("model %s: %w", name, err)
 			}
 			var err error
-			if plugins := generation.PluginsByModel(name); len(plugins) > 0 {
+			if schema := nativeTaskUsageSchemaInView(name, aliases); schema != nil {
+				err = billing_setting.SmokeTestTaskExpr(expression, schema)
+			} else if plugins := generation.PluginsByModel(name); len(plugins) > 0 {
 				for _, plugin := range plugins {
 					if _, overridden := variants[plugin.Meta.Key]; overridden {
 						continue
@@ -426,7 +434,7 @@ func validateModelPricing(name string, values, previous PricingValues) error {
 						return fmt.Errorf("model %s: plugin %s: %w", name, plugin.Meta.Key, err)
 					}
 				}
-			} else if target, resolved := ResolveTaskModelAlias(generation, name); resolved {
+			} else if target, resolved := aliases.byFold[jsplugin.ASCIIFold(name)]; resolved {
 				if plugin, ok := generation.Get(target.PluginKey); ok {
 					schema, _ := plugin.Meta.UsageForModel(target.Declared)
 					err = billing_setting.SmokeTestTaskExpr(expression, schema)
@@ -473,7 +481,7 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			return ErrModelPricingConflict
 		}
 	}
-	return mutateModelPricingOptions(func(_ *gorm.DB, values map[string]map[string]any) error {
+	return mutateModelPricingOptions(func(_ *gorm.DB, values map[string]map[string]any, aliases *taskAliasView) error {
 		defaults := defaultPricingMaps()
 		for _, change := range changes {
 			previous := modelPricingValues(values, change.ModelName)
@@ -484,7 +492,7 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 			if change.Reset {
 				pricing = modelPricingValues(defaults, change.ModelName)
 			}
-			if err := validateModelPricing(change.ModelName, pricing, previous); err != nil {
+			if err := validateModelPricingWithAliases(change.ModelName, pricing, previous, aliases); err != nil {
 				return err
 			}
 			replaceModelPricing(values, change.ModelName, pricing)
@@ -496,7 +504,7 @@ func UpdateModelPricing(changes []ModelPricingChange) error {
 // UpdateModelPricingOptions keeps legacy single-option callers on the same
 // locking, validation and transaction path as the model-level API.
 func UpdateModelPricingOptions(updates map[string]string) error {
-	return mutateModelPricingOptions(func(_ *gorm.DB, values map[string]map[string]any) error {
+	return mutateModelPricingOptions(func(_ *gorm.DB, values map[string]map[string]any, aliases *taskAliasView) error {
 		previous := maps.Clone(values)
 		names := make(map[string]bool)
 		for key, raw := range updates {
@@ -525,7 +533,7 @@ func UpdateModelPricingOptions(updates map[string]string) error {
 			values[key] = entries
 		}
 		for name := range names {
-			if err := validateModelPricing(name, modelPricingValues(values, name), modelPricingValues(previous, name)); err != nil {
+			if err := validateModelPricingWithAliases(name, modelPricingValues(values, name), modelPricingValues(previous, name), aliases); err != nil {
 				return err
 			}
 		}
@@ -533,7 +541,9 @@ func UpdateModelPricingOptions(updates map[string]string) error {
 	})
 }
 
-func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) error) error {
+func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any, *taskAliasView) error) error {
+	// 在开启事务前固定渠道契约，避免 SQLite 单连接被事务外的缓存重建阻塞。
+	aliases := loadFreshTaskAliasView(jsplugin.DefaultRegistry.Generation())
 	succeeded := false
 	defer func() {
 		if succeeded {
@@ -567,7 +577,7 @@ func mutateModelPricingOptions(mutate func(*gorm.DB, map[string]map[string]any) 
 				return err
 			}
 		}
-		if err := mutate(tx, values); err != nil {
+		if err := mutate(tx, values, aliases); err != nil {
 			return err
 		}
 		for _, key := range modelPricingOptionKeys {

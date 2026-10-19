@@ -86,7 +86,8 @@ func ChannelType2APIType(channelType int) (int, bool) {
 		// Task plugin channels are served by the task relay and must never
 		// fall back to the OpenAI adaptor.
 		if channelType == constant.ChannelTypeTaskPlugin ||
-			channelType == constant.ChannelTypeVolcSeedAudio {
+			channelType == constant.ChannelTypeVolcSeedAudio ||
+			channelType == constant.ChannelTypeTripo {
 			return -1, false
 		}
 		// ECloudDance has been retired. Keep its numeric type readable for

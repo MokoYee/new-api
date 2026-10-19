@@ -17,6 +17,10 @@ const (
 	EndpointTypeEmbeddings            EndpointType = "embeddings"
 	EndpointTypeOpenAIVideo           EndpointType = "openai-video"
 	EndpointTypeSeedance              EndpointType = "seedance"
+	EndpointTypeTripoSplat            EndpointType = "tripo-image-to-splat"
+	EndpointTypeTripoMultiview        EndpointType = "tripo-multiview-to-model"
+	EndpointTypeTripoImage            EndpointType = "tripo-image-to-model"
+	EndpointTypeTripoText             EndpointType = "tripo-text-to-model"
 )
 
 // Finish reasons shared by the OpenAI-compatible response formats.

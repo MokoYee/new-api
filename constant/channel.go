@@ -73,6 +73,7 @@ const (
 
 	// 独立模型协议适配器保留段，避免与官方渠道和 10001+ 统一视频渠道冲突。
 	ChannelTypeVolcSeedAudio = 1003
+	ChannelTypeTripo         = 1004
 )
 
 var ChannelBaseURLs = map[int]string{
@@ -143,6 +144,7 @@ var ChannelBaseURLs = map[int]string{
 	ChannelTypeSophnet:        "",
 
 	ChannelTypeVolcSeedAudio: "https://openspeech.bytedance.com",
+	ChannelTypeTripo:         "https://openapi.tripo3d.com",
 }
 
 // GetChannelBaseURL returns the built-in base URL for a channel type.
@@ -221,6 +223,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeSophnet:        "Sophnet Seedance",
 
 	ChannelTypeVolcSeedAudio: "Volcengine Seed Audio",
+	ChannelTypeTripo:         "Tripo",
 }
 
 func GetChannelTypeName(channelType int) string {

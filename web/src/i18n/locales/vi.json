@@ -6934,6 +6934,11 @@
     "With video": "Có video",
     "Without video": "Không có video",
     "Write failed upstream requests into error logs.": "Ghi các yêu cầu upstream thất bại vào nhật ký lỗi.",
-    "Yesterday": "Hôm qua"
+    "Yesterday": "Hôm qua",
+    "Image to 3D": "Hình ảnh thành 3D",
+    "Image to Gaussian Splat": "Hình ảnh thành Gaussian Splat",
+    "Multiview to 3D": "Đa góc nhìn thành 3D",
+    "Text to 3D": "Văn bản thành 3D",
+    "Tripo": "Tripo"
   }
 }

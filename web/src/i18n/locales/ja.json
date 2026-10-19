@@ -6934,6 +6934,11 @@
     "With video": "動画あり",
     "Without video": "動画なし",
     "Write failed upstream requests into error logs.": "失敗した上流リクエストをエラーログに書き込みます。",
-    "Yesterday": "昨日"
+    "Yesterday": "昨日",
+    "Image to 3D": "画像から3D",
+    "Image to Gaussian Splat": "画像からGaussian Splat",
+    "Multiview to 3D": "マルチビューから3D",
+    "Text to 3D": "テキストから3D",
+    "Tripo": "Tripo"
   }
 }

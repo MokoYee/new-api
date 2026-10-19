@@ -6,6 +6,7 @@ import (
 
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -172,6 +173,12 @@ type TaskContentRequest struct {
 
 type TaskContentRequestProvider interface {
 	BuildContentRequest(task *model.Task, artifactKey string, clientRequest TaskArtifactClientRequest) (*TaskContentRequest, error)
+}
+
+// TaskUsageBillingContract 声明原生任务的用量单位，并要求使用美元用量表达式。
+// 未配置价格时必须在提交上游前拒绝，不能回退到聊天倍率。
+type TaskUsageBillingContract interface {
+	TaskUsageSchema() map[string]jsplugin.UsageFieldSchema
 }
 
 type TaskUsageFactsProvider interface {

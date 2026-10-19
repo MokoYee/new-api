@@ -174,6 +174,21 @@ export const CHANNEL_TYPE_CONFIGS: Record<number, ChannelTypeConfig> = {
       models: 'dreamina-seedance-2-0-260128',
     },
   },
+  1004: {
+    id: 1004,
+    name: CHANNEL_TYPES[1004],
+    icon: 'Tripo',
+    defaultBaseUrl: 'https://openapi.tripo3d.com',
+    supportedModels: [
+      'v3.1-20260211',
+      'v3.0-20250812',
+      'v2.5-20250123',
+      'P1-20260311',
+      'P2-20260801',
+      'tripo-splat',
+    ],
+    hints: { baseUrl: 'Base URL', key: 'Upstream API key', models: 'Models' },
+  },
   1003: {
     id: 1003,
     name: CHANNEL_TYPES[1003],

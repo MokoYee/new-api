@@ -2,9 +2,11 @@ package model
 
 import (
 	"slices"
+	"strings"
 
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/pkg/tripo"
 )
 
 var filterEvalOrder = []dto.ChannelFilterKind{
@@ -91,6 +93,9 @@ func channelMatchesFilter(ch *Channel, modelName string, filter dto.ChannelFilte
 	case dto.FilterRequestPath:
 		if filter.RequestPath == "" {
 			return true
+		}
+		if strings.HasPrefix(filter.RequestPath, "/v3/generation/") || ch.Type == constant.ChannelTypeTripo {
+			return ch.Type == constant.ChannelTypeTripo && tripo.IsGenerationPath(filter.RequestPath)
 		}
 		if ch.Type != constant.ChannelTypeAdvancedCustom {
 			return true

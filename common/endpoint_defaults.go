@@ -17,6 +17,10 @@ type EndpointInfo struct {
 
 // defaultEndpointInfoMap 保存内置端点的默认 Path 与 Method
 var defaultEndpointInfoMap = map[constant.EndpointType]EndpointInfo{
+	constant.EndpointTypeTripoSplat:            {Path: "/v3/generation/image-to-splat", Method: "POST"},
+	constant.EndpointTypeTripoMultiview:        {Path: "/v3/generation/multiview-to-model", Method: "POST"},
+	constant.EndpointTypeTripoImage:            {Path: "/v3/generation/image-to-model", Method: "POST"},
+	constant.EndpointTypeTripoText:             {Path: "/v3/generation/text-to-model", Method: "POST"},
 	constant.EndpointTypeOpenAI:                {Path: "/v1/chat/completions", Method: "POST"},
 	constant.EndpointTypeOpenAIResponse:        {Path: "/v1/responses", Method: "POST"},
 	constant.EndpointTypeOpenAIResponseCompact: {Path: "/v1/responses/compact", Method: "POST"},

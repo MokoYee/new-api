@@ -18,4 +18,8 @@ const (
 	EndpointTypeEmbeddings            = types.EndpointTypeEmbeddings
 	EndpointTypeOpenAIVideo           = types.EndpointTypeOpenAIVideo
 	EndpointTypeSeedance              = types.EndpointTypeSeedance
+	EndpointTypeTripoSplat            = types.EndpointTypeTripoSplat
+	EndpointTypeTripoMultiview        = types.EndpointTypeTripoMultiview
+	EndpointTypeTripoImage            = types.EndpointTypeTripoImage
+	EndpointTypeTripoText             = types.EndpointTypeTripoText
 )

@@ -6934,6 +6934,11 @@
     "With video": "With video",
     "Without video": "Without video",
     "Write failed upstream requests into error logs.": "Write failed upstream requests into error logs.",
-    "Yesterday": "Yesterday"
+    "Yesterday": "Yesterday",
+    "Image to 3D": "Image to 3D",
+    "Image to Gaussian Splat": "Image to Gaussian Splat",
+    "Multiview to 3D": "Multiview to 3D",
+    "Text to 3D": "Text to 3D",
+    "Tripo": "Tripo"
   }
 }

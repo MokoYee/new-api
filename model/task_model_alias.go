@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/pkg/tripo"
 )
 
 // TaskAliasTarget is one mapping-derived alias after cross-channel aggregation.
@@ -20,9 +22,11 @@ type TaskAliasTarget struct {
 }
 
 type taskAliasView struct {
-	generation uint64
-	expiresAt  time.Time
-	byFold     map[string]TaskAliasTarget
+	generation         uint64
+	expiresAt          time.Time
+	byFold             map[string]TaskAliasTarget
+	nativeUsageModels  map[string]bool
+	nativeModelTargets map[int]map[string]string
 }
 
 const taskAliasViewTTL = 60 * time.Second
@@ -84,9 +88,11 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 		genNum = generation.Number
 	}
 	view := &taskAliasView{
-		generation: genNum,
-		expiresAt:  time.Now().Add(taskAliasViewTTL),
-		byFold:     make(map[string]TaskAliasTarget),
+		generation:         genNum,
+		expiresAt:          time.Now().Add(taskAliasViewTTL),
+		byFold:             make(map[string]TaskAliasTarget),
+		nativeUsageModels:  make(map[string]bool),
+		nativeModelTargets: make(map[int]map[string]string),
 	}
 	if DB == nil {
 		return view
@@ -102,8 +108,31 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 	}
 
 	drafts := make(map[string]*taskAliasDraft)
+	ordinaryModels := make(map[string]bool)
 	for i := range channels {
 		channel := &channels[i]
+		if channel.Type == constant.ChannelTypeTripo {
+			mapping := map[string]string{}
+			if raw := channel.GetModelMapping(); raw != "" {
+				if err := common.UnmarshalJsonStr(raw, &mapping); err != nil {
+					common.SysError(fmt.Sprintf("invalid Tripo channel model mapping: channel=%d", channel.Id))
+					continue
+				}
+			}
+			targets := make(map[string]string)
+			for _, name := range channel.GetModels() {
+				target, cyclic := followChannelModelMapping(mapping, name)
+				if !cyclic && tripo.IsModel(target) {
+					view.nativeUsageModels[name] = true
+					targets[name] = target
+				}
+			}
+			view.nativeModelTargets[channel.Id] = targets
+			continue
+		}
+		for _, name := range channel.GetModels() {
+			ordinaryModels[name] = true
+		}
 		mappingJSON := channel.GetModelMapping()
 		if mappingJSON == "" || mappingJSON == "{}" {
 			continue
@@ -154,6 +183,10 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 			}
 			declareds[declared] = struct{}{}
 		}
+	}
+	// 同名普通渠道继续使用既有定价契约，不能因为新建 Tripo 映射而改变旧模型的校验。
+	for name := range ordinaryModels {
+		delete(view.nativeUsageModels, name)
 	}
 
 	for _, draft := range drafts {
@@ -209,4 +242,20 @@ func followChannelModelMapping(modelMap map[string]string, start string) (string
 		visited[mapped] = true
 		current = mapped
 	}
+}
+
+// nativeTaskUsageSchema 将原生 3D 渠道及其公开模型别名接入现有定价编辑器。
+// 读取已有的渠道模型缓存，避免每个定价条目单独查库。
+func nativeTaskUsageSchema(name string) map[string]jsplugin.UsageFieldSchema {
+	return nativeTaskUsageSchemaInView(name, loadFreshTaskAliasView(jsplugin.DefaultRegistry.Generation()))
+}
+
+func nativeTaskUsageSchemaInView(name string, view *taskAliasView) map[string]jsplugin.UsageFieldSchema {
+	if tripo.IsModel(name) {
+		return tripo.UsageSchema()
+	}
+	if view != nil && view.nativeUsageModels[name] {
+		return tripo.UsageSchema()
+	}
+	return nil
 }

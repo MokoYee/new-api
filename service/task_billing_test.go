@@ -1463,56 +1463,63 @@ func TestSettle_NonPerCallBilling_AppliesAdaptorAdjustment(t *testing.T) {
 	assert.Equal(t, model.LogTypeRefund, log.Type)
 }
 
-func TestSettle_PluginUsageFactsUsesTaskExpression(t *testing.T) {
-	truncate(t)
-	ctx := context.Background()
+func TestSettle_TaskUsageFactsUsesFrozenExpression(t *testing.T) {
+	// 原生和插件任务均按冻结用量表达式结算，旧 token/时长测试继续独立覆盖。
+	for _, plugin := range []bool{true, false} {
+		t.Run(strconv.FormatBool(plugin), func(t *testing.T) {
+			truncate(t)
+			ctx := context.Background()
 
-	const userID, tokenID, channelID = 33, 33, 33
-	initialQuota := common.QuotaRound(10 * common.QuotaPerUnit)
-	preConsumedQuota := common.QuotaRound(4 * 0.01 * common.QuotaPerUnit)
-	actualQuota := common.QuotaRound(2 * 0.01 * common.QuotaPerUnit)
-	seedUser(t, userID, initialQuota)
-	seedToken(t, tokenID, userID, "sk-plugin-usage-facts", initialQuota)
-	seedChannel(t, channelID)
+			const userID, tokenID, channelID = 33, 33, 33
+			initialQuota := common.QuotaRound(10 * common.QuotaPerUnit)
+			preConsumedQuota := common.QuotaRound(4 * 0.01 * common.QuotaPerUnit)
+			actualQuota := common.QuotaRound(2 * 0.01 * common.QuotaPerUnit)
+			seedUser(t, userID, initialQuota)
+			seedToken(t, tokenID, userID, "sk-plugin-usage-facts", initialQuota)
+			seedChannel(t, channelID)
 
-	expression := `tier("units", u("units") * 0.01)`
-	task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
-	task.Status = model.TaskStatusSuccess
-	task.PrivateData.Execution = &model.TaskExecutionSnapshot{
-		TaskPlugin: &model.TaskPluginSnapshot{Key: "usage-facts-plugin", Name: "Usage Facts", Version: "1.0.0"},
+			expression := `tier("units", u("units") * 0.01)`
+			task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
+			task.Status = model.TaskStatusSuccess
+			if plugin {
+				task.PrivateData.Execution = &model.TaskExecutionSnapshot{
+					TaskPlugin: &model.TaskPluginSnapshot{Key: "usage-facts-plugin", Name: "Usage Facts", Version: "1.0.0"},
+				}
+			}
+			task.PrivateData.BillingContext.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+				BillingMode:              "tiered_expr",
+				ExprString:               expression,
+				ExprHash:                 billingexpr.ExprHashString(expression),
+				GroupRatio:               1,
+				EstimatedTier:            "units",
+				EstimatedQuotaAfterGroup: preConsumedQuota,
+				QuotaPerUnit:             common.QuotaPerUnit,
+				ExprVersion:              1,
+				TaskUsageBilling:         true,
+				UsageFacts:               map[string]any{"units": float64(4)},
+			}
+			require.NoError(t, model.DB.Create(task).Error)
+
+			adaptor := &mockAdaptor{adjustReturn: 999999}
+			settleTaskBillingOnComplete(ctx, adaptor, task, &relaycommon.TaskInfo{
+				Status:      model.TaskStatusSuccess,
+				TotalTokens: 999999,
+				UsageFacts:  map[string]any{"units": float64(2)},
+			})
+
+			assert.Equal(t, actualQuota, task.Quota)
+			assert.Zero(t, adaptor.adjustCalls, "用量快照结算不能回退到适配器调价")
+			assert.Equal(t, initialQuota+(preConsumedQuota-actualQuota), getUserQuota(t, userID))
+			assert.Equal(t, initialQuota+(preConsumedQuota-actualQuota), getTokenRemainQuota(t, tokenID))
+
+			log := getLastLog(t)
+			require.NotNil(t, log)
+			assert.Equal(t, model.LogTypeRefund, log.Type)
+			var other map[string]any
+			require.NoError(t, common.Unmarshal([]byte(log.Other), &other))
+			assert.Equal(t, float64(2), other["usage_facts"].(map[string]any)["units"])
+		})
 	}
-	task.PrivateData.BillingContext.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
-		BillingMode:              "tiered_expr",
-		ExprString:               expression,
-		ExprHash:                 billingexpr.ExprHashString(expression),
-		GroupRatio:               1,
-		EstimatedTier:            "units",
-		EstimatedQuotaAfterGroup: preConsumedQuota,
-		QuotaPerUnit:             common.QuotaPerUnit,
-		ExprVersion:              1,
-		TaskUsageBilling:         true,
-		UsageFacts:               map[string]any{"units": float64(4)},
-	}
-	require.NoError(t, model.DB.Create(task).Error)
-
-	adaptor := &mockAdaptor{adjustReturn: 999999}
-	settleTaskBillingOnComplete(ctx, adaptor, task, &relaycommon.TaskInfo{
-		Status:      model.TaskStatusSuccess,
-		TotalTokens: 999999,
-		UsageFacts:  map[string]any{"units": float64(2)},
-	})
-
-	assert.Equal(t, actualQuota, task.Quota)
-	assert.Zero(t, adaptor.adjustCalls, "插件 usage facts 结算不能回退到适配器调价")
-	assert.Equal(t, initialQuota+(preConsumedQuota-actualQuota), getUserQuota(t, userID))
-	assert.Equal(t, initialQuota+(preConsumedQuota-actualQuota), getTokenRemainQuota(t, tokenID))
-
-	log := getLastLog(t)
-	require.NotNil(t, log)
-	assert.Equal(t, model.LogTypeRefund, log.Type)
-	var other map[string]any
-	require.NoError(t, common.Unmarshal([]byte(log.Other), &other))
-	assert.Equal(t, float64(2), other["usage_facts"].(map[string]any)["units"])
 }
 
 func TestSettle_PluginZeroUsagePolicy(t *testing.T) {

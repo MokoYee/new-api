@@ -16,6 +16,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/pkg/tripo"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -292,11 +293,13 @@ func channelMatchesExpectedTaskPlugin(c *gin.Context, channel *model.Channel, ex
 }
 
 // channelSupportsRequestPath reports whether a channel can serve the request path.
-// Only Advanced Custom (type 58) channels are path-checked; all other channel types
-// always pass. A type-58 channel is usable only when one of its routes matches.
+// Tripo 仅服务原生 3D 生成路径；高级自定义渠道还需要匹配对应模型的路由。
 func channelSupportsRequestPath(channel *model.Channel, requestPath string, requestModel string) bool {
 	if channel == nil {
 		return false
+	}
+	if strings.HasPrefix(requestPath, "/v3/generation/") || channel.Type == constant.ChannelTypeTripo {
+		return channel.Type == constant.ChannelTypeTripo && tripo.IsGenerationPath(requestPath)
 	}
 	if channel.Type != constant.ChannelTypeAdvancedCustom {
 		return true
@@ -478,7 +481,17 @@ func getModelRequest(c *gin.Context) (*ModelRequest, bool, error) {
 	var modelRequest ModelRequest
 	shouldSelectChannel := true
 	var err error
-	if modelName := c.GetString("resolved_task_model"); modelName != "" {
+	if tripo.IsGenerationPath(c.Request.URL.Path) {
+		req, requestErr := getModelFromRequest(c)
+		if requestErr != nil {
+			return nil, false, requestErr
+		}
+		modelRequest.Model = req.Model
+		if modelRequest.Model == "" && c.Request.URL.Path == tripo.ImageToSplatPath {
+			modelRequest.Model = tripo.SplatModel
+		}
+		c.Set("relay_mode", relayconstant.RelayModeVideoSubmit)
+	} else if modelName := c.GetString("resolved_task_model"); modelName != "" {
 		modelRequest.Model = modelName
 	} else if strings.Contains(c.Request.URL.Path, "/mj/") {
 		relayMode := relayconstant.Path2RelayModeMidjourney(c.Request.URL.Path)

@@ -6934,6 +6934,11 @@
     "With video": "С видео",
     "Without video": "Без видео",
     "Write failed upstream requests into error logs.": "Записывает неудачные upstream-запросы в журналы ошибок.",
-    "Yesterday": "Вчера"
+    "Yesterday": "Вчера",
+    "Image to 3D": "Изображение в 3D",
+    "Image to Gaussian Splat": "Изображение в Gaussian Splat",
+    "Multiview to 3D": "Мультивид в 3D",
+    "Text to 3D": "Текст в 3D",
+    "Tripo": "Tripo"
   }
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
+	protocoltripo "github.com/QuantumNous/new-api/pkg/tripo"
 	"github.com/QuantumNous/new-api/relay"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
@@ -915,6 +916,12 @@ func RelayTask(c *gin.Context) {
 		})
 		return
 	}
+	if taskID := c.GetString("task_submission_id"); taskID != "" {
+		if relayInfo.TaskRelayInfo == nil {
+			relayInfo.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
+		}
+		relayInfo.PublicTaskID = taskID
+	}
 	relaycommon.SetRelayInfo(c, relayInfo)
 
 	isOfficialVideoTask := relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
@@ -1168,9 +1175,9 @@ func RelayTask(c *gin.Context) {
 		task.Action = relayInfo.Action
 		if insertErr := task.Insert(); insertErr != nil {
 			common.SysError("insert task error: " + insertErr.Error())
-			if isOfficialVideoTask {
+			if isOfficialVideoTask || relayInfo.ChannelType == constant.ChannelTypeTripo {
 				taskErr = service.TaskErrorWrapperLocal(
-					fmt.Errorf("video task state could not be saved"),
+					fmt.Errorf("task state could not be saved"),
 					"task_persist_failed",
 					http.StatusInternalServerError,
 				)
@@ -1396,6 +1403,18 @@ func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
 	path := c.Request.URL.Path
 	requestID := c.GetString(common.RequestIdKey)
 	taskErr.RequestID = requestID
+	if protocoltripo.IsGenerationPath(path) {
+		// 仅记录稳定错误标识；原始上游错误可能带有凭证或账户信息。
+		logger.LogError(c, fmt.Sprintf("tripo_task_error user_id=%d token_id=%d channel_id=%d status_code=%d internal_code=%q local_error=%t", c.GetInt("id"), c.GetInt("token_id"), c.GetInt("channel_id"), taskErr.StatusCode, taskErr.Code, taskErr.LocalError))
+		message := "Tripo generation request failed"
+		if taskErr.LocalError {
+			message = taskErr.Message
+		} else if taskErr.Code == "model_price_error" {
+			message = "Tripo model generation pricing must be configured in USD"
+		}
+		c.JSON(taskErr.StatusCode, gin.H{"code": taskErr.StatusCode, "message": message, "request_id": requestID})
+		return
+	}
 	upstreamHTTPError := !taskErr.LocalError && taskErr.Code == "fail_to_fetch_task"
 	if path == "/v2/video_generation" && upstreamHTTPError {
 		body := taskErr.Message

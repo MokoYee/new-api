@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/pkg/tripo"
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relay/channel/ai360"
 	"github.com/QuantumNous/new-api/relay/channel/lingyiwanwu"
@@ -107,7 +108,9 @@ func init() {
 	for _, channelType := range channelTypes {
 		apiType, success := common.ChannelType2APIType(channelType)
 		if !success || apiType == constant.APITypeAIProxyLibrary {
-			if plugin, ok := jsplugin.DefaultRegistry.GetByChannelType(channelType); ok {
+			if channelType == constant.ChannelTypeTripo {
+				channelId2Models[channelType] = tripo.Models()
+			} else if plugin, ok := jsplugin.DefaultRegistry.GetByChannelType(channelType); ok {
 				channelId2Models[channelType] = append([]string(nil), plugin.Meta.Models...)
 			}
 			continue

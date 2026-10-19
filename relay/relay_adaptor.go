@@ -51,6 +51,7 @@ import (
 	tasksophnet "github.com/QuantumNous/new-api/relay/channel/task/sophnet"
 	tasksora "github.com/QuantumNous/new-api/relay/channel/task/sora"
 	"github.com/QuantumNous/new-api/relay/channel/task/suno"
+	"github.com/QuantumNous/new-api/relay/channel/task/tripo"
 	taskturbovideo "github.com/QuantumNous/new-api/relay/channel/task/turbovideo"
 	taskvertex "github.com/QuantumNous/new-api/relay/channel/task/vertex"
 	taskVidu "github.com/QuantumNous/new-api/relay/channel/task/vidu"
@@ -256,6 +257,9 @@ func TaskPlatformUnavailableError(platform constant.TaskPlatform) (string, strin
 }
 
 func GetTaskAdaptor(platform constant.TaskPlatform) channel.TaskAdaptor {
+	if platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTripo)) {
+		return &tripo.TaskAdaptor{}
+	}
 	if legacy := GetLegacyTaskAdaptor(platform); legacy != nil {
 		return newLegacyTaskAdaptorBridge(legacy)
 	}

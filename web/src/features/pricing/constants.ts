@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type TFunction } from 'i18next'
+import type { TFunction } from 'i18next'
 
 import type { TokenUnit } from './types'
 
@@ -78,6 +78,10 @@ export const ENDPOINT_TYPES = {
   EMBEDDINGS: 'embeddings',
   OPENAI_VIDEO: 'openai-video',
   SEEDANCE: 'seedance',
+  TRIPO_TEXT: 'tripo-text-to-model',
+  TRIPO_IMAGE: 'tripo-image-to-model',
+  TRIPO_MULTIVIEW: 'tripo-multiview-to-model',
+  TRIPO_SPLAT: 'tripo-image-to-splat',
 } as const
 
 export type EndpointTypeOption =
@@ -98,6 +102,10 @@ export function getEndpointTypeLabels(
     [ENDPOINT_TYPES.EMBEDDINGS]: t('Embeddings'),
     [ENDPOINT_TYPES.OPENAI_VIDEO]: t('Video'),
     [ENDPOINT_TYPES.SEEDANCE]: t('Seedance'),
+    [ENDPOINT_TYPES.TRIPO_TEXT]: t('Text to 3D'),
+    [ENDPOINT_TYPES.TRIPO_IMAGE]: t('Image to 3D'),
+    [ENDPOINT_TYPES.TRIPO_MULTIVIEW]: t('Multiview to 3D'),
+    [ENDPOINT_TYPES.TRIPO_SPLAT]: t('Image to Gaussian Splat'),
   }
 }
 

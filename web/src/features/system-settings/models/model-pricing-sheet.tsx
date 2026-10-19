@@ -64,6 +64,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
   previewModelPricing,
   previewModelPricingConversion,
+  useModelPricing,
   type ModelPricingPluginVariant,
 } from '@/features/model-pricing/api'
 import {
@@ -332,22 +333,41 @@ export const ModelPricingEditorPanel = forwardRef<
       ),
     [pricingModels]
   )
-  const taskUsageSchema =
+  const knownTaskUsageSchema =
     usageSchema ??
     pluginVariants?.find((variant) => !variant.stale)?.usage_schema ??
     usageSchemaByModel.get(watchedValues.name.trim())
+  // 尚未上架的原生任务模型不在公开价格列表中，按名称读取后台契约与默认报价。
+  // 复用已有查询缓存并防抖，不在浏览器维护第二份供应商模型/价格表。
+  const debouncedModelName = useDebounce(watchedValues.name.trim(), 250)
+  const modelContract = useModelPricing(
+    [debouncedModelName],
+    Boolean(debouncedModelName) &&
+      debouncedModelName === watchedValues.name.trim() &&
+      !knownTaskUsageSchema
+  )
+  const modelEntry = modelContract.data?.entries?.find(
+    (entry) => entry.model_name === watchedValues.name.trim()
+  )
+  const taskUsageSchema = knownTaskUsageSchema ?? modelEntry?.usage_schema
   const taskUsageExamples =
     usageExamplesByModel.get(watchedValues.name.trim()) ??
     pluginVariants?.find((variant) => !variant.stale)?.usage_examples
   const defaultTaskBillingExpr = useMemo(
-    () =>
-      taskUsageSchema
-        ? generateTaskExprFromConfig(
+    () => {
+      if (!taskUsageSchema) {
+        return ''
+      }
+      const configuredExpr =
+        modelEntry?.effective['billing_setting.billing_expr']
+      return typeof configuredExpr === 'string' && configuredExpr.trim() !== ''
+        ? configuredExpr
+        : generateTaskExprFromConfig(
             createDefaultTaskVisualConfig(taskUsageSchema),
             taskUsageSchema
           )
-        : '',
-    [taskUsageSchema]
+    },
+    [taskUsageSchema, modelEntry]
   )
   const resolvedBillingExpr =
     taskUsageSchema &&

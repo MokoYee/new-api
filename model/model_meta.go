@@ -355,7 +355,7 @@ func DeleteModelMetadata(ids []int, removeFromChannels, removePricing bool) (Mod
 		// writes share one transaction; runtime prices publish only after commit.
 		metadataMutationMu.Lock()
 		defer metadataMutationMu.Unlock()
-		err = mutateModelPricingOptions(func(tx *gorm.DB, values map[string]map[string]any) error {
+		err = mutateModelPricingOptions(func(tx *gorm.DB, values map[string]map[string]any, _ *taskAliasView) error {
 			if err := lockMetadataMutation(tx); err != nil {
 				return err
 			}

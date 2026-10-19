@@ -109,7 +109,7 @@ function buildChatSample(lang: Lang, ctx: SampleContext): string {
       `curl ${url} \\`,
       `  -H "Authorization: Bearer $${ctx.apiKeyEnv}" \\`,
       `  -H "Content-Type: application/json" \\`,
-      `  -d '${bodyJson.replace(/\n/g, '\n     ')}'`,
+      `  -d '${bodyJson.replaceAll('\n', '\n     ')}'`,
     ].join('\n')
   }
 
@@ -177,7 +177,7 @@ function buildAnthropicSample(lang: Lang, ctx: SampleContext): string {
       `  -H "x-api-key: $${ctx.apiKeyEnv}" \\`,
       `  -H "anthropic-version: 2023-06-01" \\`,
       `  -H "Content-Type: application/json" \\`,
-      `  -d '${body.replace(/\n/g, '\n     ')}'`,
+      `  -d '${body.replaceAll('\n', '\n     ')}'`,
     ].join('\n')
   }
   if (lang === 'python') {
@@ -249,7 +249,7 @@ function buildGeminiSample(lang: Lang, ctx: SampleContext): string {
     return [
       `curl '${url}' \\`,
       `  -H 'Content-Type: application/json' \\`,
-      `  -d '${body.replace(/\n/g, '\n     ')}'`,
+      `  -d '${body.replaceAll('\n', '\n     ')}'`,
     ].join('\n')
   }
   if (lang === 'python') {
@@ -299,7 +299,7 @@ function buildEmbeddingSample(lang: Lang, ctx: SampleContext): string {
       `curl ${url} \\`,
       `  -H "Authorization: Bearer $${ctx.apiKeyEnv}" \\`,
       `  -H "Content-Type: application/json" \\`,
-      `  -d '${body.replace(/\n/g, '\n     ')}'`,
+      `  -d '${body.replaceAll('\n', '\n     ')}'`,
     ].join('\n')
   }
   if (lang === 'python') {
@@ -365,7 +365,7 @@ function buildImageSample(lang: Lang, ctx: SampleContext): string {
       `curl ${url} \\`,
       `  -H "Authorization: Bearer $${ctx.apiKeyEnv}" \\`,
       `  -H "Content-Type: application/json" \\`,
-      `  -d '${body.replace(/\n/g, '\n     ')}'`,
+      `  -d '${body.replaceAll('\n', '\n     ')}'`,
     ].join('\n')
   }
   if (lang === 'python') {
@@ -491,15 +491,77 @@ function buildSeedanceSample(lang: Lang, ctx: SampleContext): string {
   ].join('\n')
 }
 
+// Tripo 复用普通 HTTP 示例；创建返回公开任务 ID，查询使用同一个 API Token。
+function buildTripoSample(lang: Lang, ctx: SampleContext): string {
+  const url = `${ctx.baseUrl}${ctx.endpointPath}`
+  const payload: Record<string, unknown> = { model: ctx.modelName }
+  if (ctx.endpointType === 'tripo-text-to-model') {
+    payload.prompt = 'A cat wearing a spacesuit'
+  } else if (ctx.endpointType === 'tripo-multiview-to-model') {
+    payload.inputs = [
+      { front: 'https://example.com/front.png' },
+      { back: 'https://example.com/back.png' },
+    ]
+  } else {
+    payload.input = 'https://example.com/photo.png'
+  }
+  const body = JSON.stringify(payload, null, 2)
+  if (lang === 'curl') {
+    return [
+      `curl '${url}' \\`,
+      `  -H "Authorization: Bearer $${ctx.apiKeyEnv}" \\`,
+      `  -H 'Content-Type: application/json' \\`,
+      `  -H 'Idempotency-Key: <UNIQUE_REQUEST_KEY>' \\`,
+      `  -d '${body}'`,
+      '',
+      `curl '${ctx.baseUrl}/v3/tasks/<TASK_ID>' \\`,
+      `  -H "Authorization: Bearer $${ctx.apiKeyEnv}"`,
+    ].join('\n')
+  }
+  if (lang === 'python') {
+    return [
+      'import json, os, urllib.request, uuid',
+      '',
+      `headers = {"Authorization": "Bearer " + os.environ["${ctx.apiKeyEnv}"],`,
+      '           "Content-Type": "application/json", "Idempotency-Key": str(uuid.uuid4())}',
+      `body = ${JSON.stringify(JSON.stringify(payload))}.encode()`,
+      `request = urllib.request.Request("${url}", data=body, headers=headers)`,
+      'with urllib.request.urlopen(request) as response:',
+      '    task_id = json.load(response)["data"]["task_id"]',
+      `query = urllib.request.Request(f"${ctx.baseUrl}/v3/tasks/{task_id}", headers=headers)`,
+      'with urllib.request.urlopen(query) as response:',
+      '    print(json.load(response))',
+    ].join('\n')
+  }
+  return [
+    `const headers = {`,
+    `  Authorization: \`Bearer \${process.env.${ctx.apiKeyEnv}}\`,`,
+    `  'Content-Type': 'application/json',`,
+    `  'Idempotency-Key': crypto.randomUUID(),`,
+    `}`,
+    `const response = await fetch('${url}', {`,
+    `  method: 'POST', headers, body: JSON.stringify(${body}),`,
+    `})`,
+    `if (!response.ok) throw new Error(await response.text())`,
+    `const created = await response.json()`,
+    `const task = await fetch(\`${ctx.baseUrl}/v3/tasks/\${created.data.task_id}\`, { headers })`,
+    `console.log(await task.json())`,
+  ].join('\n')
+}
+
 function buildSample(
   lang: Lang,
   endpointType: string,
   ctx: SampleContext
 ): string {
+  if (endpointType.startsWith('tripo-')) {
+    return buildTripoSample(lang, ctx)
+  }
   if (endpointType === 'anthropic') return buildAnthropicSample(lang, ctx)
   if (endpointType === 'gemini') return buildGeminiSample(lang, ctx)
-  if (endpointType === 'embeddings' || endpointType === 'jina-rerank')
+  if (endpointType === 'embeddings' || endpointType === 'jina-rerank') {
     return buildEmbeddingSample(lang, ctx)
+  }
   if (endpointType === 'image-generation') return buildImageSample(lang, ctx)
   if (endpointType === 'seedance') return buildSeedanceSample(lang, ctx)
   return buildChatSample(lang, ctx)

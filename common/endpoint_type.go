@@ -6,6 +6,11 @@ import "github.com/QuantumNous/new-api/constant"
 func GetEndpointTypesByChannelType(channelType int, modelName string) []constant.EndpointType {
 	var endpointTypes []constant.EndpointType
 	switch channelType {
+	case constant.ChannelTypeTripo:
+		if modelName == "tripo-splat" {
+			return []constant.EndpointType{constant.EndpointTypeTripoSplat}
+		}
+		return []constant.EndpointType{constant.EndpointTypeTripoText, constant.EndpointTypeTripoImage, constant.EndpointTypeTripoMultiview}
 	case constant.ChannelTypeJina:
 		endpointTypes = []constant.EndpointType{constant.EndpointTypeJinaRerank}
 	//case constant.ChannelTypeMidjourney, constant.ChannelTypeMidjourneyPlus:

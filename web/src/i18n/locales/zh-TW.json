@@ -6934,6 +6934,11 @@
     "With video": "有影片輸入",
     "Without video": "無影片輸入",
     "Write failed upstream requests into error logs.": "将失败的上游请求写入错误日志。",
-    "Yesterday": "昨天"
+    "Yesterday": "昨天",
+    "Image to 3D": "圖像轉 3D",
+    "Image to Gaussian Splat": "圖像轉 Gaussian Splat",
+    "Multiview to 3D": "多視圖轉 3D",
+    "Text to 3D": "文字轉 3D",
+    "Tripo": "Tripo"
   }
 }

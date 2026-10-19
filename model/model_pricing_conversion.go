@@ -173,6 +173,9 @@ func PreviewModelPricingConversion(name string, draft PricingValues) (*ModelPric
 	}
 
 	generation := jsplugin.DefaultRegistry.Generation()
+	if nativeTaskUsageSchema(name) != nil {
+		return &ModelPricingConversion{UnsupportedReason: "Task pricing must be converted manually using the task usage schema."}, nil
+	}
 	if _, task := generation.GetByModel(name); task {
 		return &ModelPricingConversion{UnsupportedReason: "Task pricing must be converted manually using the task usage schema."}, nil
 	}
@@ -193,7 +196,7 @@ func PreviewModelPricingConversion(name string, draft PricingValues) (*ModelPric
 		if !slices.Contains(channel.GetModels(), name) {
 			continue
 		}
-		if channel.Type == constant.ChannelTypeTaskPlugin {
+		if channel.Type == constant.ChannelTypeTaskPlugin || channel.Type == constant.ChannelTypeTripo {
 			return &ModelPricingConversion{UnsupportedReason: "Task pricing must be converted manually using the task usage schema."}, nil
 		}
 		if slices.Contains(common.GetEndpointTypesByChannelType(channel.Type, name), constant.EndpointTypeOpenAIVideo) {

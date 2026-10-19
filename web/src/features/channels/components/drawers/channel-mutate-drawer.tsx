@@ -993,6 +993,10 @@ export function ChannelMutateDrawer({
       }
     }
 
+    if (currentType === 1004 && !form.getValues('base_url')) {
+      form.setValue('base_url', 'https://openapi.tripo3d.com')
+    }
+
     if (currentType === 1003 && !form.getValues('base_url')) {
       form.setValue('base_url', 'https://openspeech.bytedance.com')
     }

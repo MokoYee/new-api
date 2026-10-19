@@ -332,3 +332,38 @@ func TestPricingSharedPluginVariantsUseEachSchemaAndExpression(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), "billing_plugin_variants")
 }
+
+// Tripo 的有效别名可配置生成单价；同名旧模型、禁用或无效渠道不改变旧契约。
+func TestTripoPricingAliasesDoNotChangeOrdinaryModels(t *testing.T) {
+	resetPricingEndpointTestTables(t)
+	require.NoError(t, DB.AutoMigrate(&Option{}))
+	const expression = `tier("generation", u("generation_count") * 0.1)`
+	mapping := `{"tripo-alias":"v3.1-20260211","ordinary-model":"v3.1-20260211"}`
+	require.NoError(t, DB.Create(&Channel{Id: 950, Type: constant.ChannelTypeTripo, Key: "test", Status: common.ChannelStatusEnabled, Models: "tripo-alias,ordinary-model", ModelMapping: &mapping}).Error)
+	require.NoError(t, DB.Create(&Channel{Id: 951, Type: constant.ChannelTypeOpenAI, Key: "test", Status: common.ChannelStatusEnabled, Models: "ordinary-model"}).Error)
+	insertPricingEndpointAbility(t, 950, "tripo-alias")
+	insertPricingEndpointAbility(t, 950, "ordinary-model")
+	insertPricingEndpointAbility(t, 951, "ordinary-model")
+	InitChannelCache()
+	require.NoError(t, ValidateModelPricing("tripo-alias", PricingValues{"billing_setting.billing_expr": expression}))
+	require.Error(t, ValidateModelPricing("ordinary-model", PricingValues{"billing_setting.billing_expr": expression}))
+	require.NoError(t, ValidateModelPricing("ordinary-model", PricingValues{"billing_setting.billing_expr": `tier("request", fixed(0.1))`}))
+	snapshot, err := GetModelPricingSnapshot([]string{"tripo-alias", "ordinary-model"})
+	require.NoError(t, err)
+	for _, entry := range snapshot.Entries {
+		if entry.ModelName == "ordinary-model" {
+			assert.Nil(t, entry.UsageSchema)
+		} else {
+			assert.Contains(t, entry.UsageSchema, "generation_count")
+		}
+	}
+	for _, status := range []int{common.ChannelStatusManuallyDisabled, common.ChannelStatusEnabled} {
+		currentMapping := mapping
+		if status == common.ChannelStatusEnabled {
+			currentMapping = `{"tripo-alias":"unsupported"}`
+		}
+		require.NoError(t, DB.Model(&Channel{}).Where("id = ?", 950).Updates(map[string]any{"status": status, "model_mapping": currentMapping}).Error)
+		InitChannelCache()
+		require.Error(t, ValidateModelPricing("tripo-alias", PricingValues{"billing_setting.billing_expr": expression}))
+	}
+}

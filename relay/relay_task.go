@@ -352,7 +352,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	if err != nil {
 		return nil, service.TaskErrorWrapper(err, "do_request_failed", http.StatusInternalServerError)
 	}
-	if resp == nil {
+	if resp == nil || resp.Body == nil {
 		return nil, service.TaskErrorWrapperLocal(errors.New("upstream returned an empty response"), "fail_to_fetch_task", http.StatusBadGateway)
 	}
 	defer resp.Body.Close()
@@ -437,6 +437,16 @@ func taskPriceDataPerCall(c *gin.Context, info *relaycommon.RelayInfo, adaptor c
 	}
 	expr, exists := billing_setting.ResolveTaskBillingExpr(pluginKey, modelName, info.UpstreamModelName)
 	useTiered := exists || billing_setting.GetBillingMode(modelName) == billing_setting.BillingModeTieredExpr
+	contract, nativeUsage := adaptor.(channel.TaskUsageBillingContract)
+	if nativeUsage {
+		// 明确拒绝后的重试优先使用首次冻结价格，管理员删除或修改配置也不能改价。
+		if snapshot := info.TieredBillingSnapshot; snapshot != nil && snapshot.TaskUsageBilling {
+			expr, exists, useTiered = snapshot.ExprString, true, true
+		}
+		if !exists || !billing_setting.TaskExprCompatible(expr, contract.TaskUsageSchema()) {
+			return types.PriceData{}, fmt.Errorf("task model %s usage pricing is not configured", modelName)
+		}
+	}
 	if !useTiered {
 		return helper.ModelPriceHelperPerCall(c, info)
 	}

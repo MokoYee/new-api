@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/pkg/tripo"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/config"
@@ -192,7 +193,13 @@ func validateConfig(modes, expressions map[string]string) error {
 		if strings.TrimSpace(expression) == "" {
 			return fmt.Errorf("model %s has an empty billing expression", modelName)
 		}
-		if err := smokeTestExpr(expression); err != nil {
+		var err error
+		if tripo.IsModel(modelName) {
+			err = SmokeTestTaskExpr(expression, tripo.UsageSchema())
+		} else {
+			err = smokeTestExpr(expression)
+		}
+		if err != nil {
 			return fmt.Errorf("model %s billing expression is invalid: %w", modelName, err)
 		}
 	}

@@ -121,6 +121,12 @@ func GetModelSupportEndpointTypes(model string) []constant.EndpointType {
 }
 
 func getPricingEndpointTypesForAbility(ability AbilityWithChannel, advancedCustomConfigs map[int]*dto.AdvancedCustomConfig) []constant.EndpointType {
+	if ability.ChannelType == constant.ChannelTypeTripo {
+		view := loadFreshTaskAliasView(jsplugin.DefaultRegistry.Generation())
+		if target := view.nativeModelTargets[ability.ChannelId][ability.Model]; target != "" {
+			return common.GetEndpointTypesByChannelType(ability.ChannelType, target)
+		}
+	}
 	if ability.ChannelType != constant.ChannelTypeAdvancedCustom {
 		return common.GetEndpointTypesByChannelType(ability.ChannelType, ability.Model)
 	}
@@ -326,6 +332,23 @@ func updatePricing() {
 
 	pricingMap = make([]Pricing, 0)
 	pluginGeneration := jsplugin.DefaultRegistry.Generation()
+	aliases := loadFreshTaskAliasView(pluginGeneration)
+	// 仅在所有实际路由的上游表达式一致时展示别名回退价格，避免随机挑选渠道价格。
+	nativeAliasExpressions := make(map[string]string)
+	ambiguousNativePrices := make(map[string]bool)
+	for _, ability := range enableAbilities {
+		if ability.ChannelType != constant.ChannelTypeTripo {
+			// 同名普通渠道保留原有展示；不能用 Tripo 的映射回退覆盖其它协议的价格。
+			ambiguousNativePrices[ability.Model] = true
+			continue
+		}
+		target := aliases.nativeModelTargets[ability.ChannelId][ability.Model]
+		expression, configured := billing_setting.ResolveTaskBillingExpr("", ability.Model, target)
+		if previous, seen := nativeAliasExpressions[ability.Model]; target == "" || !configured || (seen && previous != expression) {
+			ambiguousNativePrices[ability.Model] = true
+		}
+		nativeAliasExpressions[ability.Model] = expression
+	}
 	for model, groups := range modelGroupsMap {
 		pricing := Pricing{
 			ModelName:              model,
@@ -385,6 +408,13 @@ func updatePricing() {
 				}
 			}
 		}
+		if billingConfig.Mode != billing_setting.BillingModeTieredExpr && !ambiguousNativePrices[model] {
+			if expression := nativeAliasExpressions[model]; expression != "" {
+				pricing.BillingMode = billing_setting.BillingModeTieredExpr
+				pricing.BillingExpr = expression
+			}
+		}
+		pricing.BillingUsageSchema = nativeTaskUsageSchemaInView(model, aliases)
 		usageModel := model
 		plugin, ok := pluginGeneration.GetByModel(model)
 		if !ok {

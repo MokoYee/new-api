@@ -6934,6 +6934,11 @@
     "With video": "Avec vidéo",
     "Without video": "Sans vidéo",
     "Write failed upstream requests into error logs.": "Écrit les requêtes amont échouées dans les journaux d’erreur.",
-    "Yesterday": "Hier"
+    "Yesterday": "Hier",
+    "Image to 3D": "Image vers 3D",
+    "Image to Gaussian Splat": "Image vers Gaussian Splat",
+    "Multiview to 3D": "Vues multiples vers 3D",
+    "Text to 3D": "Texte vers 3D",
+    "Tripo": "Tripo"
   }
 }

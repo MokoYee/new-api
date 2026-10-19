@@ -85,6 +85,7 @@ export const CHANNEL_TYPES = {
   60: 'New API',
   61: 'Task Plugin',
   1003: 'Volcengine Seed Audio',
+  1004: 'Tripo',
   10001: 'GenericVideo',
   10020: 'TurboVideo',
   10021: 'VVDanceVideo',
@@ -181,6 +182,7 @@ export const CHANNEL_PROVIDER_PRESENTATION: Partial<
     | 0
     | typeof CHANNEL_TYPE_TASK_PLUGIN
     | 1003
+    | 1004
     | 10001
     | 10020
     | 10021
@@ -197,8 +199,8 @@ export const CHANNEL_PROVIDER_PRESENTATION: Partial<
 const CHANNEL_TYPE_DISPLAY_ORDER: number[] = [
   1, 14, 24, 33, 43, 3, 41, 17, 45, 25, 26, 23, 48, 60, 58, 59, 61, 42, 34, 20,
   4, 40, 27, 15, 46, 18, 31, 35, 49, 19, 47, 37, 38, 39, 11, 8, 57, 22, 21, 44,
-  2, 5, 36, 50, 51, 52, 53, 54, 55, 56, 1003, 10001, 10020, 10021, 10023, 10025,
-  10026, 10027, 10028,
+  2, 5, 36, 50, 51, 52, 53, 54, 55, 56, 1003, 1004, 10001, 10020, 10021, 10023,
+  10025, 10026, 10027, 10028,
 ]
 
 export const CHANNEL_TYPE_OPTIONS: { value: number; label: string }[] = (() => {

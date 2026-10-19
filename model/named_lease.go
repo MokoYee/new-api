@@ -106,3 +106,38 @@ func ReleaseNamedLease(ctx context.Context, name string, owner string) error {
 func namedLeaseToken(owner string) string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(owner)))
 }
+
+// ReserveTaskSubmission 使用已有锁表的唯一主键保留客户端幂等键，不持有跨 HTTP 事务。
+// 结果未知时保留 24 小时占位，禁止客户端重发产生第二个付费任务。
+func ReserveTaskSubmission(ctx context.Context, key, fingerprint, taskID string) (*SystemTaskLock, bool, error) {
+	if key == "" || len(key) > 64 || len(fingerprint) != 64 || taskID == "" || len(taskID) > 128 {
+		return nil, false, fmt.Errorf("invalid task submission identity")
+	}
+	now := common.GetTimestamp()
+	reservation := &SystemTaskLock{Type: key, TaskID: fingerprint, LockedBy: taskID, LockedUntil: now + 24*60*60, UpdatedAt: now}
+	result := DB.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(reservation)
+	if result.Error != nil {
+		return nil, false, result.Error
+	}
+	// MySQL 的 clientFoundRows 会改变冲突插入的 RowsAffected，按持有者确认是否新建。
+	var existing SystemTaskLock
+	if err := DB.WithContext(ctx).Where("type = ?", key).First(&existing).Error; err != nil {
+		return nil, false, err
+	}
+	if existing.LockedBy == taskID && existing.TaskID == fingerprint {
+		return &existing, true, nil
+	}
+	// 过期键仅由一个请求接管；旧任务仍保留随机公开 ID，不与新任务碰撞。
+	result = DB.WithContext(ctx).Model(&SystemTaskLock{}).Where("type = ? AND locked_until < ?", key, now).
+		Updates(map[string]any{"task_id": fingerprint, "locked_by": taskID, "locked_until": reservation.LockedUntil, "updated_at": now})
+	if result.Error != nil {
+		return nil, false, result.Error
+	}
+	if result.RowsAffected == 1 {
+		return reservation, true, nil
+	}
+	if err := DB.WithContext(ctx).Where("type = ?", key).First(reservation).Error; err != nil {
+		return nil, false, err
+	}
+	return reservation, false, nil
+}
