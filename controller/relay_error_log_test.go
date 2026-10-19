@@ -119,7 +119,7 @@ func TestMiniMaxTaskUpstreamErrorsPreserveContractAndLogs(t *testing.T) {
 	}
 }
 
-// 网关拒绝与查询失败也必须遵循官方信封，成功及异步失败快照保持原样。
+// 业务失败使用官方信封，本站额度和定价错误、成功及异步失败快照保持原样。
 func TestMiniMaxTaskContractForGatewayAndQueryResponses(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, tt := range []struct {
@@ -128,7 +128,9 @@ func TestMiniMaxTaskContractForGatewayAndQueryResponses(t *testing.T) {
 	}{
 		{"authentication", `{"error":{"message":"Invalid token","code":"invalid_token"}}`, "authorized_error", 401, 401},
 		{"validation", `{"code":"invalid_request","message":"content is required"}`, "bad_request_error", 400, 400},
-		{"balance", `{"code":"insufficient_user_quota","message":"Insufficient quota"}`, "insufficient_balance_error", 403, 402},
+		{"balance", `{"code":"insufficient_user_quota","message":"Insufficient quota","request_id":"gateway-balance"}`, "", 403, 403},
+		{"token quota", `{"code":"pre_consume_token_quota_failed","message":"Token quota is insufficient","request_id":"gateway-token-quota"}`, "", 403, 403},
+		{"model price", `{"code":"model_price_error","message":"Model price is not configured","request_id":"gateway-price"}`, "", 400, 400},
 		{"permission", `{"error":{"message":"Access denied"}}`, "permission_error", 403, 403},
 		{"query missing", `{"error":{"code":"task_not_found","message":"Task not found"}}`, "not_found_error", 404, 404},
 		{"rate limit", `{"message":"Too many requests"}`, "rate_limit_error", 429, 429},
@@ -175,13 +177,16 @@ func TestMiniMaxTaskContractForGatewayAndQueryResponses(t *testing.T) {
 		common.LogWriterMu.Unlock()
 	})
 	engine := gin.New()
-	engine.Use(middleware.RequestId(), middleware.MiniMaxTaskContract())
-	engine.POST("/v2/video_generation", middleware.TokenAuth(), func(c *gin.Context) { t.Fatal("unauthenticated request reached controller") })
+	engine.Use(middleware.RequestId(), middleware.VideoProxyLog("task"))
+	engine.POST("/v2/video_generation", middleware.TokenAuth(), middleware.MiniMaxTaskContract(),
+		func(c *gin.Context) { t.Fatal("unauthenticated request reached controller") })
 	recorder := httptest.NewRecorder()
 	engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/v2/video_generation", nil))
 	assert.Equal(t, http.StatusUnauthorized, recorder.Code)
-	assert.Equal(t, "authorized_error", gjson.Get(recorder.Body.String(), "error.type").String())
-	assert.Contains(t, output.String(), "minimax_task_error")
+	assert.True(t, gjson.Get(recorder.Body.String(), "error.message").Exists())
+	assert.False(t, gjson.Get(recorder.Body.String(), "type").Exists())
+	assert.NotContains(t, output.String(), "minimax_task_error")
+	assert.Contains(t, output.String(), "video_client_response")
 	assert.Contains(t, output.String(), recorder.Header().Get(common.RequestIdKey))
 }
 

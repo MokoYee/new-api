@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
@@ -562,7 +563,13 @@ func copyTaskMediaResponseHeaders(destination, source http.Header) {
 
 func setTaskMediaResponseSecurityHeaders(header http.Header) {
 	header.Set("Cache-Control", "private, no-store")
-	header.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	mediaType, _, err := mime.ParseMediaType(header.Get("Content-Type"))
+	if err == nil && (strings.HasPrefix(mediaType, "video/") || strings.HasPrefix(mediaType, "audio/")) {
+		// 音视频沿用浏览器原生播放行为，避免媒体文档被本站附加的 CSP 阻断。
+		header.Del("Content-Security-Policy")
+	} else {
+		header.Set("Content-Security-Policy", "sandbox; default-src 'none'")
+	}
 	header.Set("Referrer-Policy", "no-referrer")
 	header.Set("X-Content-Type-Options", "nosniff")
 }

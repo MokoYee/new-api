@@ -448,50 +448,65 @@ func TestProjectedTaskArtifactValidationRejectsAmbiguousIdentity(t *testing.T) {
 }
 
 func TestProxyTaskMediaForwardsRangeAndFiltersResponseHeaders(t *testing.T) {
-	task := setupGenericTaskTest(t)
-	var receivedRange, receivedAuthorization string
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		receivedRange = r.Header.Get("Range")
-		receivedAuthorization = r.Header.Get("Authorization")
-		w.Header().Set("Content-Type", "video/mp4")
-		w.Header().Set("Content-Range", "bytes 0-3/10")
-		w.Header().Set("Accept-Ranges", "bytes")
-		w.Header().Set("Set-Cookie", "provider=secret")
-		w.Header().Set("WWW-Authenticate", "Bearer provider")
-		w.Header().Set("X-Provider-Secret", "hidden")
-		w.Header().Set("Cache-Control", "public, max-age=86400")
-		w.WriteHeader(http.StatusPartialContent)
-		_, _ = w.Write([]byte("data"))
-	}))
-	defer upstream.Close()
+	for _, tt := range []struct {
+		mediaType, policy string
+	}{
+		{"video/mp4", ""},
+		{"audio/mpeg", ""},
+		{"text/html", "sandbox; default-src 'none'"},
+	} {
+		t.Run(tt.mediaType, func(t *testing.T) {
+			task := setupGenericTaskTest(t)
+			var receivedRange, receivedAuthorization string
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				receivedRange = r.Header.Get("Range")
+				receivedAuthorization = r.Header.Get("Authorization")
+				w.Header().Set("Content-Type", tt.mediaType)
+				w.Header().Set("Content-Range", "bytes 0-3/10")
+				w.Header().Set("Accept-Ranges", "bytes")
+				w.Header().Set("Content-Disposition", `inline; filename="artifact"`)
+				w.Header().Set("Set-Cookie", "provider=secret")
+				w.Header().Set("WWW-Authenticate", "Bearer provider")
+				w.Header().Set("X-Provider-Secret", "hidden")
+				w.Header().Set("Cache-Control", "public, max-age=86400")
+				w.WriteHeader(http.StatusPartialContent)
+				_, _ = w.Write([]byte("data"))
+			}))
+			defer upstream.Close()
 
-	allowPrivateTaskMediaTest(t)
+			allowPrivateTaskMediaTest(t)
 
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodGet, "/v1/tasks/task_generic/artifacts/video-main/content", nil)
-	c.Request.Header.Set("Range", "bytes=0-3")
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/tasks/task_generic/artifacts/video-main/content", nil)
+			c.Request.Header.Set("Range", "bytes=0-3")
+			c.Header("Content-Security-Policy", "sandbox; default-src 'none'")
 
-	err := proxyTaskMedia(c, task, &relaychannel.TaskContentRequest{
-		URL:     upstream.URL,
-		Method:  http.MethodGet,
-		Headers: map[string]string{"Authorization": "Bearer provider-secret"},
-	})
+			err := proxyTaskMedia(c, task, &relaychannel.TaskContentRequest{
+				URL:     upstream.URL,
+				Method:  http.MethodGet,
+				Headers: map[string]string{"Authorization": "Bearer provider-secret"},
+			})
 
-	require.NoError(t, err)
-	assert.Equal(t, http.StatusPartialContent, recorder.Code)
-	assert.Equal(t, "data", recorder.Body.String())
-	assert.Equal(t, "bytes=0-3", receivedRange)
-	assert.Equal(t, "Bearer provider-secret", receivedAuthorization)
-	assert.Equal(t, "bytes 0-3/10", recorder.Header().Get("Content-Range"))
-	assert.Equal(t, "bytes", recorder.Header().Get("Accept-Ranges"))
-	assert.Equal(t, "private, no-store", recorder.Header().Get("Cache-Control"))
-	assert.Equal(t, "sandbox; default-src 'none'", recorder.Header().Get("Content-Security-Policy"))
-	assert.Equal(t, "no-referrer", recorder.Header().Get("Referrer-Policy"))
-	assert.Equal(t, "nosniff", recorder.Header().Get("X-Content-Type-Options"))
-	assert.Empty(t, recorder.Header().Get("Set-Cookie"))
-	assert.Empty(t, recorder.Header().Get("WWW-Authenticate"))
-	assert.Empty(t, recorder.Header().Get("X-Provider-Secret"))
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusPartialContent, recorder.Code)
+			assert.Equal(t, "data", recorder.Body.String())
+			assert.Equal(t, "bytes=0-3", receivedRange)
+			assert.Equal(t, "Bearer provider-secret", receivedAuthorization)
+			assert.Equal(t, tt.mediaType, recorder.Header().Get("Content-Type"))
+			assert.Equal(t, "4", recorder.Header().Get("Content-Length"))
+			assert.Equal(t, "bytes 0-3/10", recorder.Header().Get("Content-Range"))
+			assert.Equal(t, "bytes", recorder.Header().Get("Accept-Ranges"))
+			assert.Equal(t, `inline; filename="artifact"`, recorder.Header().Get("Content-Disposition"))
+			assert.Equal(t, "private, no-store", recorder.Header().Get("Cache-Control"))
+			assert.Equal(t, tt.policy, recorder.Header().Get("Content-Security-Policy"))
+			assert.Equal(t, "no-referrer", recorder.Header().Get("Referrer-Policy"))
+			assert.Equal(t, "nosniff", recorder.Header().Get("X-Content-Type-Options"))
+			assert.Empty(t, recorder.Header().Get("Set-Cookie"))
+			assert.Empty(t, recorder.Header().Get("WWW-Authenticate"))
+			assert.Empty(t, recorder.Header().Get("X-Provider-Secret"))
+		})
+	}
 }
 
 func TestProxyTaskMediaPassesThroughUnsatisfiedRange(t *testing.T) {

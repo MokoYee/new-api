@@ -12,7 +12,7 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// MiniMaxTaskContract 覆盖鉴权、限流及控制器错误，保留上游官方信封与请求 ID。
+// MiniMaxTaskContract 转换业务响应并保留上游官方信封；网关中间件应先于此边界执行。
 func MiniMaxTaskContract() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		originalWriter := c.Writer
@@ -30,9 +30,14 @@ func MiniMaxTaskContract() gin.HandlerFunc {
 			response, official := dto.ParseMiniMaxTaskError(statusCode, body)
 			if !official {
 				parsed := gjson.ParseBytes(body)
-				if parsed.Get("code").String() == string(types.ErrorCodeInsufficientUserQuota) ||
-					parsed.Get("error.code").String() == string(types.ErrorCodeInsufficientUserQuota) {
-					statusCode = http.StatusPaymentRequired
+				// 预扣与结算检查位于业务控制器内，仍须优先保留本站余额、令牌额度和定价错误。
+				switch code := parsed.Get("code").String(); types.ErrorCode(code) {
+				case types.ErrorCodeInsufficientUserQuota, types.ErrorCodePreConsumeTokenQuotaFailed, types.ErrorCodeModelPriceError:
+					logger.LogWarn(c, "minimax_gateway_error method=%q path=%q status_code=%d error_code=%q channel_id=%d",
+						c.Request.Method, c.Request.URL.Path, statusCode, code, c.GetInt("channel_id"))
+					originalWriter.Header().Del("Content-Length")
+					c.Data(statusCode, "application/json; charset=utf-8", body)
+					return
 				}
 				message := ""
 				for _, path := range []string{"error.message", "message", "msg"} {
@@ -44,7 +49,7 @@ func MiniMaxTaskContract() gin.HandlerFunc {
 				response = dto.NewMiniMaxTaskErrorResponse(statusCode, message, c.GetString(common.RequestIdKey))
 				normalized = &response
 			}
-			// 此边界日志也覆盖尚未选中渠道的拒绝请求；使用日志仍遵循错误日志开关。
+			// 业务错误保留独立请求关联，客户端最终响应继续由外层视频日志记录。
 			logger.LogWarn(c, "minimax_task_error method=%q path=%q status_code=%d error_type=%q http_code=%q upstream_request_id=%q channel_id=%d",
 				c.Request.Method, c.Request.URL.Path, statusCode, response.Error.Type, response.Error.HTTPCode,
 				c.GetString(common.UpstreamRequestIdKey), c.GetInt("channel_id"))
