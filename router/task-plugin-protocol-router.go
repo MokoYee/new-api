@@ -49,7 +49,7 @@ func taskPluginProtocolHandlers(protocol, operation string) ([]gin.HandlerFunc, 
 		}, nil
 	case "minimax_video.create":
 		return []gin.HandlerFunc{
-			middleware.RouteTag("relay"), middleware.MiniMaxTaskContract(), middleware.TokenAuth(), middleware.SystemPerformanceCheck(),
+			middleware.RouteTag("relay"), middleware.VideoProxyLog("task"), middleware.MiniMaxTaskContract(), middleware.TokenAuth(), middleware.SystemPerformanceCheck(),
 			middleware.PinTaskPluginEndpoint(),
 			func(c *gin.Context) {
 				// 此入口没有其他协议的回退处理，未被插件声明的模型必须在分发前拒绝。
@@ -64,7 +64,7 @@ func taskPluginProtocolHandlers(protocol, operation string) ([]gin.HandlerFunc, 
 	case "openai_responses.retrieve":
 		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), controller.RetrieveTaskPluginResponse}, nil
 	case "minimax_video.retrieve":
-		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.MiniMaxTaskContract(), middleware.TokenAuth(), controller.RetrieveMiniMaxVideoTask}, nil
+		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.VideoProxyLog("task"), middleware.MiniMaxTaskContract(), middleware.TokenAuth(), controller.RetrieveMiniMaxVideoTask}, nil
 	case "openai_video.retrieve":
 		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), middleware.Distribute(), controller.RelayTaskFetch}, nil
 	case "openai_video.content":

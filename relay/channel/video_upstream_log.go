@@ -53,7 +53,7 @@ type TaskUpstreamCall struct {
 // BeginTaskUpstreamCall 开始一段自定义任务上游调用日志。
 // 调用方不得把认证查询参数或密钥放入 target/body。
 func BeginTaskUpstreamCall(c *gin.Context, info *relaycommon.RelayInfo, provider, stage, method, target string, body []byte) TaskUpstreamCall {
-	if c == nil || c.Request == nil || !relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) {
+	if c == nil || c.Request == nil || (!relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) && !relayconstant.IsMiniMaxVideoTaskCollectionPath(c.Request.URL.Path)) {
 		return TaskUpstreamCall{}
 	}
 	stage = strings.TrimSpace(stage)

@@ -11,6 +11,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/ali"
 	"github.com/QuantumNous/new-api/relay/channel/task/turbovideo"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -82,6 +83,68 @@ func TestDoTaskApiRequestLogsUnifiedUpstreamRequestAndResponse(t *testing.T) {
 	assert.Equal(t, 1, strings.Count(logOutput, "video_upstream_response "))
 	assert.NotContains(t, logOutput, "upstream-secret")
 }
+
+func TestDoTaskApiRequestLogsMiniMaxNativePath(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	service.InitHttpClient()
+	logBuffer := captureTaskUpstreamLogs(t)
+	requestBody := `{"model":"MiniMax-H3","prompt":"test"}`
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		assert.JSONEq(t, requestBody, string(body))
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"task_id":"upstream-task-1"}`))
+	}))
+	defer server.Close()
+
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v2/video_generation", nil)
+	c.Set(common.RequestIdKey, "req-minimax-upstream")
+	c.Set("channel_name", "aihub")
+	c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), common.RequestIdKey, "req-minimax-upstream"))
+
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+		ChannelType:    constant.ChannelTypeTaskPlugin,
+		ChannelId:      91,
+		ChannelBaseUrl: server.URL,
+		ApiKey:         "upstream-secret",
+	}}
+	adaptor := &testTaskRequestAdaptor{provider: "aihub", target: server.URL + "/v2/video_generation"}
+	resp, err := channel.DoTaskApiRequest(adaptor, c, info, strings.NewReader(requestBody))
+	require.NoError(t, err)
+	require.NotNil(t, resp)
+	_, err = io.Copy(io.Discard, resp.Body)
+	require.NoError(t, err)
+	require.NoError(t, resp.Body.Close())
+
+	logOutput := logBuffer.String()
+	requestLine := taskUpstreamLogLine(t, logOutput, "video_upstream_request")
+	responseLine := taskUpstreamLogLine(t, logOutput, "video_upstream_response")
+	assert.Contains(t, logOutput, `| req-minimax-upstream | video_upstream_request`)
+	assert.Contains(t, requestLine, `channel_id=91`)
+	assert.Contains(t, requestLine, `channel_name="aihub"`)
+	assert.Contains(t, requestLine, `provider="aihub"`)
+	assert.Contains(t, requestLine, `target="`+server.URL+`/v2/video_generation"`)
+	assert.Contains(t, responseLine, `status_code=200 body={"task_id":"upstream-task-1"}`)
+	assert.NotContains(t, logOutput, "upstream-secret")
+}
+
+type testTaskRequestAdaptor struct {
+	provider string
+	target   string
+}
+
+func (a *testTaskRequestAdaptor) BuildRequestURL(*relaycommon.RelayInfo) (string, error) {
+	return a.target, nil
+}
+func (a *testTaskRequestAdaptor) BuildRequestHeader(_ *gin.Context, req *http.Request, info *relaycommon.RelayInfo) error {
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+info.ApiKey)
+	return nil
+}
+func (a *testTaskRequestAdaptor) GetChannelName() string { return a.provider }
 
 func TestDoTaskApiRequestLogsAliFilterFlag(t *testing.T) {
 	gin.SetMode(gin.TestMode)

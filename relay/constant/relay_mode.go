@@ -96,6 +96,8 @@ func Path2RelayMode(path string) int {
 		relayMode = RelayModeRealtime
 	} else if IsOfficialVideoTaskCollectionPath(path) {
 		relayMode = RelayModeVideoSubmit
+	} else if IsMiniMaxVideoTaskCollectionPath(path) {
+		relayMode = RelayModeVideoSubmit
 	} else if IsOfficialVideoTaskDetailPath(path) {
 		relayMode = RelayModeVideoFetchByID
 	} else if strings.HasPrefix(path, "/v1beta/models") || strings.HasPrefix(path, "/v1/models") {
@@ -110,6 +112,11 @@ func Path2RelayMode(path string) int {
 func IsOfficialVideoTaskCollectionPath(path string) bool {
 	return isVideoTaskCollectionPath(path, OfficialVideoTaskPath) ||
 		isVideoTaskCollectionPath(path, VolcArkVideoTaskPath)
+}
+
+// IsMiniMaxVideoTaskCollectionPath 判断 MiniMax 原生视频创建路由。
+func IsMiniMaxVideoTaskCollectionPath(path string) bool {
+	return path == "/v2/video_generation" || path == "/v2/video_generation/"
 }
 
 // IsOfficialVideoTaskDetailPath 判断请求是否命中统一视频任务详情路由。

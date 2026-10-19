@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -288,6 +289,21 @@ func executeTaskSubmissionWith(
 	durable = true
 	stage = "settle"
 	diagnostics.durable(task)
+	upstreamRequestID := c.GetString(common.UpstreamRequestIdKey)
+	if upstreamRequestID == "" && relayInfo.TaskRelayInfo != nil {
+		upstreamRequestID = relayInfo.TaskRelayInfo.UpstreamRequestID
+	}
+	logger.LogInfo(c, fmt.Sprintf(
+		"task_submit_success channel_id=%d channel_name=%q plugin=%q platform=%q model=%q public_task_id=%q upstream_task_id=%q upstream_request_id=%q",
+		task.ChannelId,
+		c.GetString("channel_name"),
+		c.GetString("expected_task_plugin_key"),
+		task.Platform,
+		relayInfo.OriginModelName,
+		task.TaskID,
+		task.PrivateData.UpstreamTaskID,
+		upstreamRequestID,
+	))
 	diagnostics.settleStart(task, result.Quota)
 
 	if settleErr := service.SettleBilling(c, relayInfo, result.Quota); settleErr != nil {

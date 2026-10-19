@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -244,6 +245,48 @@ func TestExecuteTaskSubmissionPersistsPinnedPluginProvenance(t *testing.T) {
 	require.NotNil(t, stored.PrivateData.Execution.TaskPlugin.Author)
 	assert.Equal(t, "Community Author", stored.PrivateData.Execution.TaskPlugin.Author.Name)
 	assert.Equal(t, "upstream-private", stored.PrivateData.UpstreamTaskID)
+}
+
+func TestExecuteTaskSubmissionLogsPublicAndUpstreamTaskIDs(t *testing.T) {
+	events := make([]string, 0, 3)
+	setupTaskSubmissionDatabase(t, true, &events)
+	previousLogConsumeEnabled := common.LogConsumeEnabled
+	common.LogConsumeEnabled = false
+	t.Cleanup(func() { common.LogConsumeEnabled = previousLogConsumeEnabled })
+
+	var logOutput bytes.Buffer
+	common.LogWriterMu.Lock()
+	previousWriter := gin.DefaultWriter
+	gin.DefaultWriter = &logOutput
+	common.LogWriterMu.Unlock()
+	t.Cleanup(func() {
+		common.LogWriterMu.Lock()
+		gin.DefaultWriter = previousWriter
+		common.LogWriterMu.Unlock()
+	})
+
+	c := taskSubmissionTestContext()
+	c.Set(common.RequestIdKey, "request-task-submit")
+	c.Set("expected_task_plugin_key", "aihub")
+	c.Set("channel_name", "aihub-primary")
+	billing := &taskSubmissionTestBilling{events: &events}
+	info := taskSubmissionRelayInfo(billing)
+	info.OriginModelName = "MiniMax-H3"
+	info.TaskRelayInfo.UpstreamRequestID = "upstream-request-id"
+
+	outcome, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+		return &relay.TaskSubmitResult{
+			UpstreamTaskID: "upstream-task-id",
+			Platform:       constant.TaskPlatform("aihub"),
+		}, nil
+	})
+
+	require.Nil(t, taskErr)
+	require.NotNil(t, outcome)
+	assert.Contains(t, logOutput.String(), "| request-task-submit | task_submit_success")
+	assert.Contains(t, logOutput.String(), `channel_id=1 channel_name="aihub-primary"`)
+	assert.Contains(t, logOutput.String(), `plugin="aihub" platform="aihub" model="MiniMax-H3"`)
+	assert.Contains(t, logOutput.String(), `public_task_id="task_public" upstream_task_id="upstream-task-id" upstream_request_id="upstream-request-id"`)
 }
 
 func TestExecuteTaskSubmissionRefundsCancellationBeforeDurableBarrier(t *testing.T) {

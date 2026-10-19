@@ -33,6 +33,9 @@ func TestPath2RelayModeRecognizesOfficialVideoTaskRoutes(t *testing.T) {
 		{name: "ark submit", path: "/ark/api/v3/contents/generations/tasks", want: RelayModeVideoSubmit},
 		{name: "ark submit trailing slash", path: "/ark/api/v3/contents/generations/tasks/", want: RelayModeVideoSubmit},
 		{name: "ark fetch", path: "/ark/api/v3/contents/generations/tasks/cgt-20260730175939-nbf6p", want: RelayModeVideoFetchByID},
+		{name: "minimax submit", path: "/v2/video_generation", want: RelayModeVideoSubmit},
+		{name: "minimax submit trailing slash", path: "/v2/video_generation/", want: RelayModeVideoSubmit},
+		{name: "minimax query is not submit", path: "/v2/query/video_generation/task-1", want: RelayModeUnknown},
 	}
 
 	for _, tt := range tests {

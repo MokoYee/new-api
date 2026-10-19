@@ -592,7 +592,7 @@ func DoTaskApiRequest(a TaskRequestAdaptor, c *gin.Context, info *common.RelayIn
 	if err != nil {
 		return nil, err
 	}
-	logUpstream := c != nil && c.Request != nil && constant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path)
+	logUpstream := c != nil && c.Request != nil && (constant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) || constant.IsMiniMaxVideoTaskCollectionPath(c.Request.URL.Path))
 	attempt := 0
 	if logUpstream {
 		attempt = c.GetInt(videoUpstreamAttemptContextKey) + 1
