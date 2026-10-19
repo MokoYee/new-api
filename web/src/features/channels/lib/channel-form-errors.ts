@@ -39,6 +39,7 @@ const ADVANCED_SETTINGS_FIELDS = new Set<FieldPath<ChannelFormValues>>([
   'thinking_to_content',
   'pass_through_body_enabled',
   'proxy',
+  'upstream_request_id_header',
   'http_protocol',
   'http2_connection_shards',
   'system_prompt',

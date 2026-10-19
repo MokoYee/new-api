@@ -4,10 +4,15 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
+	rootcommon "github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -22,6 +27,44 @@ func TestNewTaskAPIRequestInheritsClientCancellation(t *testing.T) {
 	cancel()
 
 	require.ErrorIs(t, upstream.Context().Err(), context.Canceled)
+}
+
+func TestDoRequestUsesConfiguredUpstreamRequestIDHeader(t *testing.T) {
+	service.InitHttpClient()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Oneapi-Request-Id", "default-id")
+		w.Header().Set("X-Client-Request-ID", "custom-id")
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+
+	for _, testCase := range []struct {
+		name   string
+		header string
+		want   string
+	}{
+		{name: "default", want: "default-id"},
+		{name: "blank uses default", header: " ", want: "default-id"},
+		{name: "configured", header: "X-Client-Request-ID", want: "custom-id"},
+		{name: "case insensitive and trimmed", header: " x-client-request-id ", want: "custom-id"},
+		{name: "configured header missing", header: "X-Missing-Request-ID"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "http://client.test/v1/chat/completions", strings.NewReader("{}"))
+			req, err := http.NewRequest(http.MethodPost, server.URL, strings.NewReader("{}"))
+			require.NoError(t, err)
+			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+				ChannelSetting: relaydto.ChannelSettings{UpstreamRequestIDHeader: testCase.header},
+			}}
+			c.Set(rootcommon.UpstreamRequestIdKey, "stale-id")
+
+			resp, err := DoRequest(c, req, info)
+			require.NoError(t, err)
+			require.NoError(t, resp.Body.Close())
+			assert.Equal(t, testCase.want, c.GetString(rootcommon.UpstreamRequestIdKey))
+		})
+	}
 }
 
 func TestProcessHeaderOverride_ChannelTestSkipsPassthroughRules(t *testing.T) {

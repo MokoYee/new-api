@@ -3,8 +3,10 @@ package dto
 import (
 	"encoding/json"
 	"regexp"
+	"strings"
 	"testing"
 
+	"github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -618,6 +620,23 @@ func TestChannelSettingsHTTPTransportJSONRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(encoded), `"http2_connection_shards":4`)
 	assert.NotContains(t, string(encoded), "http_protocol")
+}
+
+func TestChannelSettingsUpstreamRequestIDHeader(t *testing.T) {
+	var settings ChannelSettings
+	require.NoError(t, kitutil.Unmarshal([]byte(`{"upstream_request_id_header":"X-Client-Request-ID"}`), &settings))
+	assert.Equal(t, "X-Client-Request-ID", settings.UpstreamRequestIDHeader)
+	require.NoError(t, settings.ValidateUpstreamRequestIDHeader())
+
+	for _, name := range []string{"X Request ID", "X-Request-Id:", "X-Request-ID\r\nInjected: value", "请求头", strings.Repeat("x", 65)} {
+		settings.UpstreamRequestIDHeader = name
+		require.Error(t, settings.ValidateUpstreamRequestIDHeader(), name)
+	}
+
+	for _, name := range []string{"", " ", " X-Client-Request-ID ", strings.Repeat("x", 64)} {
+		settings.UpstreamRequestIDHeader = name
+		require.NoError(t, settings.ValidateUpstreamRequestIDHeader(), name)
+	}
 }
 
 func TestChannelSettingsValidateHTTPTransport(t *testing.T) {

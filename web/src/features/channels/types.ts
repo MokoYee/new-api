@@ -84,6 +84,7 @@ export interface ChannelSettings {
   force_format?: boolean
   thinking_to_content?: boolean
   proxy?: string
+  upstream_request_id_header?: string
   pass_through_body_enabled?: boolean
   system_prompt?: string
   system_prompt_override?: boolean

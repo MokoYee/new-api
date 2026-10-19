@@ -56,6 +56,7 @@ const CONFIGURATION_BLOCKS = {
     fields: [
       'force_format',
       'thinking_to_content',
+      'upstream_request_id_header',
       'pass_through_body_enabled',
       'system_prompt',
       'system_prompt_override',
@@ -147,6 +148,7 @@ export function getChannelConfigurationState(
     requestProcessing: Boolean(
       (values.type === 1 && values.force_format) ||
       values.thinking_to_content ||
+      values.upstream_request_id_header?.trim() ||
       values.pass_through_body_enabled ||
       values.system_prompt?.trim() ||
       values.system_prompt_override

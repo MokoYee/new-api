@@ -282,6 +282,7 @@ const SENSITIVE_FORM_FIELDS = [
   'force_format',
   'thinking_to_content',
   'proxy',
+  'upstream_request_id_header',
   'http_protocol',
   'http2_connection_shards',
   'pass_through_body_enabled',
@@ -1720,6 +1721,31 @@ export function ChannelMutateDrawer({
               onCheckedChange={field.onChange}
             />
           </FormControl>
+        </FormItem>
+      )}
+    />
+  )
+
+  const upstreamRequestIDHeaderFields = (
+    <FormField
+      control={form.control}
+      name='upstream_request_id_header'
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{t('Upstream Request ID Response Header')}</FormLabel>
+          <FormControl>
+            <Input
+              placeholder='X-Oneapi-Request-Id'
+              autoComplete='off'
+              {...field}
+            />
+          </FormControl>
+          <FormDescription>
+            {t(
+              'Header to read from the upstream response for the usage log upstream ID. Leave empty to use X-Oneapi-Request-Id.'
+            )}
+          </FormDescription>
+          <FormMessage />
         </FormItem>
       )}
     />
@@ -4326,6 +4352,7 @@ export function ChannelMutateDrawer({
                 {formatFields}
                 {thinkingFields}
                 {passthroughFields}
+                {upstreamRequestIDHeaderFields}
                 {systemPromptFields}
                 {systemPromptOverrideFields}
               </fieldset>

@@ -41,6 +41,15 @@ func TestChannelValidateSettingsRejectsInvalidHTTPTransport(t *testing.T) {
 	}
 }
 
+func TestChannelValidateSettingsRejectsInvalidUpstreamRequestIDHeader(t *testing.T) {
+	channel := &Channel{}
+	channel.SetSetting(dto.ChannelSettings{UpstreamRequestIDHeader: "X Request ID"})
+
+	err := channel.ValidateSettings()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "upstream_request_id_header")
+}
+
 func TestAdvancedCustomChannelRequiresModelListRouteOnlyWhenUpdateChecksEnabled(t *testing.T) {
 	inferenceRoute := dto.AdvancedCustomRoute{
 		IncomingPath: "/v1/chat/completions",

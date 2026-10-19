@@ -33,12 +33,40 @@ type ChannelSettings struct {
 	// HTTP2ConnectionShards spreads HTTP/2 traffic across N independent transports
 	// (1-8). Zero/unset means 1. Ignored when HTTPProtocol is "http1".
 	HTTP2ConnectionShards int `json:"http2_connection_shards,omitempty"`
+	// UpstreamRequestIDHeader 指定用量日志中的上游 ID 来源；留空读取 X-Oneapi-Request-Id。
+	UpstreamRequestIDHeader string `json:"upstream_request_id_header,omitempty"`
 }
 
 // Validate 校验渠道基础设置中的可选地址配置。
 func (s *ChannelSettings) Validate() error {
-	_, err := ParseVideoCDNBaseURL(s.VideoCDNBaseURL)
-	return err
+	if _, err := ParseVideoCDNBaseURL(s.VideoCDNBaseURL); err != nil {
+		return err
+	}
+	return s.ValidateUpstreamRequestIDHeader()
+}
+
+const maxUpstreamRequestIDHeaderLength = 64
+
+// ValidateUpstreamRequestIDHeader 校验可选的响应头名称，仅允许 HTTP token 字符，避免非法值进入响应头读取逻辑。
+func (s *ChannelSettings) ValidateUpstreamRequestIDHeader() error {
+	if s == nil {
+		return nil
+	}
+	name := strings.TrimSpace(s.UpstreamRequestIDHeader)
+	if name == "" {
+		return nil
+	}
+	if len(name) > maxUpstreamRequestIDHeaderLength {
+		return fmt.Errorf("upstream_request_id_header must not exceed %d bytes", maxUpstreamRequestIDHeaderLength)
+	}
+	for i := range len(name) {
+		value := name[i]
+		if (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9') || strings.ContainsRune("!#$%&'*+-.^_`|~", rune(value)) {
+			continue
+		}
+		return fmt.Errorf("upstream_request_id_header must be a valid HTTP header name")
+	}
+	return nil
 }
 
 // ParseVideoCDNBaseURL 校验并解析视频 CDN 根地址，供渠道保存和任务结果重写共用。

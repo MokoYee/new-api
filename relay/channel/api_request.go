@@ -503,6 +503,10 @@ func keepUpstreamRedirectResponse(_ *http.Request, _ []*http.Request) error {
 }
 
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
+	// 重试前清理上次的 ID，避免本次响应缺少指定头时在用量日志中记录旧值。
+	if c != nil {
+		c.Set(common2.UpstreamRequestIdKey, "")
+	}
 	if operation_setting.GetRetryPolicySetting().SafetyEnabled && c != nil && c.Request != nil {
 		req = req.WithContext(c.Request.Context())
 	}
@@ -578,7 +582,11 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 		))
 	}
 
-	if upID := resp.Header.Get(common2.RequestIdKey); upID != "" {
+	requestIDHeader := strings.TrimSpace(info.ChannelSetting.UpstreamRequestIDHeader)
+	if requestIDHeader == "" {
+		requestIDHeader = common2.RequestIdKey
+	}
+	if upID := resp.Header.Get(requestIDHeader); upID != "" && c != nil {
 		c.Set(common2.UpstreamRequestIdKey, upID)
 	}
 
