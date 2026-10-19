@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 )
 
@@ -131,5 +133,34 @@ func HeaderNavModulePublicOrUserAuth(module string) gin.HandlerFunc {
 		}
 
 		TryUserAuth()(c)
+	}
+}
+
+// ModelSquareAccessAuth requires the explicit model-square permission for
+// ordinary users regardless of the module's requireAuth display setting.
+func ModelSquareAccessAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		// HeaderNavModuleAuth may intentionally allow anonymous requests when the
+		// module's display setting has requireAuth=false. Model-square access is
+		// still authenticated, so reject anonymous requests before looking up a
+		// user setting for the sentinel user id 0.
+		if c.GetInt("id") <= 0 {
+			UserAuth()(c)
+			return
+		}
+		if c.GetInt("role") >= common.RoleAdminUser {
+			c.Next()
+			return
+		}
+		userSetting, err := model.GetUserSetting(c.GetInt("id"), false)
+		if c.GetInt("role") != common.RoleCommonUser || err != nil || !userSetting.ModelSquareAccess {
+			c.JSON(http.StatusOK, gin.H{
+				"success": false,
+				"message": common.TranslateMessage(c, i18n.MsgAuthInsufficientPrivilege),
+			})
+			c.Abort()
+			return
+		}
+		c.Next()
 	}
 }

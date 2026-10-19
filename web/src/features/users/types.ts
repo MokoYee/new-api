@@ -62,6 +62,7 @@ export const userSchema = z.object({
   DeletedAt: z.any().nullable().optional(),
   remark: z.string().optional(),
   analytics_scope: z.string().optional(),
+  model_square_access: z.boolean().optional(),
   password_reset_required: z.boolean().optional(),
   video_material_rpm: z.number().optional(),
   admin_permissions: z
@@ -132,6 +133,7 @@ export interface UserFormData {
   group?: string // Only used when updating user
   remark?: string // Only used when updating user
   analytics_scope?: string // Only used when updating user
+  model_square_access?: boolean // Only used when updating user
   password_reset_required?: boolean
   video_material_rpm?: number
   admin_permissions?: AdminPermissionMatrix

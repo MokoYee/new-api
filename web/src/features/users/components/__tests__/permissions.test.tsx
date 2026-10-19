@@ -184,3 +184,37 @@ it.each(['', 'all'])(
     expect(put.mock.calls[0][1]).not.toHaveProperty('admin_permissions')
   }
 )
+
+it.each([false, true])(
+  'saves model square access without changing the user role (previous=%s)',
+  async (allowed) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    renderPermissions(10, undefined, {
+      ...target,
+      role: 1,
+      model_square_access: allowed,
+    })
+    await screen.findByDisplayValue('Managed admin')
+    expect(screen.getByText('Model Square')).toBeVisible()
+    const checkbox = screen.getByRole('checkbox', {
+      name: 'Access the model square',
+    })
+    await waitFor(() =>
+      expect(checkbox).toHaveAttribute('aria-checked', String(allowed))
+    )
+    await userEvent.click(checkbox)
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/user/',
+        expect.objectContaining({
+          id: 2,
+          model_square_access: !allowed,
+        })
+      )
+    )
+    expect(put.mock.calls[0][1]).not.toHaveProperty('admin_permissions')
+  }
+)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -174,6 +175,87 @@ func TestHeaderNavModulePublicOrUserAuthRequiresLoginForLegacyDisabledModule(t *
 	recorder := performHeaderNavRequest(t, HeaderNavModulePublicOrUserAuth("pricing"), false)
 
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)
+}
+
+func performModelSquareAccessRequest(t *testing.T, role int, granted bool, authenticated bool) *httptest.ResponseRecorder {
+	t.Helper()
+
+	previousDB, previousRedis := model.DB, common.RedisEnabled
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&model.User{}))
+	model.DB = db
+	common.RedisEnabled = false
+	t.Cleanup(func() {
+		model.DB = previousDB
+		common.RedisEnabled = previousRedis
+	})
+
+	var accessToken string
+	if authenticated {
+		accessToken = "model-square-access-pat"
+		user := model.User{
+			Username: "model-square-tester", Password: "unused-password-hash", Role: role,
+			Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1,
+		}
+		user.SetAccessToken(accessToken)
+		user.SetSetting(dto.UserSetting{ModelSquareAccess: granted})
+		require.NoError(t, db.Create(&user).Error)
+	}
+
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	router.GET("/api/test", HeaderNavModuleAuth("pricing"), ModelSquareAccessAuth(), func(c *gin.Context) {
+		c.JSON(http.StatusOK, gin.H{"success": true})
+	})
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(http.MethodGet, "/api/test", nil)
+	if authenticated {
+		request.Header.Set("Authorization", "Bearer "+accessToken)
+	}
+	router.ServeHTTP(recorder, request)
+	return recorder
+}
+
+func TestModelSquareAccessAuthAlwaysRequiresExplicitAccess(t *testing.T) {
+	withHeaderNavModules(t, `{"pricing":{"enabled":true,"requireAuth":false}}`)
+	recorder := performModelSquareAccessRequest(t, common.RoleGuestUser, false, false)
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
+
+	recorder = performModelSquareAccessRequest(t, common.RoleCommonUser, false, true)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Contains(t, recorder.Body.String(), `"success":false`)
+
+	recorder = performModelSquareAccessRequest(t, common.RoleCommonUser, true, true)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	require.Contains(t, recorder.Body.String(), `"success":true`)
+}
+
+func TestModelSquareAccessAuthEnforcesRestrictedModulePermission(t *testing.T) {
+	withHeaderNavModules(t, `{"pricing":{"enabled":true,"requireAuth":true}}`)
+
+	for _, testCase := range []struct {
+		name          string
+		role          int
+		granted       bool
+		authenticated bool
+		status        int
+		success       string
+	}{
+		{name: "anonymous", role: common.RoleGuestUser, status: http.StatusUnauthorized},
+		{name: "user without grant", role: common.RoleCommonUser, authenticated: true, status: http.StatusOK, success: `"success":false`},
+		{name: "user with grant", role: common.RoleCommonUser, granted: true, authenticated: true, status: http.StatusOK, success: `"success":true`},
+		{name: "agent with forged grant", role: common.RoleAgentUser, granted: true, authenticated: true, status: http.StatusOK, success: `"success":false`},
+		{name: "admin", role: common.RoleAdminUser, authenticated: true, status: http.StatusOK, success: `"success":true`},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			recorder := performModelSquareAccessRequest(t, testCase.role, testCase.granted, testCase.authenticated)
+			require.Equal(t, testCase.status, recorder.Code)
+			if testCase.success != "" {
+				require.Contains(t, recorder.Body.String(), testCase.success)
+			}
+		})
+	}
 }
 
 func TestHeaderNavPublicRouteRejectsExpiredInternalAccessToken(t *testing.T) {

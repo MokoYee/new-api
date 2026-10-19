@@ -46,6 +46,7 @@ export const userFormSchema = z.object({
   group: z.string().optional(),
   remark: z.string().optional(),
   analytics_scope: z.boolean().optional(),
+  model_square_access: z.boolean().optional(),
   password_reset_required: z.boolean().optional(),
   video_material_rpm: z
     .number()
@@ -82,6 +83,7 @@ export const USER_FORM_DEFAULT_VALUES: UserFormValues = {
   group: DEFAULT_GROUP,
   remark: '',
   analytics_scope: false,
+  model_square_access: false,
   password_reset_required: true,
   video_material_rpm: 0,
   // Filled against the backend catalog at render time; see UsersMutateDrawer.
@@ -134,6 +136,7 @@ export function transformFormDataToPayload(
     payload.group = data.group
     payload.remark = data.remark || undefined
     payload.analytics_scope = data.analytics_scope ? 'all' : ''
+    payload.model_square_access = data.model_square_access ?? false
     payload.video_material_rpm = data.video_material_rpm ?? 0
     payload.id = userId
   }
@@ -156,6 +159,7 @@ export function transformUserToFormDefaults(user: User): UserFormValues {
     group: user.group || DEFAULT_GROUP,
     remark: user.remark || '',
     analytics_scope: user.analytics_scope === 'all',
+    model_square_access: user.model_square_access ?? false,
     password_reset_required: user.password_reset_required ?? false,
     video_material_rpm: user.video_material_rpm ?? 0,
     admin_permissions: user.admin_permissions ?? {},

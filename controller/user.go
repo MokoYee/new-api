@@ -71,6 +71,7 @@ type updateUserRequest struct {
 	Group                 string                     `json:"group"`
 	Remark                string                     `json:"remark"`
 	AnalyticsScope        *string                    `json:"analytics_scope"`
+	ModelSquareAccess     *bool                      `json:"model_square_access"`
 	PasswordResetRequired *bool                      `json:"password_reset_required"`
 	VideoMaterialRPM      *int                       `json:"video_material_rpm"`
 	AdminPermissions      map[string]map[string]bool `json:"admin_permissions"`
@@ -143,6 +144,11 @@ func hasAnalyticsAllScope(userRole int, userSetting dto.UserSetting) bool {
 		(userRole == common.RoleCommonUser && userSetting.AnalyticsScope == analyticsScopeAll)
 }
 
+func hasModelSquareAccess(userRole int, userSetting dto.UserSetting) bool {
+	return userRole >= common.RoleAdminUser ||
+		(userRole == common.RoleCommonUser && userSetting.ModelSquareAccess)
+}
+
 func sanitizeUserSettingForSelf(setting string) string {
 	if strings.TrimSpace(setting) == "" {
 		return ""
@@ -152,10 +158,13 @@ func sanitizeUserSettingForSelf(setting string) string {
 		common.SysLog("failed to unmarshal sanitized user setting: " + err.Error())
 		return setting
 	}
-	if _, exists := config["analytics_scope"]; !exists {
+	_, hasAnalyticsScope := config["analytics_scope"]
+	_, hasModelSquareAccess := config["model_square_access"]
+	if !hasAnalyticsScope && !hasModelSquareAccess {
 		return setting
 	}
 	delete(config, "analytics_scope")
+	delete(config, "model_square_access")
 	settingBytes, err := common.Marshal(config)
 	if err != nil {
 		common.SysLog("failed to marshal sanitized user setting: " + err.Error())
@@ -166,7 +175,8 @@ func sanitizeUserSettingForSelf(setting string) string {
 
 func calculateUserPermissions(userRole int, userSetting dto.UserSetting) map[string]interface{} {
 	permissions := map[string]interface{}{
-		"analytics_scope": hasAnalyticsAllScope(userRole, userSetting),
+		"analytics_scope":     hasAnalyticsAllScope(userRole, userSetting),
+		"model_square_access": hasModelSquareAccess(userRole, userSetting),
 	}
 
 	// 根据用户角色计算权限
@@ -627,7 +637,9 @@ func GetUser(c *gin.Context) {
 		return
 	}
 	if user.Role == common.RoleCommonUser {
-		user.AnalyticsScope = user.GetSetting().AnalyticsScope
+		userSetting := user.GetSetting()
+		user.AnalyticsScope = userSetting.AnalyticsScope
+		user.ModelSquareAccess = userSetting.ModelSquareAccess
 	}
 	user.AdminPermissions = authz.Capabilities(user.Id, user.Role)
 	c.JSON(http.StatusOK, gin.H{
@@ -914,16 +926,21 @@ func UpdateUser(c *gin.Context) {
 		if err := updatedUser.EditWithTx(tx, updatePassword); err != nil {
 			return err
 		}
-		updates := make(map[string]interface{}, 2)
+		updates := make(map[string]interface{}, 3)
 		if req.PasswordResetRequired != nil {
 			updates["password_reset_required"] = *req.PasswordResetRequired
 		}
-		if req.AnalyticsScope != nil {
+		if req.AnalyticsScope != nil || req.ModelSquareAccess != nil {
 			userSetting := updatedUser.GetSetting()
-			if originUser.Role == common.RoleCommonUser && *req.AnalyticsScope == analyticsScopeAll {
-				userSetting.AnalyticsScope = analyticsScopeAll
-			} else {
-				userSetting.AnalyticsScope = ""
+			if req.AnalyticsScope != nil {
+				if originUser.Role == common.RoleCommonUser && *req.AnalyticsScope == analyticsScopeAll {
+					userSetting.AnalyticsScope = analyticsScopeAll
+				} else {
+					userSetting.AnalyticsScope = ""
+				}
+			}
+			if req.ModelSquareAccess != nil {
+				userSetting.ModelSquareAccess = originUser.Role == common.RoleCommonUser && *req.ModelSquareAccess
 			}
 			settingBytes, err := common.Marshal(userSetting)
 			if err != nil {
@@ -969,6 +986,12 @@ func UpdateUser(c *gin.Context) {
 	}
 	if req.VideoMaterialRPM != nil {
 		auditDetails["video_material_rpm"] = *req.VideoMaterialRPM
+	}
+	if req.AnalyticsScope != nil {
+		auditDetails["analytics_scope"] = *req.AnalyticsScope
+	}
+	if req.ModelSquareAccess != nil {
+		auditDetails["model_square_access"] = *req.ModelSquareAccess
 	}
 	recordManageAuditFor(c, updatedUser.Id, "user.update", auditDetails)
 	c.JSON(http.StatusOK, gin.H{

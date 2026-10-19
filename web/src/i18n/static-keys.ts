@@ -177,6 +177,8 @@ export const STATIC_I18N_KEYS = [
   'Console',
   'Usage Lookup',
   'Model Square',
+  'Access the model square',
+  'Allow access to model pricing, capabilities, and performance data when the model square requires sign-in. This does not grant model management permissions.',
   'Rankings',
   'Docs',
   'About',

@@ -196,6 +196,47 @@ func TestAnonymousPerfMetricsResponseDisablesSharedCaching(t *testing.T) {
 	require.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
 }
 
+func TestPricingRouteMatchesModelSquareAccessPermission(t *testing.T) {
+	fixture := setupAgentRouteSecurityFixture(t)
+	common.OptionMapRWMutex.Lock()
+	if common.OptionMap == nil {
+		common.OptionMap = map[string]string{}
+	}
+	previous, hadPrevious := common.OptionMap["HeaderNavModules"]
+	common.OptionMap["HeaderNavModules"] = `{"pricing":{"enabled":true,"requireAuth":true}}`
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		defer common.OptionMapRWMutex.Unlock()
+		if hadPrevious {
+			common.OptionMap["HeaderNavModules"] = previous
+			return
+		}
+		delete(common.OptionMap, "HeaderNavModules")
+	})
+
+	userToken := fixture.roleTokens[common.RoleCommonUser]
+	response := performSecurityRequest(fixture.engine, userToken, "/api/pricing")
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Contains(t, response.Body.String(), `"success":false`)
+
+	require.NoError(t, model.UpdateUserSetting(fixture.commonUser.Id, dto.UserSetting{ModelSquareAccess: true}))
+	response = performSecurityRequest(fixture.engine, userToken, "/api/pricing")
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Contains(t, response.Body.String(), `"success":true`)
+
+	agent := fixture.agentA
+	agent.SetSetting(dto.UserSetting{ModelSquareAccess: true})
+	require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", agent.Id).Update("setting", agent.Setting).Error)
+	response = performSecurityRequest(fixture.engine, fixture.roleTokens[common.RoleAgentUser], "/api/pricing")
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Contains(t, response.Body.String(), `"success":false`)
+
+	response = performSecurityRequest(fixture.engine, fixture.roleTokens[common.RoleAdminUser], "/api/pricing")
+	require.Equal(t, http.StatusOK, response.Code)
+	require.Contains(t, response.Body.String(), `"success":true`)
+}
+
 func TestIntradayUsageRoutesRejectAnonymousRequests(t *testing.T) {
 	engine := newSecurityTestAPIRouter()
 	recorder := httptest.NewRecorder()

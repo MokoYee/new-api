@@ -25,6 +25,7 @@ export type UserPermissions = {
   sidebar_settings?: boolean
   sidebar_modules?: Record<string, unknown>
   analytics_scope?: boolean
+  model_square_access?: boolean
   admin_permissions?: AdminCapabilities
 }
 

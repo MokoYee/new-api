@@ -15,6 +15,7 @@ type UserSetting struct {
 	RecordIpLog                      bool    `json:"record_ip_log,omitempty"`                        // 是否记录请求和错误日志IP
 	SidebarModules                   string  `json:"sidebar_modules,omitempty"`                      // SidebarModules 左侧边栏模块配置
 	AnalyticsScope                   string  `json:"analytics_scope,omitempty"`                      // AnalyticsScope 统计数据范围，仅管理员可配置
+	ModelSquareAccess                bool    `json:"model_square_access,omitempty"`                  // ModelSquareAccess 是否允许访问需要登录的模型广场，仅管理员可配置
 	BillingPreference                string  `json:"billing_preference,omitempty"`                   // BillingPreference 扣费策略（订阅/钱包）
 	Language                         string  `json:"language,omitempty"`                             // Language 用户语言偏好 (zh, en)
 }

@@ -76,7 +76,7 @@ func TestUpdateUserPreservesOptionalCustomFieldsWhenOmitted(t *testing.T) {
 		VideoMaterialRPM:      17,
 		PasswordResetRequired: true,
 	}
-	user.SetSetting(dto.UserSetting{AnalyticsScope: analyticsScopeAll, Language: "zh"})
+	user.SetSetting(dto.UserSetting{AnalyticsScope: analyticsScopeAll, ModelSquareAccess: true, Language: "zh"})
 	require.NoError(t, db.Create(&user).Error)
 
 	recorder, response := performUserUpdate(t, map[string]interface{}{
@@ -95,7 +95,56 @@ func TestUpdateUserPreservesOptionalCustomFieldsWhenOmitted(t *testing.T) {
 	assert.True(t, stored.PasswordResetRequired)
 	assert.Equal(t, 17, stored.VideoMaterialRPM)
 	assert.Equal(t, analyticsScopeAll, stored.GetSetting().AnalyticsScope)
+	assert.True(t, stored.GetSetting().ModelSquareAccess)
 	assert.Equal(t, "zh", stored.GetSetting().Language)
+}
+
+func TestUpdateUserPersistsModelSquareAccess(t *testing.T) {
+	db := setupUserUpdateControllerTestDB(t)
+	user := model.User{
+		Username: "model-square-user", Password: "hashed-password", DisplayName: "Model Square User",
+		Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default",
+	}
+	user.SetSetting(dto.UserSetting{AnalyticsScope: analyticsScopeAll, Language: "zh"})
+	require.NoError(t, db.Create(&user).Error)
+
+	recorder, response := performUserUpdate(t, map[string]interface{}{
+		"id": user.Id, "username": user.Username, "display_name": user.DisplayName,
+		"role": user.Role, "group": user.Group, "model_square_access": true,
+	})
+
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, true, response["success"])
+	var stored model.User
+	require.NoError(t, db.First(&stored, user.Id).Error)
+	assert.True(t, stored.GetSetting().ModelSquareAccess)
+	assert.Equal(t, analyticsScopeAll, stored.GetSetting().AnalyticsScope)
+	assert.Equal(t, "zh", stored.GetSetting().Language)
+
+	recorder, response = performUserUpdate(t, map[string]interface{}{
+		"id": user.Id, "username": user.Username, "display_name": user.DisplayName,
+		"role": user.Role, "group": user.Group, "model_square_access": false,
+	})
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, true, response["success"])
+	require.NoError(t, db.First(&stored, user.Id).Error)
+	assert.False(t, stored.GetSetting().ModelSquareAccess)
+}
+
+func TestUserPermissionsIncludeSanitizedModelSquareAccess(t *testing.T) {
+	setting := dto.UserSetting{AnalyticsScope: analyticsScopeAll, ModelSquareAccess: true, Language: "zh"}
+	settingBytes, err := common.Marshal(setting)
+	require.NoError(t, err)
+
+	permissions := calculateUserPermissions(common.RoleCommonUser, setting)
+	assert.Equal(t, true, permissions["model_square_access"])
+	assert.Equal(t, true, permissions["analytics_scope"])
+	assert.JSONEq(t, `{"gotify_priority":0,"language":"zh"}`, sanitizeUserSettingForSelf(string(settingBytes)))
+
+	agentPermissions := calculateUserPermissions(common.RoleAgentUser, setting)
+	assert.Equal(t, false, agentPermissions["model_square_access"])
+	adminPermissions := calculateUserPermissions(common.RoleAdminUser, dto.UserSetting{})
+	assert.Equal(t, true, adminPermissions["model_square_access"])
 }
 
 func TestUpdateUserPersistsExplicitZeroVideoMaterialRPM(t *testing.T) {

@@ -589,6 +589,36 @@ export function UsersMutateDrawer({
                         </FormItem>
                       )}
                     />
+                    <h4 className='pt-2 text-sm font-medium'>
+                      {t('Model Square')}
+                    </h4>
+                    <FormField
+                      control={form.control}
+                      name='model_square_access'
+                      render={({ field }) => (
+                        <FormItem className='flex items-start gap-3'>
+                          <FormControl>
+                            <Checkbox
+                              checked={Boolean(field.value)}
+                              onCheckedChange={(checked) =>
+                                field.onChange(checked === true)
+                              }
+                            />
+                          </FormControl>
+                          <div className='min-w-0 space-y-1'>
+                            <FormLabel>
+                              {t('Access the model square')}
+                            </FormLabel>
+                            <FormDescription>
+                              {t(
+                                'Allow access to model pricing, capabilities, and performance data when the model square requires sign-in. This does not grant model management permissions.'
+                              )}
+                            </FormDescription>
+                            <FormMessage />
+                          </div>
+                        </FormItem>
+                      )}
+                    />
                   </div>
                 </SideDrawerSection>
               )}

@@ -18,11 +18,22 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { QueryClient } from '@tanstack/react-query'
 
+import { ROLE } from '@/lib/roles'
 import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
+import type { AuthUser } from '@/stores/auth-store'
 
 export type ModuleAccess = { enabled: boolean; requireAuth: boolean }
 
 export type HeaderNavModule = 'rankings' | 'pricing'
+
+export function canAccessModelSquare(user: AuthUser | null | undefined) {
+  return Boolean(
+    user &&
+    (user.role >= ROLE.ADMIN ||
+      (user.role === ROLE.USER &&
+        user.permissions?.model_square_access === true))
+  )
+}
 
 export type HeaderNavModules = {
   home: boolean
