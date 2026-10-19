@@ -177,7 +177,7 @@ func TestHeaderNavModulePublicOrUserAuthRequiresLoginForLegacyDisabledModule(t *
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
-func performModelSquareAccessRequest(t *testing.T, role int, granted bool, authenticated bool) *httptest.ResponseRecorder {
+func performModelSquareAccessRequest(t *testing.T, role int, granted bool, authenticated bool, userStatus int) *httptest.ResponseRecorder {
 	t.Helper()
 
 	previousDB, previousRedis := model.DB, common.RedisEnabled
@@ -189,6 +189,10 @@ func performModelSquareAccessRequest(t *testing.T, role int, granted bool, authe
 	t.Cleanup(func() {
 		model.DB = previousDB
 		common.RedisEnabled = previousRedis
+		sqlDB, err := db.DB()
+		if err == nil {
+			_ = sqlDB.Close()
+		}
 	})
 
 	var accessToken string
@@ -196,7 +200,7 @@ func performModelSquareAccessRequest(t *testing.T, role int, granted bool, authe
 		accessToken = "model-square-access-pat"
 		user := model.User{
 			Username: "model-square-tester", Password: "unused-password-hash", Role: role,
-			Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1,
+			Status: userStatus, Group: "default", AuthVersion: 1,
 		}
 		user.SetAccessToken(accessToken)
 		user.SetSetting(dto.UserSetting{ModelSquareAccess: granted})
@@ -219,14 +223,14 @@ func performModelSquareAccessRequest(t *testing.T, role int, granted bool, authe
 
 func TestModelSquareAccessAuthAlwaysRequiresExplicitAccess(t *testing.T) {
 	withHeaderNavModules(t, `{"pricing":{"enabled":true,"requireAuth":false}}`)
-	recorder := performModelSquareAccessRequest(t, common.RoleGuestUser, false, false)
+	recorder := performModelSquareAccessRequest(t, common.RoleGuestUser, false, false, common.UserStatusEnabled)
 	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 
-	recorder = performModelSquareAccessRequest(t, common.RoleCommonUser, false, true)
+	recorder = performModelSquareAccessRequest(t, common.RoleCommonUser, false, true, common.UserStatusEnabled)
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Contains(t, recorder.Body.String(), `"success":false`)
 
-	recorder = performModelSquareAccessRequest(t, common.RoleCommonUser, true, true)
+	recorder = performModelSquareAccessRequest(t, common.RoleCommonUser, true, true, common.UserStatusEnabled)
 	require.Equal(t, http.StatusOK, recorder.Code)
 	require.Contains(t, recorder.Body.String(), `"success":true`)
 }
@@ -249,12 +253,21 @@ func TestModelSquareAccessAuthEnforcesRestrictedModulePermission(t *testing.T) {
 		{name: "admin", role: common.RoleAdminUser, authenticated: true, status: http.StatusOK, success: `"success":true`},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
-			recorder := performModelSquareAccessRequest(t, testCase.role, testCase.granted, testCase.authenticated)
+			recorder := performModelSquareAccessRequest(t, testCase.role, testCase.granted, testCase.authenticated, common.UserStatusEnabled)
 			require.Equal(t, testCase.status, recorder.Code)
 			if testCase.success != "" {
 				require.Contains(t, recorder.Body.String(), testCase.success)
 			}
 		})
+	}
+}
+
+func TestModelSquareAccessAuthRejectsDisabledPATUsers(t *testing.T) {
+	for _, role := range []int{common.RoleCommonUser, common.RoleAdminUser} {
+		withHeaderNavModules(t, `{"pricing":{"enabled":true,"requireAuth":false}}`)
+		recorder := performModelSquareAccessRequest(t, role, true, true, common.UserStatusDisabled)
+		require.Equal(t, http.StatusUnauthorized, recorder.Code)
+		require.Contains(t, recorder.Body.String(), "AUTH_USER_DISABLED")
 	}
 }
 

@@ -20,6 +20,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useMemo } from 'react'
 
 import { useStatus } from '@/hooks/use-status'
+import { canAccessModelSquare } from '@/lib/nav-modules'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -27,14 +28,24 @@ import { getPricing } from '../api'
 
 export function usePricingData(enabled = true) {
   const { status } = useStatus()
-  const authScope = useAuthStore((state) => state.auth.user?.id ?? 'anonymous')
+  const user = useAuthStore((state) => state.auth.user)
+  const hasAccess = canAccessModelSquare(user)
 
-  const { data, isLoading, error, refetch } = useQuery({
-    queryKey: ['pricing', authScope],
+  const {
+    data: cachedData,
+    isLoading,
+    error,
+    refetch,
+  } = useQuery({
+    queryKey: ['pricing', user?.id ?? 'anonymous'],
     queryFn: async () => requireServerSuccess(await getPricing()),
-    staleTime: 5 * 60 * 1000,
-    enabled,
+    staleTime: 0,
+    refetchOnMount: 'always',
+    retry: false,
+    enabled: enabled && hasAccess,
   })
+  // WARNING: 查询失败后 React Query 仍保留旧 data，不能继续展示已撤销的数据。
+  const data = hasAccess && !error ? cachedData : undefined
 
   // Ensure rates never reach zero to prevent division errors
   const priceRate = useMemo(

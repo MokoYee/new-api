@@ -1789,6 +1789,11 @@ func UpdateUserSetting(c *gin.Context) {
 		AcceptUnsetRatioModel:            req.AcceptUnsetModelRatioModel,
 		RecordIpLog:                      req.RecordIpLog,
 		Language:                         existingSettings.Language,
+		// 个人通知设置不能重置管理员授权或其他独立设置。
+		ModelSquareAccess: existingSettings.ModelSquareAccess,
+		AnalyticsScope:    existingSettings.AnalyticsScope,
+		SidebarModules:    existingSettings.SidebarModules,
+		BillingPreference: existingSettings.BillingPreference,
 	}
 
 	// 如果是webhook类型,添加webhook相关设置

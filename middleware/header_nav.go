@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
@@ -146,6 +147,15 @@ func ModelSquareAccessAuth() gin.HandlerFunc {
 		// user setting for the sentinel user id 0.
 		if c.GetInt("id") <= 0 {
 			UserAuth()(c)
+			return
+		}
+		// 公开展示模式只执行 TryUserAuth，个人访问令牌仍需检查账号状态。
+		if common.GetContextKeyInt(c, constant.ContextKeyUserStatus) != common.UserStatusEnabled {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{
+				"success": false,
+				"code":    "AUTH_USER_DISABLED",
+				"message": common.TranslateMessage(c, i18n.MsgAuthUserBanned),
+			})
 			return
 		}
 		if c.GetInt("role") >= common.RoleAdminUser {

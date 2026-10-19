@@ -21,7 +21,7 @@ import z from 'zod'
 
 import { ModelDetails } from '@/features/pricing/components/model-details'
 import {
-  canAccessModelSquare,
+  getFreshModelSquareAccess,
   getModuleAccessForGuard,
 } from '@/lib/nav-modules'
 import { useAuthStore } from '@/stores/auth-store'
@@ -53,7 +53,7 @@ export const Route = createFileRoute('/pricing/$modelId/')({
         search: { redirect: location.href },
       })
     }
-    if (!canAccessModelSquare(auth.user)) {
+    if (!(await getFreshModelSquareAccess(context.queryClient))) {
       throw redirect({ to: '/' })
     }
   },

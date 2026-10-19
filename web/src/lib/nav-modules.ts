@@ -18,9 +18,11 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import type { QueryClient } from '@tanstack/react-query'
 
+import { getSelf } from '@/lib/api'
 import { ROLE } from '@/lib/roles'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { readCachedStatus, statusQueryOptions } from '@/lib/status-query'
-import type { AuthUser } from '@/stores/auth-store'
+import { useAuthStore, type AuthUser } from '@/stores/auth-store'
 
 export type ModuleAccess = { enabled: boolean; requireAuth: boolean }
 
@@ -33,6 +35,40 @@ export function canAccessModelSquare(user: AuthUser | null | undefined) {
       (user.role === ROLE.USER &&
         user.permissions?.model_square_access === true))
   )
+}
+
+/** 每次进入模型广场都校验服务端权限，避免浏览器中的旧权限继续放行。 */
+export async function getFreshModelSquareAccess(
+  queryClient: QueryClient
+): Promise<boolean> {
+  const { user, session } = useAuthStore.getState().auth
+  if (!user) return false
+
+  try {
+    const response = requireServerSuccess(await getSelf())
+    const current = useAuthStore.getState().auth
+    // WARNING: 请求期间切换账号或会话时，不能把旧响应写回新会话。
+    if (current.user?.id !== user.id || current.session?.sid !== session?.sid) {
+      return false
+    }
+    const freshUser: AuthUser | undefined = response.data
+    if (freshUser?.id === user.id) {
+      current.setUser(freshUser)
+      if (canAccessModelSquare(freshUser)) return true
+    }
+  } catch {
+    // 校验失败时拒绝进入，并移除历史数据；下一次进入仍可重新校验。
+  }
+
+  const filter = {
+    predicate: (query: { queryKey: readonly unknown[] }) =>
+      ['pricing', 'perf-metrics', 'perf-metrics-summary'].includes(
+        String(query.queryKey[0])
+      ),
+  }
+  await queryClient.cancelQueries(filter)
+  queryClient.removeQueries(filter)
+  return false
 }
 
 export type HeaderNavModules = {

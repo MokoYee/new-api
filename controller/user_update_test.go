@@ -131,6 +131,47 @@ func TestUpdateUserPersistsModelSquareAccess(t *testing.T) {
 	assert.False(t, stored.GetSetting().ModelSquareAccess)
 }
 
+func TestUpdateUserSettingPreservesManagedPermissions(t *testing.T) {
+	for _, granted := range []bool{false, true} {
+		t.Run(fmt.Sprintf("granted=%t", granted), func(t *testing.T) {
+			db := setupUserUpdateControllerTestDB(t)
+			user := model.User{Username: "settings-user", Role: common.RoleCommonUser, Status: common.UserStatusEnabled}
+			user.SetSetting(dto.UserSetting{
+				ModelSquareAccess: granted, AnalyticsScope: analyticsScopeAll,
+				SidebarModules: `{"console":true}`, BillingPreference: "wallet_only", Language: "zh",
+			})
+			require.NoError(t, db.Create(&user).Error)
+			// 自助接口不得接受伪造的管理员授权，也不能清除已授予的权限。
+			body, err := common.Marshal(map[string]any{
+				"notify_type": dto.NotifyTypeEmail, "quota_warning_threshold": 1,
+				"model_square_access": !granted, "analytics_scope": "",
+			})
+			require.NoError(t, err)
+			recorder := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(recorder)
+			ctx.Request = httptest.NewRequest(http.MethodPut, "/api/user/setting", bytes.NewReader(body))
+			ctx.Request.Header.Set("Content-Type", "application/json")
+			ctx.Set("id", user.Id)
+
+			UpdateUserSetting(ctx)
+
+			var response map[string]any
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			require.Equal(t, true, response["success"])
+			var stored model.User
+			require.NoError(t, db.First(&stored, user.Id).Error)
+			settings := stored.GetSetting()
+			assert.Equal(t, granted, settings.ModelSquareAccess)
+			assert.Equal(t, analyticsScopeAll, settings.AnalyticsScope)
+			assert.Equal(t, `{"console":true}`, settings.SidebarModules)
+			assert.Equal(t, "wallet_only", settings.BillingPreference)
+			assert.Equal(t, "zh", settings.Language)
+			assert.Equal(t, dto.NotifyTypeEmail, settings.NotifyType)
+			assert.Equal(t, float64(1), settings.QuotaWarningThreshold)
+		})
+	}
+}
+
 func TestUserPermissionsIncludeSanitizedModelSquareAccess(t *testing.T) {
 	setting := dto.UserSetting{AnalyticsScope: analyticsScopeAll, ModelSquareAccess: true, Language: "zh"}
 	settingBytes, err := common.Marshal(setting)
