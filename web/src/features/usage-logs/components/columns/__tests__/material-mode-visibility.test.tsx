@@ -54,7 +54,10 @@ const { act } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { createInstance } = await import('i18next')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
+const { flexRender, getCoreRowModel, useReactTable } =
+  await import('@tanstack/react-table')
 const { useMaterialLogsColumns } = await import('../material-logs-columns')
+const { UsageLogsProvider } = await import('../../usage-logs-provider')
 
 const i18n = createInstance()
 await i18n.use(initReactI18next).init({
@@ -70,6 +73,38 @@ function MaterialColumnIds() {
   })
 
   return <output>{columnIds.join(',')}</output>
+}
+
+function MaterialChannelPreview() {
+  const columns = useMaterialLogsColumns()
+  const table = useReactTable({
+    data: [
+      {
+        request_id: 'req-ambiguous',
+        created_at: 1,
+        user_id: 1,
+        token_id: 1,
+        channel_id: 0,
+        channel_name: 'DX Seedance, Ark Seedance',
+        action: 'CreateAsset',
+        method: 'POST',
+        path: '/api/v3/',
+        status_code: 409,
+        outcome: 'failure' as const,
+        duration_ms: 1,
+      },
+    ],
+    columns,
+    getCoreRowModel: getCoreRowModel(),
+  })
+  const channelCell = table
+    .getRowModel()
+    .rows[0]
+    ?.getVisibleCells()
+    .find((cell) => cell.column.id === 'channel_id')
+  return channelCell
+    ? flexRender(channelCell.column.columnDef.cell, channelCell.getContext())
+    : null
 }
 
 describe('material log mode visibility', () => {
@@ -92,6 +127,28 @@ describe('material log mode visibility', () => {
 
     const columnIds = container.textContent?.split(',') ?? []
     assert.equal(columnIds.includes('mode'), false)
+
+    await act(async () => root.unmount())
+    container.remove()
+  })
+
+  test('shows candidate channel names when no channel was selected', async () => {
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+
+    await act(async () => {
+      root.render(
+        <I18nextProvider i18n={i18n}>
+          <UsageLogsProvider>
+            <MaterialChannelPreview />
+          </UsageLogsProvider>
+        </I18nextProvider>
+      )
+    })
+
+    assert.match(container.textContent ?? '', /DX Seedance, Ark Seedance/)
+    assert.equal(container.textContent?.includes('-'), false)
 
     await act(async () => root.unmount())
     container.remove()

@@ -2585,6 +2585,7 @@
     "General": "常規",
     "General Settings": "通用設定",
     "Generate": "產生",
+    "Generate 3D models through {{provider}}": "透過 {{provider}} 生成 3D 模型",
     "Generate and manage your API access token": "生成和管理您的 API 存取令牌",
     "Generate Doubao Seedance videos through Volcengine Ark": "透過火山方舟接入豆包 Seedance 影片生成",
     "Generate Lyrics": "生成歌詞",

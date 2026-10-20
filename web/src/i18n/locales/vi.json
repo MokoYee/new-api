@@ -2585,6 +2585,7 @@
     "General": "Chung",
     "General Settings": "General settings",
     "Generate": "Tạo",
+    "Generate 3D models through {{provider}}": "Tạo mô hình 3D qua {{provider}}",
     "Generate and manage your API access token": "Tạo và quản lý mã thông báo truy cập API của bạn",
     "Generate Doubao Seedance videos through Volcengine Ark": "Tạo video Doubao Seedance qua Volcengine Ark",
     "Generate Lyrics": "Tạo lời bài hát",

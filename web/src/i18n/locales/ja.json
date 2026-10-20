@@ -2585,6 +2585,7 @@
     "General": "一般",
     "General Settings": "一般設定",
     "Generate": "生成",
+    "Generate 3D models through {{provider}}": "{{provider}} で 3D モデルを生成",
     "Generate and manage your API access token": "API アクセス トークンを生成および管理",
     "Generate Doubao Seedance videos through Volcengine Ark": "Volcengine Ark 経由で Doubao Seedance の動画生成に接続",
     "Generate Lyrics": "歌詞を生成",

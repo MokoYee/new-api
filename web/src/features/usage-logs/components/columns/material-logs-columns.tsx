@@ -68,6 +68,16 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
           return <span className='text-muted-foreground text-sm'>••••</span>
         }
         if (row.original.channel_id <= 0) {
+          if (row.original.channel_name) {
+            return (
+              <span
+                className='text-muted-foreground max-w-40 truncate text-xs'
+                title={row.original.channel_name}
+              >
+                {row.original.channel_name}
+              </span>
+            )
+          }
           return <span className='text-muted-foreground/60 text-xs'>-</span>
         }
         return (

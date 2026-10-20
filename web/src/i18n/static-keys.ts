@@ -82,6 +82,7 @@ export const STATIC_I18N_KEYS = [
   'Flexible integration',
   'Connect to model services through a Sub2API gateway',
   'Connect to model services from another New API instance',
+  'Generate 3D models through {{provider}}',
 
   'Price per image',
   'Per image',

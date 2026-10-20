@@ -176,13 +176,13 @@ export const CHANNEL_PROVIDER_PRESENTATION: Partial<
   60: {
     descriptionKey: 'Connect to model services from another New API instance',
   },
+  1004: { descriptionKey: 'Generate 3D models through {{provider}}' },
 } satisfies Record<
   Exclude<
     keyof typeof CHANNEL_TYPES,
     | 0
     | typeof CHANNEL_TYPE_TASK_PLUGIN
     | 1003
-    | 1004
     | 10001
     | 10020
     | 10021
