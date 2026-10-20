@@ -22,10 +22,10 @@ func TestNormalizeVideoTaskCallbackURLAllowsOptionalEmptyValue(t *testing.T) {
 
 func TestNormalizeVideoTaskCallbackURLRejectsUnsafeValues(t *testing.T) {
 	for _, value := range []string{
-		"http://example.com/callback",
 		"https://user:pass@example.com/callback",
 		"https://example.com/callback#fragment",
 		"https://127.0.0.1/callback",
+		"http://127.0.0.1/callback",
 		"https://example.com/" + strings.Repeat("a", 2048),
 	} {
 		_, err := NormalizeVideoTaskCallbackURL(value)
@@ -33,10 +33,16 @@ func TestNormalizeVideoTaskCallbackURLRejectsUnsafeValues(t *testing.T) {
 	}
 }
 
+func TestNormalizeVideoTaskCallbackURLAllowsHTTPDomain(t *testing.T) {
+	value, err := NormalizeVideoTaskCallbackURL("http://example.com/callback")
+	require.NoError(t, err)
+	assert.Equal(t, "http://example.com/callback", value)
+}
+
 func TestDeliverTaskCallbackRetriesAtMostThreeTimes(t *testing.T) {
 	truncate(t)
 	var requests atomic.Int32
-	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodPost, r.Method)
 		assert.Equal(t, "application/json", r.Header.Get("Content-Type"))
 		if requests.Add(1) < model.TaskCallbackMaxAttempts {
@@ -47,10 +53,11 @@ func TestDeliverTaskCallbackRetriesAtMostThreeTimes(t *testing.T) {
 	}))
 	defer server.Close()
 
+	callbackURL := strings.Replace(server.URL, "127.0.0.1", "localhost", 1)
 	task := &model.Task{
 		TaskID:                "cgt-callback-retry",
 		Status:                model.TaskStatusSuccess,
-		CallbackURL:           server.URL,
+		CallbackURL:           callbackURL,
 		CallbackPendingStatus: "succeeded",
 	}
 	require.NoError(t, model.DB.Create(task).Error)
@@ -63,7 +70,7 @@ func TestDeliverTaskCallbackRetriesAtMostThreeTimes(t *testing.T) {
 	}
 	httpClient = server.Client()
 	ssrfProtectedHTTPClient = server.Client()
-	parsedServerURL, err := url.Parse(server.URL)
+	parsedServerURL, err := url.Parse(callbackURL)
 	require.NoError(t, err)
 	fetchSetting := system_setting.GetFetchSetting()
 	originalFetchSetting := *fetchSetting
