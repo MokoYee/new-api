@@ -1282,26 +1282,37 @@ func TestUnifiedVVDanceUsesArkGroupAndFixedChannel(t *testing.T) {
 	require.Equal(t, []string{"CreateAssetGroup", "CreateAsset", "GetAsset", "DeleteAsset", "DeleteAssetGroup"}, requestActions)
 }
 
-func TestSelectUnifiedVideoMaterialChannelRejectsAmbiguousAndMultiKey(t *testing.T) {
+func TestSelectUnifiedVideoMaterialChannelUsesPriorityAndLargestID(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	defer server.Close()
 	insertUnifiedTurboChannel(t, 1, server.URL, "default", false)
 	insertVVDanceAssetTestChannel(t, 2, server.URL, "default", common.ChannelStatusEnabled)
+	insertUnifiedTurboChannel(t, 269, server.URL, "default", false)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 269).Update("name", "retired-dx").Error)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 269).Update("status", common.ChannelStatusManuallyDisabled).Error)
 	statusCodeMapping := `{"502":{"code":"429","keywords":["QuotaWriteQPMExceeded"]}}`
 	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("status_code_mapping", statusCodeMapping).Error)
 	ctx := newUnifiedVideoMaterialTestContext(t, 8, "default")
+	ctx.Set("channel_id", 269)
+	ctx.Set("channel_name", "retired-dx")
+	ctx.Set("video_material_provider", model.VideoAssetProviderVVDance)
+	common.SetContextKey(ctx, constant.ContextKeyChannelStatusCodeMapping, "stale-mapping")
 
-	channel, _, materialErr := SelectUnifiedVideoMaterialChannel(ctx)
-	require.Nil(t, channel)
-	require.NotNil(t, materialErr)
-	assert.Equal(t, "asset_channel_ambiguous", materialErr.Code)
-	assert.NotContains(t, materialErr.Message, "Turbo")
-	assert.NotContains(t, materialErr.Message, "VVDance")
-	selectedTaskChannel, _, _, taskSelectionErr := SelectUnifiedVideoTaskChannel(ctx, "")
-	require.Nil(t, selectedTaskChannel)
-	require.NotNil(t, taskSelectionErr)
-	assert.Equal(t, "asset_channel_ambiguous", taskSelectionErr.Code, "任务修复不能沿用新资源选路规则并静默迁移")
+	channel, adapter, materialErr := SelectUnifiedVideoMaterialChannel(ctx)
+	require.Nil(t, materialErr)
+	require.NotNil(t, channel)
+	assert.Equal(t, 2, channel.Id, "优先级相同时选最大可用渠道 ID，不能选禁用的 269")
+	assert.Equal(t, 2, ctx.GetInt("channel_id"))
+	assert.Equal(t, "channel-2", ctx.GetString("channel_name"))
+	assert.Equal(t, adapter.Provider(), ctx.GetString("video_material_provider"))
+	assert.Empty(t, common.GetContextKeyString(ctx, constant.ContextKeyChannelStatusCodeMapping))
+
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("priority", 100).Error)
+	channel, _, materialErr = SelectUnifiedVideoMaterialChannel(ctx)
+	require.Nil(t, materialErr)
+	require.Equal(t, 1, channel.Id, "高优先级胜过大渠道 ID")
+	assert.Equal(t, "turbo-material", ctx.GetString("channel_name"))
 
 	ctx.Set(string(constant.ContextKeyTokenSpecificChannelId), "1")
 	channel, _, materialErr = SelectUnifiedVideoMaterialChannel(ctx)
@@ -1357,7 +1368,7 @@ func TestSelectUnifiedVideoMaterialChannelRejectsUnconfiguredRequestRegion(t *te
 	assert.Equal(t, http.StatusBadRequest, materialErr.StatusCode)
 }
 
-func TestUnifiedVideoMaterialCreateRejectsDifferentPhysicalLibraries(t *testing.T) {
+func TestUnifiedVideoMaterialCreateSelectsOneOfDifferentPhysicalLibraries(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -1369,16 +1380,20 @@ func TestUnifiedVideoMaterialCreateRejectsDifferentPhysicalLibraries(t *testing.
 	defer second.Close()
 	insertUnifiedTurboChannel(t, 41, first.URL, "default", false)
 	insertUnifiedTurboChannel(t, 42, second.URL, "default", false)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 42).Update("name", "turbo-material-42").Error)
 	ctx := newUnifiedVideoMaterialTestContext(t, 902, "default")
+	ctx.Set("channel_id", 269)
+	ctx.Set("channel_name", "retired-dx")
+	ctx.Set("video_material_provider", model.VideoAssetProviderTurboVideo)
 
 	candidates, materialErr := selectUnifiedVideoMaterialCreateCandidates(ctx, "")
 
-	assert.Nil(t, candidates)
-	require.NotNil(t, materialErr)
-	assert.Equal(t, "asset_channel_ambiguous", materialErr.Code)
-	assert.NotContains(t, materialErr.Message, first.URL)
-	assert.NotContains(t, materialErr.Message, second.URL)
-	assert.NotContains(t, materialErr.Message, "upstream-key")
+	require.Nil(t, materialErr)
+	require.Len(t, candidates, 1)
+	assert.Equal(t, 42, candidates[0].channel.Id)
+	assert.Equal(t, 42, ctx.GetInt("channel_id"))
+	assert.Equal(t, "turbo-material-42", ctx.GetString("channel_name"))
+	assert.Equal(t, model.VideoAssetProviderTurboVideo, ctx.GetString("video_material_provider"))
 }
 
 func TestUnifiedVideoMaterialCreateAssetWithGroupKeepsPersistedChannel(t *testing.T) {

@@ -145,7 +145,14 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	provider := sourceProvider
 	allowedGroup := ""
 	var sourceBindingErr *dto.TaskError
-	if !requiresTaskTransfer && sameSourceBinding {
+	if officialVideoTask {
+		// 统一请求先按模型选路，源素材只决定是否需要目标库快照，不能覆盖正常渠道选择。
+		selectedChannel, selectedProvider, selectedGroup, selectionErr := service.SelectUnifiedVideoTaskChannel(c, info.OriginModelName)
+		if selectionErr != nil {
+			return service.TaskErrorWrapperLocal(selectionErr, selectionErr.Code, selectionErr.StatusCode)
+		}
+		channel, provider, allowedGroup = selectedChannel, selectedProvider, selectedGroup
+	} else if !requiresTaskTransfer && sameSourceBinding {
 		channel, err = model.GetChannelById(sourceChannelID, true)
 		switch {
 		case err != nil:
@@ -183,19 +190,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	}
 
 	if channel == nil {
-		if !officialVideoTask {
-			return sourceBindingErr
-		}
-		selectedChannel, selectedProvider, selectedGroup, selectionErr := service.SelectUnifiedVideoTaskChannel(c, info.OriginModelName)
-		if selectionErr != nil {
-			if sourceBindingErr != nil && selectionErr.Code != "asset_channel_ambiguous" {
-				return sourceBindingErr
-			}
-			return service.TaskErrorWrapperLocal(selectionErr, selectionErr.Code, selectionErr.StatusCode)
-		}
-		channel = selectedChannel
-		provider = selectedProvider
-		allowedGroup = selectedGroup
+		return sourceBindingErr
 	}
 	if !service.TokenCanUseModel(c, info.OriginModelName) {
 		return service.TaskErrorWrapperLocal(fmt.Errorf("token is not allowed to use model %s", info.OriginModelName), "model_forbidden", http.StatusForbidden)

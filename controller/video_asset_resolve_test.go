@@ -20,9 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
-	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func setupVideoAssetResolveTestDB(t *testing.T) {
@@ -36,11 +34,15 @@ func setupVideoAssetResolveTestDB(t *testing.T) {
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	originalDB := model.DB
 	originalLOGDB := model.LOG_DB
+	originalMaster, originalSQLitePath := common.IsMasterNode, common.SQLitePath
 
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
-	require.NoError(t, err)
-	model.DB = db
+	// 使用启动入口初始化保留列名，普通路由查询不能依赖其他测试提前初始化全局状态。
+	common.IsMasterNode, common.SQLitePath = false, dsn
+	t.Setenv("SQL_DSN", "local")
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitDB())
+	db := model.DB
 	model.LOG_DB = db
 	require.NoError(t, db.AutoMigrate(
 		&model.Channel{}, &model.Ability{}, &model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{},
@@ -58,6 +60,7 @@ func setupVideoAssetResolveTestDB(t *testing.T) {
 		common.SetDatabaseTypes(originalMainDatabaseType, originalLogDatabaseType)
 		model.DB = originalDB
 		model.LOG_DB = originalLOGDB
+		common.IsMasterNode, common.SQLitePath = originalMaster, originalSQLitePath
 	})
 }
 
@@ -880,7 +883,7 @@ func TestResolveVideoAssetsForTaskRejectsDifferentChannels(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
 }
 
-func TestResolveVideoAssetsForTaskRejectsDifferentProviders(t *testing.T) {
+func TestLegacyVideoTaskRejectsDifferentProviders(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 
 	const modelName = "seedance-video"
@@ -918,7 +921,6 @@ func TestResolveVideoAssetsForTaskRejectsDifferentProviders(t *testing.T) {
 			{"type":"image_url","image_url":{"url":"asset://asset-vvdance"}}
 		]
 	}`)
-	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
 
 	taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
 
@@ -953,8 +955,7 @@ func TestResolveVideoAssetsForTaskRejectsChangedProvider(t *testing.T) {
 
 	require.NotNil(t, taskErr)
 	require.Equal(t, "asset_channel_unavailable", taskErr.Code)
-	require.Equal(t, http.StatusConflict, taskErr.StatusCode)
-	require.Contains(t, taskErr.Message, "upload the asset again")
+	require.Equal(t, http.StatusServiceUnavailable, taskErr.StatusCode)
 	require.NotContains(t, taskErr.Message, "10")
 }
 
@@ -1015,8 +1016,7 @@ func TestResolveVideoAssetsForTaskRejectsMultiKeyChannel(t *testing.T) {
 
 	require.NotNil(t, taskErr)
 	require.Equal(t, "asset_channel_unavailable", taskErr.Code)
-	require.Equal(t, http.StatusConflict, taskErr.StatusCode)
-	require.Contains(t, taskErr.Message, "upload the asset again")
+	require.Equal(t, http.StatusServiceUnavailable, taskErr.StatusCode)
 	require.NotContains(t, taskErr.Message, "10")
 }
 

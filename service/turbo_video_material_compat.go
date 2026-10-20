@@ -345,7 +345,7 @@ func recreateTurboVideoCompatibleAsset(c *gin.Context, publicAssetID string) (*V
 	if record.Group != nil {
 		record.Group, channel, adapter, materialErr = loadOrRebindTurboVideoCompatibleGroupChannel(c, record.Group)
 	} else {
-		channel, adapter, _, materialErr = selectUnifiedVideoMaterialChannel(c, "", "")
+		channel, adapter, _, materialErr = selectUnifiedVideoMaterialChannel(c, "")
 	}
 	if materialErr != nil {
 		return turboVideoCompatibleMaterialError(materialErr)

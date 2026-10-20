@@ -32,6 +32,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
@@ -40,6 +41,236 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// TestUnifiedVideoMultiChannelRouting 验证两个统一入口都先按模型路由，再复用目标素材快照。
+func TestUnifiedVideoMultiChannelRouting(t *testing.T) {
+	for _, path := range []string{relayconstant.OfficialVideoTaskPath, relayconstant.VolcArkVideoTaskPath} {
+		t.Run(path, func(t *testing.T) {
+			setupVideoAssetResolveTestDB(t)
+			const baseModel, miniModel, fastModel = "doubao-seedance-2-0", "doubao-seedance-2-0-mini", "doubao-seedance-2-0-fast"
+			const channelA, channelB = 269, 279
+			var groupCreatesA, groupCreatesB, assetCreatesA, assetCreatesB atomic.Int32
+			client, err := service.GetHttpClientWithProxy("")
+			require.NoError(t, err)
+			previousTransport := client.Transport
+			client.Transport = videoMaterialTestTransport(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				suffix := "a"
+				if r.URL.Host == "b.material.example.com" {
+					suffix = "b"
+				}
+				switch r.URL.Query().Get("Action") {
+				case "CreateAssetGroup":
+					if suffix == "a" {
+						groupCreatesA.Add(1)
+					} else {
+						groupCreatesB.Add(1)
+					}
+					_, _ = fmt.Fprintf(w, `{"Result":{"Id":"group-%s"}}`, suffix)
+				case "CreateAsset":
+					var request dto.VolcArkCreateAssetRequest
+					require.NoError(t, common.DecodeJson(r.Body, &request))
+					assert.Equal(t, "group-"+suffix, request.GroupID)
+					if suffix == "a" {
+						assetCreatesA.Add(1)
+					} else {
+						assetCreatesB.Add(1)
+					}
+					_, _ = fmt.Fprintf(w, `{"Result":{"Id":"upstream-%s"}}`, suffix)
+				case "GetAsset":
+					_, _ = fmt.Fprintf(w, `{"Result":{"Id":"upstream-%s","Status":"Active"}}`, suffix)
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			t.Cleanup(func() { client.Transport = previousTransport })
+			for _, ch := range []struct {
+				id, kind int
+				priority int64
+				host     string
+			}{{channelA, constant.ChannelTypeDXSeedance, 100, "a.material.example.com"}, {channelB, constant.ChannelTypeSeedanceBearer, 99, "b.material.example.com"}} {
+				insertVideoAssetResolveChannel(t, ch.id, "default", baseModel)
+				baseURL := "https://" + ch.host
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", ch.id).Updates(map[string]any{
+					"type": ch.kind, "base_url": baseURL, "priority": ch.priority,
+					"setting": `{"asset_base_url":"` + baseURL + `"}`, "models": baseModel,
+				}).Error)
+				require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", ch.id).Update("priority", ch.priority).Error)
+			}
+			for _, modelName := range []string{miniModel, fastModel} {
+				require.NoError(t, model.DB.Create(&model.Ability{Group: "default", Model: modelName, ChannelId: channelB, Enabled: true, Priority: common.GetPointer(int64(99))}).Error)
+			}
+			createCtx := newVideoAssetResolveContext(t, `{}`)
+			createCtx.Request.Header.Set("Idempotency-Key", "default-library")
+			group, materialErr := service.CreateUnifiedVideoAssetGroup(createCtx, dto.VolcArkCreateAssetGroupRequest{Name: "reference"})
+			require.Nil(t, materialErr)
+			assert.Equal(t, channelA, group.ChannelID)
+			common.SetContextKey(createCtx, constant.ContextKeyUserQuota, 1)
+			record, materialErr := service.CreateUnifiedVideoAsset(createCtx, dto.VolcArkCreateAssetRequest{GroupID: group.PublicGroupID, URL: "https://cdn.example.com/reference.png", AssetType: "Image"})
+			require.Nil(t, materialErr)
+			assert.Equal(t, channelA, record.Asset.ChannelID)
+
+			for _, tc := range []struct {
+				model   string
+				channel int
+				suffix  string
+			}{{baseModel, channelA, "a"}, {miniModel, channelB, "b"}, {fastModel, channelB, "b"}, {miniModel, channelB, "b"}, {baseModel, channelA, "a"}} {
+				ctx := newVideoAssetResolveContext(t, fmt.Sprintf(`{"model":%q,"content":[{"type":"image_url","image_url":{"url":%q}}]}`, tc.model, record.Asset.PublicAssetURL()))
+				ctx.Request.URL.Path = path
+				middleware.Distribute()(ctx)
+				require.False(t, ctx.IsAborted())
+				assert.Equal(t, tc.channel, common.GetContextKeyInt(ctx, constant.ContextKeyChannelId))
+				info := &relaycommon.RelayInfo{OriginModelName: tc.model}
+				require.Nil(t, resolveVideoAssetsForTask(ctx, info))
+				locked, ok := info.LockedChannel.(*model.Channel)
+				require.True(t, ok)
+				assert.Equal(t, tc.channel, locked.Id)
+				assert.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://upstream-"+tc.suffix)
+			}
+			assert.EqualValues(t, 1, groupCreatesA.Load())
+			assert.EqualValues(t, 1, groupCreatesB.Load())
+			assert.EqualValues(t, 1, assetCreatesA.Load())
+			assert.EqualValues(t, 1, assetCreatesB.Load(), "mini 和 fast 共用 B 快照，不能重复上传")
+			stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, record.Asset.PublicAssetID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, channelA, stored.ChannelID)
+			assert.Equal(t, "upstream-a", stored.UpstreamAssetID)
+
+			// 混合引用时，目标库已有的素材直接使用，A 素材继续复用刚创建的 B 快照。
+			require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+				PublicAssetID: "asset-primary-b", UserID: 7, TokenID: 8, ChannelID: channelB,
+				Provider: model.VideoAssetProviderSeedanceBearer, Status: model.VideoAssetStatusCompleted,
+				UpstreamAssetID: "upstream-b", UpstreamAssetURL: "asset://upstream-b", AssetType: "Image",
+			}))
+			mixedCtx := newVideoAssetResolveContext(t, fmt.Sprintf(`{"model":%q,"content":[{"type":"image_url","image_url":{"url":%q}},{"type":"image_url","image_url":{"url":"asset://asset-primary-b"}}]}`, miniModel, record.Asset.PublicAssetURL()))
+			mixedCtx.Request.URL.Path = path
+			middleware.Distribute()(mixedCtx)
+			require.False(t, mixedCtx.IsAborted())
+			require.Nil(t, resolveVideoAssetsForTask(mixedCtx, &relaycommon.RelayInfo{OriginModelName: miniModel}))
+			assert.Equal(t, 2, strings.Count(readVideoAssetResolveBody(t, mixedCtx), "asset://upstream-b"))
+			assert.EqualValues(t, 1, assetCreatesB.Load())
+
+			// 新资源提高优先级后，存量 A 素材不能将正常模型路由强行拉回 A。
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelB).Update("priority", 101).Error)
+			require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", channelB).Update("priority", 101).Error)
+			ctx := newVideoAssetResolveContext(t, fmt.Sprintf(`{"model":%q,"content":[{"type":"image_url","image_url":{"url":%q}}]}`, baseModel, record.Asset.PublicAssetURL()))
+			ctx.Request.URL.Path = path
+			middleware.Distribute()(ctx)
+			require.False(t, ctx.IsAborted())
+			info := &relaycommon.RelayInfo{OriginModelName: baseModel}
+			require.Nil(t, resolveVideoAssetsForTask(ctx, info))
+			assert.Equal(t, channelB, info.LockedChannel.(*model.Channel).Id)
+			assert.EqualValues(t, 1, assetCreatesB.Load())
+
+			// 同一幂等创建重放仍返回原渠道素材组，不能因为默认库已变而重新建组。
+			replayCtx := newVideoAssetResolveContext(t, `{}`)
+			replayCtx.Request.Header.Set("Idempotency-Key", "default-library")
+			replayed, materialErr := service.CreateUnifiedVideoAssetGroup(replayCtx, dto.VolcArkCreateAssetGroupRequest{Name: "reference"})
+			require.Nil(t, materialErr)
+			assert.Equal(t, group.PublicGroupID, replayed.PublicGroupID)
+			assert.Equal(t, channelA, replayed.ChannelID)
+			assert.EqualValues(t, 1, groupCreatesA.Load())
+			assert.EqualValues(t, 1, groupCreatesB.Load())
+
+			// 同优先级只影响默认素材库的 ID 规则，不能推翻视频分发层的权重或亲和选择。
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelA).Update("priority", 101).Error)
+			require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", channelA).Update("priority", 101).Error)
+			selected, err := model.GetChannelById(channelA, true)
+			require.NoError(t, err)
+			selectedCtx := newVideoAssetResolveContext(t, fmt.Sprintf(`{"model":%q,"content":[{"type":"image_url","image_url":{"url":%q}}]}`, baseModel, record.Asset.PublicAssetURL()))
+			selectedCtx.Request.URL.Path = path
+			require.Nil(t, middleware.SetupContextForSelectedChannel(selectedCtx, selected, baseModel))
+			selectedInfo := &relaycommon.RelayInfo{OriginModelName: baseModel}
+			require.Nil(t, resolveVideoAssetsForTask(selectedCtx, selectedInfo))
+			assert.Equal(t, channelA, selectedInfo.LockedChannel.(*model.Channel).Id)
+		})
+	}
+}
+
+// TestUnifiedVideoTaskRouteConstraints 防止素材重传绕过选中渠道的权限和可用性限制。
+func TestUnifiedVideoTaskRouteConstraints(t *testing.T) {
+	for _, tc := range []struct {
+		name, field string
+		value       any
+		fixed       string
+	}{
+		{name: "disabled", field: "status", value: common.ChannelStatusManuallyDisabled},
+		{name: "multi_key", field: "channel_info", value: model.ChannelInfo{IsMultiKey: true}},
+		{name: "other_group", field: "group", value: "vip"},
+		{name: "unsupported_adapter", field: "type", value: constant.ChannelTypeGenericVideo},
+		{name: "fixed_channel_conflict", fixed: "999"},
+		{name: "fixed_channel_invalid", fixed: "invalid"},
+		{name: "model_disabled", field: "ability", value: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupVideoAssetResolveTestDB(t)
+			const modelName = "doubao-seedance-2-0"
+			insertVideoAssetResolveChannel(t, 279, "default", modelName)
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 279).Updates(map[string]any{
+				"type": constant.ChannelTypeSeedanceBearer, "base_url": "https://target.example.com",
+			}).Error)
+			if tc.field == "ability" {
+				require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", 279).Update("enabled", tc.value).Error)
+			} else if tc.field != "" {
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 279).Update(tc.field, tc.value).Error)
+			}
+			require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+				PublicAssetID: "asset-route-guard", UserID: 7, TokenID: 8, ChannelID: 279,
+				Provider: model.VideoAssetProviderSeedanceBearer, Status: model.VideoAssetStatusCompleted,
+				UpstreamAssetID: "source-upstream", SourceURL: "https://cdn.example.com/reference.png",
+			}))
+			ctx := newVideoAssetResolveContext(t, `{"model":"`+modelName+`","content":[{"type":"image_url","image_url":{"url":"asset://asset-route-guard"}}]}`)
+			ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+			common.SetContextKey(ctx, constant.ContextKeyChannelId, 279)
+			if tc.fixed != "" {
+				ctx.Set(string(constant.ContextKeyTokenSpecificChannelId), tc.fixed)
+			}
+			info := &relaycommon.RelayInfo{OriginModelName: modelName}
+			taskErr := resolveVideoAssetsForTask(ctx, info)
+			require.NotNil(t, taskErr)
+			assert.Equal(t, "asset_channel_unavailable", taskErr.Code)
+			assert.Nil(t, info.TaskRelayInfo)
+		})
+	}
+}
+
+// TestUnifiedVideoTaskRequiresVerifiedTargetGroup 禁止跨渠道时将真人认证组当作普通素材组重建。
+func TestUnifiedVideoTaskRequiresVerifiedTargetGroup(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	const modelName = "doubao-seedance-2-0-mini"
+	insertVideoAssetResolveChannel(t, 279, "default", modelName)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 279).Updates(map[string]any{
+		"type": constant.ChannelTypeSeedanceBearer, "base_url": "https://target.example.com",
+	}).Error)
+	group := &model.VideoAssetGroup{
+		PublicGroupID: "group-verified-source", UserID: 7, TokenID: 8, ChannelID: 269,
+		Provider: model.VideoAssetProviderDXSeedance, UpstreamGroupID: "verified-source",
+		GroupType: model.VideoAssetGroupTypeLivenessFace, Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	require.NoError(t, model.InsertVideoAssetForActiveGroup(group, &model.VideoAsset{
+		PublicAssetID: "asset-verified-source", UserID: 7, TokenID: 8, GroupID: group.ID, ChannelID: 269,
+		Provider: model.VideoAssetProviderDXSeedance, Status: model.VideoAssetStatusCompleted,
+		UpstreamAssetID: "verified-asset", AssetType: "Image", SourceURL: "https://cdn.example.com/reference.png",
+	}))
+	client, err := service.GetHttpClientWithProxy("")
+	require.NoError(t, err)
+	previousTransport := client.Transport
+	var upstreamCalls atomic.Int32
+	client.Transport = videoMaterialTestTransport(func(w http.ResponseWriter, r *http.Request) {
+		upstreamCalls.Add(1)
+		http.NotFound(w, r)
+	})
+	t.Cleanup(func() { client.Transport = previousTransport })
+	ctx := newVideoAssetResolveContext(t, `{"model":"`+modelName+`","content":[{"type":"image_url","image_url":{"url":"asset://asset-verified-source"}}]}`)
+	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+	common.SetContextKey(ctx, constant.ContextKeyChannelId, 279)
+	taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "asset_group_transfer_unsupported", taskErr.Code)
+	assert.Zero(t, upstreamCalls.Load())
+}
 
 // videoMaterialTestTransport 在内存中模拟完整上游 HTTP协议，测试不依赖本机监听端口。
 type videoMaterialTestTransport http.HandlerFunc

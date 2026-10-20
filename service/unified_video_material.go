@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -273,111 +274,98 @@ type unifiedVideoMaterialChannelCandidate struct {
 }
 
 func SelectUnifiedVideoMaterialChannel(c *gin.Context) (*model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {
-	channel, adapter, _, materialErr := selectUnifiedVideoMaterialChannel(c, "", "")
+	channel, adapter, _, materialErr := selectUnifiedVideoMaterialChannel(c, "")
 	return channel, adapter, materialErr
 }
 
-// SelectUnifiedVideoTaskChannel 在现有分组配置中为跨渠道素材恢复选择唯一目标。
-// 只有目标渠道同时支持请求模型时才参与候选，多个可用候选仍然拒绝，防止分组调整
-// 与任务提交阶段的自动重传共同触发素材静默迁移。
+// SelectUnifiedVideoTaskChannel 沿用分发层按模型选中的渠道，素材准备不能将任务锁回源库。
+// 未经过分发层的内部调用复用正常模型路由；重传及修复必须锁定本次目标，禁止二次随机选路。
 func SelectUnifiedVideoTaskChannel(c *gin.Context, modelName string) (*model.Channel, string, string, *UnifiedVideoMaterialError) {
-	channel, adapter, group, materialErr := selectUnifiedVideoMaterialChannel(c, strings.TrimSpace(modelName), "")
-	if materialErr != nil || channel == nil || adapter == nil {
+	modelName = strings.TrimSpace(modelName)
+	specificChannelID, err := unifiedVideoMaterialSpecificChannelID(c)
+	if err != nil || modelName == "" {
+		return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The specified video channel is unavailable.", http.StatusServiceUnavailable, err)
+	}
+	channelID := common.GetContextKeyInt(c, constant.ContextKeyChannelId)
+	if channelID == 0 {
+		if specificChannelID > 0 {
+			channelID = specificChannelID
+		} else {
+			usingGroup := common.GetContextKeyString(c, constant.ContextKeyUsingGroup)
+			if usingGroup == "" {
+				usingGroup = common.GetContextKeyString(c, constant.ContextKeyUserGroup)
+			}
+			channel, _, selectErr := CacheGetRandomSatisfiedChannel(&RetryParam{
+				Ctx: c, ModelName: modelName, TokenGroup: usingGroup,
+				RequestPath: c.Request.URL.Path, Retry: common.GetPointer(0),
+			})
+			if selectErr != nil || channel == nil {
+				return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The video channel for the requested model is temporarily unavailable.", http.StatusServiceUnavailable, selectErr)
+			}
+			channelID = channel.Id
+		}
+	}
+	if specificChannelID > 0 && channelID != specificChannelID {
+		return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The specified video channel is unavailable.", http.StatusServiceUnavailable, nil)
+	}
+	// 只重新校验选中渠道，避免每次任务扫描所有素材渠道或将失效路由静默切换到其他库。
+	channel, err := model.GetChannelById(channelID, true)
+	if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled || channel.ChannelInfo.IsMultiKey {
+		return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The selected video channel cannot use the requested assets.", http.StatusServiceUnavailable, err)
+	}
+	adapter := videoMaterialAdapterForChannel(channel)
+	if adapter == nil {
+		return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The selected video channel cannot use the requested assets.", http.StatusServiceUnavailable, nil)
+	}
+	if err := adapter.ValidateChannel(channel); err != nil {
+		return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The selected video channel cannot use the requested assets.", http.StatusServiceUnavailable, err)
+	}
+	if materialErr := validateUnifiedVideoMaterialChannelRegion(c, channel, adapter); materialErr != nil {
 		return nil, "", "", materialErr
 	}
-	return channel, adapter.Provider(), group, nil
+	if ok, _ := model.ChannelSatisfiesFilters(channel, modelName, GetChannelConstraints(c).Filters); !ok {
+		return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The selected video channel cannot use the requested assets.", http.StatusServiceUnavailable, nil)
+	}
+	groups := vvdanceAssetCandidateGroups(c)
+	if common.GetContextKeyString(c, constant.ContextKeyUsingGroup) == "auto" {
+		if autoGroup := common.GetContextKeyString(c, constant.ContextKeyAutoGroup); slices.Contains(groups, autoGroup) {
+			groups = []string{autoGroup}
+		}
+	}
+	for _, group := range groups {
+		if slices.Contains(channel.GetGroups(), group) && model.IsChannelEnabledForGroupModel(group, modelName, channelID) {
+			return channel, adapter.Provider(), group, nil
+		}
+	}
+	return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The selected video channel cannot use the requested assets.", http.StatusServiceUnavailable, nil)
 }
 
-func selectUnifiedVideoMaterialChannel(c *gin.Context, modelName, requiredProvider string) (*model.Channel, videoMaterialAdapter, string, *UnifiedVideoMaterialError) {
-	available, materialErr := selectUnifiedVideoMaterialCandidates(c, modelName, requiredProvider)
+func selectUnifiedVideoMaterialChannel(c *gin.Context, requiredProvider string) (*model.Channel, videoMaterialAdapter, string, *UnifiedVideoMaterialError) {
+	available, materialErr := selectUnifiedVideoMaterialCandidates(c, "", requiredProvider)
 	if materialErr != nil {
 		return nil, nil, "", materialErr
 	}
-	activeGroupOrder := available[0].groupOrder
-	activeGroupEnd := len(available)
-	for index, candidate := range available {
-		if candidate.groupOrder != activeGroupOrder {
-			activeGroupEnd = index
-			break
-		}
-	}
-	available = available[:activeGroupEnd]
-	libraryKeys := make(map[string]struct{}, len(available))
-	for _, candidate := range available {
-		adapter := videoMaterialAdapterForChannel(candidate.channel)
-		library, err := resolveVideoMaterialLibrary(candidate.channel, adapter)
-		if err != nil {
-			return nil, nil, "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel for the current group is temporarily unavailable.", http.StatusServiceUnavailable, err)
-		}
-		libraryKeys[library.key] = struct{}{}
-	}
-	if len(libraryKeys) > 1 {
-		ids := make([]int, 0, len(available))
-		for _, candidate := range available {
-			ids = append(ids, candidate.channel.Id)
-		}
-		selectionErr := newUnifiedVideoMaterialError("asset_channel_ambiguous", "Multiple asset channels are available for the current group, so the target asset library cannot be determined.", http.StatusConflict, nil)
-		logUnifiedVideoMaterialChannelSelectionFailure(c, selectionErr, ids)
-		return nil, nil, "", selectionErr
-	}
+	// Auto 分组顺序优先于渠道优先级；同分组按优先级降序、渠道 ID 降序选定唯一默认库。
 	candidate := available[0]
 	adapter := videoMaterialAdapterForChannel(candidate.channel)
 	applyUnifiedVideoMaterialChannelContext(c, candidate.channel, adapter)
+	if _, err := resolveVideoMaterialLibrary(candidate.channel, adapter); err != nil {
+		selectionErr := newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel for the current group is temporarily unavailable.", http.StatusServiceUnavailable, err)
+		logUnifiedVideoMaterialChannelSelectionFailure(c, selectionErr, []int{candidate.channel.Id})
+		return nil, nil, "", selectionErr
+	}
 	return candidate.channel, adapter, candidate.group, nil
 }
 
-// selectUnifiedVideoMaterialCreateCandidates 只服务新素材组和无组素材创建。
+// selectUnifiedVideoMaterialCreateCandidates 服务新素材组、无组素材及真人认证会话创建。
 // 已绑定的素材组、已有素材引用和任务修复不消费此列表，避免运营切换分组时迁移存量素材。
 func selectUnifiedVideoMaterialCreateCandidates(c *gin.Context, requiredProvider string) ([]*unifiedVideoMaterialChannelCandidate, *UnifiedVideoMaterialError) {
-	available, materialErr := selectUnifiedVideoMaterialCandidates(c, "", requiredProvider)
+	channel, _, group, materialErr := selectUnifiedVideoMaterialChannel(c, requiredProvider)
 	if materialErr != nil {
 		return nil, materialErr
 	}
-	// Auto 分组必须保持用户配置顺序；只检查首个有可用渠道的分组。
-	// 否则后续分组的高优先级渠道可能被提升到前面，绕过用户的分组顺序。
-	activeGroupOrder := available[0].groupOrder
-	activeGroupEnd := len(available)
-	for index, candidate := range available {
-		if candidate.groupOrder != activeGroupOrder {
-			activeGroupEnd = index
-			break
-		}
-	}
-	available = available[:activeGroupEnd]
-
-	identities := make(map[string]struct{}, len(available))
-	for _, candidate := range available {
-		adapter := videoMaterialAdapterForChannel(candidate.channel)
-		library, err := resolveVideoMaterialLibrary(candidate.channel, adapter)
-		if err != nil {
-			selectionErr := newUnifiedVideoMaterialError(
-				"asset_channel_unavailable",
-				"The asset channel for the current group is temporarily unavailable.",
-				http.StatusServiceUnavailable,
-				err,
-			)
-			logUnifiedVideoMaterialChannelSelectionFailure(c, selectionErr, []int{candidate.channel.Id})
-			return nil, selectionErr
-		}
-		identities[library.key] = struct{}{}
-	}
-	if len(identities) > 1 {
-		ids := make([]int, 0, len(available))
-		for _, candidate := range available {
-			ids = append(ids, candidate.channel.Id)
-		}
-		selectionErr := newUnifiedVideoMaterialError(
-			"asset_channel_ambiguous",
-			"Multiple asset channels are available for the current group, so the target asset library cannot be determined.",
-			http.StatusConflict,
-			nil,
-		)
-		logUnifiedVideoMaterialChannelSelectionFailure(c, selectionErr, ids)
-		return nil, selectionErr
-	}
-
-	// 同一物理素材库只写一次，按既有的优先级和渠道 ID 顺序持久化首选渠道。
-	return available[:1], nil
+	// 创建请求只允许向选定库写入；失败不能换库重放，避免未知结果导致重复创建。
+	return []*unifiedVideoMaterialChannelCandidate{{channel: channel, group: group}}, nil
 }
 
 func selectUnifiedVideoMaterialCandidates(c *gin.Context, modelName, requiredProvider string) ([]*unifiedVideoMaterialChannelCandidate, *UnifiedVideoMaterialError) {
@@ -443,7 +431,7 @@ func selectUnifiedVideoMaterialCandidates(c *gin.Context, modelName, requiredPro
 		if leftPriority != rightPriority {
 			return leftPriority > rightPriority
 		}
-		return available[i].channel.Id < available[j].channel.Id
+		return available[i].channel.Id > available[j].channel.Id
 	})
 	var selectionErr *UnifiedVideoMaterialError
 	if len(allCandidates) == 0 {
@@ -463,15 +451,6 @@ func selectUnifiedVideoMaterialCandidates(c *gin.Context, modelName, requiredPro
 		return nil, selectionErr
 	}
 
-	sort.SliceStable(available, func(i, j int) bool {
-		if available[i].groupOrder != available[j].groupOrder {
-			return available[i].groupOrder < available[j].groupOrder
-		}
-		if available[i].channel.GetPriority() != available[j].channel.GetPriority() {
-			return available[i].channel.GetPriority() > available[j].channel.GetPriority()
-		}
-		return available[i].channel.Id < available[j].channel.Id
-	})
 	return available, nil
 }
 
@@ -1620,7 +1599,7 @@ func loadOrRebindVideoAssetGroupChannel(c *gin.Context, group *model.VideoAssetG
 		}
 	}
 
-	targetChannel, targetAdapter, _, selectionErr := selectUnifiedVideoMaterialChannel(c, "", requiredProvider)
+	targetChannel, targetAdapter, _, selectionErr := selectUnifiedVideoMaterialChannel(c, requiredProvider)
 	if selectionErr != nil {
 		if boundLookupErr == nil && boundChannel != nil && boundChannel.Status == common.ChannelStatusEnabled && !boundChannel.ChannelInfo.IsMultiKey {
 			return nil, nil, nil, newUnifiedVideoMaterialError(

@@ -89,7 +89,7 @@ func TestChannelsShareMaterialLibraryWhenPhysicalIdentityMatches(t *testing.T) {
 	assert.ElementsMatch(t, []int{92005, 92006, 92007}, channelIDs)
 }
 
-func TestMaterialCreateSelectionDeduplicatesChannelsSharingPhysicalLibrary(t *testing.T) {
+func TestMaterialCreateSelectionUsesLargestChannelIDForSamePriority(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
 	t.Cleanup(server.Close)
@@ -101,7 +101,7 @@ func TestMaterialCreateSelectionDeduplicatesChannelsSharingPhysicalLibrary(t *te
 
 	require.Nil(t, materialErr)
 	require.Len(t, candidates, 1)
-	assert.Equal(t, 92010, candidates[0].channel.Id)
+	assert.Equal(t, 92011, candidates[0].channel.Id)
 }
 
 func TestChannelsKeepSeparateMaterialLibrariesWhenPhysicalIdentityDiffers(t *testing.T) {
