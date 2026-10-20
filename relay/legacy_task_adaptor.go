@@ -3,6 +3,7 @@ package relay
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -20,6 +21,10 @@ import (
 // 兼容逻辑集中在这里，避免在每个渠道适配器中同时维护两套方法签名。
 type legacyTaskAdaptorBridge struct {
 	legacy relaychannel.LegacyTaskAdaptor
+}
+
+type legacyContextTaskAdaptor interface {
+	FetchTaskWithContext(ctx context.Context, baseURL, key string, body map[string]any, proxy string) (*http.Response, error)
 }
 
 func newLegacyTaskAdaptorBridge(legacy relaychannel.LegacyTaskAdaptor) relaychannel.TaskAdaptor {
@@ -104,6 +109,10 @@ func (a *legacyTaskAdaptorBridge) GetChannelName() string {
 }
 
 func (a *legacyTaskAdaptorBridge) FetchTask(baseURL, key string, task *model.Task, proxy string) (*http.Response, error) {
+	return a.FetchTaskWithContext(context.Background(), baseURL, key, task, proxy)
+}
+
+func (a *legacyTaskAdaptorBridge) FetchTaskWithContext(ctx context.Context, baseURL, key string, task *model.Task, proxy string) (*http.Response, error) {
 	if task == nil {
 		return nil, errors.New("task is missing")
 	}
@@ -113,6 +122,9 @@ func (a *legacyTaskAdaptorBridge) FetchTask(baseURL, key string, task *model.Tas
 	}
 	if task.Properties.OriginModelName != "" {
 		body["model"] = task.Properties.OriginModelName
+	}
+	if contextAdaptor, ok := a.legacy.(legacyContextTaskAdaptor); ok {
+		return contextAdaptor.FetchTaskWithContext(ctx, baseURL, key, body, proxy)
 	}
 	return a.legacy.FetchTask(baseURL, key, body, proxy)
 }

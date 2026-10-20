@@ -208,6 +208,11 @@ func initConstantEnv() {
 	constant.TaskTimeoutMinutes = GetEnvOrDefault("TASK_TIMEOUT_MINUTES", 1440)
 	// Consecutive unrecognized/transient poll failures before the task is failed and refunded.
 	constant.TaskPollMaxFailures = GetEnvOrDefault("TASK_POLL_MAX_FAILURES", 20)
+	// 单次上游任务状态查询超时，避免卡住整个轮询周期；非正值回退 30 秒。
+	constant.TaskPollingRequestTimeoutSeconds = GetEnvOrDefault("TASK_POLL_REQUEST_TIMEOUT_SECONDS", 30)
+	if constant.TaskPollingRequestTimeoutSeconds <= 0 {
+		constant.TaskPollingRequestTimeoutSeconds = 30
+	}
 	// 声明式任务协议桥只观察数据库；这些值控制一次客户端观察连接，
 	// 不改变后台轮询或结算生命周期。
 	constant.TaskPluginProtocolTimeoutSeconds = GetEnvOrDefault("TASK_PLUGIN_PROTOCOL_TIMEOUT_SECONDS", 600)

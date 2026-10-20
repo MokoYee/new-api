@@ -2,6 +2,7 @@ package sophnet
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -83,7 +84,11 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, bod
 // FetchTask 只有成功查询中的明确终态才能进入结算或退款，查询异常保留现有任务状态。
 // WARNING: 查询的空 404 或 5xx 不能证明生成任务已经失败，不能沿用通用 Bearer 的失败态转换。
 func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy string) (*http.Response, error) {
-	response, err := a.TaskAdaptor.FetchTask(baseURL, key, body, proxy)
+	return a.FetchTaskWithContext(context.Background(), baseURL, key, body, proxy)
+}
+
+func (a *TaskAdaptor) FetchTaskWithContext(ctx context.Context, baseURL, key string, body map[string]any, proxy string) (*http.Response, error) {
+	response, err := a.TaskAdaptor.FetchTaskWithContext(ctx, baseURL, key, body, proxy)
 	if err != nil || response == nil || (response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices) {
 		return response, err
 	}

@@ -1,7 +1,9 @@
 package relay
 
 import (
+	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -13,7 +15,9 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -21,6 +25,103 @@ import (
 	"github.com/tidwall/gjson"
 	"gorm.io/gorm"
 )
+
+// TestUnifiedVideoPollingCancellationStopsUpstream 验证真实注册适配器及兼容桥传递取消信号。
+// 使用本地上游阻塞不同网络阶段，避免只验证接口存在而遗漏内部读取响应体的路径。
+func TestUnifiedVideoPollingCancellationStopsUpstream(t *testing.T) {
+	service.InitHttpClient()
+	client := service.GetHttpClient()
+	previousTransport := client.Transport
+	t.Cleanup(func() { client.Transport = previousTransport })
+	for _, channelType := range []int{
+		constant.ChannelTypeDoubaoVideo, constant.ChannelTypeVolcEngine,
+		constant.ChannelTypeTurboVideo, constant.ChannelTypeVVDance,
+		constant.ChannelTypeBytePlusDance, constant.ChannelTypeSeedanceBearer,
+		constant.ChannelTypeAIPing, constant.ChannelTypeDXSeedance, constant.ChannelTypeSophnet,
+	} {
+		t.Run(constant.GetChannelTypeName(channelType), func(t *testing.T) {
+			for _, stage := range []struct {
+				name   string
+				status int
+			}{
+				{name: "waiting_headers"},
+				{name: "reading_success_body", status: http.StatusOK},
+				{name: "reading_error_body", status: http.StatusBadRequest},
+				{name: "draining_retryable_body", status: http.StatusServiceUnavailable},
+			} {
+				t.Run(stage.name, func(t *testing.T) {
+					started := make(chan struct{})
+					canceled := make(chan struct{})
+					release := make(chan struct{})
+					server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if stage.status != 0 {
+							w.WriteHeader(stage.status)
+							w.(http.Flusher).Flush()
+						}
+						close(started)
+						select {
+						case <-r.Context().Done():
+							close(canceled)
+						case <-release:
+						}
+					}))
+					t.Cleanup(func() {
+						close(release)
+						server.Close()
+					})
+					client.Transport = server.Client().Transport
+					adaptor := GetTaskPollingAdaptor(constant.TaskPlatform(strconv.Itoa(channelType)))
+					require.NotNil(t, adaptor)
+					adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+						ChannelType: channelType, ChannelBaseUrl: server.URL, ApiKey: "sk-test",
+					}})
+					contextAdaptor, ok := adaptor.(service.ContextTaskPollingAdaptor)
+					require.True(t, ok, "统一协议轮询必须支持上下文取消")
+					ctx, cancel := context.WithCancel(context.Background())
+					defer cancel()
+					done := make(chan error, 1)
+					responseReady := make(chan struct{})
+					go func() {
+						resp, err := contextAdaptor.FetchTaskWithContext(ctx, server.URL, "sk-test", &model.Task{
+							PrivateData: model.TaskPrivateData{UpstreamTaskID: "upstream-task"},
+						}, "")
+						close(responseReady)
+						if err == nil && resp != nil {
+							_, err = io.ReadAll(resp.Body)
+							_ = resp.Body.Close()
+						}
+						done <- err
+					}()
+					select {
+					case <-started:
+					case <-time.After(2 * time.Second):
+						t.Fatal("上游查询未开始")
+					}
+					if stage.status == http.StatusOK {
+						// 等待响应返回到调用方，确保取消仍能中断随后读取响应体的操作。
+						select {
+						case <-responseReady:
+						case <-time.After(2 * time.Second):
+							t.Fatal("上游查询未返回响应头")
+						}
+					}
+					cancel()
+					select {
+					case err := <-done:
+						require.Error(t, err)
+					case <-time.After(2 * time.Second):
+						t.Fatal("取消轮询后，上游请求仍未结束")
+					}
+					select {
+					case <-canceled:
+					case <-time.After(2 * time.Second):
+						t.Fatal("调用方已返回，但底层上游请求未被取消")
+					}
+				})
+			}
+		})
+	}
+}
 
 func TestOfficialVideoTaskFetchUsesCurrentUserAndOfficialResponse(t *testing.T) {
 	originalDB := model.DB

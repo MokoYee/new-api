@@ -39,6 +39,13 @@ type TaskPollingAdaptor interface {
 	AdjustBillingOnComplete(task *model.Task, taskResult *relaycommon.TaskInfo) int
 }
 
+// ContextTaskPollingAdaptor 是可选扩展，用于让适配器在轮询租约或查询超时
+// 时取消正在进行的上游请求；未实现的历史适配器继续兼容旧接口。
+type ContextTaskPollingAdaptor interface {
+	TaskPollingAdaptor
+	FetchTaskWithContext(ctx context.Context, baseURL string, key string, task *model.Task, proxy string) (*http.Response, error)
+}
+
 // BatchTaskPollingAdaptor is an optional plugin polling capability. Legacy Go
 // video adapters continue to use the per-task polling methods above.
 type BatchTaskPollingAdaptor interface {
@@ -150,16 +157,13 @@ func deliverTaskCallback(ctx context.Context, task *model.Task) {
 }
 
 func postTaskCallback(callbackURL string, payload []byte) error {
-	parsedURL, err := url.Parse(strings.TrimSpace(callbackURL))
-	if err != nil || !strings.EqualFold(parsedURL.Scheme, "https") || parsedURL.Hostname() == "" {
-		return fmt.Errorf("invalid callback target")
-	}
-	if err := ValidateSSRFProtectedFetchURL(callbackURL); err != nil {
-		return fmt.Errorf("callback target rejected: %w", err)
+	normalizedURL, err := NormalizeVideoTaskCallbackURL(callbackURL)
+	if err != nil {
+		return fmt.Errorf("invalid callback target: %w", err)
 	}
 	requestContext, cancel := context.WithTimeout(context.Background(), taskCallbackTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(requestContext, http.MethodPost, callbackURL, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(requestContext, http.MethodPost, normalizedURL, bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("create callback request: %w", err)
 	}
@@ -280,19 +284,21 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 	}
 
 	totalPlatforms := len(platformTask)
-	processedPlatforms := 0
+	// 进度回调只由当前 goroutine 调用，避免并行平台破坏其节流状态。
+	completed := make(chan struct{}, totalPlatforms)
+	startedPlatforms := 0
+	if report != nil {
+		report(0, totalPlatforms)
+	}
 	for platform, tasks := range platformTask {
 		if ctx.Err() != nil {
 			break
 		}
-		if report != nil {
-			report(processedPlatforms, totalPlatforms)
-		}
-		processedPlatforms++
 		if len(tasks) == 0 {
 			continue
 		}
 		summary.PlatformsScanned++
+		startedPlatforms++
 		taskChannelM := make(map[int][]string)
 		taskM := make(map[string]*model.Task)
 		nullTaskIds := make([]int64, 0)
@@ -319,13 +325,21 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 			}
 		}
 		if len(taskChannelM) == 0 {
+			completed <- struct{}{}
 			continue
 		}
 
-		DispatchPlatformUpdate(ctx, platform, taskChannelM, taskM)
+		// 平台内已有任务并发；平台之间也要隔离，防止单个上游拖住其它平台。
+		gopool.Go(func() {
+			defer func() { completed <- struct{}{} }()
+			DispatchPlatformUpdate(ctx, platform, taskChannelM, taskM)
+		})
 	}
-	if report != nil && ctx.Err() == nil {
-		report(totalPlatforms, totalPlatforms)
+	for processed := 0; processed < startedPlatforms; processed++ {
+		<-completed
+		if report != nil && ctx.Err() == nil {
+			report(processed+1, totalPlatforms)
+		}
 	}
 	common.SysLog("任务进度轮询完成")
 	return summary
@@ -803,7 +817,15 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	pollTrace.logRequest(fetchBodyJSON)
 
 	upstreamStartedAt := time.Now()
-	resp, err := adaptor.FetchTask(baseURL, key, task, proxy)
+	var resp *http.Response
+	var err error
+	if contextAdaptor, ok := adaptor.(ContextTaskPollingAdaptor); ok {
+		queryCtx, cancel := context.WithTimeout(ctx, taskPollingRequestTimeout())
+		defer cancel()
+		resp, err = contextAdaptor.FetchTaskWithContext(queryCtx, baseURL, key, task, proxy)
+	} else {
+		resp, err = adaptor.FetchTask(baseURL, key, task, proxy)
+	}
 	method, target := videoTaskPollRequestMetadata(resp, baseURL)
 	pollTrace.logUpstreamRequest(method, target, fetchBodyJSON)
 	if err != nil {

@@ -39,6 +39,31 @@ type taskPollingFetchAdaptor struct {
 	blockOnce    sync.Once
 }
 
+// contextPollingFetchAdaptor 模拟等待上游响应，验证统一编排确实传递取消及查询期限。
+type contextPollingFetchAdaptor struct {
+	taskPollingFetchAdaptor
+	queryContext chan context.Context
+}
+
+func (a *contextPollingFetchAdaptor) FetchTaskWithContext(ctx context.Context, _ string, _ string, _ *model.Task, _ string) (*http.Response, error) {
+	a.queryContext <- ctx
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// platformBarrierPollingAdaptor 在外部释放前阻塞每个平台，防止串行实现因遍历顺序偶然通过。
+type platformBarrierPollingAdaptor struct {
+	taskPollingFetchAdaptor
+	arrived chan string
+	release <-chan struct{}
+}
+
+func (a *platformBarrierPollingAdaptor) FetchTask(baseURL, key string, task *model.Task, proxy string) (*http.Response, error) {
+	a.arrived <- task.GetUpstreamTaskID()
+	<-a.release
+	return a.taskPollingFetchAdaptor.FetchTask(baseURL, key, task, proxy)
+}
+
 type taskAwarePollingFetchAdaptor struct {
 	taskPollingFetchAdaptor
 	parsedTask *model.Task
@@ -445,6 +470,141 @@ func TestUpdateVideoTasksPollsAllTasksAcrossChannelsConcurrently(t *testing.T) {
 		"upstream_fast_1",
 		"upstream_fast_2",
 	}, adaptor.fetchedTaskIDs())
+}
+
+func TestRunTaskPollingOnceDoesNotBlockDifferentPlatforms(t *testing.T) {
+	truncate(t)
+	previousTaskQueryLimit := constant.TaskQueryLimit
+	constant.TaskQueryLimit = 1000
+	t.Cleanup(func() { constant.TaskQueryLimit = previousTaskQueryLimit })
+
+	const (
+		slowChannelID = 561
+		fastChannelID = 562
+	)
+	seedTaskPollingChannel(t, slowChannelID, false)
+	seedTaskPollingChannel(t, fastChannelID, true)
+	slowTask := seedPollingTask(t, slowChannelID, "task_poll_slow_platform", "upstream_poll_slow")
+	fastTask := seedPollingTask(t, fastChannelID, "task_poll_fast_platform", "upstream_poll_fast")
+	slowTask.Platform = constant.TaskPlatform("slow-platform")
+	fastTask.Platform = constant.TaskPlatform("fast-platform")
+	require.NoError(t, model.DB.Model(&model.Task{}).Where("id = ?", slowTask.ID).Update("platform", slowTask.Platform).Error)
+	require.NoError(t, model.DB.Model(&model.Task{}).Where("id = ?", fastTask.ID).Update("platform", fastTask.Platform).Error)
+	require.Len(t, model.GetAllUnFinishSyncTasks(constant.TaskQueryLimit), 2)
+
+	release := make(chan struct{})
+	adaptor := &platformBarrierPollingAdaptor{arrived: make(chan string, 2), release: release}
+	previousFactory := GetTaskAdaptorFunc
+	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor { return adaptor }
+	var releaseOnce sync.Once
+	var summary TaskPollSummary
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		releaseOnce.Do(func() { close(release) })
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Errorf("polling pass did not finish after releasing barrier")
+		}
+		GetTaskAdaptorFunc = previousFactory
+	})
+
+	gopool.Go(func() {
+		summary = RunTaskPollingOnce(context.Background(), nil)
+		close(done)
+	})
+
+	arrived := make([]string, 0, 2)
+	for range 2 {
+		select {
+		case taskID := <-adaptor.arrived:
+			arrived = append(arrived, taskID)
+		case <-time.After(time.Second):
+			t.Fatal("both platforms did not enter polling concurrently")
+		}
+	}
+
+	releaseOnce.Do(func() { close(release) })
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("polling pass did not finish after releasing barrier")
+	}
+	assert.Equal(t, 2, summary.PlatformsScanned)
+	assert.ElementsMatch(t, []string{slowTask.GetUpstreamTaskID(), fastTask.GetUpstreamTaskID()}, arrived)
+	assert.ElementsMatch(t, []string{
+		slowTask.GetUpstreamTaskID(),
+		fastTask.GetUpstreamTaskID(),
+	}, adaptor.fetchedTaskIDs())
+}
+
+func TestUpdateVideoSingleTaskQueryTimeoutPreservesTaskAndQuota(t *testing.T) {
+	truncate(t)
+	const userID, tokenID, channelID = 563, 563, 563
+	const initialQuota, preConsumed, tokenRemain = 10000, 4000, 7000
+	seedUser(t, userID, initialQuota)
+	seedToken(t, tokenID, userID, "sk-query-timeout", tokenRemain)
+	task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
+	task.TaskID = "task_query_timeout"
+	task.PrivateData.UpstreamTaskID = "upstream_query_timeout"
+	require.NoError(t, model.DB.Create(task).Error)
+	ch := &model.Channel{Id: channelID, Type: constant.ChannelTypeDXSeedance, Key: "sk-test"}
+	adaptor := &taskPollingFetchAdaptor{fetchErr: context.DeadlineExceeded}
+	err := updateVideoSingleTask(context.Background(), adaptor, ch, task.GetUpstreamTaskID(), map[string]*model.Task{
+		task.GetUpstreamTaskID(): task,
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	var persisted model.Task
+	require.NoError(t, model.DB.First(&persisted, task.ID).Error)
+	assert.EqualValues(t, model.TaskStatusInProgress, persisted.Status)
+	assert.Empty(t, persisted.FailReason)
+	assert.Equal(t, preConsumed, persisted.Quota)
+	assert.Equal(t, initialQuota, getUserQuota(t, userID))
+	assert.Equal(t, tokenRemain, getTokenRemainQuota(t, tokenID))
+	// 查询超时后，下一次成功查询仍能正常更新进度。
+	adaptor.fetchErr = nil
+	require.NoError(t, updateVideoSingleTask(context.Background(), adaptor, ch, persisted.GetUpstreamTaskID(), map[string]*model.Task{
+		persisted.GetUpstreamTaskID(): &persisted,
+	}))
+	require.NoError(t, model.DB.First(&persisted, task.ID).Error)
+	assert.EqualValues(t, model.TaskStatusInProgress, persisted.Status)
+	assert.Equal(t, "30%", persisted.Progress)
+	assert.Equal(t, preConsumed, persisted.Quota)
+}
+
+func TestUpdateVideoSingleTaskPropagatesPollingCancellation(t *testing.T) {
+	truncate(t)
+	const channelID = 564
+	task := seedPollingTask(t, channelID, "task_poll_canceled", "upstream_poll_canceled")
+	ch := &model.Channel{Id: channelID, Type: constant.ChannelTypeDXSeedance, Key: "sk-test"}
+	adaptor := &contextPollingFetchAdaptor{queryContext: make(chan context.Context, 1)}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- updateVideoSingleTask(ctx, adaptor, ch, task.GetUpstreamTaskID(), map[string]*model.Task{
+			task.GetUpstreamTaskID(): task,
+		})
+	}()
+	select {
+	case queryCtx := <-adaptor.queryContext:
+		_, hasDeadline := queryCtx.Deadline()
+		assert.True(t, hasDeadline, "查询必须具有独立期限")
+		cancel()
+	case <-time.After(time.Second):
+		t.Fatal("轮询未调用支持上下文的查询接口")
+	}
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, context.Canceled)
+	case <-time.After(time.Second):
+		t.Fatal("轮询取消未传递到上游查询")
+	}
+	var persisted model.Task
+	require.NoError(t, model.DB.First(&persisted, task.ID).Error)
+	assert.Equal(t, task.Status, persisted.Status)
+	assert.Equal(t, task.Quota, persisted.Quota)
+	assert.Empty(t, persisted.FailReason)
 }
 
 func TestExtractVideoTaskResultURLPrefersNestedUpstreamURL(t *testing.T) {

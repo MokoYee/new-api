@@ -2,6 +2,7 @@ package vvdance
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -150,6 +151,11 @@ func (a *TaskAdaptor) ConfirmedMissingVideoAssetBindings(taskErr *taskdto.TaskEr
 }
 
 func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy string) (*http.Response, error) {
+	return a.FetchTaskWithContext(context.Background(), baseURL, key, body, proxy)
+}
+
+// FetchTaskWithContext 将轮询取消传递至上游查询，覆盖响应头等待和响应体读取。
+func (a *TaskAdaptor) FetchTaskWithContext(ctx context.Context, baseURL, key string, body map[string]any, proxy string) (*http.Response, error) {
 	taskID, ok := body["task_id"].(string)
 	if !ok || strings.TrimSpace(taskID) == "" {
 		return nil, fmt.Errorf("invalid task_id")
@@ -158,13 +164,13 @@ func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy 
 	if baseURL == "" {
 		return nil, fmt.Errorf("base_url is required")
 	}
-	req, err := http.NewRequest(http.MethodGet, baseURL+fmt.Sprintf(fetchPath, url.PathEscape(taskID)), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, baseURL+fmt.Sprintf(fetchPath, url.PathEscape(taskID)), nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Authorization", "Bearer "+key)
-	client, err := service.GetHttpClientWithProxy(proxy)
+	client, err := service.GetTaskPollingHTTPClientWithProxy(proxy)
 	if err != nil {
 		return nil, fmt.Errorf("new proxy http client failed: %w", err)
 	}

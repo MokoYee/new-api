@@ -21,6 +21,7 @@ var ErrorLogDetailMaxBytes int
 var TaskQueryLimit int
 var TaskTimeoutMinutes int
 var TaskPollMaxFailures = 20
+var TaskPollingRequestTimeoutSeconds int
 var TaskPluginProtocolTimeoutSeconds int
 var TaskPluginProtocolTickMilliseconds int
 var TaskPluginProtocolTickJitterMilliseconds int

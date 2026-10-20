@@ -253,6 +253,12 @@ func (a *TaskAdaptor) ConfirmedMissingVideoAssetBindings(taskErr *taskdto.TaskEr
 }
 
 func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy string) (*http.Response, error) {
+	return a.FetchTaskWithContext(context.Background(), baseURL, key, body, proxy)
+}
+
+// FetchTaskWithContext 让轮询租约及查询超时可以取消卡住的上游状态请求，
+// 同时覆盖等待响应头和读取响应体阶段。
+func (a *TaskAdaptor) FetchTaskWithContext(ctx context.Context, baseURL, key string, body map[string]any, proxy string) (*http.Response, error) {
 	taskID, ok := body["task_id"].(string)
 	if !ok || strings.TrimSpace(taskID) == "" {
 		return nil, fmt.Errorf("invalid task_id")
@@ -265,7 +271,7 @@ func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy 
 	if err != nil {
 		return nil, err
 	}
-	client, err := service.GetHttpClientWithProxy(proxy)
+	client, err := service.GetTaskPollingHTTPClientWithProxy(proxy)
 	if err != nil {
 		return nil, fmt.Errorf("new proxy HTTP client: %w", err)
 	}
@@ -276,7 +282,7 @@ func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy 
 	if a.taskPath != "" {
 		target = baseURL + strings.TrimRight(a.taskPath, "/") + "/" + url.PathEscape(strings.TrimSpace(taskID))
 	}
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, target, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return nil, err
 	}

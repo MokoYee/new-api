@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -381,6 +382,30 @@ func newProxyHTTPClient(proxyURL *url.URL) (*http.Client, error) {
 // GetHttpClientWithProxy returns the default client or a cached proxy-enabled client.
 func GetHttpClientWithProxy(rawProxyURL string) (*http.Client, error) {
 	return GetHttpClientWithProxySettings(rawProxyURL, dto.ChannelSettings{})
+}
+
+// taskPollingRequestTimeout 在转换前检查边界，避免配置溢出后取消轮询超时保护。
+func taskPollingRequestTimeout() time.Duration {
+	seconds := constant.TaskPollingRequestTimeoutSeconds
+	if seconds <= 0 || seconds > maxTimeoutSeconds {
+		return 30 * time.Second
+	}
+	return time.Duration(seconds) * time.Second
+}
+
+// GetTaskPollingHTTPClientWithProxy 为状态查询设置独立超时，覆盖响应头和响应体读取。
+// 仅复制客户端配置，继续复用代理、连接池和重定向策略，不修改提交请求的超时。
+func GetTaskPollingHTTPClientWithProxy(rawProxyURL string) (*http.Client, error) {
+	client, err := GetHttpClientWithProxy(rawProxyURL)
+	if err != nil {
+		return nil, err
+	}
+	bounded := *client
+	queryTimeout := taskPollingRequestTimeout()
+	if bounded.Timeout <= 0 || bounded.Timeout > queryTimeout {
+		bounded.Timeout = queryTimeout
+	}
+	return &bounded, nil
 }
 
 // GetHttpClientWithProxySettings returns a cached HTTP client for the proxy URL and

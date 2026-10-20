@@ -2,6 +2,7 @@ package aiping
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -75,11 +76,15 @@ func (a *TaskAdaptor) DoRequest(c *gin.Context, info *relaycommon.RelayInfo, bod
 }
 
 func (a *TaskAdaptor) FetchTask(baseURL, key string, body map[string]any, proxy string) (*http.Response, error) {
+	return a.FetchTaskWithContext(context.Background(), baseURL, key, body, proxy)
+}
+
+func (a *TaskAdaptor) FetchTaskWithContext(ctx context.Context, baseURL, key string, body map[string]any, proxy string) (*http.Response, error) {
 	base, err := aipingpkg.NormalizeBaseURL(baseURL)
 	if err != nil {
 		return nil, err
 	}
-	return a.TaskAdaptor.FetchTask(base, key, body, proxy)
+	return a.TaskAdaptor.FetchTaskWithContext(ctx, base, key, body, proxy)
 }
 
 func (a *TaskAdaptor) ParseTaskResult(body []byte) (*relaycommon.TaskInfo, error) {

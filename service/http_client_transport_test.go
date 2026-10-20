@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -11,12 +12,107 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestTaskPollingHTTPClientKeepsTransportAndBoundsTimeout(t *testing.T) {
+	defaultClient := initDefaultHTTPClientFixture(t)
+	previousSeconds := constant.TaskPollingRequestTimeoutSeconds
+	t.Cleanup(func() { constant.TaskPollingRequestTimeoutSeconds = previousSeconds })
+	for _, proxyURL := range []string{"", "http://poll-proxy.example:8080"} {
+		t.Run(proxyURL, func(t *testing.T) {
+			original, err := GetHttpClientWithProxy(proxyURL)
+			require.NoError(t, err)
+			previousTimeout := original.Timeout
+			t.Cleanup(func() { original.Timeout = previousTimeout })
+			for _, tc := range []struct {
+				name       string
+				seconds    int
+				relayLimit time.Duration
+				want       time.Duration
+			}{
+				{name: "unbounded relay", seconds: 30, want: 30 * time.Second},
+				{name: "long relay", seconds: 30, relayLimit: 30 * time.Minute, want: 30 * time.Second},
+				{name: "short relay", seconds: 30, relayLimit: 5 * time.Second, want: 5 * time.Second},
+				{name: "custom query timeout", seconds: 12, want: 12 * time.Second},
+				{name: "zero fallback", want: 30 * time.Second},
+				{name: "negative fallback", seconds: -1, want: 30 * time.Second},
+				{name: "overflow fallback", seconds: maxTimeoutSeconds + 1, want: 30 * time.Second},
+			} {
+				t.Run(tc.name, func(t *testing.T) {
+					constant.TaskPollingRequestTimeoutSeconds = tc.seconds
+					original.Timeout = tc.relayLimit
+					bounded, err := GetTaskPollingHTTPClientWithProxy(proxyURL)
+					require.NoError(t, err)
+					assert.NotSame(t, original, bounded)
+					assert.Same(t, original.Transport, bounded.Transport)
+					assert.Equal(t, tc.want, bounded.Timeout)
+					assert.Equal(t, tc.relayLimit, original.Timeout, "提交请求的客户端超时不能被轮询修改")
+				})
+			}
+		})
+	}
+	assert.Same(t, defaultClient, GetHttpClient())
+}
+
+func TestTaskPollingHTTPClientBoundsResponseHeadersAndBody(t *testing.T) {
+	client := initDefaultHTTPClientFixture(t)
+	previousTimeout := client.Timeout
+	previousSeconds := constant.TaskPollingRequestTimeoutSeconds
+	client.Timeout = 0
+	constant.TaskPollingRequestTimeoutSeconds = 1
+	t.Cleanup(func() {
+		client.Timeout = previousTimeout
+		constant.TaskPollingRequestTimeoutSeconds = previousSeconds
+	})
+	for _, flushHeaders := range []bool{false, true} {
+		t.Run(fmt.Sprintf("flush_headers_%t", flushHeaders), func(t *testing.T) {
+			release := make(chan struct{})
+			canceled := make(chan struct{})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if flushHeaders {
+					w.WriteHeader(http.StatusOK)
+					w.(http.Flusher).Flush()
+				}
+				select {
+				case <-r.Context().Done():
+					close(canceled)
+				case <-release:
+				}
+			}))
+			t.Cleanup(func() {
+				close(release)
+				server.Close()
+			})
+			bounded, err := GetTaskPollingHTTPClientWithProxy("")
+			require.NoError(t, err)
+			// 外层期限仅用于失败时退出；正常应由查询客户端主动终止真实网络请求。
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, server.URL, nil)
+			require.NoError(t, err)
+			resp, err := bounded.Do(req)
+			if flushHeaders {
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				_, err = io.ReadAll(resp.Body)
+			}
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.NoError(t, ctx.Err(), "必须由轮询客户端超时，而非外层测试期限取消")
+			select {
+			case <-canceled:
+			case <-time.After(time.Second):
+				t.Fatal("timed out request was not canceled at the server")
+			}
+		})
+	}
+}
 
 func withRelayHTTPTransportSettings(t *testing.T) {
 	t.Helper()
