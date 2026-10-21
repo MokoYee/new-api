@@ -699,6 +699,38 @@ test('every built-in provider has a description and Anthropic includes compatibl
   ).toBeVisible()
 })
 
+test('Tripo description resolves the provider placeholder after changing language', async () => {
+  const language = createInstance()
+  await language.init({
+    lng: 'en',
+    fallbackLng: 'en',
+    resources: { en: { translation: {} }, zh },
+  })
+  render(
+    <I18nextProvider i18n={language}>
+      <ChannelProviderPicker
+        plugins={[]}
+        canBindPlugin={false}
+        loading={false}
+        failed={false}
+        disabled={false}
+        onRetry={vi.fn()}
+        onSelect={vi.fn()}
+      />
+    </I18nextProvider>
+  )
+
+  const tripo = screen.getByRole('option', { name: 'Tripo Built-in #1004' })
+  expect(tripo).toHaveAccessibleDescription('Generate 3D models through Tripo')
+  expect(
+    within(tripo).getByText('Generate 3D models through Tripo')
+  ).toBeVisible()
+
+  await act(() => language.changeLanguage('zh'))
+  expect(tripo).toHaveAccessibleDescription('通过 Tripo 生成 3D 模型')
+  expect(within(tripo).getByText('通过 Tripo 生成 3D 模型')).toBeVisible()
+})
+
 test('deprecated and flexible integration badges preserve provider selection and expose the full explanation', async () => {
   const select = vi.fn()
   const user = userEvent.setup()
