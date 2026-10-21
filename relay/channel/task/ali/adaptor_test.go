@@ -337,7 +337,7 @@ func TestPrepareBillingRequestWan27ModelsUsesBillableDuration(t *testing.T) {
 			var billingInput relaycommon.VideoTaskBillingInput
 			require.NoError(t, common.Unmarshal(info.BillingRequestInput.Body, &billingInput))
 			require.Equal(t, test.wantResolution, billingInput.Resolution)
-			require.Equal(t, test.wantDuration, billingInput.Duration)
+			require.Equal(t, float64(test.wantDuration), billingInput.Duration)
 			require.Equal(t, test.wantVideo, billingInput.InputHasVideo)
 		})
 	}
@@ -567,7 +567,7 @@ func TestParseTaskResultWan27ExtractsActualBillingUsage(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Equal(t, string(model.TaskStatusSuccess), result.Status)
-	require.Equal(t, 15, result.BillingDuration)
+	require.Equal(t, float64(15), result.BillingDuration)
 	require.Equal(t, "720p", result.BillingResolution)
 }
 

@@ -330,6 +330,25 @@ func TestPrepareBillingRequestWan3UsesBoundedReservation(t *testing.T) {
 		wantVideo           bool
 	}{
 		{
+			name: "native reference video keeps requested five-second duration",
+			req: relaycommon.TaskSubmitReq{
+				Model: "wan3.0-video-prime",
+				Input: map[string]any{
+					"media": []any{map[string]any{"type": "reference_video", "url": "https://example.com/reference.mp4"}},
+				},
+				Parameters: map[string]any{"duration": 5, "resolution": "720P"},
+			},
+			wantDuration:        30,
+			wantBillingDuration: 5,
+			wantVideo:           true,
+		},
+		{
+			name:                "default output duration",
+			req:                 relaycommon.TaskSubmitReq{Model: "wan3.0-video", Prompt: "default duration"},
+			wantDuration:        5,
+			wantBillingDuration: 5,
+		},
+		{
 			name: "known duration",
 			req: relaycommon.TaskSubmitReq{
 				Model:    "wan3.0-video",
@@ -363,7 +382,7 @@ func TestPrepareBillingRequestWan3UsesBoundedReservation(t *testing.T) {
 				Duration: 10,
 			},
 			wantDuration:        30,
-			wantBillingDuration: 30,
+			wantBillingDuration: 10,
 			wantVideo:           true,
 		},
 	}
@@ -385,7 +404,7 @@ func TestPrepareBillingRequestWan3UsesBoundedReservation(t *testing.T) {
 			assert.Equal(t, testCase.wantVideo, *info.TaskRelayInfo.BillingInputHasVideo)
 			var billingInput relaycommon.VideoTaskBillingInput
 			require.NoError(t, common.Unmarshal(info.BillingRequestInput.Body, &billingInput))
-			assert.Equal(t, testCase.wantDuration, billingInput.Duration)
+			assert.Equal(t, float64(testCase.wantDuration), billingInput.Duration)
 			assert.Equal(t, testCase.wantVideo, billingInput.InputHasVideo)
 		})
 	}
@@ -401,8 +420,42 @@ func TestParseTaskResultWan3ExtractsAllBillingResolutions(t *testing.T) {
 			}`), task)
 
 			require.NoError(t, err)
-			assert.Equal(t, 30, result.BillingDuration)
+			assert.Equal(t, float64(30), result.BillingDuration)
 			assert.Equal(t, resolution+"p", result.BillingResolution)
+		})
+	}
+}
+
+func TestParseTaskResultWan3PreservesFractionalBillingDuration(t *testing.T) {
+	tests := []struct {
+		name           string
+		usage          string
+		wantDuration   float64
+		wantResolution string
+	}{
+		{name: "online input plus output", usage: `"duration":10.1,"input_video_duration":5.1,"output_video_duration":5,"SR":720`, wantDuration: 10.1, wantResolution: "720p"},
+		{name: "numeric string", usage: `"duration":"10.1","SR":"480"`, wantDuration: 10.1, wantResolution: "480p"},
+		{name: "near protocol maximum", usage: `"duration":29.99,"SR":1080`, wantDuration: 29.99, wantResolution: "1080p"},
+		{name: "missing duration", usage: `"SR":720`},
+		{name: "below protocol minimum", usage: `"duration":1.99,"SR":720`},
+		{name: "above protocol maximum", usage: `"duration":30.01,"SR":720`},
+		{name: "negative duration", usage: `"duration":-10.1,"SR":720`},
+		{name: "not a number", usage: `"duration":"NaN","SR":720`},
+		{name: "infinite duration", usage: `"duration":"+Inf","SR":720`},
+		{name: "unsupported resolution", usage: `"duration":10.1,"SR":4320`},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			// 保留生产回包的小数总时长；别名模型也必须按最终上游模型选择用量边界。
+			task := &model.Task{Properties: model.Properties{OriginModelName: "customer-video", UpstreamModelName: "wan3.0-video-prime"}}
+			result, err := (&TaskAdaptor{}).ParseTaskResultForTask([]byte(`{
+				"output":{"task_status":"SUCCEEDED","video_url":"https://example.com/video.mp4"},
+				"usage":{`+testCase.usage+`}
+			}`), task)
+			require.NoError(t, err)
+			assert.Equal(t, string(model.TaskStatusSuccess), result.Status)
+			assert.Equal(t, testCase.wantDuration, result.BillingDuration)
+			assert.Equal(t, testCase.wantResolution, result.BillingResolution)
 		})
 	}
 }

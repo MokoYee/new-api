@@ -710,7 +710,7 @@ func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.Re
 	}
 	billingInput := relaycommon.VideoTaskBillingInput{
 		Resolution:    strings.ToLower(aliReq.Parameters.Resolution),
-		Duration:      billingDuration,
+		Duration:      float64(billingDuration),
 		InputHasVideo: inputHasVideo,
 	}
 	body, err := common.Marshal(billingInput)
@@ -722,9 +722,10 @@ func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.Re
 	}
 	info.TaskRelayInfo.BillingUsageType = relaycommon.TaskBillingUsageTypeVideoDuration
 	info.TaskRelayInfo.BillingResolution = billingInput.Resolution
-	info.TaskRelayInfo.BillingDuration = billingInput.Duration
-	if isWan3 && aliReq.Parameters.Duration == wan3SmartDuration {
-		info.TaskRelayInfo.BillingDuration = wan3SmartDuration
+	info.TaskRelayInfo.BillingDuration = billingDuration
+	if isWan3 {
+		// 预扣快照可能采用 30 秒上限；任务明细仍记录客户端要求的输出时长。
+		info.TaskRelayInfo.BillingDuration = aliReq.Parameters.Duration
 	}
 	info.TaskRelayInfo.BillingInputHasVideo = common.GetPointer(billingInput.InputHasVideo)
 	info.BillingRequestInput = &billingexpr.RequestInput{Body: body}
@@ -1027,12 +1028,12 @@ func (a *TaskAdaptor) parseTaskResultWithUsageBounds(respBody []byte, maxDuratio
 				break
 			}
 			durationValue, durationErr := strconv.ParseFloat(strings.TrimSpace(string(usage.Duration)), 64)
+			// 上游按实际输入与输出总秒数计费，参考视频可能带来小数秒，不能截断或丢弃。
 			resolution := int(usage.SR)
 			_, supportedResolution := resolutions[resolution]
 			if durationErr == nil && !math.IsNaN(durationValue) && !math.IsInf(durationValue, 0) &&
-				durationValue == math.Trunc(durationValue) &&
 				durationValue >= wan27MinDuration && durationValue <= float64(maxDuration) && supportedResolution {
-				taskResult.BillingDuration = int(durationValue)
+				taskResult.BillingDuration = durationValue
 				taskResult.BillingResolution = fmt.Sprintf("%dp", resolution)
 			}
 		}

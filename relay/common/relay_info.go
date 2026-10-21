@@ -1166,17 +1166,17 @@ func (t *TaskSubmitReq) UnmarshalMetadata(v any) error {
 }
 
 type TaskInfo struct {
-	Code              int    `json:"code"`
-	TaskID            string `json:"task_id"`
-	Status            string `json:"status"`
-	Reason            string `json:"reason,omitempty"`
-	Url               string `json:"url,omitempty"`
-	RemoteUrl         string `json:"remote_url,omitempty"`
-	Progress          string `json:"progress,omitempty"`
-	CompletionTokens  int    `json:"completion_tokens,omitempty"`  // 用于按倍率计费
-	TotalTokens       int    `json:"total_tokens,omitempty"`       // 用于按倍率计费
-	BillingDuration   int    `json:"billing_duration,omitempty"`   // 上游确认的实际计费时长
-	BillingResolution string `json:"billing_resolution,omitempty"` // 上游确认的实际计费分辨率
+	Code              int     `json:"code"`
+	TaskID            string  `json:"task_id"`
+	Status            string  `json:"status"`
+	Reason            string  `json:"reason,omitempty"`
+	Url               string  `json:"url,omitempty"`
+	RemoteUrl         string  `json:"remote_url,omitempty"`
+	Progress          string  `json:"progress,omitempty"`
+	CompletionTokens  int     `json:"completion_tokens,omitempty"`  // 用于按倍率计费
+	TotalTokens       int     `json:"total_tokens,omitempty"`       // 用于按倍率计费
+	BillingDuration   float64 `json:"billing_duration,omitempty"`   // 上游确认的实际计费时长，允许小数秒
+	BillingResolution string  `json:"billing_resolution,omitempty"` // 上游确认的实际计费分辨率
 	// PluginState 是 JS 任务适配器跨轮询周期保存的私有状态。
 	PluginState []byte `json:"-"`
 	// UsageFacts 是插件返回的结构化终态用量，仅供统一计费层使用。
@@ -1186,9 +1186,9 @@ type TaskInfo struct {
 // VideoTaskBillingInput 是表达式计费使用的最小视频请求快照。
 // 不保存提示词和素材 URL，避免异步任务数据膨胀及敏感内容重复落库。
 type VideoTaskBillingInput struct {
-	Resolution    string `json:"resolution"`
-	Duration      int    `json:"duration"`
-	InputHasVideo bool   `json:"input_has_video"`
+	Resolution    string  `json:"resolution"`
+	Duration      float64 `json:"duration"`
+	InputHasVideo bool    `json:"input_has_video"`
 }
 
 func FailTaskInfo(reason string) *TaskInfo {

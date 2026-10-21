@@ -1787,6 +1787,75 @@ func TestSettle_TieredVideoBillingUsesActualDurationAndResolution(t *testing.T) 
 	assert.Contains(t, log.Content, "tier=720p")
 }
 
+func TestSettle_TieredVideoBillingRefundsFractionalDuration(t *testing.T) {
+	truncate(t)
+	ctx := context.Background()
+	const userID, tokenID, channelID = 74, 74, 74
+	const initialQuota, preConsumedQuota, actualQuota = 10_000_000, 1_290_441, 434_449
+	seedUser(t, userID, initialQuota)
+	seedToken(t, tokenID, userID, "sk-wan3-fractional-duration", initialQuota)
+	seedChannel(t, channelID)
+	seedChargedAccounting(t, userID, channelID, tokenID, preConsumedQuota, 1)
+
+	// 保留线上价格和倍率：预扣 30 秒，实际输入 5.1 秒加输出 5 秒，按 10.1 秒结算。
+	expression := `param("resolution") == "480p" ? tier("480p", fixed(param("duration") * 0.0661764705882353)) : param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.1323529411764706)) : tier("1080p", fixed(param("duration") * 0.2647058823529412))`
+	inputHasVideo := true
+	task := makeTask(userID, channelID, preConsumedQuota, tokenID, BillingSourceWallet, 0)
+	task.PrivateData.BillingContext.Resolution = "720p"
+	task.PrivateData.BillingContext.Duration = 5
+	task.PrivateData.BillingContext.InputHasVideo = &inputHasVideo
+	task.PrivateData.BillingContext.BillingUsageType = relaycommon.TaskBillingUsageTypeVideoDuration
+	task.PrivateData.BillingContext.TieredBillingSnapshot = &billingexpr.BillingSnapshot{
+		BillingMode:              "tiered_expr",
+		ModelName:                "wan3.0-video-prime",
+		ExprString:               expression,
+		ExprHash:                 billingexpr.ExprHashString(expression),
+		GroupRatio:               0.65,
+		EstimatedQuotaAfterGroup: preConsumedQuota,
+		EstimatedTier:            "720p",
+		QuotaPerUnit:             common.QuotaPerUnit,
+		ExprVersion:              1,
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+
+	adaptor := &mockAdaptor{}
+	settleTaskBillingOnComplete(ctx, adaptor, task, &relaycommon.TaskInfo{
+		Status:            model.TaskStatusSuccess,
+		BillingDuration:   10.1,
+		BillingResolution: "720P",
+	})
+
+	const refundQuota = preConsumedQuota - actualQuota
+	assert.Equal(t, actualQuota, task.Quota)
+	assert.Equal(t, actualQuota, getTaskQuota(t, task.ID))
+	assert.Zero(t, adaptor.adjustCalls)
+	assert.Equal(t, initialQuota+refundQuota, getUserQuota(t, userID))
+	assert.Equal(t, initialQuota+refundQuota, getTokenRemainQuota(t, tokenID))
+	assert.Equal(t, actualQuota, getTokenUsedQuota(t, tokenID))
+	usedQuota, requestCount := getUserUsageAccounting(t, userID)
+	assert.Equal(t, actualQuota, usedQuota)
+	assert.Equal(t, 1, requestCount)
+	assert.Equal(t, int64(actualQuota), getChannelUsedQuota(t, channelID))
+	log := getLastLog(t)
+	require.NotNil(t, log)
+	assert.Equal(t, model.LogTypeRefund, log.Type)
+	assert.Equal(t, refundQuota, log.Quota)
+	assert.Contains(t, log.Content, "duration=10.1s, resolution=720p")
+	assert.Contains(t, log.Content, "tier=720p")
+	var other map[string]any
+	require.NoError(t, common.Unmarshal([]byte(log.Other), &other))
+	assert.Equal(t, float64(preConsumedQuota), other["pre_consumed_quota"])
+	assert.Equal(t, float64(actualQuota), other["actual_quota"])
+
+	// 同一终态重复结算不得重复退款，也不能改写请求时长或冻结的预扣快照。
+	RecalculateTaskQuotaByVideoUsage(ctx, task, 10.1, "720P")
+	assert.Equal(t, initialQuota+refundQuota, getUserQuota(t, userID))
+	assert.Equal(t, initialQuota+refundQuota, getTokenRemainQuota(t, tokenID))
+	assert.Equal(t, int64(1), countLogs(t))
+	assert.Equal(t, 5, task.PrivateData.BillingContext.Duration)
+	assert.Equal(t, preConsumedQuota, task.PrivateData.BillingContext.TieredBillingSnapshot.EstimatedQuotaAfterGroup)
+}
+
 func TestSettle_TieredVideoBillingKeepsPreConsumeWithoutActualUsage(t *testing.T) {
 	truncate(t)
 	ctx := context.Background()
@@ -1816,6 +1885,11 @@ func TestSettle_TieredVideoBillingKeepsPreConsumeWithoutActualUsage(t *testing.T
 	settleTaskBillingOnComplete(ctx, &mockAdaptor{}, task, &relaycommon.TaskInfo{
 		Status: model.TaskStatusSuccess,
 	})
+	// WARNING：非有限数和越界时长必须保留预扣，不能参与金额计算。
+	for _, duration := range []float64{-1, 0, math.NaN(), math.Inf(1), math.Inf(-1), relaycommon.MaxTaskDurationSeconds + 0.1} {
+		RecalculateTaskQuotaByVideoUsage(ctx, task, duration, "1080P")
+	}
+	RecalculateTaskQuotaByVideoUsage(ctx, task, 10.1, " ")
 
 	assert.Equal(t, preConsumedQuota, task.Quota)
 	assert.Equal(t, initialQuota, getUserQuota(t, userID))

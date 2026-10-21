@@ -58,7 +58,7 @@ func TestPrepareVideoTaskBillingRequestExtractsCanonicalContext(t *testing.T) {
 			var normalized relaycommon.VideoTaskBillingInput
 			require.NoError(t, common.Unmarshal(info.BillingRequestInput.Body, &normalized))
 			assert.Equal(t, testCase.wantResolution, normalized.Resolution)
-			assert.Equal(t, testCase.wantDuration, normalized.Duration)
+			assert.Equal(t, float64(testCase.wantDuration), normalized.Duration)
 			assert.Equal(t, testCase.wantVideo, normalized.InputHasVideo)
 			assert.NotContains(t, string(info.BillingRequestInput.Body), "content")
 		})

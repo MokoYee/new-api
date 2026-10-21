@@ -438,7 +438,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, billing
 	if billingContext != nil && billingContext.TieredBillingSnapshot != nil {
 		requestInput := relaycommon.VideoTaskBillingInput{
 			Resolution:    billingContext.Resolution,
-			Duration:      billingContext.Duration,
+			Duration:      float64(billingContext.Duration),
 			InputHasVideo: billingContext.InputHasVideo != nil && *billingContext.InputHasVideo,
 		}
 		recalculateTaskQuotaByTieredExpression(
@@ -510,8 +510,8 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, billing
 
 // RecalculateTaskQuotaByVideoUsage 使用上游确认的实际时长和分辨率执行冻结表达式结算。
 // 无效用量会保留预扣额度，禁止用不可信的上游乘数补扣用户余额。
-func RecalculateTaskQuotaByVideoUsage(ctx context.Context, task *model.Task, duration int, resolution string) {
-	if task == nil || duration <= 0 || duration > relaycommon.MaxTaskDurationSeconds {
+func RecalculateTaskQuotaByVideoUsage(ctx context.Context, task *model.Task, duration float64, resolution string) {
+	if task == nil || duration <= 0 || math.IsNaN(duration) || math.IsInf(duration, 0) || duration > relaycommon.MaxTaskDurationSeconds {
 		return
 	}
 	billingContext := task.PrivateData.BillingContext
@@ -534,7 +534,7 @@ func RecalculateTaskQuotaByVideoUsage(ctx context.Context, task *model.Task, dur
 			Duration:      duration,
 			InputHasVideo: billingContext.InputHasVideo != nil && *billingContext.InputHasVideo,
 		},
-		fmt.Sprintf("表达式重算：duration=%ds, resolution=%s", duration, resolution),
+		fmt.Sprintf("表达式重算：duration=%gs, resolution=%s", duration, resolution),
 	)
 }
 

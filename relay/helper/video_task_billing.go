@@ -93,7 +93,7 @@ func PrepareVideoTaskBillingRequest(c *gin.Context, info *relaycommon.RelayInfo)
 
 	body, err := common.Marshal(relaycommon.VideoTaskBillingInput{
 		Resolution:    resolution,
-		Duration:      info.TaskRelayInfo.BillingDuration,
+		Duration:      float64(info.TaskRelayInfo.BillingDuration),
 		InputHasVideo: hasVideo,
 	})
 	if err != nil {
