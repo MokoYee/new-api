@@ -141,7 +141,7 @@ func deliverTaskCallback(ctx context.Context, task *model.Task) {
 			logger.LogWarn(ctx, fmt.Sprintf("task callback state update failed task_id=%q status=%q attempt=%d error=%q", task.TaskID, status, attempt.Attempt, completeErr.Error()))
 		}
 		if deliverErr == nil {
-			logger.LogInfo(ctx, fmt.Sprintf("task callback delivered task_id=%q status=%q attempt=%d", task.TaskID, status, attempt.Attempt))
+			logger.LogInfo(ctx, fmt.Sprintf("task callback delivered task_id=%q status=%q attempt=%d target=%q", task.TaskID, status, attempt.Attempt, strings.TrimSpace(attempt.CallbackURL)))
 			return
 		}
 		logger.LogWarn(ctx, fmt.Sprintf("task callback delivery failed task_id=%q status=%q attempt=%d error=%q", task.TaskID, status, attempt.Attempt, deliverErr.Error()))
