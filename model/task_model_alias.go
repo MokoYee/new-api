@@ -2,6 +2,7 @@ package model
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -122,7 +123,8 @@ func buildTaskAliasView(generation *jsplugin.RoutingGeneration) *taskAliasView {
 			targets := make(map[string]string)
 			for _, name := range channel.GetModels() {
 				target, cyclic := followChannelModelMapping(mapping, name)
-				if !cyclic && tripo.IsModel(target) {
+				// 计费字段由 Tripo 渠道协议确定，不依赖上游模型是否在本地快照列表中。
+				if !cyclic && strings.TrimSpace(target) != "" && strings.TrimSpace(target) == target {
 					view.nativeUsageModels[name] = true
 					targets[name] = target
 				}

@@ -25,12 +25,13 @@ func IsGenerationPath(path string) bool {
 	return false
 }
 
-// Models 返回独立副本，调用方不能修改共享模型元数据。
+// Models 返回用于模型发现的已知版本，不限制渠道自定义的上游模型 ID。
+// 返回独立副本，调用方不能修改共享模型元数据。
 func Models() []string {
 	return []string{"v3.1-20260211", "v3.0-20250812", "v2.5-20250123", "P1-20260311", "P2-20260801", SplatModel}
 }
 
-// IsModel 判断当前已核实的模型版本，别名在渠道映射之后校验。
+// IsModel 仅识别已知版本，用于参数差异校验和未绑定渠道时的计费元数据，不能作为模型准入白名单。
 func IsModel(name string) bool { return slices.Contains(Models(), name) }
 
 // UsageSchema 以生成次数和实际生效的生成选项定义平台美元定价。

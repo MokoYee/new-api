@@ -46,8 +46,9 @@ func (r *Request) validate(path string) error {
 	if !protocol.IsGenerationPath(path) {
 		return fmt.Errorf("unsupported generation path")
 	}
-	if !protocol.IsModel(r.Model) {
-		return fmt.Errorf("unsupported Tripo model")
+	// 模型版本由渠道配置决定；本地快照列表只描述已知能力，不能阻止上游发布新版本。
+	if strings.TrimSpace(r.Model) == "" || strings.TrimSpace(r.Model) != r.Model {
+		return fmt.Errorf("model must be non-empty without surrounding whitespace")
 	}
 	if path == protocol.ImageToSplatPath {
 		if r.Model != protocol.SplatModel {
@@ -118,7 +119,8 @@ func (r *Request) validate(path string) error {
 	if enabled(r.GenerateParts) && texture {
 		return fmt.Errorf("generate_parts requires texture=false and pbr=false")
 	}
-	isP := strings.HasPrefix(r.Model, "P")
+	knownModel := protocol.IsModel(r.Model)
+	isP := knownModel && strings.HasPrefix(r.Model, "P")
 	if isP && (r.GeometryQuality != nil || enabled(r.SmartLowPoly) || enabled(r.GenerateParts) || r.Compress != nil) {
 		return fmt.Errorf("P series does not support H-series geometry options")
 	}
@@ -128,7 +130,11 @@ func (r *Request) validate(path string) error {
 	if r.Model == "v2.5-20250123" && (r.GeometryQuality != nil || enabled(r.Quad) || enabled(r.SmartLowPoly) || enabled(r.GenerateParts) || r.Compress != nil) {
 		return fmt.Errorf("geometry options require v3 or P series")
 	}
-	if r.FaceLimit != nil {
+	if r.FaceLimit != nil && *r.FaceLimit <= 0 {
+		return fmt.Errorf("face_limit must be positive")
+	}
+	// 未知型号不套用 H/P 系列的面数上限，具体能力交给上游校验。
+	if r.FaceLimit != nil && knownModel {
 		low, high := int64(1), int64(1500000)
 		switch r.Model {
 		case "P1-20260311":

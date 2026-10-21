@@ -357,13 +357,33 @@ func TestTripoPricingAliasesDoNotChangeOrdinaryModels(t *testing.T) {
 			assert.Contains(t, entry.UsageSchema, "generation_count")
 		}
 	}
-	for _, status := range []int{common.ChannelStatusManuallyDisabled, common.ChannelStatusEnabled} {
-		currentMapping := mapping
-		if status == common.ChannelStatusEnabled {
-			currentMapping = `{"tripo-alias":"unsupported"}`
-		}
-		require.NoError(t, DB.Model(&Channel{}).Where("id = ?", 950).Updates(map[string]any{"status": status, "model_mapping": currentMapping}).Error)
-		InitChannelCache()
-		require.Error(t, ValidateModelPricing("tripo-alias", PricingValues{"billing_setting.billing_expr": expression}))
+	for _, tc := range []struct {
+		name, mapping string
+		status        int
+		valid         bool
+	}{
+		{"custom mapped ID", `{"tripo-alias":"custom-next-version","ordinary-model":"custom-next-version"}`, common.ChannelStatusEnabled, true},
+		{"unmapped custom ID", `{}`, common.ChannelStatusEnabled, true},
+		{"disabled channel", mapping, common.ChannelStatusManuallyDisabled, false},
+		{"cyclic mapping", `{"tripo-alias":"next","next":"tripo-alias"}`, common.ChannelStatusEnabled, false},
+		{"blank target", `{"tripo-alias":" "}`, common.ChannelStatusEnabled, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			require.NoError(t, DB.Model(&Channel{}).Where("id = ?", 950).Updates(map[string]any{"status": tc.status, "model_mapping": tc.mapping}).Error)
+			InitChannelCache()
+			err := ValidateModelPricing("tripo-alias", PricingValues{"billing_setting.billing_expr": expression})
+			if tc.valid {
+				require.NoError(t, err)
+				snapshot, err := GetModelPricingSnapshot([]string{"tripo-alias"})
+				require.NoError(t, err)
+				require.Len(t, snapshot.Entries, 1)
+				assert.Contains(t, snapshot.Entries[0].UsageSchema, "generation_count")
+			} else {
+				require.Error(t, err)
+			}
+			// 自定义 Tripo ID 不能把同名普通模型改成任务计费。
+			require.Error(t, ValidateModelPricing("ordinary-model", PricingValues{"billing_setting.billing_expr": expression}))
+			require.NoError(t, ValidateModelPricing("ordinary-model", PricingValues{"billing_setting.billing_expr": `tier("request", fixed(0.1))`}))
+		})
 	}
 }
