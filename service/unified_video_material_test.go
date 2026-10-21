@@ -1327,6 +1327,46 @@ func TestSelectUnifiedVideoMaterialChannelUsesPriorityAndLargestID(t *testing.T)
 	assert.Equal(t, "asset_channel_unavailable", materialErr.Code)
 }
 
+func TestUnifiedVideoMaterialCreateLogsChannelSelectionBeforeUpstreamCreate(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"upstream-selection-asset","status":"Active"}`))
+	}))
+	t.Cleanup(server.Close)
+	insertUnifiedTurboChannel(t, 101, server.URL, "default", false)
+	insertUnifiedTurboChannel(t, 102, server.URL, "default", false)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 101).Update("priority", 100).Error)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 102).Update("priority", 90).Error)
+
+	logBuffer := captureVideoMaterialTestLogs(t)
+	ctx := newUnifiedVideoMaterialTestContext(t, 1001, "default")
+	requestContext := WithUnifiedVideoMaterialUpstreamLogging(ctx.Request.Context(), "CreateAsset")
+	requestContext = context.WithValue(requestContext, common.RequestIdKey, "req-selection-snapshot")
+	ctx.Request = ctx.Request.WithContext(requestContext)
+
+	record, materialErr := CreateUnifiedVideoAsset(ctx, dto.VolcArkCreateAssetRequest{
+		Name: "selection-snapshot", URL: "https://cdn.example.com/selection.png", AssetType: "Image",
+	})
+
+	require.Nil(t, materialErr)
+	require.NotNil(t, record)
+	assert.Equal(t, 101, record.Asset.ChannelID, "应命中优先级更高的素材渠道")
+	logOutput := logBuffer.String()
+	selectionIndex := strings.Index(logOutput, "unified material channel selection resolved ")
+	upstreamIndex := strings.Index(logOutput, "material_upstream_request ")
+	require.NotEqual(t, -1, selectionIndex)
+	require.NotEqual(t, -1, upstreamIndex)
+	assert.Less(t, selectionIndex, upstreamIndex, "渠道选择快照必须先于上游 CreateAsset 请求日志")
+	selectionLine := logOutput[selectionIndex:]
+	if end := strings.IndexByte(selectionLine, '\n'); end >= 0 {
+		selectionLine = selectionLine[:end]
+	}
+	assert.Contains(t, selectionLine, "candidate_ids=[101 102]")
+	assert.Contains(t, selectionLine, "candidate_priorities=[101:100 102:90]")
+	assert.Contains(t, selectionLine, "selected_channel_id=101")
+}
+
 func TestSelectUnifiedVideoMaterialChannelFiltersByRequestRegion(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

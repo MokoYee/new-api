@@ -354,6 +354,7 @@ func selectUnifiedVideoMaterialChannel(c *gin.Context, requiredProvider string) 
 		logUnifiedVideoMaterialChannelSelectionFailure(c, selectionErr, []int{candidate.channel.Id})
 		return nil, nil, "", selectionErr
 	}
+	logUnifiedVideoMaterialChannelSelection(c, available, candidate)
 	return candidate.channel, adapter, candidate.group, nil
 }
 
@@ -525,6 +526,29 @@ func logUnifiedVideoMaterialChannelSelectionFailure(c *gin.Context, selectionErr
 	logger.LogWarn(c.Request.Context(), fmt.Sprintf(
 		"unified material channel selection failed code=%s token_id=%d groups=%q candidate_ids=%v",
 		selectionErr.Code, c.GetInt("token_id"), vvdanceAssetCandidateGroups(c), ids,
+	))
+}
+
+// logUnifiedVideoMaterialChannelSelection 记录多渠道素材路由的决策快照。
+// 素材创建必须先确定唯一物理素材库；保留候选渠道和优先级，便于通过同一请求 ID
+// 解释后续 CreateAsset 实际落到哪个渠道，同时不改变既有选路结果。
+func logUnifiedVideoMaterialChannelSelection(c *gin.Context, available []*unifiedVideoMaterialChannelCandidate, selected *unifiedVideoMaterialChannelCandidate) {
+	if c == nil || c.Request == nil || len(available) <= 1 || selected == nil || selected.channel == nil {
+		return
+	}
+	candidateIDs := make([]int, 0, len(available))
+	candidatePriorities := make([]string, 0, len(available))
+	for _, candidate := range available {
+		if candidate == nil || candidate.channel == nil {
+			continue
+		}
+		candidateIDs = append(candidateIDs, candidate.channel.Id)
+		candidatePriorities = append(candidatePriorities, fmt.Sprintf("%d:%d", candidate.channel.Id, candidate.channel.GetPriority()))
+	}
+	logger.LogInfo(c.Request.Context(), fmt.Sprintf(
+		"unified material channel selection resolved token_id=%d groups=%q candidate_ids=%v candidate_priorities=%v selected_channel_id=%d selected_channel_name=%q selected_priority=%d",
+		c.GetInt("token_id"), vvdanceAssetCandidateGroups(c), candidateIDs, candidatePriorities,
+		selected.channel.Id, selected.channel.Name, selected.channel.GetPriority(),
 	))
 }
 
