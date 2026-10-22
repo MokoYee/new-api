@@ -53,7 +53,7 @@ const (
 const TaskRefundLegacyCutoff int64 = 1771718400 // 2026-02-22 00:00:00 UTC
 
 type Task struct {
-	ID                    int64                 `json:"id" gorm:"primary_key;AUTO_INCREMENT"`
+	ID                    int64                 `json:"id" gorm:"primary_key;AUTO_INCREMENT;index:idx_task_callback_due,priority:3"`
 	CreatedAt             int64                 `json:"created_at" gorm:"index"`
 	UpdatedAt             int64                 `json:"updated_at"`
 	TaskID                string                `json:"task_id" gorm:"type:varchar(191);index"` // 对外任务 ID；旧任务可能是第三方 ID
@@ -70,11 +70,11 @@ type Task struct {
 	StartTime             int64                 `json:"start_time" gorm:"index"`
 	FinishTime            int64                 `json:"finish_time" gorm:"index"`
 	Progress              string                `json:"progress" gorm:"type:varchar(20);index"`
-	CallbackURL           string                `json:"-" gorm:"type:text"`                                                          // Ark 请求指定的客户端回调地址
-	CallbackLastStatus    string                `json:"-" gorm:"type:varchar(16)"`                                                   // 已成功送达的 Ark 状态
-	CallbackPendingStatus string                `json:"-" gorm:"type:varchar(16);index:idx_task_callback_retry,priority:1"`          // 当前正在投递的 Ark 状态
-	CallbackAttempts      int                   `json:"-" gorm:"not null;default:0;index:idx_task_callback_retry,priority:2"`        // 当前状态已尝试次数
-	CallbackNextAttemptAt int64                 `json:"-" gorm:"bigint;not null;default:0;index:idx_task_callback_retry,priority:3"` // 在途请求租约截止时间
+	CallbackURL           string                `json:"-" gorm:"type:text"`                                                        // Ark 请求指定的客户端回调地址
+	CallbackLastStatus    string                `json:"-" gorm:"type:varchar(16)"`                                                 // 已成功送达的 Ark 状态
+	CallbackPendingStatus string                `json:"-" gorm:"type:varchar(16);index:idx_task_callback_due,priority:1"`          // 当前正在投递的 Ark 状态
+	CallbackAttempts      int                   `json:"-" gorm:"not null;default:0;index:idx_task_callback_due,priority:4"`        // 当前状态已尝试次数
+	CallbackNextAttemptAt int64                 `json:"-" gorm:"bigint;not null;default:0;index:idx_task_callback_due,priority:2"` // 在途请求租约截止时间
 	Properties            Properties            `json:"properties" gorm:"type:json"`
 	Username              string                `json:"username,omitempty" gorm:"-"`
 	// 禁止返回给用户，内部可能包含key等隐私信息

@@ -2,6 +2,7 @@ package model
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -9,11 +10,39 @@ import (
 )
 
 const (
+	taskCallbackDueIndexName          = "idx_task_callback_due"
+	taskCallbackLegacyIndexName       = "idx_task_callback_retry"
+	taskCallbackNoRetryAt       int64 = 1<<63 - 1
+
 	// TaskCallbackMaxAttempts 限制单个状态的回调投递次数，避免客户端异常时持续放大请求。
 	TaskCallbackMaxAttempts = 3
 	// TaskCallbackAttemptLeaseSeconds 应大于单次 HTTP 超时时间，避免租约在请求收尾前过期。
 	TaskCallbackAttemptLeaseSeconds int64 = 10
 )
+
+// 待投递状态来自 Ark 公开任务状态集合；精确枚举使复合索引能够跳过大量空状态历史任务。
+var taskCallbackDueStatuses = [...]string{"queued", "running", "succeeded", "failed", "expired", "cancelled"}
+
+// migrateTaskCallbackDueIndex 在新索引创建后删除旧索引，避免回调状态更新继续维护无效索引。
+func migrateTaskCallbackDueIndex(db *gorm.DB) error {
+	if db == nil {
+		return errors.New("task callback migration database is nil")
+	}
+	if !db.Migrator().HasTable(&Task{}) {
+		return nil
+	}
+	if !db.Migrator().HasIndex(&Task{}, taskCallbackDueIndexName) {
+		if err := db.Migrator().CreateIndex(&Task{}, taskCallbackDueIndexName); err != nil && !db.Migrator().HasIndex(&Task{}, taskCallbackDueIndexName) {
+			return fmt.Errorf("create task callback due index: %w", err)
+		}
+	}
+	if db.Migrator().HasIndex(&Task{}, taskCallbackLegacyIndexName) {
+		if err := db.Migrator().DropIndex(&Task{}, taskCallbackLegacyIndexName); err != nil && db.Migrator().HasIndex(&Task{}, taskCallbackLegacyIndexName) {
+			return fmt.Errorf("drop legacy task callback index: %w", err)
+		}
+	}
+	return nil
+}
 
 type TaskCallbackAttempt struct {
 	CallbackURL string
@@ -93,6 +122,9 @@ func CompleteTaskCallbackAttempt(taskID int64, status string, attempt int, deliv
 		updates["callback_pending_status"] = ""
 		updates["callback_attempts"] = 0
 		updates["callback_next_attempt_at"] = 0
+	} else if attempt >= TaskCallbackMaxAttempts {
+		// 保留 attempts=上限以阻止同状态重复投递，并将任务移出到期时间索引的扫描范围。
+		updates["callback_next_attempt_at"] = taskCallbackNoRetryAt
 	} else {
 		updates["callback_next_attempt_at"] = 0
 	}
@@ -111,11 +143,15 @@ func GetPendingTaskCallbacks(now int64, limit int) []*Task {
 		limit = 100
 	}
 	var tasks []*Task
-	err := DB.Where("callback_url <> ?", "").
-		Where("callback_pending_status <> ?", "").
+	err := DB.Select(
+		"id", "task_id", "created_at", "updated_at", "submit_time", "status", "fail_reason",
+		"callback_url", "properties", "private_data", "data",
+	).Where("callback_url <> ?", "").
+		Where("callback_pending_status IN ?", taskCallbackDueStatuses[:]).
 		Where("callback_attempts < ?", TaskCallbackMaxAttempts).
 		Where("callback_next_attempt_at <= ?", now).
-		Order("id ASC").Limit(limit).Find(&tasks).Error
+		Order("callback_pending_status ASC, callback_next_attempt_at ASC, id ASC").
+		Limit(limit).Find(&tasks).Error
 	if err != nil {
 		return nil
 	}
@@ -130,7 +166,7 @@ func HasPendingTaskCallbacks(now int64) bool {
 	var id int64
 	err := DB.Model(&Task{}).
 		Where("callback_url <> ?", "").
-		Where("callback_pending_status <> ?", "").
+		Where("callback_pending_status IN ?", taskCallbackDueStatuses[:]).
 		Where("callback_attempts < ?", TaskCallbackMaxAttempts).
 		Where("callback_next_attempt_at <= ?", now).
 		Limit(1).Pluck("id", &id).Error
