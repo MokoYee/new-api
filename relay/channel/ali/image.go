@@ -51,6 +51,38 @@ func oaiImage2AliImageRequest(info *relaycommon.RelayInfo, request dto.ImageRequ
 			}
 		}
 	}
+	openAIImages, err := parseOpenAIImageInputs(request.Image)
+	if err != nil {
+		return nil, invalidOpenAIImageInput(err)
+	}
+	if len(openAIImages) > 0 {
+		upstreamModel := info.UpstreamModelName
+		if upstreamModel == "" {
+			upstreamModel = request.Model
+		}
+		imageLimit := qwenImageMaxInputCount(upstreamModel)
+		if imageLimit == 0 {
+			return nil, invalidOpenAIImageInput(errors.New("image input is only supported for Qwen Image 3.0 and 2.1 models"))
+		}
+		if !isSync {
+			return nil, invalidOpenAIImageInput(errors.New("Qwen Image input images require synchronous generation"))
+		}
+		if len(openAIImages) > imageLimit {
+			return nil, invalidOpenAIImageInput(fmt.Errorf("model %s accepts at most %d input images", upstreamModel, imageLimit))
+		}
+		if imageRequest.Input != nil {
+			return nil, invalidOpenAIImageInput(errors.New("image and input cannot both be specified"))
+		}
+
+		content := make([]AliMediaContent, 0, len(openAIImages)+1)
+		for _, image := range openAIImages {
+			content = append(content, AliMediaContent{Image: image})
+		}
+		content = append(content, AliMediaContent{Text: request.Prompt})
+		imageRequest.Input = AliImageInput{
+			Messages: []AliMessage{{Role: "user", Content: content}},
+		}
+	}
 
 	count, err := request.ImageCount(true)
 	if err != nil {
@@ -93,6 +125,62 @@ func oaiImage2AliImageRequest(info *relaycommon.RelayInfo, request dto.ImageRequ
 
 	return &imageRequest, nil
 }
+
+// parseOpenAIImageInputs 解析 OpenAI 兼容协议的 image 字段，保留单图或多图顺序。
+func parseOpenAIImageInputs(raw []byte) ([]string, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return nil, nil
+	}
+
+	if strings.HasPrefix(trimmed, `"`) {
+		var image string
+		if err := common.Unmarshal([]byte(trimmed), &image); err != nil {
+			return nil, fmt.Errorf("invalid image field: %w", err)
+		}
+		image = strings.TrimSpace(image)
+		if image == "" {
+			return nil, errors.New("image must not be empty")
+		}
+		return []string{image}, nil
+	}
+
+	if strings.HasPrefix(trimmed, "[") {
+		var images []string
+		if err := common.Unmarshal([]byte(trimmed), &images); err != nil {
+			return nil, fmt.Errorf("invalid image array: %w", err)
+		}
+		if len(images) == 0 {
+			return nil, errors.New("image array must contain at least one image")
+		}
+		for index := range images {
+			images[index] = strings.TrimSpace(images[index])
+			if images[index] == "" {
+				return nil, fmt.Errorf("image[%d] must not be empty", index)
+			}
+		}
+		return images, nil
+	}
+
+	return nil, errors.New("image must be a URL or Base64 string, or an array of them")
+}
+
+func qwenImageMaxInputCount(modelName string) int {
+	modelName = strings.ToLower(strings.TrimSpace(modelName))
+	switch {
+	case strings.Contains(modelName, "qwen-image-3.0"):
+		return 3
+	case strings.Contains(modelName, "qwen-image-2.1"):
+		return 10
+	default:
+		return 0
+	}
+}
+
+func invalidOpenAIImageInput(err error) error {
+	return types.NewErrorWithStatusCode(err, types.ErrorCodeInvalidRequest, http.StatusBadRequest, types.ErrOptionWithSkipRetry())
+}
+
 func getImageBase64sFromForm(c *gin.Context, fieldName string) ([]string, error) {
 	mf := c.Request.MultipartForm
 	if mf == nil {

@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/constant"
 	relayhelper "github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -207,6 +208,127 @@ func TestMappedAliImageModelUsesUpstreamProtocol(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, adaptor.IsSyncImageModel)
 	assert.IsType(t, &AliImageRequest{}, converted)
+}
+
+func TestAliQwenImageGenerationConvertsOpenAIImageInputs(t *testing.T) {
+	tests := []struct {
+		name          string
+		model         string
+		image         string
+		isSync        bool
+		wantImages    []string
+		wantErrStatus int
+	}{
+		{
+			name:       "single URL for Qwen Image 3.0 Pro",
+			model:      "qwen-image-3.0-pro",
+			image:      `"https://example.com/input.png"`,
+			isSync:     true,
+			wantImages: []string{"https://example.com/input.png"},
+		},
+		{
+			name:       "ordered URL and Base64 array for Qwen Image 3.0",
+			model:      "qwen-image-3.0",
+			image:      `["https://example.com/first.png","data:image/png;base64,AAAA"]`,
+			isSync:     true,
+			wantImages: []string{"https://example.com/first.png", "data:image/png;base64,AAAA"},
+		},
+		{
+			name:       "ten images for Qwen Image 2.1",
+			model:      "qwen-image-2.1-pro",
+			image:      `["1","2","3","4","5","6","7","8","9","10"]`,
+			isSync:     true,
+			wantImages: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"},
+		},
+		{
+			name:   "text-to-image keeps text-only content",
+			model:  "qwen-image-3.0-pro",
+			isSync: true,
+		},
+		{
+			name:          "reject null image",
+			model:         "qwen-image-3.0-pro",
+			image:         `null`,
+			isSync:        true,
+			wantErrStatus: http.StatusBadRequest,
+		},
+		{
+			name:          "reject empty image array",
+			model:         "qwen-image-3.0-pro",
+			image:         `[]`,
+			isSync:        true,
+			wantErrStatus: http.StatusBadRequest,
+		},
+		{
+			name:          "reject more than three images for Qwen Image 3.0",
+			model:         "qwen-image-3.0-pro",
+			image:         `["1","2","3","4"]`,
+			isSync:        true,
+			wantErrStatus: http.StatusBadRequest,
+		},
+		{
+			name:          "reject more than ten images for Qwen Image 2.1",
+			model:         "qwen-image-2.1-turbo",
+			image:         `["1","2","3","4","5","6","7","8","9","10","11"]`,
+			isSync:        true,
+			wantErrStatus: http.StatusBadRequest,
+		},
+		{
+			name:          "reject image input for unsupported model",
+			model:         "wanx-v1",
+			image:         `"https://example.com/input.png"`,
+			isSync:        true,
+			wantErrStatus: http.StatusBadRequest,
+		},
+		{
+			name:          "reject image input for async invocation",
+			model:         "qwen-image-3.0-pro",
+			image:         `"https://example.com/input.png"`,
+			wantErrStatus: http.StatusBadRequest,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info := &relaycommon.RelayInfo{
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: tt.model},
+			}
+			request := dto.ImageRequest{Model: tt.model, Prompt: "edit this image"}
+			if tt.image != "" {
+				request.Image = json.RawMessage(tt.image)
+			}
+
+			converted, err := oaiImage2AliImageRequest(info, request, tt.isSync)
+			if tt.wantErrStatus != 0 {
+				require.Error(t, err)
+				apiErr, ok := err.(*relaytypes.NewAPIError)
+				require.True(t, ok)
+				assert.Equal(t, tt.wantErrStatus, apiErr.StatusCode)
+				return
+			}
+
+			require.NoError(t, err)
+			require.NotNil(t, converted)
+			input, ok := converted.Input.(AliImageInput)
+			require.True(t, ok)
+			require.Len(t, input.Messages, 1)
+			assert.Equal(t, "user", input.Messages[0].Role)
+			content, ok := input.Messages[0].Content.([]AliMediaContent)
+			require.True(t, ok)
+			if len(tt.wantImages) == 0 {
+				require.Len(t, content, 1)
+				assert.Equal(t, "edit this image", content[0].Text)
+				assert.Empty(t, content[0].Image)
+				return
+			}
+
+			require.Len(t, content, len(tt.wantImages)+1)
+			for index, image := range tt.wantImages {
+				assert.Equal(t, AliMediaContent{Image: image}, content[index])
+			}
+			assert.Equal(t, AliMediaContent{Text: "edit this image"}, content[len(content)-1])
+		})
+	}
 }
 
 func TestAliImageCountMatchesLegacyReservation(t *testing.T) {
