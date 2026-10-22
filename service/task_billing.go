@@ -510,8 +510,8 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, billing
 
 // RecalculateTaskQuotaByVideoUsage 使用上游确认的实际时长和分辨率执行冻结表达式结算。
 // 无效用量会保留预扣额度，禁止用不可信的上游乘数补扣用户余额。
-func RecalculateTaskQuotaByVideoUsage(ctx context.Context, task *model.Task, duration float64, resolution string) {
-	if task == nil || duration <= 0 || math.IsNaN(duration) || math.IsInf(duration, 0) || duration > relaycommon.MaxTaskDurationSeconds {
+func RecalculateTaskQuotaByVideoUsage(ctx context.Context, task *model.Task, usage *relaycommon.TaskInfo) {
+	if task == nil || usage == nil || usage.BillingDuration <= 0 || math.IsNaN(usage.BillingDuration) || math.IsInf(usage.BillingDuration, 0) || usage.BillingDuration > relaycommon.MaxTaskDurationSeconds {
 		return
 	}
 	billingContext := task.PrivateData.BillingContext
@@ -520,9 +520,14 @@ func RecalculateTaskQuotaByVideoUsage(ctx context.Context, task *model.Task, dur
 		billingContext.BillingUsageType != relaycommon.TaskBillingUsageTypeVideoDuration {
 		return
 	}
-	resolution = strings.ToLower(strings.TrimSpace(resolution))
+	resolution := strings.ToLower(strings.TrimSpace(usage.BillingResolution))
 	if resolution == "" {
 		return
+	}
+	duration := usage.BillingDuration
+	reasonPrefix := fmt.Sprintf("表达式重算：duration=%gs, resolution=%s", duration, resolution)
+	if details := actualVideoUsageDetails(usage, billingContext.InputHasVideo); details != "" {
+		reasonPrefix += "，上游实际用量：" + details
 	}
 
 	recalculateTaskQuotaByTieredExpression(
@@ -534,8 +539,24 @@ func RecalculateTaskQuotaByVideoUsage(ctx context.Context, task *model.Task, dur
 			Duration:      duration,
 			InputHasVideo: billingContext.InputHasVideo != nil && *billingContext.InputHasVideo,
 		},
-		fmt.Sprintf("表达式重算：duration=%gs, resolution=%s", duration, resolution),
+		reasonPrefix,
 	)
+}
+
+// actualVideoUsageDetails 仅用于结算日志展示；计费乘数始终使用上游的总时长。
+func actualVideoUsageDetails(usage *relaycommon.TaskInfo, inputHasVideo *bool) string {
+	if usage == nil || usage.BillingDuration <= 0 {
+		return ""
+	}
+	parts := make([]string, 0, 3)
+	if inputHasVideo != nil && *inputHasVideo && usage.BillingInputVideoDuration != nil {
+		parts = append(parts, fmt.Sprintf("输入视频 %gs", *usage.BillingInputVideoDuration))
+	}
+	if usage.BillingOutputVideoDuration != nil {
+		parts = append(parts, fmt.Sprintf("输出视频 %gs", *usage.BillingOutputVideoDuration))
+	}
+	parts = append(parts, fmt.Sprintf("总时长 %gs", usage.BillingDuration))
+	return fmt.Sprintf("分辨率 %s，%s", strings.ToLower(strings.TrimSpace(usage.BillingResolution)), strings.Join(parts, "，"))
 }
 
 func recalculateTaskQuotaByTieredExpression(

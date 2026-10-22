@@ -1177,6 +1177,9 @@ type TaskInfo struct {
 	TotalTokens       int     `json:"total_tokens,omitempty"`       // 用于按倍率计费
 	BillingDuration   float64 `json:"billing_duration,omitempty"`   // 上游确认的实际计费时长，允许小数秒
 	BillingResolution string  `json:"billing_resolution,omitempty"` // 上游确认的实际计费分辨率
+	// BillingInputVideoDuration 和 BillingOutputVideoDuration 仅用于日志展示，计费仍使用上游汇总的 BillingDuration。
+	BillingInputVideoDuration  *float64 `json:"-"`
+	BillingOutputVideoDuration *float64 `json:"-"`
 	// PluginState 是 JS 任务适配器跨轮询周期保存的私有状态。
 	PluginState []byte `json:"-"`
 	// UsageFacts 是插件返回的结构化终态用量，仅供统一计费层使用。

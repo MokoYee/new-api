@@ -1820,9 +1820,11 @@ func TestSettle_TieredVideoBillingRefundsFractionalDuration(t *testing.T) {
 
 	adaptor := &mockAdaptor{}
 	settleTaskBillingOnComplete(ctx, adaptor, task, &relaycommon.TaskInfo{
-		Status:            model.TaskStatusSuccess,
-		BillingDuration:   10.1,
-		BillingResolution: "720P",
+		Status:                     model.TaskStatusSuccess,
+		BillingDuration:            10.1,
+		BillingResolution:          "720P",
+		BillingInputVideoDuration:  common.GetPointer(5.1),
+		BillingOutputVideoDuration: common.GetPointer(5.0),
 	})
 
 	const refundQuota = preConsumedQuota - actualQuota
@@ -1841,6 +1843,9 @@ func TestSettle_TieredVideoBillingRefundsFractionalDuration(t *testing.T) {
 	assert.Equal(t, model.LogTypeRefund, log.Type)
 	assert.Equal(t, refundQuota, log.Quota)
 	assert.Contains(t, log.Content, "duration=10.1s, resolution=720p")
+	assert.Contains(t, log.Content, "输入视频 5.1s")
+	assert.Contains(t, log.Content, "输出视频 5s")
+	assert.Contains(t, log.Content, "总时长 10.1s")
 	assert.Contains(t, log.Content, "tier=720p")
 	var other map[string]any
 	require.NoError(t, common.Unmarshal([]byte(log.Other), &other))
@@ -1848,7 +1853,10 @@ func TestSettle_TieredVideoBillingRefundsFractionalDuration(t *testing.T) {
 	assert.Equal(t, float64(actualQuota), other["actual_quota"])
 
 	// 同一终态重复结算不得重复退款，也不能改写请求时长或冻结的预扣快照。
-	RecalculateTaskQuotaByVideoUsage(ctx, task, 10.1, "720P")
+	RecalculateTaskQuotaByVideoUsage(ctx, task, &relaycommon.TaskInfo{
+		BillingDuration:   10.1,
+		BillingResolution: "720P",
+	})
 	assert.Equal(t, initialQuota+refundQuota, getUserQuota(t, userID))
 	assert.Equal(t, initialQuota+refundQuota, getTokenRemainQuota(t, tokenID))
 	assert.Equal(t, int64(1), countLogs(t))
@@ -1887,14 +1895,33 @@ func TestSettle_TieredVideoBillingKeepsPreConsumeWithoutActualUsage(t *testing.T
 	})
 	// WARNING：非有限数和越界时长必须保留预扣，不能参与金额计算。
 	for _, duration := range []float64{-1, 0, math.NaN(), math.Inf(1), math.Inf(-1), relaycommon.MaxTaskDurationSeconds + 0.1} {
-		RecalculateTaskQuotaByVideoUsage(ctx, task, duration, "1080P")
+		RecalculateTaskQuotaByVideoUsage(ctx, task, &relaycommon.TaskInfo{
+			BillingDuration:   duration,
+			BillingResolution: "1080P",
+		})
 	}
-	RecalculateTaskQuotaByVideoUsage(ctx, task, 10.1, " ")
+	RecalculateTaskQuotaByVideoUsage(ctx, task, &relaycommon.TaskInfo{
+		BillingDuration:   10.1,
+		BillingResolution: " ",
+	})
 
 	assert.Equal(t, preConsumedQuota, task.Quota)
 	assert.Equal(t, initialQuota, getUserQuota(t, userID))
 	assert.Equal(t, initialQuota, getTokenRemainQuota(t, tokenID))
 	assert.Equal(t, int64(0), countLogs(t))
+}
+
+func TestActualVideoUsageDetailsOmitsInputWhenNoInputVideo(t *testing.T) {
+	inputHasVideo := false
+	details := actualVideoUsageDetails(&relaycommon.TaskInfo{
+		BillingDuration:            5,
+		BillingResolution:          "480p",
+		BillingInputVideoDuration:  common.GetPointer(0.0),
+		BillingOutputVideoDuration: common.GetPointer(5.0),
+	}, &inputHasVideo)
+
+	assert.Equal(t, "分辨率 480p，输出视频 5s，总时长 5s", details)
+	assert.NotContains(t, details, "输入视频")
 }
 
 func TestSettle_TieredBillingIgnoresVideoUsageWithoutDurationUsageType(t *testing.T) {

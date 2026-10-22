@@ -66,11 +66,15 @@ func (a *platformBarrierPollingAdaptor) FetchTask(baseURL, key string, task *mod
 
 type taskAwarePollingFetchAdaptor struct {
 	taskPollingFetchAdaptor
-	parsedTask *model.Task
+	parsedTask   *model.Task
+	parsedResult *relaycommon.TaskInfo
 }
 
 func (a *taskAwarePollingFetchAdaptor) ParseTaskResultForTask(_ []byte, task *model.Task) (*relaycommon.TaskInfo, error) {
 	a.parsedTask = task
+	if a.parsedResult != nil {
+		return a.parsedResult, nil
+	}
 	return &relaycommon.TaskInfo{Status: model.TaskStatusInProgress}, nil
 }
 
@@ -783,6 +787,40 @@ func TestUpdateVideoSingleTaskUsesTaskAwareResultParser(t *testing.T) {
 	require.NoError(t, err)
 	require.Same(t, task, adaptor.parsedTask)
 	assert.Equal(t, "wan3.0-video", adaptor.parsedTask.Properties.OriginModelName)
+}
+
+func TestUpdateVideoSingleTaskLogsWan3TerminalUpstreamUsage(t *testing.T) {
+	truncate(t)
+	const channelID = 407
+	task := seedPollingTask(t, channelID, "task_public_wan3_usage", "task_upstream_wan3_usage")
+	task.Properties.OriginModelName = "wan3.0-video-prime"
+	require.NoError(t, model.DB.Model(&model.Task{}).Where("id = ?", task.ID).Update("properties", task.Properties).Error)
+	channel := &model.Channel{
+		Id: channelID, Type: constant.ChannelTypeAli, Name: "wan3_polling", Key: "sk-test", Status: common.ChannelStatusEnabled,
+	}
+	responseBody := []byte(`{"output":{"task_status":"SUCCEEDED","video_url":"https://example.com/video.mp4"},"usage":{"duration":10.1,"input_video_duration":5.1,"output_video_duration":5.0,"SR":720}}`)
+	adaptor := &taskAwarePollingFetchAdaptor{
+		taskPollingFetchAdaptor: taskPollingFetchAdaptor{responseBody: responseBody},
+		parsedResult: &relaycommon.TaskInfo{
+			TaskID: task.GetUpstreamTaskID(), Status: model.TaskStatusSuccess, Url: "https://example.com/video.mp4",
+			BillingDuration: 10.1, BillingResolution: "720p",
+		},
+	}
+	logBuffer := captureTaskPollingLogs(t)
+
+	err := updateVideoSingleTask(
+		context.Background(), adaptor, channel, task.GetUpstreamTaskID(),
+		map[string]*model.Task{task.GetUpstreamTaskID(): task},
+	)
+	require.NoError(t, err)
+
+	output := logBuffer.String()
+	assert.Contains(t, output, `video_upstream_response stage="poll"`)
+	assert.Contains(t, output, `"duration":10.1`)
+	assert.Contains(t, output, `"input_video_duration":5.1`)
+	assert.Contains(t, output, `"output_video_duration":5`)
+	assert.Contains(t, output, `"SR":720`)
+	assert.NotContains(t, output, "sk-test")
 }
 
 func TestUpdateVideoSingleTaskLogsCorrelatedPollingLifecycle(t *testing.T) {

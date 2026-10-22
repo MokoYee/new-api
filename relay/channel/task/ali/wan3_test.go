@@ -456,6 +456,14 @@ func TestParseTaskResultWan3PreservesFractionalBillingDuration(t *testing.T) {
 			assert.Equal(t, string(model.TaskStatusSuccess), result.Status)
 			assert.Equal(t, testCase.wantDuration, result.BillingDuration)
 			assert.Equal(t, testCase.wantResolution, result.BillingResolution)
+			if strings.Contains(testCase.usage, `"input_video_duration"`) {
+				require.NotNil(t, result.BillingInputVideoDuration)
+				assert.Equal(t, 5.1, *result.BillingInputVideoDuration)
+			}
+			if strings.Contains(testCase.usage, `"output_video_duration"`) {
+				require.NotNil(t, result.BillingOutputVideoDuration)
+				assert.Equal(t, 5.0, *result.BillingOutputVideoDuration)
+			}
 		})
 	}
 }

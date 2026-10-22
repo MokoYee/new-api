@@ -1540,7 +1540,7 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.TieredBillingSnapshot != nil {
 		if bc.BillingUsageType == relaycommon.TaskBillingUsageTypeVideoDuration &&
 			taskResult.BillingDuration > 0 && strings.TrimSpace(taskResult.BillingResolution) != "" {
-			RecalculateTaskQuotaByVideoUsage(ctx, task, taskResult.BillingDuration, taskResult.BillingResolution)
+			RecalculateTaskQuotaByVideoUsage(ctx, task, taskResult)
 			return
 		}
 		billingTokens := taskResult.CompletionTokens

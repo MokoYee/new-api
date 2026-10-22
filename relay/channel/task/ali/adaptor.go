@@ -96,11 +96,11 @@ type AliVideoOutput struct {
 
 // AliUsage 使用统计
 type AliUsage struct {
-	InputVideoDuration  dto.StringValue `json:"input_video_duration,omitempty"`
-	OutputVideoDuration dto.StringValue `json:"output_video_duration,omitempty"`
-	Duration            dto.StringValue `json:"duration,omitempty"`
-	VideoCount          dto.IntValue    `json:"video_count,omitempty"`
-	SR                  dto.IntValue    `json:"SR,omitempty"`
+	InputVideoDuration  *dto.StringValue `json:"input_video_duration,omitempty"`
+	OutputVideoDuration *dto.StringValue `json:"output_video_duration,omitempty"`
+	Duration            dto.StringValue  `json:"duration,omitempty"`
+	VideoCount          dto.IntValue     `json:"video_count,omitempty"`
+	SR                  dto.IntValue     `json:"SR,omitempty"`
 }
 
 type AliMetadata struct {
@@ -983,7 +983,7 @@ func (a *TaskAdaptor) GetChannelName() string {
 
 // ParseTaskResult 解析任务结果
 func (a *TaskAdaptor) ParseTaskResult(respBody []byte) (*relaycommon.TaskInfo, error) {
-	return a.parseTaskResultWithUsageBounds(respBody, wan27MaxDuration, map[int]struct{}{720: {}, 1080: {}})
+	return a.parseTaskResultWithUsageBounds(respBody, wan27MaxDuration, map[int]struct{}{720: {}, 1080: {}}, false)
 }
 
 // ParseTaskResultForTask 根据任务创建时的模型协议隔离终态用量边界。
@@ -997,12 +997,12 @@ func (a *TaskAdaptor) ParseTaskResultForTask(respBody []byte, task *model.Task) 
 		}
 	}
 	if isWan3XModel(modelName) {
-		return a.parseTaskResultWithUsageBounds(respBody, wan3MaxDuration, map[int]struct{}{480: {}, 720: {}, 1080: {}})
+		return a.parseTaskResultWithUsageBounds(respBody, wan3MaxDuration, map[int]struct{}{480: {}, 720: {}, 1080: {}}, true)
 	}
 	return a.ParseTaskResult(respBody)
 }
 
-func (a *TaskAdaptor) parseTaskResultWithUsageBounds(respBody []byte, maxDuration int, resolutions map[int]struct{}) (*relaycommon.TaskInfo, error) {
+func (a *TaskAdaptor) parseTaskResultWithUsageBounds(respBody []byte, maxDuration int, resolutions map[int]struct{}, includeDurationBreakdown bool) (*relaycommon.TaskInfo, error) {
 	var aliResp AliVideoResponse
 	if err := common.Unmarshal(respBody, &aliResp); err != nil {
 		return nil, errors.Wrap(err, "unmarshal task result failed")
@@ -1026,6 +1026,10 @@ func (a *TaskAdaptor) parseTaskResultWithUsageBounds(respBody []byte, maxDuratio
 			var usage AliUsage
 			if err := common.Unmarshal(aliResp.Usage, &usage); err != nil {
 				break
+			}
+			if includeDurationBreakdown {
+				taskResult.BillingInputVideoDuration = parseReportedVideoDuration(usage.InputVideoDuration, maxDuration)
+				taskResult.BillingOutputVideoDuration = parseReportedVideoDuration(usage.OutputVideoDuration, maxDuration)
 			}
 			durationValue, durationErr := strconv.ParseFloat(strings.TrimSpace(string(usage.Duration)), 64)
 			// 上游按实际输入与输出总秒数计费，参考视频可能带来小数秒，不能截断或丢弃。
@@ -1051,6 +1055,18 @@ func (a *TaskAdaptor) parseTaskResultWithUsageBounds(respBody []byte, maxDuratio
 	}
 
 	return &taskResult, nil
+}
+
+// parseReportedVideoDuration 接受上游数字或数字字符串形式的分项秒数，仅供用量说明展示。
+func parseReportedVideoDuration(value *dto.StringValue, maxDuration int) *float64 {
+	if value == nil {
+		return nil
+	}
+	duration, err := strconv.ParseFloat(strings.TrimSpace(string(*value)), 64)
+	if err != nil || duration < 0 || duration > float64(maxDuration) || math.IsNaN(duration) || math.IsInf(duration, 0) {
+		return nil
+	}
+	return &duration
 }
 
 func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
