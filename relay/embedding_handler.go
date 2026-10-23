@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
@@ -33,6 +34,7 @@ func EmbeddingHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	if err != nil {
 		return types.NewError(err, types.ErrorCodeChannelModelMappedError, types.ErrOptionWithSkipRetry())
 	}
+	stripAliMultimodalEmbeddingOptions(request, info.ApiType)
 
 	adaptor := GetAdaptor(info.ApiType)
 	if adaptor == nil {
@@ -90,4 +92,15 @@ func EmbeddingHelper(c *gin.Context, info *relaycommon.RelayInfo) (newAPIError *
 	}
 	service.PostTextConsumeQuota(c, info, usage.(*dto.Usage), nil)
 	return nil
+}
+
+// stripAliMultimodalEmbeddingOptions prevents Ali-only embedding fields from
+// leaking into other providers' requests because EmbeddingRequest is shared.
+func stripAliMultimodalEmbeddingOptions(request *dto.EmbeddingRequest, apiType int) {
+	if apiType == constant.APITypeAli {
+		return
+	}
+	request.Dimension = nil
+	request.EnableFusion = nil
+	request.Parameters = nil
 }

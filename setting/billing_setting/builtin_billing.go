@@ -13,4 +13,7 @@ var builtinBillingExpr = map[string]string{
 	// Do not infer service-tier discounts from incoming request parameters:
 	// channels filter service_tier by default, so it may not reach the upstream.
 	"gpt-6-astra": `len <= 272000 ? tier("standard", p * 10 + c * 50 + cr * 1 + cc * 12.5) : tier("long_context", p * 20 + c * 75 + cr * 2 + cc * 25)`,
+	// 阿里百炼中国内地定价：文本输入 ￥0.7/百万 Token，图片/视频输入 ￥1.8/百万 Token。
+	// 项目内置价格统一使用 USD/百万 Token，按 1 USD = 7.3 CNY 换算。
+	"qwen3-vl-embedding": `tier("base", p * 0.0958904109589041 + img * 0.2465753424657534)`,
 }

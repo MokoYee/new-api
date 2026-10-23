@@ -162,3 +162,27 @@ func TestImageModelBuiltinPricesAndOverrides(t *testing.T) {
 		})
 	}
 }
+
+func TestQwen3VLEmbeddingBuiltinBilling(t *testing.T) {
+	expression, ok := billing_setting.GetBuiltinBillingExpr("qwen3-vl-embedding")
+	require.True(t, ok)
+	usage := &dto.Usage{
+		PromptTokens: 2000,
+		PromptTokensDetails: dto.InputTokenDetails{
+			TextTokens:  1000,
+			ImageTokens: 1000,
+		},
+	}
+	params := service.BuildTieredTokenParams(usage, false, billingexpr.UsedVars(expression))
+	assert.Equal(t, float64(1000), params.P)
+	assert.Equal(t, float64(1000), params.Img)
+
+	result, err := billingexpr.ComputeTieredQuota(&billingexpr.BillingSnapshot{
+		ExprString:   expression,
+		ExprHash:     billingexpr.ExprHashString(expression),
+		GroupRatio:   1,
+		QuotaPerUnit: 500000,
+	}, params)
+	require.NoError(t, err)
+	assert.Equal(t, 171, result.ActualQuotaAfterGroup)
+}
