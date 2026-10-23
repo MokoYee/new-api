@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -107,7 +108,10 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 					resolvedValue, callErr := a.plugin.Engine.CallPath(context.WithoutCancel(c.Request.Context()), "protocols", []string{pinned.Protocol, "decodeRequest"}, protocolContext.JSValue())
 					resolved, resolvedOK := resolvedValue.(map[string]any)
 					resolvedModel, modelOK := resolved["model"].(string)
-					if callErr != nil || !resolvedOK || !modelOK || resolvedModel != pinned.Model {
+					if callErr != nil {
+						return service.TaskErrorWrapperLocal(pluginRequestError(callErr), "plugin_request_invalid", http.StatusBadRequest)
+					}
+					if !resolvedOK || !modelOK || resolvedModel != pinned.Model {
 						return service.TaskErrorWrapperLocal(fmt.Errorf("final task plugin decoder rejected the pinned model"), "plugin_request_invalid", http.StatusBadRequest)
 					}
 					if _, forbidden := resolved["renderer"]; forbidden {
@@ -137,7 +141,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		}
 	}
 	if _, err := a.buildSubmit(c, info); err != nil {
-		return service.TaskErrorWrapperLocal(err, "plugin_request_invalid", http.StatusBadRequest)
+		return service.TaskErrorWrapperLocal(pluginRequestError(err), "plugin_request_invalid", http.StatusBadRequest)
 	}
 	// The descriptor may rewrite the model. Validate profiled requests against
 	// that final model before any quota calculation or upstream submission.
@@ -148,6 +152,16 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		}
 	}
 	return nil
+}
+
+// pluginRequestError 只向客户端暴露插件声明的参数错误，避免把 Sobek 的
+// 执行栈包装成系统错误；非 HookError 保留原错误供宿主继续脱敏处理。
+func pluginRequestError(err error) error {
+	var hookErr *pluginruntime.HookError
+	if errors.As(err, &hookErr) && strings.TrimSpace(hookErr.Message) != "" {
+		return errors.New(hookErr.Message)
+	}
+	return err
 }
 
 func (a *TaskAdaptor) EstimateBilling(c *gin.Context, info *relaycommon.RelayInfo) map[string]float64 {

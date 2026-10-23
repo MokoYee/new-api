@@ -610,6 +610,7 @@ func PrepareTaskPluginEndpoint() gin.HandlerFunc {
 			candidates = []pluginruntime.ProtocolBinding{{Plugin: pinned.Plugin, Protocol: pinned.Protocol, Operation: pinned.Operation, Model: pinned.Model}}
 		}
 		accepted := make([]pluginruntime.ProtocolBinding, 0, len(candidates))
+		deferred := make([]pluginruntime.ProtocolBinding, 0, len(candidates))
 		var resolved map[string]any
 		var failures []string
 		rejectedPlugins := make(map[string][]string)
@@ -648,6 +649,13 @@ func PrepareTaskPluginEndpoint() gin.HandlerFunc {
 			if detail != "" {
 				logger.LogWarn(c, "task_plugin subsystem=endpoint event=prepare_rejected generation=%d plugin=%q stage=parse_request reason=%s err=%q elapsed_ms=%d",
 					pinned.Generation.Number, candidate.Plugin.Meta.Key, reason, detail, time.Since(hookStarted).Milliseconds())
+				// 参数校验失败属于候选插件自己的请求错误，不能在分发前把该候选
+				// 从渠道身份集合中删除，否则唯一可用渠道会被误报为“没有可用模型”。
+				// 结构化解码错误仍然排除；最终选中该候选后，持久化提交阶段会
+				// 再次执行 hook，并将原始参数错误包装成 400 返回。
+				if callErr != nil {
+					deferred = append(deferred, candidate)
+				}
 				if _, seen := rejectedPlugins[detail]; !seen {
 					failures = append(failures, detail)
 				}
@@ -669,7 +677,9 @@ func PrepareTaskPluginEndpoint() gin.HandlerFunc {
 			abortWithOpenAiMessage(c, http.StatusBadRequest, strings.Join(failures, "; "))
 			return
 		}
-		pinned.Candidates = accepted
+		// 保留 hook 参数错误候选，供渠道分发选择其实际可用渠道；结构性
+		// 解码错误不进入集合，避免把插件配置问题伪装成可用渠道。
+		pinned.Candidates = append(accepted, deferred...)
 		pinned.Plugin = accepted[0].Plugin
 		pinned.Protocol = accepted[0].Protocol
 		pinned.Operation = accepted[0].Operation
