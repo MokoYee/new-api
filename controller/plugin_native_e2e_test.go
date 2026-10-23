@@ -284,7 +284,7 @@ func TestMiniMaxSharedNativeProtocol(t *testing.T) {
 			if key == "hailuo" {
 				channel.Type = constant.ChannelTypeMiniMax
 			}
-			payload := `{"model":"MiniMax-H3","content":[{"type":"text","text":"a lake"}],"duration":5,"resolution":"768P","ratio":"16:9","watermark":false}`
+			payload := `{"model":"MiniMax-H3","content":[{"type":"text","text":"a lake"}],"duration":4,"resolution":"768P","ratio":"16:9","watermark":false}`
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/v2/video_generation", strings.NewReader(payload))

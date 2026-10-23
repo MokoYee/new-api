@@ -3,7 +3,7 @@ export const meta = {
   key: "aihub",
   name: "AIHub",
   description: { en: "MiniMax-H3 multimodal video generation via AIHub", zh: "通过 AIHub 生成 MiniMax-H3 多模态视频" },
-  version: "1.0.0",
+  version: "1.0.1",
   website: "https://aihubrouter.com",
   baseUrl: "https://aihubrouter.com",
   models: ["MiniMax-H3"],
@@ -26,9 +26,8 @@ export const meta = {
 };
 
 const AIHUB_CHANNELS = ["h3-global", "h3-cn", "h3-vod"];
-const H3_MIN_DURATION = 5;
+const H3_MIN_DURATION = 4;
 const H3_MAX_DURATION = 15;
-const H3_MEDIA_DURATIONS = [5, 10, 15];
 const H3_RATIOS = ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16", "adaptive"];
 
 function validateContent(content) {
@@ -116,12 +115,11 @@ function generationBody(req, model) {
   if (typeof metadata !== "object" || Array.isArray(metadata)) throw new Error("metadata must be an object");
   const duration = req.duration === undefined ? (metadata.duration === undefined ? 5 : metadata.duration) : req.duration;
   if (typeof duration !== "number" || !Number.isInteger(duration) || duration < H3_MIN_DURATION || duration > H3_MAX_DURATION)
-    throw new Error("duration must be an integer between 5 and 15 seconds");
+    throw new Error("duration must be an integer between 4 and 15 seconds");
   const resolution = req.resolution === undefined ? (metadata.resolution === undefined ? "768P" : metadata.resolution) : req.resolution;
   if (!["768P", "2K"].includes(resolution)) throw new Error("resolution must be 768P or 2K");
   const content = generationContent(req, metadata);
   const contentInfo = validateContent(content);
-  if (contentInfo.hasMedia && !H3_MEDIA_DURATIONS.includes(duration)) throw new Error("duration with media input must be 5, 10, or 15 seconds");
   const body = Object.assign({}, metadata, { model: model, content: content, duration: duration, resolution: resolution });
   if (req.channel !== undefined) body.channel = req.channel;
   if (body.channel !== undefined && body.channel !== "" && (typeof body.channel !== "string" || !AIHUB_CHANNELS.includes(body.channel)))

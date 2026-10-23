@@ -112,9 +112,9 @@ func TestAIHubH3ContractAndProtectedContent(t *testing.T) {
 	assert.Equal(t, map[string]any{"status": "FAILURE", "progress": "100%", "reason": "channel is unavailable"}, queryError)
 	_, queryErr := plugin.Engine.Call(t.Context(), "parseTaskResult", map[string]any{}, map[string]any{"error": map[string]any{"message": "temporarily unavailable"}}, map[string]any{"status": float64(503)})
 	require.Error(t, queryErr)
-	for _, seconds := range []any{float64(5), float64(7.5), float64(15), float64(4), float64(0), float64(-1), float64(16), float64(1e100), "5", nil} {
+	for _, seconds := range []any{float64(4), float64(5), float64(7.5), float64(15), float64(0), float64(-1), float64(16), float64(1e100), "5", nil} {
 		facts := callPluginHook(t, plugin, "extractUsageOnComplete", map[string]any{}, map[string]any{}, map[string]any{"task": map[string]any{"usage": map[string]any{"output_seconds": seconds}}})
-		if value, ok := seconds.(float64); ok && value >= 5 && value <= 15 {
+		if value, ok := seconds.(float64); ok && value >= 4 && value <= 15 {
 			assert.Equal(t, map[string]any{"seconds": value}, facts)
 		} else {
 			assert.Nil(t, facts)
@@ -173,9 +173,9 @@ func TestAIHubMultimodalPassthroughAndUsage(t *testing.T) {
 			assert.Equal(t, map[string]any{"seconds": float64(5), "resolution": "768P", "input_images": tc.images, "input_video_seconds": tc.video}, callPluginHook(t, plugin, "extractUsage", ctx))
 			body["ratio"] = "adaptive"
 			callPluginNative(t, plugin, "createTask", map[string]any{"body": map[string]any{"kind": "json", "value": body}})
-			body["duration"] = 6
+			body["duration"] = 4
 			_, err := plugin.Engine.CallPath(t.Context(), "native", []string{"createTask"}, map[string]any{"body": map[string]any{"kind": "json", "value": body}})
-			require.ErrorContains(t, err, "duration with media input")
+			require.NoError(t, err)
 		})
 	}
 	usage := callPluginHook(t, plugin, "extractUsageOnComplete", map[string]any{}, map[string]any{}, map[string]any{"task": map[string]any{"usage": map[string]any{"output_seconds": 5, "input_image_count": 1, "input_seconds": 3.2, "input_audio_seconds": 2.5}}})
@@ -187,7 +187,7 @@ func TestAIHubMultimodalPassthroughAndUsage(t *testing.T) {
 func TestAIHubRejectsInvalidBillingParameters(t *testing.T) {
 	plugin := loadOfficialTaskPlugin(t, "aihub")
 	for _, invalid := range []map[string]any{
-		{"duration": 3}, {"duration": 4}, {"duration": 16}, {"duration": 5.5}, {"duration": 1e100}, {"duration": "5"}, {"resolution": "1080P"}, {"resolution": ""},
+		{"duration": 3}, {"duration": 16}, {"duration": 5.5}, {"duration": 1e100}, {"duration": "5"}, {"resolution": "1080P"}, {"resolution": ""},
 		{"channel": " h3-global"}, {"channel": "H3-global"}, {"channel": "unknown"}, {"channel": true},
 		{"content": []any{}}, {"content": []any{nil}},
 		{"content": []any{map[string]any{"type": "text", "text": " "}}},
