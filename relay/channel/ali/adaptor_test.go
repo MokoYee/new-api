@@ -31,17 +31,14 @@ import (
 )
 
 func TestAliMultipartEditsUseValidatedProviderQuantity(t *testing.T) {
-	for _, tc := range []struct {
-		name    string
-		convert func(*gin.Context, *relaycommon.RelayInfo, dto.ImageRequest) (*AliImageRequest, error)
-	}{
-		{"multimodal edit", oaiFormEdit2AliImageEdit},
-		{"legacy Wan edit", oaiFormEdit2WanxImageEdit},
+	for _, model := range []string{
+		"qwen-image-edit-plus", "wan2.7-image", "wan2.7-image-pro",
+		"wan3.0-image", "wan2.5-i2i-preview",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(model, func(t *testing.T) {
 			var body bytes.Buffer
 			writer := multipart.NewWriter(&body)
-			require.NoError(t, writer.WriteField("model", "fixture-image"))
+			require.NoError(t, writer.WriteField("model", model))
 			require.NoError(t, writer.WriteField("n", "2"))
 			require.NoError(t, writer.WriteField("parameters", `{"n":3,"prompt_extend":false}`))
 			part, err := writer.CreateFormFile("image", "input.png")
@@ -55,9 +52,14 @@ func TestAliMultipartEditsUseValidatedProviderQuantity(t *testing.T) {
 			common.SetContextKey(c, rootconstant.ContextKeyChannelType, rootconstant.ChannelTypeAli)
 			request, err := relayhelper.GetAndValidOpenAIImageRequest(c, constant.RelayModeImagesEdits)
 			require.NoError(t, err)
-			info := &relaycommon.RelayInfo{Request: request}
-			converted, err := tc.convert(c, info, *request)
+			info := &relaycommon.RelayInfo{
+				Request: request, RelayMode: constant.RelayModeImagesEdits,
+				ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: model},
+			}
+			convertedValue, err := (&Adaptor{}).ConvertImageRequest(c, info, *request)
 			require.NoError(t, err)
+			converted, ok := convertedValue.(*AliImageRequest)
+			require.True(t, ok)
 			require.NotNil(t, converted.Parameters.N)
 			assert.Equal(t, uint(3), *converted.Parameters.N)
 			require.NotNil(t, converted.Parameters.PromptExtend)
@@ -180,41 +182,65 @@ func TestConvertOpenAIRequestPreservesExplicitZeroForMappedQwenModel(t *testing.
 }
 
 func TestMappedAliImageModelUsesUpstreamProtocol(t *testing.T) {
-	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
-
-	info := &relaycommon.RelayInfo{
-		RelayMode:       constant.RelayModeImagesGenerations,
-		OriginModelName: "customer-image-model",
-		ChannelMeta: &relaycommon.ChannelMeta{
-			ChannelBaseUrl:    "https://dashscope.aliyuncs.com",
-			UpstreamModelName: "qwen-image-3.0-pro",
-		},
+	for _, tc := range []struct {
+		model string
+		sync  bool
+	}{
+		{"qwen-image-3.0-pro", true},
+		{"wan2.7-image", true},
+		{"wan2.7-image-pro", true},
+		{"wan3.0-image", true},
+		{"wan3.0-image-pro", true},
+		{"wanx2.1-t2i-turbo", false},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+			info := &relaycommon.RelayInfo{
+				RelayMode: constant.RelayModeImagesGenerations, OriginModelName: "customer-image-model",
+				ChannelMeta: &relaycommon.ChannelMeta{
+					ChannelBaseUrl: "https://dashscope.aliyuncs.com", UpstreamModelName: tc.model,
+				},
+			}
+			adaptor := &Adaptor{}
+			url, err := adaptor.GetRequestURL(info)
+			require.NoError(t, err)
+			path := "text2image/image-synthesis"
+			if tc.sync {
+				path = "multimodal-generation/generation"
+			}
+			assert.Equal(t, "https://dashscope.aliyuncs.com/api/v1/services/aigc/"+path, url)
+			header := http.Header{}
+			require.NoError(t, adaptor.SetupRequestHeader(c, &header, info))
+			assert.Equal(t, !tc.sync, header.Get("X-DashScope-Async") == "enable")
+			converted, err := adaptor.ConvertImageRequest(c, info, dto.ImageRequest{
+				Model: info.UpstreamModelName, Prompt: "poster",
+			})
+			require.NoError(t, err)
+			assert.Equal(t, tc.sync, adaptor.IsSyncImageModel)
+			encoded, err := common.Marshal(converted)
+			require.NoError(t, err)
+			if tc.sync {
+				assert.Equal(t, "poster", gjson.GetBytes(encoded, "input.messages.0.content.0.text").String())
+			} else {
+				assert.Equal(t, "poster", gjson.GetBytes(encoded, "input.prompt").String())
+			}
+		})
 	}
-
-	adaptor := &Adaptor{}
-	url, err := adaptor.GetRequestURL(info)
-	require.NoError(t, err)
-	assert.Equal(t, "https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation", url)
-
-	header := http.Header{}
-	require.NoError(t, adaptor.SetupRequestHeader(c, &header, info))
-	assert.Empty(t, header.Get("X-DashScope-Async"))
-
-	converted, err := adaptor.ConvertImageRequest(c, info, dto.ImageRequest{
-		Model:  info.UpstreamModelName,
-		Prompt: "poster",
-	})
-	require.NoError(t, err)
-	assert.True(t, adaptor.IsSyncImageModel)
-	assert.IsType(t, &AliImageRequest{}, converted)
 }
 
-func TestAliQwenImageGenerationConvertsOpenAIImageInputs(t *testing.T) {
+func TestAliImageGenerationConvertsOpenAIImageInputs(t *testing.T) {
+	oversizedImages := make([]string, dto.MaxImageN+1)
+	for i := range oversizedImages {
+		oversizedImages[i] = "https://example.com/input.png"
+	}
+	oversizedImageJSON, err := common.Marshal(oversizedImages)
+	require.NoError(t, err)
 	tests := []struct {
 		name          string
 		model         string
 		image         string
+		input         string
 		isSync        bool
 		wantImages    []string
 		wantErrStatus int
@@ -260,30 +286,50 @@ func TestAliQwenImageGenerationConvertsOpenAIImageInputs(t *testing.T) {
 			wantErrStatus: http.StatusBadRequest,
 		},
 		{
-			name:          "reject more than three images for Qwen Image 3.0",
-			model:         "qwen-image-3.0-pro",
-			image:         `["1","2","3","4"]`,
-			isSync:        true,
-			wantErrStatus: http.StatusBadRequest,
+			name:       "upstream validates Qwen Image 3.0 image limit",
+			model:      "qwen-image-3.0-pro",
+			image:      `["1","2","3","4"]`,
+			isSync:     true,
+			wantImages: []string{"1", "2", "3", "4"},
 		},
 		{
-			name:          "reject more than ten images for Qwen Image 2.1",
-			model:         "qwen-image-2.1-turbo",
-			image:         `["1","2","3","4","5","6","7","8","9","10","11"]`,
-			isSync:        true,
-			wantErrStatus: http.StatusBadRequest,
+			name:       "upstream validates Qwen Image 2.1 image limit",
+			model:      "qwen-image-2.1-turbo",
+			image:      `["1","2","3","4","5","6","7","8","9","10","11"]`,
+			isSync:     true,
+			wantImages: []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"},
 		},
 		{
-			name:          "reject image input for unsupported model",
-			model:         "wanx-v1",
+			name:       "upstream validates model image capability",
+			model:      "future-image-model",
+			image:      `"https://example.com/input.png"`,
+			isSync:     true,
+			wantImages: []string{"https://example.com/input.png"},
+		},
+		{
+			name:       "async invocation preserves image content",
+			model:      "wan2.7-image-pro",
+			image:      `"https://example.com/input.png"`,
+			wantImages: []string{"https://example.com/input.png"},
+		},
+		{
+			name:          "reject ambiguous image and native input",
+			model:         "wan2.7-image",
 			image:         `"https://example.com/input.png"`,
-			isSync:        true,
+			input:         `{"messages":[{"role":"user","content":[{"image":"https://example.com/other.png"}]}]}`,
 			wantErrStatus: http.StatusBadRequest,
 		},
 		{
-			name:          "reject image input for async invocation",
+			name:          "reject malformed image object",
+			model:         "wan2.7-image",
+			image:         `{"url":"https://example.com/input.png"}`,
+			wantErrStatus: http.StatusBadRequest,
+		},
+		{
+			name:          "reject platform image count overflow",
 			model:         "qwen-image-3.0-pro",
-			image:         `"https://example.com/input.png"`,
+			image:         string(oversizedImageJSON),
+			isSync:        true,
 			wantErrStatus: http.StatusBadRequest,
 		},
 	}
@@ -296,6 +342,9 @@ func TestAliQwenImageGenerationConvertsOpenAIImageInputs(t *testing.T) {
 			request := dto.ImageRequest{Model: tt.model, Prompt: "edit this image"}
 			if tt.image != "" {
 				request.Image = json.RawMessage(tt.image)
+			}
+			if tt.input != "" {
+				request.Extra = map[string]json.RawMessage{"input": json.RawMessage(tt.input)}
 			}
 
 			converted, err := oaiImage2AliImageRequest(info, request, tt.isSync)
@@ -327,6 +376,109 @@ func TestAliQwenImageGenerationConvertsOpenAIImageInputs(t *testing.T) {
 				assert.Equal(t, AliMediaContent{Image: image}, content[index])
 			}
 			assert.Equal(t, AliMediaContent{Text: "edit this image"}, content[len(content)-1])
+		})
+	}
+}
+
+func TestAliImageEditsConvertOpenAIImageInputs(t *testing.T) {
+	for _, tc := range []struct {
+		model      string
+		imageCount int
+		async      bool
+		legacy     bool
+	}{
+		{"qwen-image-edit", 1, false, false},
+		{"qwen-image-edit-plus", 3, false, false},
+		{"qwen-image-edit-plus-2025-12-15", 4, false, false},
+		{"qwen-image-edit-max", 3, false, false},
+		{"qwen-image-edit-max-2026-01-16", 4, false, false},
+		{"qwen-image-2.0-pro", 4, false, false},
+		{"qwen-image-3.0-pro", 4, false, false},
+		{"qwen-image-2.1-pro", 11, false, false},
+		{"future-image-model", 5, false, false},
+		{"wan2.6-image", 3, true, false},
+		{"wan2.7-image", 4, true, false},
+		{"wan2.7-image-pro", 4, true, false},
+		{"wan2.7-image", 0, true, false},
+		{"aliyun/wan2.7-image-pro", 1, true, false},
+		{"wan3.0-image", 5, true, false},
+		{"wan3.0-image-pro", 5, true, false},
+		{"wan2.5-i2i-preview", 1, true, true},
+		{"wanx2.1-imageedit", 1, true, true},
+		{"aliyun/wan2.5-i2i-preview", 1, true, true},
+	} {
+		t.Run(fmt.Sprintf("%s/%d images", tc.model, tc.imageCount), func(t *testing.T) {
+			images := make([]string, tc.imageCount)
+			for i := range images {
+				images[i] = fmt.Sprintf("https://example.com/input-%d.png", i)
+			}
+			if len(images) > 1 {
+				images[1] = "data:image/png;base64,AAAA"
+			}
+			imageJSON, err := common.Marshal(images)
+			require.NoError(t, err)
+			if len(images) == 0 {
+				imageJSON = nil
+			} else if len(images) == 1 {
+				imageJSON, err = common.Marshal(images[0])
+				require.NoError(t, err)
+			}
+			body, err := common.Marshal(dto.ImageRequest{
+				Model: "customer-image-model", Prompt: "将背景改成蓝色", Image: imageJSON,
+				N: common.GetPointer(uint(1)), Size: "1024x1024", ResponseFormat: "url",
+			})
+			require.NoError(t, err)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", bytes.NewReader(body))
+			c.Request.Header.Set("Content-Type", "application/json")
+			common.SetContextKey(c, rootconstant.ContextKeyChannelType, rootconstant.ChannelTypeAli)
+			c.Set("model_mapping", fmt.Sprintf(`{"customer-image-model":%q}`, tc.model))
+			request, err := relayhelper.GetAndValidOpenAIImageRequest(c, constant.RelayModeImagesEdits)
+			require.NoError(t, err)
+			info := &relaycommon.RelayInfo{
+				RelayMode: constant.RelayModeImagesEdits, OriginModelName: request.Model,
+				ChannelMeta: &relaycommon.ChannelMeta{
+					ChannelType: rootconstant.ChannelTypeAli, ChannelBaseUrl: "https://dashscope.aliyuncs.com",
+					UpstreamModelName: request.Model,
+				},
+			}
+			// 覆盖模型映射后的真实编辑入口，防止转换函数的单测遗漏端点回归。
+			require.NoError(t, relayhelper.ModelMappedHelper(c, info, request))
+			adaptor := &Adaptor{}
+			converted, err := adaptor.ConvertImageRequest(c, info, *request)
+			require.NoError(t, err)
+			assert.Equal(t, !tc.async, adaptor.IsSyncImageModel)
+			url, err := adaptor.GetRequestURL(info)
+			require.NoError(t, err)
+			path := "multimodal-generation/generation"
+			if tc.legacy {
+				path = "image2image/image-synthesis"
+			} else if tc.async {
+				path = "image-generation/generation"
+			}
+			assert.Equal(t, "https://dashscope.aliyuncs.com/api/v1/services/aigc/"+path, url)
+			header := http.Header{}
+			require.NoError(t, adaptor.SetupRequestHeader(c, &header, info))
+			assert.Equal(t, "application/json", header.Get("Content-Type"))
+			assert.Equal(t, tc.async, header.Get("X-DashScope-Async") == "enable")
+			encoded, err := common.Marshal(converted)
+			require.NoError(t, err)
+			assert.Equal(t, tc.model, gjson.GetBytes(encoded, "model").String())
+			assert.Equal(t, int64(1), gjson.GetBytes(encoded, "parameters.n").Int())
+			assert.Equal(t, "1024*1024", gjson.GetBytes(encoded, "parameters.size").String())
+			assert.Equal(t, "url", gjson.GetBytes(encoded, "response_format").String())
+			if tc.legacy {
+				assert.Equal(t, request.Prompt, gjson.GetBytes(encoded, "input.prompt").String())
+				assert.Equal(t, images[0], gjson.GetBytes(encoded, "input.images.0").String())
+				assert.False(t, gjson.GetBytes(encoded, "input.messages").Exists())
+				return
+			}
+			content := gjson.GetBytes(encoded, "input.messages.0.content").Array()
+			require.Len(t, content, len(images)+1)
+			for i, image := range images {
+				assert.Equal(t, image, content[i].Get("image").String())
+			}
+			assert.Equal(t, request.Prompt, content[len(images)].Get("text").String())
 		})
 	}
 }

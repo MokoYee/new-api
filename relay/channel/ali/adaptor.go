@@ -62,7 +62,8 @@ var syncModels = []string{
 }
 
 func isSyncImageModel(modelName string) bool {
-	return model_setting.IsSyncImageModel(modelName)
+	// 新版万相图片模型复用多模态协议，不应逐个维护版本白名单。
+	return model_setting.IsSyncImageModel(modelName) || isWanModel(modelName) && !isOldWanModel(modelName)
 }
 
 func (a *Adaptor) ConvertGeminiRequest(*gin.Context, *relaycommon.RelayInfo, *dto.GeminiChatRequest) (any, error) {
@@ -198,19 +199,14 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 		}
 		return aliRequest, nil
 	} else if info.RelayMode == constant.RelayModeImagesEdits {
-		if isOldWanModel(info.UpstreamModelName) {
-			return oaiFormEdit2WanxImageEdit(c, info, request)
-		}
-		if isSyncImageModel(info.UpstreamModelName) {
-			if isWanModel(info.UpstreamModelName) {
-				a.IsSyncImageModel = false
-			} else {
-				a.IsSyncImageModel = true
-			}
-		}
+		// 与编辑端点及请求头保持一致：万相走异步任务，其他模型走同步多模态。
+		a.IsSyncImageModel = !isWanModel(info.UpstreamModelName)
 		// ali image edit https://bailian.console.aliyun.com/?tab=api#/api/?type=model&url=2976416
 		// 如果用户使用表单，则需要解析表单数据
 		if strings.Contains(c.Request.Header.Get("Content-Type"), "multipart/form-data") {
+			if isOldWanModel(info.UpstreamModelName) {
+				return oaiFormEdit2WanxImageEdit(c, info, request)
+			}
 			aliRequest, err := oaiFormEdit2AliImageEdit(c, info, request)
 			if err != nil {
 				return nil, fmt.Errorf("convert image edit form request failed: %w", err)

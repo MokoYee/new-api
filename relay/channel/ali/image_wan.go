@@ -9,7 +9,6 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/dto"
 
 	"github.com/gin-gonic/gin"
-	"github.com/samber/lo"
 )
 
 func oaiFormEdit2WanxImageEdit(c *gin.Context, info *relaycommon.RelayInfo, request dto.ImageRequest) (*AliImageRequest, error) {
@@ -42,10 +41,16 @@ func oaiFormEdit2WanxImageEdit(c *gin.Context, info *relaycommon.RelayInfo, requ
 }
 
 func isOldWanModel(modelName string) bool {
-	return strings.Contains(modelName, "wan") &&
-		!lo.SomeBy([]string{"wan2.6", "wan2.7"}, func(v string) bool { return strings.Contains(modelName, v) })
+	modelName = strings.ToLower(strings.TrimSpace(modelName))
+	// 仅已知旧协议系列使用 images 字段，避免将未来版本误判为旧协议。
+	for _, prefix := range []string{"wanx", "wan2.0-", "wan2.1-", "wan2.2-", "wan2.5-"} {
+		if strings.Contains(modelName, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func isWanModel(modelName string) bool {
-	return strings.Contains(modelName, "wan")
+	return strings.Contains(strings.ToLower(strings.TrimSpace(modelName)), "wan")
 }

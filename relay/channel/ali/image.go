@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -56,31 +57,29 @@ func oaiImage2AliImageRequest(info *relaycommon.RelayInfo, request dto.ImageRequ
 		return nil, invalidOpenAIImageInput(err)
 	}
 	if len(openAIImages) > 0 {
-		upstreamModel := info.UpstreamModelName
-		if upstreamModel == "" {
-			upstreamModel = request.Model
-		}
-		imageLimit := qwenImageMaxInputCount(upstreamModel)
-		if imageLimit == 0 {
-			return nil, invalidOpenAIImageInput(errors.New("image input is only supported for Qwen Image 3.0 and 2.1 models"))
-		}
-		if !isSync {
-			return nil, invalidOpenAIImageInput(errors.New("Qwen Image input images require synchronous generation"))
-		}
-		if len(openAIImages) > imageLimit {
-			return nil, invalidOpenAIImageInput(fmt.Errorf("model %s accepts at most %d input images", upstreamModel, imageLimit))
+		// 适配器只校验协议和平台安全上限，模型能力与图片数量限制由上游判断。
+		if len(openAIImages) > dto.MaxImageN {
+			return nil, invalidOpenAIImageInput(fmt.Errorf("image count must be between 0 and %d", dto.MaxImageN))
 		}
 		if imageRequest.Input != nil {
 			return nil, invalidOpenAIImageInput(errors.New("image and input cannot both be specified"))
 		}
 
-		content := make([]AliMediaContent, 0, len(openAIImages)+1)
-		for _, image := range openAIImages {
-			content = append(content, AliMediaContent{Image: image})
+		upstreamModel := info.UpstreamModelName
+		if upstreamModel == "" {
+			upstreamModel = request.Model
 		}
-		content = append(content, AliMediaContent{Text: request.Prompt})
-		imageRequest.Input = AliImageInput{
-			Messages: []AliMessage{{Role: "user", Content: content}},
+		if info.RelayMode == constant.RelayModeImagesEdits && isOldWanModel(upstreamModel) {
+			imageRequest.Input = WanImageInput{Prompt: request.Prompt, Images: openAIImages}
+		} else {
+			content := make([]AliMediaContent, 0, len(openAIImages)+1)
+			for _, image := range openAIImages {
+				content = append(content, AliMediaContent{Image: image})
+			}
+			content = append(content, AliMediaContent{Text: request.Prompt})
+			imageRequest.Input = AliImageInput{
+				Messages: []AliMessage{{Role: "user", Content: content}},
+			}
 		}
 	}
 
@@ -99,8 +98,8 @@ func oaiImage2AliImageRequest(info *relaycommon.RelayInfo, request dto.ImageRequ
 		}
 	}
 
-	// 同步图片模型和异步图片模型请求格式不一样
-	if isSync {
+	// 新版编辑协议使用 messages，异步传输不代表应改用旧版 prompt 字段。
+	if isSync || info.RelayMode == constant.RelayModeImagesEdits && !isOldWanModel(info.UpstreamModelName) {
 		if imageRequest.Input == nil {
 			imageRequest.Input = AliImageInput{
 				Messages: []AliMessage{
@@ -163,18 +162,6 @@ func parseOpenAIImageInputs(raw []byte) ([]string, error) {
 	}
 
 	return nil, errors.New("image must be a URL or Base64 string, or an array of them")
-}
-
-func qwenImageMaxInputCount(modelName string) int {
-	modelName = strings.ToLower(strings.TrimSpace(modelName))
-	switch {
-	case strings.Contains(modelName, "qwen-image-3.0"):
-		return 3
-	case strings.Contains(modelName, "qwen-image-2.1"):
-		return 10
-	default:
-		return 0
-	}
 }
 
 func invalidOpenAIImageInput(err error) error {
