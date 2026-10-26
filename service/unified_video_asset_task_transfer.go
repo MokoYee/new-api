@@ -30,15 +30,50 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/bytedance/gopkg/util/gopool"
 	"golang.org/x/sync/errgroup"
 )
 
 const (
-	taskVideoAssetTransferConcurrency  = 4
-	taskVideoAssetTransferPollTimeout  = 15 * time.Second
-	taskVideoAssetTransferPollInterval = 300 * time.Millisecond
-	taskVideoAssetTransferRetryDelay   = 500 * time.Millisecond
+	taskVideoAssetTransferConcurrency    = 4
+	taskVideoAssetTransferPollTimeout    = 15 * time.Second
+	taskVideoAssetTransferPollInterval   = 300 * time.Millisecond
+	taskVideoAssetTransferRetryDelay     = 500 * time.Millisecond
+	videoMaterialAssetInitialVerifyDelay = time.Second
+	videoMaterialAssetRetryDelay         = 3 * time.Second
+	videoMaterialAssetRefreshAttempts    = 3
 )
+
+type unifiedVideoAssetTransferStateKey struct{}
+
+type unifiedVideoAssetTransferState struct {
+	mu         sync.Mutex
+	reuploaded bool
+}
+
+func withUnifiedVideoAssetTransferState(ctx context.Context) (context.Context, *unifiedVideoAssetTransferState) {
+	state := &unifiedVideoAssetTransferState{}
+	return context.WithValue(ctx, unifiedVideoAssetTransferStateKey{}, state), state
+}
+
+func markUnifiedVideoAssetReuploadStarted(ctx context.Context) {
+	state, ok := ctx.Value(unifiedVideoAssetTransferStateKey{}).(*unifiedVideoAssetTransferState)
+	if !ok || state == nil {
+		return
+	}
+	state.mu.Lock()
+	state.reuploaded = true
+	state.mu.Unlock()
+}
+
+func unifiedVideoAssetReuploadStarted(state *unifiedVideoAssetTransferState) bool {
+	if state == nil {
+		return false
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.reuploaded
+}
 
 // ReuploadUnifiedVideoAssetsForTask 将同一用户其他 Token 的素材按需绑定到目标渠道。
 // 源素材仍由原 Token 持有，目标上游绑定保存到内部缓存，避免每次任务重复上传。
@@ -131,6 +166,7 @@ func ReuploadUnifiedVideoAssetsForTask(ctx context.Context, userID, tokenID, tar
 
 func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, source *model.VideoAsset, targetTokenID int, library *resolvedVideoMaterialLibrary, requestID string) (*videoMaterialAssetBinding, *model.VideoAsset, *UnifiedVideoMaterialError) {
 	logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, "started", "", "")
+	transferContext, transferState := withUnifiedVideoAssetTransferState(ctx)
 	if source.ID > 0 {
 		if err := model.TouchVideoAsset(source.ID); err != nil {
 			return nil, nil, unifiedVideoMaterialStorageError("asset_binding_touch_failed", "The source asset binding could not be updated. Please try again later.", err)
@@ -140,7 +176,7 @@ func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Cha
 		strings.EqualFold(strings.TrimSpace(source.Status), model.VideoAssetStatusDeleted) {
 		return nil, nil, newUnifiedVideoMaterialError("asset_not_ready", "The source asset is not completed and cannot be transferred.", http.StatusConflict, nil)
 	}
-	binding, probe, transferErr := getOrCreateTaskVideoAssetBinding(ctx, channel, adapter, source, targetTokenID, library, videoMaterialAssetInput{
+	binding, probe, transferErr := getOrCreateTaskVideoAssetBinding(transferContext, channel, adapter, source, targetTokenID, library, videoMaterialAssetInput{
 		Name:      source.DisplayName,
 		URL:       source.SourceURL,
 		AssetType: source.AssetType,
@@ -151,7 +187,14 @@ func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Cha
 			result = "in_progress"
 		}
 		logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, result, "", transferErr.Code)
+		if unifiedVideoAssetReuploadStarted(transferState) {
+			transferErr.AutomaticReupload = true
+			logTaskVideoAssetTransferMaterialLog(ctx, source, targetTokenID, channel, transferErr)
+		}
 		return nil, probe, transferErr
+	}
+	if unifiedVideoAssetReuploadStarted(transferState) {
+		logTaskVideoAssetTransferMaterialLog(ctx, source, targetTokenID, channel, nil)
 	}
 	logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, "completed", binding.UpstreamAssetID, "")
 	return binding, probe, nil
@@ -240,19 +283,21 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 		}
 		if cached.Status == model.VideoAssetBindingStatusActive && model.IsVideoAssetBindingCandidate(cached) {
 			probe := taskVideoAssetBindingProbe(source, channel, adapter.Provider(), taskVideoAssetBindingFromModel(cached))
-			refreshed, adapterErr := adapter.RefreshAsset(ctx, channel, probe)
+			refreshed, adapterErr := refreshUnifiedVideoMaterialAssetWithRetry(ctx, adapter, channel, probe, false)
 			if adapterErr != nil {
-				if !adapterErr.NotFound {
-					return nil, probe, taskVideoAssetTransferAdapterError(adapterErr)
+				// 旧缓存绑定只有在三次确认均为 NotFound 时才淘汰；
+				// 其它错误保留绑定并把真实上游错误返回给任务调用方。
+				if adapterErr.NotFound && !adapterErr.OutcomeUnknown {
+					if _, staleErr := model.MarkVideoAssetBindingStale(cached.ID, cached.UpstreamAssetID, adapterErr.UpstreamCode, adapterErr.UpstreamMessage); staleErr != nil {
+						return nil, probe, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be updated. Please try again later.", staleErr)
+					}
+					cached, bindingErr = reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
+					if bindingErr != nil {
+						return nil, nil, bindingErr
+					}
+					continue
 				}
-				if _, staleErr := model.MarkVideoAssetBindingStale(cached.ID, cached.UpstreamAssetID, adapterErr.UpstreamCode, adapterErr.UpstreamMessage); staleErr != nil {
-					return nil, probe, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be updated. Please try again later.", staleErr)
-				}
-				cached, bindingErr = reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
-				if bindingErr != nil {
-					return nil, nil, bindingErr
-				}
-				continue
+				return nil, probe, taskVideoAssetTransferAdapterError(adapterErr)
 			}
 			if refreshed == nil || model.NormalizeVideoAssetID(refreshed.UpstreamAssetID) == "" {
 				return nil, probe, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The target asset binding result is unknown. Please retry the video task later.", http.StatusBadGateway, nil)
@@ -352,6 +397,9 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 					_, _ = model.ReleaseVideoAssetBindingLease(claimed.ID, owner)
 					return nil, nil, unifiedVideoMaterialNotFound("The asset group does not exist or is not accessible.")
 				}
+				// 目标组换绑可能触发上游建组，这是自动重传流程的一部分；
+				// 在进入该编排前标记，确保建组失败也会留下重传素材日志和任务错误日志。
+				markUnifiedVideoAssetReuploadStarted(ctx)
 				var groupErr *UnifiedVideoMaterialError
 				selectedGroup, groupErr = selectVideoAssetGroupMaterialBinding(ctx, group, channel, adapter, library, requestID)
 				if groupErr != nil {
@@ -359,6 +407,11 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 					return nil, nil, groupErr
 				}
 				input.UpstreamGroupID = selectedGroup.UpstreamGroupID
+			}
+			if source.GroupID <= 0 {
+				// 无平台组时，兜底组可能由适配器创建；即使最终 CreateAsset 尚未执行，
+				// 这仍属于任务触发的自动重传过程。
+				markUnifiedVideoAssetReuploadStarted(ctx)
 			}
 			resolvedInput, fallbackErr := ensureVideoMaterialFallbackAssetGroup(ctx, adapter, channel, targetTokenID, input)
 			if fallbackErr != nil {
@@ -662,6 +715,9 @@ func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channe
 				}
 				return "", unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The target asset group could not be saved. Please try again later.", completeErr)
 			}
+			if waitErr := waitUnifiedVideoMaterialAssetRefresh(ctx, videoMaterialAssetInitialVerifyDelay); waitErr != nil {
+				return "", newUnifiedVideoMaterialError("asset_group_create_failed", "The target asset group could not be confirmed. Please try again later.", http.StatusBadGateway, waitErr)
+			}
 			return strings.TrimSpace(upstreamGroupID), nil
 		}
 		if !time.Now().Before(deadline) {
@@ -745,8 +801,9 @@ func taskVideoAssetBindingProbe(source *model.VideoAsset, channel *model.Channel
 func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, cached *model.VideoAssetBinding, owner string, source *model.VideoAsset, binding *videoMaterialAssetBinding) (*videoMaterialAssetBinding, bool, *UnifiedVideoMaterialError) {
 	deadline := time.Now().Add(taskVideoAssetTransferPollTimeout)
 	binding = mergeTaskVideoAssetBinding(cached, binding)
+	initialCandidateCheck := model.NormalizeVideoAssetID(binding.UpstreamAssetID) != ""
 	for {
-		if taskVideoAssetBindingReady(binding) {
+		if !initialCandidateCheck && taskVideoAssetBindingReady(binding) {
 			saved, err := model.CompleteVideoAssetBinding(cached.ID, owner, binding.UpstreamRecordID, binding.UpstreamAssetID, binding.UpstreamAssetURL, binding.RawResponse, binding.ErrorCode, binding.Error)
 			if err != nil {
 				return nil, false, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", err)
@@ -773,18 +830,16 @@ func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Cha
 		}
 
 		probe := taskVideoAssetBindingProbe(source, channel, adapter.Provider(), binding)
-		refreshed, adapterErr := adapter.RefreshAsset(ctx, channel, probe)
+		var refreshed *videoMaterialAssetBinding
+		var adapterErr *videoMaterialAdapterError
+		if initialCandidateCheck {
+			refreshed, adapterErr = refreshUnifiedVideoMaterialAssetWithRetry(ctx, adapter, channel, probe, true)
+			initialCandidateCheck = false
+		} else {
+			refreshed, adapterErr = adapter.RefreshAsset(ctx, channel, probe)
+		}
 		if adapterErr != nil {
-			if adapterErr.NotFound {
-				saved, saveErr := model.FailVideoAssetBinding(cached.ID, owner, model.VideoAssetBindingStatusFailed, adapterErr.UpstreamCode, adapterErr.UpstreamMessage, true)
-				if saveErr != nil {
-					return nil, false, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", saveErr)
-				}
-				if !saved {
-					return nil, false, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", fmt.Errorf("target asset binding missing-state CAS was not applied"))
-				}
-				return nil, true, nil
-			}
+			// 查询失败不代表已创建素材失效；保留上游 ID和候选状态，避免下一次任务重复上传。
 			_, _ = model.ReleaseVideoAssetBindingLease(cached.ID, owner)
 			return nil, false, taskVideoAssetTransferAdapterError(adapterErr)
 		}
@@ -887,4 +942,65 @@ func logTaskVideoAssetTransfer(ctx context.Context, source *model.VideoAsset, ta
 		"video_asset_transfer source_token_id=%d target_token_id=%d public_asset_id=%q source_channel_id=%d target_channel_id=%d result=%q upstream_asset_id=%q reason=%q",
 		source.TokenID, targetTokenID, model.NormalizeVideoAssetID(source.PublicAssetID), source.ChannelID, channel.Id, result, model.NormalizeVideoAssetID(upstreamAssetID), reason,
 	))
+}
+
+func logTaskVideoAssetTransferMaterialLog(ctx context.Context, source *model.VideoAsset, targetTokenID int, channel *model.Channel, transferErr *UnifiedVideoMaterialError) {
+	if source == nil || channel == nil || targetTokenID <= 0 {
+		return
+	}
+	requestID := requestIDFromContext(ctx)
+	if requestID == "" {
+		requestID = common.NewRequestId()
+	}
+	requestID = truncateVideoAssetTransferLogValue(requestID+":reupload:"+model.NormalizeVideoAssetID(source.PublicAssetID), 128)
+	entry := &model.VideoMaterialLog{
+		RequestID:     requestID,
+		CreatedAt:     time.Now().Unix(),
+		UserID:        source.UserID,
+		TokenID:       targetTokenID,
+		ChannelID:     channel.Id,
+		ChannelName:   channel.Name,
+		Provider:      channelProviderForTransferLog(channel),
+		Mode:          model.VideoMaterialLogModeUnified,
+		Action:        "ReuploadAsset",
+		Method:        "POST",
+		Path:          "/internal/unified/video-assets/reupload",
+		PublicAssetID: model.NormalizeVideoAssetID(source.PublicAssetID),
+		StatusCode:    http.StatusOK,
+		Outcome:       model.VideoMaterialLogOutcomeSuccess,
+		SourceURL:     strings.TrimSpace(source.SourceURL),
+	}
+	if transferErr != nil {
+		entry.StatusCode = transferErr.StatusCode
+		if entry.StatusCode == 0 {
+			entry.StatusCode = http.StatusBadGateway
+		}
+		entry.Outcome = model.VideoMaterialLogOutcomeFailure
+		entry.ErrorCode = transferErr.Code
+		entry.ErrorMessage = transferErr.Message
+	}
+	gopool.Go(func() {
+		logCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		if err := model.InsertVideoMaterialLog(logCtx, entry); err != nil {
+			logger.LogWarn(logCtx, fmt.Sprintf("record automatic video asset reupload log failed: %v", err))
+		}
+	})
+}
+
+func channelProviderForTransferLog(channel *model.Channel) string {
+	if channel == nil {
+		return ""
+	}
+	if provider, ok := UnifiedVideoMaterialProviderForChannel(channel); ok {
+		return provider
+	}
+	return ""
+}
+
+func truncateVideoAssetTransferLogValue(value string, limit int) string {
+	if limit <= 0 || len(value) <= limit {
+		return value
+	}
+	return value[:limit]
 }

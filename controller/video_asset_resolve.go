@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -269,6 +270,10 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			taskTransferSources, c.GetString(common.RequestIdKey),
 		)
 		if transferErr != nil {
+			if !transferErr.AutomaticReupload {
+				return service.TaskErrorWrapperLocal(transferErr, transferErr.Code, transferErr.StatusCode)
+			}
+			recordUnifiedVideoAssetTransferFailureLog(c, info, channel, transferErr)
 			return service.TaskErrorWrapperLocal(transferErr, transferErr.Code, transferErr.StatusCode)
 		}
 		rewrittenTransferReplacements := make(map[string]string, len(transferReplacements)*2)
@@ -331,6 +336,45 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		info.TaskRelayInfo.VideoAssetRepairTargetProvider = ""
 	}
 	return lockUnifiedVideoTaskChannel(c, info, channel, allowedGroup)
+}
+
+// recordUnifiedVideoAssetTransferFailureLog 将任务提交前自动重传失败写入使用错误日志。
+// 这条路径早于上游任务请求，无法经过通用渠道错误日志，因此必须在素材解析阶段补记。
+func recordUnifiedVideoAssetTransferFailureLog(c *gin.Context, info *relaycommon.RelayInfo, channel *model.Channel, materialErr *service.UnifiedVideoMaterialError) {
+	if !constant.ErrorLogEnabled || c == nil || c.Request == nil || info == nil || channel == nil || materialErr == nil {
+		return
+	}
+	other := model.NewLogOther()
+	other.SetPublic("request_path", c.Request.URL.Path)
+	other.SetPublic("error_type", "video_asset_reupload")
+	other.SetPublic("error_code", materialErr.Code)
+	other.SetPublic("status_code", materialErr.StatusCode)
+	other.SetAdmin("automatic_reupload", true)
+	other.SetAdmin("source_asset_transfer", true)
+	other.SetAdmin("channel_id", channel.Id)
+	other.SetAdmin("channel_name", channel.Name)
+	content := fmt.Sprintf("video asset automatic reupload failed: %s", common.MaskSensitiveInfo(materialErr.Message))
+	startedAt := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
+	if startedAt.IsZero() {
+		startedAt = time.Now()
+	}
+	useTimeSeconds := int(time.Since(startedAt).Seconds())
+	if useTimeSeconds < 0 {
+		useTimeSeconds = 0
+	}
+	model.RecordErrorLog(
+		c,
+		c.GetInt("id"),
+		channel.Id,
+		info.OriginModelName,
+		c.GetString("token_name"),
+		content,
+		c.GetInt("token_id"),
+		useTimeSeconds,
+		common.GetContextKeyBool(c, constant.ContextKeyIsStream),
+		c.GetString("group"),
+		other,
+	)
 }
 
 func shouldRepairStaleVideoAsset(officialVideoTask bool, provider string) bool {

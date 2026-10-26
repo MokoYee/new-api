@@ -104,8 +104,8 @@ func refreshPendingUnifiedVideoAssetForTask(ctx context.Context, target *videoMa
 		)
 	}
 	asset := target.asset
-	binding, adapterErr := target.adapter.RefreshAsset(ctx, target.channel, asset)
-	if adapterErr != nil && !adapterErr.NotFound {
+	binding, adapterErr := refreshUnifiedVideoMaterialAssetWithRetry(ctx, target.adapter, target.channel, asset, true)
+	if adapterErr != nil {
 		return unifiedVideoMaterialUpstreamError(
 			"asset_status_refresh_failed",
 			"The asset status could not be refreshed. Please try again later.",
@@ -118,11 +118,7 @@ func refreshPendingUnifiedVideoAssetForTask(ctx context.Context, target *videoMa
 		RequireStatus:         common.GetPointer(expectedStatus),
 		RequireBindingVersion: common.GetPointer(asset.BindingVersion),
 	}
-	if adapterErr != nil && adapterErr.NotFound {
-		update.Status = common.GetPointer(model.VideoAssetStatusStale)
-		update.ErrorCode = common.GetPointer("")
-		update.Error = common.GetPointer("upstream asset is not available")
-	} else if binding != nil {
+	if binding != nil {
 		status := strings.TrimSpace(binding.Status)
 		if status == "" {
 			status = "pending"
@@ -149,11 +145,7 @@ func refreshPendingUnifiedVideoAssetForTask(ctx context.Context, target *videoMa
 	}
 	latest := asset
 	if updated {
-		if adapterErr != nil && adapterErr.NotFound {
-			asset.Status = model.VideoAssetStatusStale
-			asset.ErrorCode = ""
-			asset.Error = "upstream asset is not available"
-		} else {
+		if binding != nil {
 			asset.UpstreamRecordID = binding.UpstreamRecordID
 			asset.UpstreamAssetID = binding.UpstreamAssetID
 			asset.UpstreamAssetURL = binding.UpstreamAssetURL

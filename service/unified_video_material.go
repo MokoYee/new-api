@@ -51,8 +51,11 @@ type UnifiedVideoMaterialError struct {
 	Message    string
 	StatusCode int
 	Cause      error
-	arkCode    string
-	arkParam   string
+	// AutomaticReupload 表示任务阶段已经实际调用过目标渠道的素材写入。
+	// 任务提交失败时由控制器据此补记使用错误日志，避免把普通素材校验错误误标成重传失败。
+	AutomaticReupload bool
+	arkCode           string
+	arkParam          string
 }
 
 func (e *UnifiedVideoMaterialError) Error() string {
@@ -682,6 +685,11 @@ func createUnifiedVideoAssetGroup(c *gin.Context, req dto.VolcArkCreateAssetGrou
 	}
 	group.Status = model.VideoAssetGroupStatusActive
 	group.Error = ""
+	if _, local := adapter.(videoMaterialLocalGroupProvider); !local {
+		if waitErr := waitUnifiedVideoMaterialAssetRefresh(c.Request.Context(), videoMaterialAssetInitialVerifyDelay); waitErr != nil {
+			return nil, newUnifiedVideoMaterialError("asset_group_create_failed", "The asset group could not be confirmed. Please try again later.", http.StatusBadGateway, waitErr)
+		}
+	}
 	if _, err := registerPrimaryVideoAssetGroupBinding(c.Request.Context(), channel, adapter, group); err != nil {
 		return nil, unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", err)
 	}
@@ -1872,11 +1880,23 @@ func syncUnifiedVideoMaterialGroupBinding(ctx context.Context, group *model.Vide
 			return nil
 		}
 		// 同渠道已确认的重建同步主记录；跨渠道投影不满足旧绑定 CAS，原组不会被迁移。
-		_, _, err = model.RebindActiveVideoAssetGroup(group.TokenID, group.PublicGroupID,
+		_, rebound, err := model.RebindActiveVideoAssetGroup(group.TokenID, group.PublicGroupID,
 			model.VideoAssetGroupBinding{ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: group.UpstreamGroupID},
 			model.VideoAssetGroupBinding{ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: upstreamGroupID})
 		if err != nil {
 			return err
+		}
+		if !rebound {
+			updated, updateErr := model.UpdateVideoAssetGroup(group.TokenID, group.PublicGroupID, model.VideoAssetGroupUpdate{
+				UpstreamGroupID: common.GetPointer(upstreamGroupID),
+				RequireStatus:   common.GetPointer(model.VideoAssetGroupStatusActive),
+			})
+			if updateErr != nil {
+				return updateErr
+			}
+			if !updated {
+				return fmt.Errorf("replacement upstream group binding was not applied")
+			}
 		}
 		group.UpstreamGroupID = upstreamGroupID
 		return nil

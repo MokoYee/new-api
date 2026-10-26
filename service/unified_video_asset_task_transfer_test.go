@@ -180,6 +180,7 @@ func TestVideoMaterialSourceURLDownloadFailureRequiresExactUpstreamCode(t *testi
 func TestReuploadUnifiedVideoAssetsForTaskRecreatesMissingCachedBinding(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	var createCalls atomic.Int32
+	var firstAssetLookupCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets" {
@@ -188,6 +189,10 @@ func TestReuploadUnifiedVideoAssetsForTaskRecreatesMissingCachedBinding(t *testi
 			return
 		}
 		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/target-asset-1" {
+			if firstAssetLookupCalls.Add(1) == 1 {
+				_, _ = w.Write([]byte(`{"id":"target-asset-1","status":"Active"}`))
+				return
+			}
 			http.NotFound(w, r)
 			return
 		}

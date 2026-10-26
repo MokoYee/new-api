@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -150,6 +151,11 @@ func TestRepairUnifiedVideoAssetsMovesAllMismatchedBindingsToTargetChannel(t *te
 		w.Header().Set("Content-Type", "application/json")
 		switch r.Method {
 		case http.MethodGet:
+			if strings.HasPrefix(r.URL.Path, "/api/v1/assets/asset-new-") {
+				assetID := strings.TrimPrefix(r.URL.Path, "/api/v1/assets/")
+				_, _ = w.Write([]byte(fmt.Sprintf(`{"id":%q,"status":"Active"}`, assetID)))
+				return
+			}
 			http.NotFound(w, r)
 		case http.MethodPost:
 			call := createCalls.Add(1)
@@ -267,6 +273,10 @@ func TestRepairUnifiedVideoAssetsSwitchesExpiredKnownCandidateToCurrentTarget(t 
 	var createCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-current-target" {
+			_, _ = w.Write([]byte(`{"id":"asset-current-target","status":"Active"}`))
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/assets" {
 			http.NotFound(w, r)
 			return
@@ -346,6 +356,8 @@ func TestRepairUnifiedTurboVideoAssetFallsBackWhenUpstreamGroupWasRemoved(t *tes
 			}
 			require.Contains(t, string(body), `"group_id":"upstream-group-rebuilt"`)
 			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-new":
+			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
 			groupCalls.Add(1)
 			_, _ = w.Write([]byte(`{"id":"upstream-group-rebuilt"}`))
@@ -400,6 +412,8 @@ func TestRepairUnifiedTurboVideoAssetRetriesLegacyGroupFailureOnce(t *testing.T)
 				return
 			}
 			require.Contains(t, string(body), `"group_id":"upstream-group-rebuilt"`)
+			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-new":
 			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
 			groupCalls.Add(1)
@@ -498,6 +512,8 @@ func TestRepairUnifiedTurboVideoAssetSupportsTokenMappedLegacyAsset(t *testing.T
 			require.NoError(t, err)
 			require.NotContains(t, string(body), "group_id")
 			_, _ = w.Write([]byte(`{"id":"asset-legacy-new","status":"Active"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-legacy-new":
+			_, _ = w.Write([]byte(`{"id":"asset-legacy-new","status":"Active"}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -547,6 +563,8 @@ func TestRepairUnifiedTurboVideoAssetUsesTaskFailureWhenLookupStillActive(t *tes
 			_, _ = w.Write([]byte(`{"id":"asset-old","status":"Active"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
 			createCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-new":
 			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
 		default:
 			http.NotFound(w, r)
@@ -613,6 +631,8 @@ func TestRepairUnifiedTurboVideoAssetFailedCandidateReleasesLease(t *testing.T) 
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-old":
 			http.NotFound(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Failed"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-new":
 			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Failed"}`))
 		default:
 			http.NotFound(w, r)

@@ -714,10 +714,15 @@ func TestResolveVideoAssetsForTaskTransfersCrossTokenAssetBeforeSubmission(t *te
 	setupVideoAssetResolveTestDB(t)
 	const modelName = "doubao-seedance-2-0"
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, http.MethodPost, r.Method)
-		require.Equal(t, "/api/v1/assets", r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"id":"target-upstream-asset","status":"Active"}`))
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			_, _ = w.Write([]byte(`{"id":"target-upstream-asset","status":"Active"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/target-upstream-asset":
+			_, _ = w.Write([]byte(`{"id":"target-upstream-asset","status":"Active"}`))
+		default:
+			http.NotFound(w, r)
+		}
 	}))
 	defer server.Close()
 	insertVideoAssetResolveChannel(t, 2410, "default", modelName)
@@ -769,6 +774,11 @@ func TestResolveVideoAssetsForTaskCreatesOnlyReferencedTargetBindingsWithoutRepl
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/assets/"):
+			assetID := strings.TrimPrefix(r.URL.Path, "/api/v1/assets/")
+			if strings.HasPrefix(assetID, "target-asset-") {
+				_, _ = w.Write([]byte(fmt.Sprintf(`{"id":%q,"status":"Active"}`, assetID)))
+				return
+			}
 			http.NotFound(w, r)
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
 			groupCalls.Add(1)
