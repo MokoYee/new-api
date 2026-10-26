@@ -378,6 +378,7 @@ export const channelFormSchema = z
     type: z.number().min(0, ERROR_MESSAGES.REQUIRED_TYPE),
     base_url: z.string().optional(),
     task_plugin_key: z.string().optional(),
+    aihub_channel: z.enum(['h3-global', 'h3-cn', 'h3-vod']).optional(),
     key: z.string(),
     api_secret: z.string().optional(),
     material_access_key: z.string().optional(),
@@ -823,6 +824,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   type: 1,
   base_url: '',
   task_plugin_key: '',
+  aihub_channel: 'h3-global',
   key: '',
   api_secret: '',
   material_access_key: '',
@@ -897,6 +899,7 @@ export function transformChannelToFormDefaults(
   // Parse channel extra settings from setting field
   let extraSettings = {
     task_plugin_key: '',
+    aihub_channel: 'h3-global' as 'h3-global' | 'h3-cn' | 'h3-vod',
     force_format: false,
     thinking_to_content: false,
     proxy: '',
@@ -922,6 +925,11 @@ export function transformChannelToFormDefaults(
       )
       extraSettings = {
         task_plugin_key: parsed.task_plugin_key || '',
+        aihub_channel: ['h3-global', 'h3-cn', 'h3-vod'].includes(
+          parsed.aihub_channel
+        )
+          ? parsed.aihub_channel
+          : 'h3-global',
         force_format: parsed.force_format || false,
         thinking_to_content: parsed.thinking_to_content || false,
         proxy: parsed.proxy || '',
@@ -1061,10 +1069,16 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
       formData.type === CHANNEL_TYPE_TASK_PLUGIN
         ? formData.task_plugin_key?.trim() || ''
         : undefined,
+    aihub_channel:
+      formData.type === CHANNEL_TYPE_TASK_PLUGIN &&
+      formData.task_plugin_key === 'aihub'
+        ? formData.aihub_channel || 'h3-global'
+        : undefined,
     force_format: formData.force_format || false,
     thinking_to_content: formData.thinking_to_content || false,
     proxy: formData.proxy?.trim() || '',
-    upstream_request_id_header: formData.upstream_request_id_header?.trim() || '',
+    upstream_request_id_header:
+      formData.upstream_request_id_header?.trim() || '',
     pass_through_body_enabled: formData.pass_through_body_enabled || false,
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,

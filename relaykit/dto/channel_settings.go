@@ -11,7 +11,9 @@ import (
 )
 
 type ChannelSettings struct {
-	TaskPluginKey          string `json:"task_plugin_key,omitempty"`
+	TaskPluginKey string `json:"task_plugin_key,omitempty"`
+	// AIHubChannel 指定 AIHub MiniMax-H3 的上游路由，留空时由插件使用 h3-global。
+	AIHubChannel           string `json:"aihub_channel,omitempty"`
 	ForceFormat            bool   `json:"force_format,omitempty"`
 	ThinkingToContent      bool   `json:"thinking_to_content,omitempty"`
 	Proxy                  string `json:"proxy"`
@@ -39,10 +41,26 @@ type ChannelSettings struct {
 
 // Validate 校验渠道基础设置中的可选地址配置。
 func (s *ChannelSettings) Validate() error {
+	if err := s.ValidateAIHubChannel(); err != nil {
+		return err
+	}
 	if _, err := ParseVideoCDNBaseURL(s.VideoCDNBaseURL); err != nil {
 		return err
 	}
 	return s.ValidateUpstreamRequestIDHeader()
+}
+
+// ValidateAIHubChannel 校验 AIHub 合作方允许的固定路由值。
+func (s *ChannelSettings) ValidateAIHubChannel() error {
+	if s == nil || strings.TrimSpace(s.AIHubChannel) == "" {
+		return nil
+	}
+	switch strings.TrimSpace(s.AIHubChannel) {
+	case "h3-global", "h3-cn", "h3-vod":
+		return nil
+	default:
+		return fmt.Errorf("invalid aihub_channel: %s", s.AIHubChannel)
+	}
 }
 
 const maxUpstreamRequestIDHeaderLength = 64

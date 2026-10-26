@@ -81,6 +81,7 @@ export type Channel = z.infer<typeof channelSchema>
 
 export interface ChannelSettings {
   task_plugin_key?: string
+  aihub_channel?: 'h3-global' | 'h3-cn' | 'h3-vod' | string
   force_format?: boolean
   thinking_to_content?: boolean
   proxy?: string

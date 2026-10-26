@@ -30,6 +30,21 @@ const H3_MIN_DURATION = 4;
 const H3_MAX_DURATION = 15;
 const H3_RATIOS = ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16", "adaptive"];
 
+function configuredChannel(ctx) {
+  const setting = ctx && ctx.channelSetting;
+  const value = setting && typeof setting === "object" && !Array.isArray(setting) ? setting.aihub_channel : undefined;
+  return typeof value === "string" && value.trim() ? value.trim() : "h3-global";
+}
+
+function applyConfiguredChannel(request, ctx) {
+  const channel = configuredChannel(ctx);
+  const next = Object.assign({}, request || {}, { channel: channel });
+  if (request && request.metadata && typeof request.metadata === "object" && !Array.isArray(request.metadata)) {
+    next.metadata = Object.assign({}, request.metadata, { channel: channel });
+  }
+  return next;
+}
+
 function validateContent(content) {
   if (!Array.isArray(content) || !content.length) throw new Error("content must be a non-empty array");
   let textCount = 0;
@@ -141,7 +156,7 @@ function generationAction(content) {
 }
 
 export function buildSubmitRequest(ctx) {
-  const body = generationBody(ctx.requestBody || {}, ctx.upstreamModel || ctx.model);
+  const body = generationBody(applyConfiguredChannel(ctx.requestBody || {}, ctx), ctx.upstreamModel || ctx.model);
   const headers = { "Content-Type": "application/json", Accept: "application/json", Authorization: "Bearer " + ctx.apiKey };
   // 同一平台提交在渠道内部重试时使用同一幂等键，避免共享上游密钥时客户之间相互碰撞。
   if (ctx.publicTaskId) headers["Idempotency-Key"] = ctx.publicTaskId;
@@ -156,7 +171,7 @@ export function parseSubmitResponse(_ctx, response) {
 
 export function extractUsage(ctx) {
   if (ctx.usagePurpose === "billing_ratios") return null;
-  const body = generationBody(ctx.requestBody || {}, ctx.upstreamModel || ctx.model);
+  const body = generationBody(applyConfiguredChannel(ctx.requestBody || {}, ctx), ctx.upstreamModel || ctx.model);
   return {
     seconds: body.duration,
     resolution: body.resolution,
@@ -206,7 +221,23 @@ export function extractUsageOnComplete(_task, _result, body) {
 }
 
 export function listArtifacts(task) {
-  return task.status === "SUCCESS" ? [{ key: "video", type: "video", mimeType: "video/mp4" }] : [];
+  const data = task && task.data && typeof task.data === "object" ? task.data : task;
+  const upstreamTask = data && data.task && typeof data.task === "object" ? data.task : null;
+  const contentURL = upstreamTask && upstreamTask.content && typeof upstreamTask.content.url === "string" ? upstreamTask.content.url : "";
+  // 官方 MiniMax CDN 已验证支持匿名访问，直接返回原始链接；AIHub 及区域入口仍走本站代理。
+  return task && task.status === "SUCCESS" && contentURL && !isPublicMiniMaxCDN(contentURL)
+    ? [{ key: "video", type: "video", mimeType: "video/mp4" }]
+    : [];
+}
+
+function isPublicMiniMaxCDN(value) {
+  return /^https:\/\/video-product\.cdn\.minimax\.io(?::443)?(?:[/?]|$)/i.test(String(value || ""));
+}
+
+function taskContentURL(task) {
+  const data = task && task.data && typeof task.data === "object" ? task.data : task;
+  const upstreamTask = data && data.task && typeof data.task === "object" ? data.task : null;
+  return upstreamTask && upstreamTask.content && typeof upstreamTask.content.url === "string" ? upstreamTask.content.url : "";
 }
 
 export function buildContentRequest(ctx) {
@@ -250,8 +281,10 @@ export const native = {
     delete detail.content;
     if (task.status === "SUCCESS") {
       const artifact = ctx.artifacts && ctx.artifacts.video;
-      if (!artifact || !artifact.url) throw new Error("video artifact is unavailable");
-      detail.content = Object.assign({}, original.content || {}, { url: artifact.url });
+      const directURL = taskContentURL(task);
+      const outputURL = artifact && artifact.url ? artifact.url : (isPublicMiniMaxCDN(directURL) ? directURL : "");
+      if (!outputURL) throw new Error("video artifact is unavailable");
+      detail.content = Object.assign({}, original.content || {}, { url: outputURL });
     }
     return { task: detail };
   },
@@ -297,10 +330,12 @@ function decodeUnified(ctx) {
   return { kind: "submit", model: ctx.model, action: generationAction(normalized.content), requestBody: req };
 }
 
-function videoText(ctx) {
+function videoText(ctx, task) {
   const artifact = ctx.artifacts && ctx.artifacts.video;
-  if (!artifact || !artifact.url) throw new Error("video artifact is unavailable");
-  const url = artifact.url.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  const directURL = taskContentURL(task);
+  const outputURL = artifact && artifact.url ? artifact.url : (isPublicMiniMaxCDN(directURL) ? directURL : "");
+  if (!outputURL) throw new Error("video artifact is unavailable");
+  const url = outputURL.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return '<video controls src="' + url + '"></video>';
 }
 
@@ -326,12 +361,12 @@ export const protocols = {
     renderEvents: function (ctx, task, previous) {
       const status = task.status;
       const state = { status: status };
-      if (status === "SUCCESS") return { events: previous && previous.status === status ? [] : [{ type: "output", data: videoText(ctx) }], state: state, done: true };
+      if (status === "SUCCESS") return { events: previous && previous.status === status ? [] : [{ type: "output", data: videoText(ctx, task) }], state: state, done: true };
       if (status === "FAILURE") return { events: [{ type: "error", code: "task_failed", message: task.fail_reason || "task failed" }], state: state, done: true };
       return { events: previous && previous.status === status ? [] : [{ type: "progress", message: String(status).toLowerCase() }], state: state, done: false };
     },
-    renderFinal: function (ctx) {
-      return { output: [{ type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text: videoText(ctx), annotations: [], logprobs: [] }] }], metadata: { vendor: "aihub" } };
+    renderFinal: function (ctx, task) {
+      return { output: [{ type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text: videoText(ctx, task), annotations: [], logprobs: [] }] }], metadata: { vendor: "aihub" } };
     },
   },
 };

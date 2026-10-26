@@ -1801,6 +1801,47 @@ export function ChannelMutateDrawer({
     />
   )
 
+  const aihubChannelFields =
+    currentType === CHANNEL_TYPE_TASK_PLUGIN &&
+    currentTaskPluginKey === 'aihub' ? (
+      <FormField
+        control={form.control}
+        name='aihub_channel'
+        render={({ field }) => (
+          <FormItem>
+            <FormLabel>{t('AIHub Channel')}</FormLabel>
+            <Select
+              disabled={sensitiveLocked}
+              items={[
+                { value: 'h3-global', label: 'h3-global' },
+                { value: 'h3-cn', label: 'h3-cn' },
+                { value: 'h3-vod', label: 'h3-vod' },
+              ]}
+              value={field.value || 'h3-global'}
+              onValueChange={field.onChange}
+            >
+              <FormControl>
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+              </FormControl>
+              <SelectContent alignItemWithTrigger={false}>
+                <SelectGroup>
+                  <SelectItem value='h3-global'>h3-global</SelectItem>
+                  <SelectItem value='h3-cn'>h3-cn</SelectItem>
+                  <SelectItem value='h3-vod'>h3-vod</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            <FormDescription>
+              {t('AIHub upstream route used for MiniMax-H3 requests')}
+            </FormDescription>
+            <FormMessage />
+          </FormItem>
+        )}
+      />
+    ) : null
+
   const formatFields = currentType === 1 && (
     <FormField
       control={form.control}
@@ -4380,6 +4421,7 @@ export function ChannelMutateDrawer({
                 className='space-y-4 disabled:opacity-60'
               >
                 {taskPollingFields}
+                {aihubChannelFields}
                 {proxyFields}
                 {httpProtocolFields}
                 {httpShardsFields}

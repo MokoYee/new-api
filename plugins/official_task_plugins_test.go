@@ -89,6 +89,21 @@ func TestAIHubH3ContractAndProtectedContent(t *testing.T) {
 	descriptor := callPluginHook(t, plugin, "buildSubmitRequest", ctx)
 	assert.Equal(t, body, descriptor["body"])
 	assert.Equal(t, "https://upstream.example/prefix/v2/video_generation", descriptor["url"])
+	configured := callPluginHook(t, plugin, "buildSubmitRequest", map[string]any{
+		"upstreamModel":  "MiniMax-H3",
+		"baseUrl":        "https://upstream.example/prefix",
+		"apiKey":         "private-key",
+		"requestBody":    map[string]any{"model": "MiniMax-H3", "channel": "h3-cn", "duration": float64(5), "resolution": "768P", "content": body["content"]},
+		"channelSetting": map[string]any{"aihub_channel": "h3-vod"},
+	})
+	assert.Equal(t, "h3-vod", configured["body"].(map[string]any)["channel"])
+	defaulted := callPluginHook(t, plugin, "buildSubmitRequest", map[string]any{
+		"upstreamModel": "MiniMax-H3",
+		"baseUrl":       "https://upstream.example/prefix",
+		"apiKey":        "private-key",
+		"requestBody":   map[string]any{"model": "MiniMax-H3", "duration": float64(5), "resolution": "768P", "content": body["content"]},
+	})
+	assert.Equal(t, "h3-global", defaulted["body"].(map[string]any)["channel"])
 	assert.Equal(t, "Bearer private-key", descriptor["headers"].(map[string]any)["Authorization"])
 	assert.Equal(t, "public-1", descriptor["headers"].(map[string]any)["Idempotency-Key"])
 	assert.Equal(t, map[string]any{"seconds": float64(15), "resolution": "2K", "input_images": float64(0), "input_video_seconds": float64(0)}, callPluginHook(t, plugin, "extractUsage", ctx))
@@ -123,6 +138,15 @@ func TestAIHubH3ContractAndProtectedContent(t *testing.T) {
 	// AIHub 区域入口携带渠道密钥；官方公开 CDN 链接必须匿名下载。
 	adaptor := taskadaptor.New(plugin)
 	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://upstream.example/prefix", ApiKey: "private-key"}})
+	directTask := &model.Task{Status: model.TaskStatusSuccess, Data: []byte(`{"task":{"content":{"url":"https://video-product.cdn.minimax.io/video.mp4?signature=direct"}}}`)}
+	artifacts, err := adaptor.ListArtifacts(directTask)
+	require.NoError(t, err)
+	assert.Empty(t, artifacts)
+	protectedTask := &model.Task{Status: model.TaskStatusSuccess, Data: []byte(`{"task":{"content":{"url":"https://api.chinarouter.net/v1/tasks/private-1/artifacts/video/content?access=signed"}}}`)}
+	artifacts, err = adaptor.ListArtifacts(protectedTask)
+	require.NoError(t, err)
+	assert.Equal(t, []channel.TaskArtifact{{Key: "video", Type: "video", MimeType: "video/mp4"}}, artifacts)
+
 	for _, tc := range []struct {
 		name, url      string
 		credentialless bool

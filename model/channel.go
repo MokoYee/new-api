@@ -1005,6 +1005,9 @@ func (channel *Channel) ValidateSettings() error {
 			return err
 		}
 	}
+	if err := channelParams.ValidateAIHubChannel(); err != nil {
+		return err
+	}
 	if channel.Type == constant.ChannelTypeTurboVideo ||
 		channel.Type == constant.ChannelTypeBytePlusDance || channel.Type == constant.ChannelTypeSeedanceBearer ||
 		channel.Type == constant.ChannelTypeDXSeedance || channel.Type == constant.ChannelTypeSophnet {

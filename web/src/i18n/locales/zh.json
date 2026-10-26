@@ -6946,6 +6946,8 @@
     "Image to Gaussian Splat": "图像转 Gaussian Splat",
     "Multiview to 3D": "多视图生 3D",
     "Text to 3D": "文生 3D",
-    "Tripo": "Tripo"
+    "Tripo": "Tripo",
+    "AIHub Channel": "AIHub 渠道",
+    "AIHub upstream route used for MiniMax-H3 requests": "MiniMax-H3 请求使用的 AIHub 上游路由"
   }
 }

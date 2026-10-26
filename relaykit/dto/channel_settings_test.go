@@ -639,6 +639,18 @@ func TestChannelSettingsUpstreamRequestIDHeader(t *testing.T) {
 	}
 }
 
+func TestChannelSettingsValidateAIHubChannel(t *testing.T) {
+	for _, channel := range []string{"h3-global", "h3-cn", "h3-vod"} {
+		settings := ChannelSettings{AIHubChannel: channel}
+		require.NoError(t, settings.ValidateAIHubChannel(), channel)
+	}
+	require.NoError(t, (&ChannelSettings{}).ValidateAIHubChannel())
+
+	err := (&ChannelSettings{AIHubChannel: "unsupported"}).ValidateAIHubChannel()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "aihub_channel")
+}
+
 func TestChannelSettingsValidateHTTPTransport(t *testing.T) {
 	require.NoError(t, (&ChannelSettings{}).ValidateHTTPTransport())
 	require.NoError(t, (&ChannelSettings{HTTPProtocol: "AUTO"}).ValidateHTTPTransport())

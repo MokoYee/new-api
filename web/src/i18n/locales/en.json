@@ -6946,6 +6946,8 @@
     "Image to Gaussian Splat": "Image to Gaussian Splat",
     "Multiview to 3D": "Multiview to 3D",
     "Text to 3D": "Text to 3D",
-    "Tripo": "Tripo"
+    "Tripo": "Tripo",
+    "AIHub Channel": "AIHub Channel",
+    "AIHub upstream route used for MiniMax-H3 requests": "AIHub upstream route used for MiniMax-H3 requests"
   }
 }

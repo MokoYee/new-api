@@ -6,7 +6,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -280,7 +279,11 @@ func TestMiniMaxSharedNativeProtocol(t *testing.T) {
 			plugin, found := generation.Get(key)
 			require.True(t, found)
 			channel := model.Channel{Id: 12, Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled}
-			channel.SetSetting(dto.ChannelSettings{TaskPluginKey: key})
+			channelSettings := dto.ChannelSettings{TaskPluginKey: key}
+			if key == "aihub" {
+				channelSettings.AIHubChannel = "h3-global"
+			}
+			channel.SetSetting(channelSettings)
 			if key == "hailuo" {
 				channel.Type = constant.ChannelTypeMiniMax
 			}
@@ -341,15 +344,7 @@ func TestMiniMaxSharedNativeProtocol(t *testing.T) {
 			assert.Equal(t, "succeeded", response.Task.Status)
 			assert.Equal(t, 5, response.Task.Usage.Seconds)
 			assert.Equal(t, "private, no-store", recorder.Header().Get("Cache-Control"))
-			if key == "aihub" {
-				contentURL, parseErr := url.Parse(response.Task.Content.URL)
-				require.NoError(t, parseErr)
-				assert.Equal(t, "media.example", contentURL.Host)
-				assert.Equal(t, "/gateway/v1/tasks/"+task.TaskID+"/artifacts/video/content", contentURL.Path)
-				assert.True(t, service.VerifyTaskArtifactAccess(contentURL.Query().Get("access"), task.TaskID, "video"))
-			} else {
-				assert.Equal(t, "https://video-product.cdn.minimax.io/video.mp4", response.Task.Content.URL)
-			}
+			assert.Equal(t, "https://video-product.cdn.minimax.io/video.mp4", response.Task.Content.URL)
 			assert.NotContains(t, recorder.Body.String(), "private-1")
 			// 同一地址只能查询当前用户的 MiniMax H3 任务。
 			require.NoError(t, database.Model(task).Update("user_id", 8).Error)

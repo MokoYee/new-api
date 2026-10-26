@@ -1417,6 +1417,10 @@ func (a *TaskAdaptor) submitContext(c *gin.Context, info *relaycommon.RelayInfo)
 	ctx["upstreamModel"] = info.UpstreamModelName
 	ctx["baseUrl"] = info.ChannelBaseUrl
 	ctx["userSetting"] = info.UserSetting
+	// 只向插件暴露非敏感的渠道扩展设置；渠道密钥仍通过既有 auth/apiKey 机制提供。
+	ctx["channelSetting"] = map[string]any{
+		"aihub_channel": info.ChannelSetting.AIHubChannel,
+	}
 	proxy := ""
 	proxy = info.ChannelSetting.Proxy
 	if auth, err := resolveAuth(a.plugin.Meta.Auth, info.ApiKey, proxy); err == nil {
