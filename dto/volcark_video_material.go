@@ -79,6 +79,8 @@ type VolcArkCreateAssetRequest struct {
 	URL         string `json:"URL"`
 	AssetType   string `json:"AssetType,omitempty"`
 	ProjectName string `json:"ProjectName,omitempty"`
+	// Model 由部分客户端随素材请求附带；素材接口不使用该字段，渠道仍由素材组绑定决定。
+	Model string `json:"model,omitempty"`
 }
 
 type VolcArkAssetFilter struct {

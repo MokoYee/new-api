@@ -594,6 +594,75 @@ func TestUnifiedVideoMaterialCreateAssetRejectsLegacyFieldsAsInvalidParameters(t
 	assert.NotContains(t, logBuffer.String(), "material_internal_error")
 }
 
+func TestUnifiedVideoMaterialCreateAssetAcceptsExtraFields(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	logBuffer := captureUnifiedVideoMaterialTestLogs(t)
+	const groupID = "group-20261026022718-yje6w"
+	const assetName = "3c8225a88c704c3cb9603823f4eb6372.png"
+	const sourceURL = "https://astral-static.yiqishequn.com/ai_metis/image/27e664f9-e4e8-4716-ba7c-4aea8edd9f9c/image_generator/3c8225a88c704c3cb9603823f4eb6372.png"
+	upstreamBodies := make(chan map[string]any, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodPost, r.Method)
+		assert.Equal(t, "/api/v1/assets", r.URL.Path)
+		var body map[string]any
+		if !assert.NoError(t, common.DecodeJson(r.Body, &body)) {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		upstreamBodies <- body
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"upstream-extra-fields-asset","status":"completed"}`))
+	}))
+	t.Cleanup(server.Close)
+	setting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: server.URL})
+	require.NoError(t, err)
+	require.NoError(t, model.DB.Create(&model.Channel{
+		Id: 9901, Type: constant.ChannelTypeTurboVideo, Key: "upstream-key",
+		Status: common.ChannelStatusEnabled, Name: "turbo-material-extra-fields", Group: "default",
+		Setting: common.GetPointer(string(setting)),
+	}).Error)
+	group := &model.VideoAssetGroup{
+		PublicGroupID: groupID, UserID: 734, TokenID: 820233,
+		ChannelID: 9901, Provider: model.VideoAssetProviderTurboVideo,
+		UpstreamGroupID: "upstream-extra-fields-group", Name: "reference",
+		Status: model.VideoAssetGroupStatusActive,
+	}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(
+		http.MethodPost,
+		"/api/v3/?Action=CreateAsset&Version=2024-01-01",
+		strings.NewReader(`{"AssetType":"Image","GroupId":"`+groupID+`","Name":"`+assetName+`","ProjectName":"default","URL":"`+sourceURL+`","model":"doubao-seedance-2-0-fast-260128"}`),
+	)
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set(common.RequestIdKey, "req-create-extra-fields")
+	c.Set("id", 734)
+	c.Set("token_id", 820233)
+	common.SetContextKey(c, constant.ContextKeyUserQuota, 1)
+	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+	t.Cleanup(func() { common.CleanupBodyStorage(c) })
+
+	UnifiedVideoMaterialVolcArk(c)
+
+	require.Equal(t, http.StatusOK, recorder.Code, recorder.Body.String())
+	publicAssetID := gjson.GetBytes(recorder.Body.Bytes(), "Result.Id").String()
+	assert.True(t, strings.HasPrefix(publicAssetID, "asset-"))
+	assert.NotContains(t, recorder.Body.String(), "upstream-extra-fields-asset")
+	require.Len(t, upstreamBodies, 1)
+	assert.Equal(t, map[string]any{
+		"group_id": "upstream-extra-fields-group", "name": assetName, "url": sourceURL, "asset_type": "Image",
+	}, <-upstreamBodies)
+	asset, found, err := model.GetVideoAssetByTokenAndPublicID(820233, publicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, group.ID, asset.GroupID)
+	assert.Equal(t, 9901, asset.ChannelID)
+	assert.Equal(t, assetName, asset.DisplayName)
+	assert.NotContains(t, logBuffer.String(), "material_internal_error")
+}
+
 func TestUnifiedVideoMaterialRejectsMalformedJSON(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
