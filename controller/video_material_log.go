@@ -38,6 +38,22 @@ func GetVideoMaterialLogs(c *gin.Context) {
 	common.ApiSuccess(c, pageInfo)
 }
 
+func GetVideoMaterialQPMStats(c *gin.Context) {
+	query, err := parseVideoMaterialLogQuery(c)
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), videoMaterialLogQueryTimeout)
+	defer cancel()
+	stats, err := model.GetVideoMaterialQPMStats(ctx, query)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	common.ApiSuccess(c, stats)
+}
+
 func GetVideoMaterialLog(c *gin.Context) {
 	requestID := strings.TrimSpace(c.Param("request_id"))
 	if requestID == "" || len(requestID) > 128 {

@@ -249,6 +249,7 @@ func TestVideoMaterialLogRoutesRejectAnonymousRequests(t *testing.T) {
 	engine := newSecurityTestAPIRouter()
 	for _, target := range []string{
 		"/api/video-material-log/",
+		"/api/video-material-log/stat",
 		"/api/video-material-log/request-id",
 	} {
 		recorder := httptest.NewRecorder()
@@ -427,6 +428,7 @@ func TestAgentCannotAccessAdministratorRoutes(t *testing.T) {
 		"/api/user/",
 		"/api/log",
 		"/api/video-material-log/",
+		"/api/video-material-log/stat",
 	} {
 		response := performSecurityRequest(fixture.engine, token, target)
 		assert.Equal(t, http.StatusForbidden, response.Code, target)

@@ -17,9 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
+
 import { describe, test } from 'vitest'
 
-import { buildCommonLogSearchKey, buildLogStatsQueryKey } from '../utils'
+import {
+  buildCommonLogSearchKey,
+  buildLogStatsQueryKey,
+  buildMaterialLogFilterParams,
+} from '../utils'
 
 describe('usage log statistics query key', () => {
   test('keeps the statistics query stable when only pagination changes', () => {
@@ -64,5 +69,29 @@ describe('usage log statistics query key', () => {
     })
 
     assert.equal(next, current)
+  })
+})
+
+describe('material log QPM filters', () => {
+  test('keeps username and other business filters while excluding dates and pagination', () => {
+    const filters = buildMaterialLogFilterParams({
+      username: 'alice',
+      channel: '90',
+      requestId: 'req-1',
+      outcome: 'failure',
+      startTime: 1,
+      endTime: 2,
+      page: 3,
+    })
+
+    assert.deepEqual(filters, {
+      request_id: 'req-1',
+      channel_id: '90',
+      username: 'alice',
+      outcome: 'failure',
+    })
+    assert.deepEqual(buildMaterialLogFilterParams({ username: 'bob' }), {
+      username: 'bob',
+    })
   })
 })

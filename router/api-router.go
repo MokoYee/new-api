@@ -357,6 +357,7 @@ func SetApiRouter(router *gin.Engine) {
 		videoMaterialLogRoute.Use(middleware.AdminAuth(), middleware.DisableCache())
 		{
 			videoMaterialLogRoute.GET("/", controller.GetVideoMaterialLogs)
+			videoMaterialLogRoute.GET("/stat", middleware.LogQueryRateLimit(), controller.GetVideoMaterialQPMStats)
 			videoMaterialLogRoute.GET("/:request_id", controller.GetVideoMaterialLog)
 		}
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)

@@ -48,6 +48,7 @@ import {
   LogsFilterInput,
   LogsFilterToolbar,
 } from './logs-filter-toolbar'
+import { MaterialLogsStats } from './material-logs-stats'
 import { useUsageLogsContext } from './usage-logs-provider'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
@@ -118,6 +119,10 @@ export function MaterialLogsFilterBar<TData>(
     if (!searchChanged) {
       void queryClient.refetchQueries({
         queryKey: ['logs', 'material'],
+        type: 'active',
+      })
+      void queryClient.refetchQueries({
+        queryKey: ['usage-logs-material-qpm'],
         type: 'active',
       })
       return
@@ -285,6 +290,7 @@ export function MaterialLogsFilterBar<TData>(
   return (
     <LogsFilterToolbar
       table={props.table}
+      stats={<MaterialLogsStats />}
       actionStart={sensitiveToggle}
       primaryFilters={
         <>

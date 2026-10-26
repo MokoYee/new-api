@@ -316,6 +316,36 @@ export function buildSeedanceLogSearchKey(
     .join('\u001f')
 }
 
+/** 素材 QPM 只联动列表的业务条件，时间范围由服务端固定为最近 24 小时和 60 秒。 */
+export function buildMaterialLogFilterParams(
+  searchParams: Record<string, unknown>
+): Omit<
+  GetMaterialLogsParams,
+  'p' | 'page_size' | 'start_timestamp' | 'end_timestamp'
+> {
+  return {
+    ...(searchParams.requestId
+      ? { request_id: String(searchParams.requestId) }
+      : {}),
+    ...(searchParams.publicAssetId
+      ? { public_asset_id: String(searchParams.publicAssetId) }
+      : {}),
+    ...(searchParams.channel
+      ? { channel_id: String(searchParams.channel) }
+      : {}),
+    ...(searchParams.username
+      ? { username: String(searchParams.username) }
+      : {}),
+    ...(searchParams.outcome
+      ? {
+          outcome: String(
+            searchParams.outcome
+          ) as GetMaterialLogsParams['outcome'],
+        }
+      : {}),
+  }
+}
+
 // ============================================================================
 // Data Fetching
 // ============================================================================
@@ -391,25 +421,7 @@ export async function fetchLogsByCategory(
       p: page,
       page_size: pageSize,
       ...buildTimeRangeParams(searchParams, false),
-      ...(searchParams.requestId
-        ? { request_id: String(searchParams.requestId) }
-        : {}),
-      ...(searchParams.publicAssetId
-        ? { public_asset_id: String(searchParams.publicAssetId) }
-        : {}),
-      ...(searchParams.channel
-        ? { channel_id: String(searchParams.channel) }
-        : {}),
-      ...(searchParams.username
-        ? { username: String(searchParams.username) }
-        : {}),
-      ...(searchParams.outcome
-        ? {
-            outcome: String(
-              searchParams.outcome
-            ) as GetMaterialLogsParams['outcome'],
-          }
-        : {}),
+      ...buildMaterialLogFilterParams(searchParams),
     }
     return await getMaterialLogs(params)
   }

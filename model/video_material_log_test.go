@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/glebarez/sqlite"
@@ -26,6 +27,8 @@ func (legacyVideoMaterialLogSchema) TableName() string {
 
 func setupVideoMaterialLogModelTest(t *testing.T) {
 	t.Helper()
+	videoMaterialPeakCache.Purge()
+	t.Cleanup(videoMaterialPeakCache.Purge)
 	require.NoError(t, LOG_DB.AutoMigrate(&VideoMaterialLog{}))
 	require.NoError(t, DB.AutoMigrate(&VideoAsset{}))
 	require.NoError(t, LOG_DB.Exec("DELETE FROM video_material_logs").Error)
@@ -74,6 +77,102 @@ func TestVideoMaterialLogListAndDetailReturnResultSummary(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "InvalidParameter", detail.ErrorCode)
 	assert.Equal(t, "invalid source URL", detail.ErrorMessage)
+}
+
+func TestVideoMaterialQPMStatsFiltersCreateAssetAndIgnoresListDates(t *testing.T) {
+	setupVideoMaterialLogModelTest(t)
+	now := time.Now().Unix()
+	minute := now - now%60
+	entries := []VideoMaterialLog{
+		{RequestID: "qpm-a1", CreatedAt: minute - 120, Username: "alice", ChannelID: 90, Action: "CreateAsset", Outcome: VideoMaterialLogOutcomeSuccess},
+		{RequestID: "qpm-a2", CreatedAt: minute - 119, Username: "alice", ChannelID: 90, Action: "CreateAsset", Outcome: VideoMaterialLogOutcomeFailure},
+		{RequestID: "qpm-a4", CreatedAt: minute - 118, Username: "alice", ChannelID: 90, Action: "CreateAsset", Outcome: VideoMaterialLogOutcomeSuccess},
+		{RequestID: "qpm-a3", CreatedAt: now - 5, Username: "alice", ChannelID: 90, Action: "CreateAsset", Outcome: VideoMaterialLogOutcomeSuccess},
+		{RequestID: "qpm-b1", CreatedAt: now - 4, Username: "bob", ChannelID: 91, Action: "CreateAsset", Outcome: VideoMaterialLogOutcomeSuccess},
+		{RequestID: "qpm-a-other", CreatedAt: now - 3, Username: "alice", ChannelID: 90, Action: "CreateAssetGroup", Outcome: VideoMaterialLogOutcomeSuccess},
+		{RequestID: "qpm-a-old", CreatedAt: now - 25*60*60, Username: "alice", ChannelID: 90, Action: "CreateAsset", Outcome: VideoMaterialLogOutcomeSuccess},
+	}
+	for i := range entries {
+		entry := &entries[i]
+		entry.Mode = VideoMaterialLogModeUnified
+		entry.Method = "POST"
+		entry.Path = "/api/v3/"
+		require.NoError(t, InsertVideoMaterialLog(context.Background(), entry))
+	}
+
+	for _, tc := range []struct {
+		name    string
+		query   VideoMaterialLogQuery
+		peak    int64
+		current int64
+	}{
+		{name: "all users", peak: 3, current: 2},
+		{name: "channel only", query: VideoMaterialLogQuery{ChannelID: 91}, peak: 1, current: 1},
+		{name: "username and channel", query: VideoMaterialLogQuery{Username: "alice", ChannelID: 90}, peak: 3, current: 1},
+		{name: "username prefix", query: VideoMaterialLogQuery{Username: "ali%"}, peak: 3, current: 1},
+		{name: "outcome and list date ignored", query: VideoMaterialLogQuery{Username: "alice", Outcome: VideoMaterialLogOutcomeFailure, StartTimestamp: now + 100, EndTimestamp: now + 200}, peak: 1, current: 0},
+		{name: "unmatched user", query: VideoMaterialLogQuery{Username: "nobody"}, peak: 0, current: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stats, err := GetVideoMaterialQPMStats(context.Background(), tc.query)
+			require.NoError(t, err)
+			assert.Equal(t, tc.peak, stats.Peak24H)
+			assert.Equal(t, tc.current, stats.Current)
+		})
+	}
+}
+
+func TestVideoMaterialQPMStatsCachesPeakByChannelButRefreshesCurrent(t *testing.T) {
+	setupVideoMaterialLogModelTest(t)
+	now := time.Now().Unix()
+	minute := now - now%60
+	for _, entry := range []VideoMaterialLog{
+		{RequestID: "cache-a1", CreatedAt: minute - 120, ChannelID: 90},
+		{RequestID: "cache-a-current", CreatedAt: now - 5, ChannelID: 90},
+		{RequestID: "cache-b1", CreatedAt: now - 4, ChannelID: 91},
+	} {
+		entry.Mode = VideoMaterialLogModeUnified
+		entry.Action = "CreateAsset"
+		entry.Method = "POST"
+		entry.Path = "/api/v3/"
+		entry.Outcome = VideoMaterialLogOutcomeSuccess
+		require.NoError(t, InsertVideoMaterialLog(context.Background(), &entry))
+	}
+	channel90 := VideoMaterialLogQuery{ChannelID: 90}
+	first, err := GetVideoMaterialQPMStats(context.Background(), channel90)
+	require.NoError(t, err)
+	assert.Equal(t, VideoMaterialQPMStats{Peak24H: 1, Current: 1}, first)
+
+	require.NoError(t, InsertVideoMaterialLog(context.Background(), &VideoMaterialLog{
+		RequestID: "cache-a2", CreatedAt: minute - 119, ChannelID: 90, Mode: VideoMaterialLogModeUnified,
+		Action: "CreateAsset", Method: "POST", Path: "/api/v3/", Outcome: VideoMaterialLogOutcomeSuccess,
+	}))
+	require.NoError(t, InsertVideoMaterialLog(context.Background(), &VideoMaterialLog{
+		RequestID: "cache-a-current-2", CreatedAt: now - 3, ChannelID: 90, Mode: VideoMaterialLogModeUnified,
+		Action: "CreateAsset", Method: "POST", Path: "/api/v3/", Outcome: VideoMaterialLogOutcomeSuccess,
+	}))
+	second, err := GetVideoMaterialQPMStats(context.Background(), channel90)
+	require.NoError(t, err)
+	assert.Equal(t, VideoMaterialQPMStats{Peak24H: 1, Current: 2}, second)
+
+	channel91, err := GetVideoMaterialQPMStats(context.Background(), VideoMaterialLogQuery{ChannelID: 91})
+	require.NoError(t, err)
+	assert.Equal(t, VideoMaterialQPMStats{Peak24H: 1, Current: 1}, channel91)
+
+	videoMaterialPeakCache.SetWithTTL(videoMaterialPeakCacheKey{Database: LOG_DB, ChannelID: 90}, 1, -time.Second)
+	refreshed, err := GetVideoMaterialQPMStats(context.Background(), channel90)
+	require.NoError(t, err)
+	assert.Equal(t, VideoMaterialQPMStats{Peak24H: 2, Current: 2}, refreshed)
+}
+
+func TestVideoMaterialQPMStatsRejectsInvalidUsernamePatterns(t *testing.T) {
+	setupVideoMaterialLogModelTest(t)
+	for _, username := range []string{"%", "a%", "alice%%", "%al%ice%"} {
+		t.Run(username, func(t *testing.T) {
+			_, err := GetVideoMaterialQPMStats(t.Context(), VideoMaterialLogQuery{Username: username})
+			require.Error(t, err)
+		})
+	}
 }
 
 func TestVideoMaterialLogDetailEnrichesOnlyCreateAssetSourceURL(t *testing.T) {

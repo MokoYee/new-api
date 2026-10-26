@@ -27,6 +27,7 @@ import type {
   GetLogStatsParams,
   GetLogStatsResponse,
   GetMaterialLogDetailResponse,
+  GetMaterialLogQPMStatsResponse,
   GetMaterialLogsParams,
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
@@ -183,6 +184,17 @@ export async function getSeedanceTaskLogs(
 
 export const getMaterialLogs = (params: GetMaterialLogsParams) =>
   fetchLogs('/api/video-material-log/', params, 'all')
+
+export async function getMaterialLogQPMStats(
+  params: Omit<
+    GetMaterialLogsParams,
+    'p' | 'page_size' | 'start_timestamp' | 'end_timestamp'
+  >
+): Promise<GetMaterialLogQPMStatsResponse> {
+  const queryParams = buildQueryParams(params as Record<string, unknown>)
+  const res = await api.get(`/api/video-material-log/stat?${queryParams}`)
+  return res.data
+}
 
 export async function getMaterialLogDetail(
   requestId: string

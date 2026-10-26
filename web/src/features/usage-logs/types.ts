@@ -629,6 +629,17 @@ export interface GetMaterialLogsParams {
   outcome?: MaterialLogOutcome
 }
 
+export interface MaterialLogQPMStats {
+  peak_24h: number
+  current: number
+}
+
+export interface GetMaterialLogQPMStatsResponse {
+  success: boolean
+  message?: string
+  data?: MaterialLogQPMStats
+}
+
 export interface GetMaterialLogDetailResponse {
   success: boolean
   message?: string

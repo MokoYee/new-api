@@ -5,9 +5,11 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/samber/hot"
 	"gorm.io/gorm"
 )
 
@@ -56,6 +58,32 @@ type VideoMaterialLogQuery struct {
 	Offset         int
 	Limit          int
 }
+
+// VideoMaterialQPMStats 分别表示最近 24 小时内的整分钟峰值和最近 60 秒请求数。
+type VideoMaterialQPMStats struct {
+	Peak24H int64 `json:"peak_24h"`
+	Current int64 `json:"current"`
+}
+
+const (
+	videoMaterialPeakCacheTTL      = time.Minute
+	videoMaterialPeakCacheCapacity = 128
+)
+
+type videoMaterialPeakCacheKey struct {
+	Database      *gorm.DB
+	RequestID     string
+	PublicAssetID string
+	ChannelID     int
+	Username      string
+	Mode          string
+	Outcome       string
+}
+
+// 复用有界缓存合并相同筛选的并发聚合；不启用后台刷新，避免脱离请求超时继续查库。
+var videoMaterialPeakCache = hot.NewHotCache[videoMaterialPeakCacheKey, int64](hot.LRU, videoMaterialPeakCacheCapacity).
+	WithTTL(videoMaterialPeakCacheTTL).
+	Build()
 
 const videoMaterialLogListColumns = "request_id, created_at, duration_ms, user_id, username, token_id, token_name, group_name, channel_id, channel_name, provider, mode, action, method, path, public_asset_id, status_code, outcome, error_code, error_message"
 
@@ -197,6 +225,53 @@ func ListVideoMaterialLogs(ctx context.Context, query VideoMaterialLogQuery) ([]
 	return rows, total, err
 }
 
+// GetVideoMaterialQPMStats 仅统计 CreateAsset 请求；时间窗口不受日志列表日期筛选影响。
+func GetVideoMaterialQPMStats(ctx context.Context, query VideoMaterialLogQuery) (VideoMaterialQPMStats, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	now := time.Now().Unix()
+	query.StartTimestamp = 0
+	query.EndTimestamp = 0
+	var stats VideoMaterialQPMStats
+	key := videoMaterialPeakCacheKey{
+		Database:      LOG_DB,
+		RequestID:     strings.TrimSpace(query.RequestID),
+		PublicAssetID: strings.TrimSpace(query.PublicAssetID),
+		ChannelID:     query.ChannelID,
+		Username:      strings.TrimSpace(query.Username),
+		Mode:          strings.TrimSpace(query.Mode),
+		Outcome:       strings.TrimSpace(query.Outcome),
+	}
+	peakQPM, _, err := videoMaterialPeakCache.GetWithLoaders(key, func(_ []videoMaterialPeakCacheKey) (map[videoMaterialPeakCacheKey]int64, error) {
+		// 按 Unix 整分钟分桶；峰值最多缓存一分钟，实时值仍每次从日志库读取。
+		var peak struct {
+			QPM int64 `gorm:"column:qpm"`
+		}
+		base := applyVideoMaterialLogQuery(LOG_DB.WithContext(ctx).Model(&VideoMaterialLog{}), query).
+			Where("created_at > ? AND created_at <= ? AND action = ?", now-24*60*60, now, "CreateAsset")
+		if base.Error != nil {
+			return nil, base.Error
+		}
+		if err := base.Select("count(*) AS qpm").
+			Group("created_at - created_at % 60").
+			Order("qpm DESC").
+			Limit(1).
+			Scan(&peak).Error; err != nil {
+			return nil, err
+		}
+		return map[videoMaterialPeakCacheKey]int64{key: peak.QPM}, nil
+	})
+	if err != nil {
+		return VideoMaterialQPMStats{}, err
+	}
+	stats.Peak24H = peakQPM
+	currentQuery := applyVideoMaterialLogQuery(LOG_DB.WithContext(ctx).Model(&VideoMaterialLog{}), query).
+		Where("created_at > ? AND created_at <= ? AND action = ?", now-60, now, "CreateAsset")
+	err = currentQuery.Count(&stats.Current).Error
+	return stats, err
+}
+
 func GetVideoMaterialLogByRequestID(ctx context.Context, requestID string) (*VideoMaterialLog, error) {
 	requestID = strings.TrimSpace(requestID)
 	if requestID == "" {
@@ -255,12 +330,12 @@ func applyVideoMaterialLogQuery(db *gorm.DB, query VideoMaterialLogQuery) *gorm.
 		db = db.Where("channel_id = ?", query.ChannelID)
 	}
 	if username := strings.TrimSpace(query.Username); username != "" {
-		var err error
-		db, err = applyExplicitLogTextFilter(db, "username", username)
+		filtered, err := applyExplicitLogTextFilter(db, "username", username)
 		if err != nil {
 			db.AddError(err)
 			return db
 		}
+		db = filtered
 	}
 	if mode := strings.TrimSpace(query.Mode); mode != "" {
 		db = db.Where("mode = ?", mode)

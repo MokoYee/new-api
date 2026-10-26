@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/model"
 
@@ -105,4 +106,36 @@ func TestGetVideoMaterialLogReturnsNotFound(t *testing.T) {
 	c.Params = gin.Params{{Key: "request_id", Value: "missing"}}
 	GetVideoMaterialLog(c)
 	assert.Equal(t, http.StatusNotFound, recorder.Code)
+}
+
+func TestGetVideoMaterialQPMStatsReturnsFilteredCounts(t *testing.T) {
+	setupVideoMaterialLogControllerTest(t)
+	now := time.Now().Unix()
+	require.NoError(t, model.InsertVideoMaterialLog(context.Background(), &model.VideoMaterialLog{
+		RequestID: "qpm-controller", CreatedAt: now - 5, Username: "alice", ChannelID: 90,
+		Mode: model.VideoMaterialLogModeUnified, Action: "CreateAsset", Method: "POST", Path: "/api/v3/", Outcome: model.VideoMaterialLogOutcomeSuccess,
+	}))
+	gin.SetMode(gin.TestMode)
+	for _, tc := range []struct {
+		target string
+		want   int64
+	}{
+		{target: "/api/video-material-log/stat?username=alice", want: 1},
+		{target: "/api/video-material-log/stat?username=alice&channel_id=90", want: 1},
+		{target: "/api/video-material-log/stat?channel_id=91", want: 0},
+		{target: "/api/video-material-log/stat?username=alice&start_timestamp=1&end_timestamp=2", want: 1},
+	} {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, tc.target, nil)
+		GetVideoMaterialQPMStats(c)
+		require.Equal(t, http.StatusOK, recorder.Code)
+		assert.Equal(t, tc.want, gjson.Get(recorder.Body.String(), "data.peak_24h").Int())
+		assert.Equal(t, tc.want, gjson.Get(recorder.Body.String(), "data.current").Int())
+	}
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/video-material-log/stat?channel_id=0", nil)
+	GetVideoMaterialQPMStats(c)
+	assert.Equal(t, http.StatusBadRequest, recorder.Code)
 }
