@@ -121,12 +121,13 @@ func TestAIPingMaterialIntegration(t *testing.T) {
 						_, _ = io.WriteString(w, `{"ResponseMetadata":{"Action":"CreateVisualAsset","Error":{"Code":"validation_error","Message":"visual asset validation failed"}}}`)
 						return
 					}
-					_, _ = io.WriteString(w, `{"ResponseMetadata":{"Action":"CreateVisualAsset"},"Result":{"Id":"asset-visual-upstream","Status":"Processing"}}`)
+					// 真实上游会在 visual 接口响应中错误返回普通 Action，路由不能相信该负向标记。
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{"Action":"CreateAsset"},"Result":{"Id":"asset-visual-upstream","Status":"Processing"}}`)
 				case "GetVisualAsset":
 					assert.True(t, isVisual)
 					assert.JSONEq(t, `{"Id":"asset-visual-upstream"}`, string(body))
 					visualQueries.Add(1)
-					_, _ = io.WriteString(w, `{"ResponseMetadata":{"Action":"GetVisualAsset","Region":"cn-beijing"},"Result":{"Id":"asset-visual-upstream","GroupId":"group-provider-internal","ProjectName":"tty0910","Status":"Active","AssetType":"Image","URL":"https://ark-media-asset.tos-cn-beijing.volces.com/visual.jpg"}}`)
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{"Action":"GetAsset","Region":"cn-beijing"},"Result":{"Id":"asset-visual-upstream","GroupId":"group-provider-internal","ProjectName":"tty0910","Status":"Active","AssetType":"Image","URL":"https://ark-media-asset.tos-cn-beijing.volces.com/visual.jpg"}}`)
 				case "DeleteVisualAsset":
 					assert.True(t, isVisual)
 					assert.JSONEq(t, `{"Id":"asset-visual-upstream"}`, string(body))

@@ -174,27 +174,11 @@ func (aipingVideoMaterialAdapter) supportsAssetUpdate(asset *model.VideoAsset) (
 	return !visual, err
 }
 
-// aipingVisualAsset 优先使用当前绑定的上游 Action，避免轮询时反复查询素材组。
-// 历史快照缺少 Action 时才按 Token 隔离查询本地组类型，不能拿素材 ID 猜测库类型。
+// aipingVisualAsset 按创建时持久化的本地组绑定识别素材库。
+// 上游 visual 接口也可能返回普通 Action，因此响应元数据不能作为路由依据。
 func aipingVisualAsset(asset *model.VideoAsset) (bool, error) {
 	if asset == nil {
 		return false, fmt.Errorf("asset binding is required")
-	}
-	var snapshot struct {
-		ResponseMetadata struct {
-			Action string `json:"Action"`
-		} `json:"ResponseMetadata"`
-		Result struct {
-			ID string `json:"Id"`
-		} `json:"Result"`
-	}
-	if common.UnmarshalJsonStr(asset.RawResponse, &snapshot) == nil && snapshot.Result.ID == asset.UpstreamAssetID {
-		switch snapshot.ResponseMetadata.Action {
-		case "CreateVisualAsset", "GetVisualAsset":
-			return true, nil
-		case "CreateAsset", "GetAsset":
-			return false, nil
-		}
 	}
 	if asset.GroupID <= 0 {
 		return false, nil
