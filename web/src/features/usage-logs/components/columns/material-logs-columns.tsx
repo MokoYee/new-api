@@ -148,22 +148,25 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('Request ID')} />
       ),
-      cell: ({ row }) =>
-        row.original.request_id ? (
+      cell: ({ row }) => {
+        // 列表仅展示原请求 ID，完整重传标识保留在详情查询中。
+        const requestId = row.original.request_id.split(':reupload:', 1)[0]
+        return requestId ? (
           <StatusBadge
-            label={row.original.request_id}
-            copyText={row.original.request_id}
+            label={requestId}
+            copyText={requestId}
             variant='neutral'
             size='sm'
             className='border-border/60 bg-muted/30 !text-foreground rounded-md border px-1.5 py-0.5 font-mono'
           >
             <span className='leading-normal whitespace-nowrap'>
-              {row.original.request_id}
+              {requestId}
             </span>
           </StatusBadge>
         ) : (
           <span className='text-muted-foreground/60 text-xs'>-</span>
-        ),
+        )
+      },
       size: 360,
       minSize: 360,
       meta: { label: t('Request ID'), mobileTitle: true },

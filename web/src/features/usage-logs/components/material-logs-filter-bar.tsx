@@ -279,10 +279,10 @@ export function MaterialLogsFilterBar<TData>(
 
   const allFilters = (
     <>
+      {channelFilter}
       {requestIdFilter}
       {assetIdFilter}
       {usernameFilter}
-      {channelFilter}
       {outcomeFilter}
     </>
   )
