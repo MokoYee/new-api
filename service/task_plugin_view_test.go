@@ -83,3 +83,10 @@ func TestBuildTaskPluginViewOmitsPrivatePollState(t *testing.T) {
 	assert.NotContains(t, payload, "poll_failures")
 	assert.NotContains(t, payload, "private_data")
 }
+
+func TestBuildTaskPluginStateDecodesPluginState(t *testing.T) {
+	task := &model.Task{PrivateData: model.TaskPrivateData{PluginState: []byte(`{"channel":"h3-global"}`)}}
+	state, err := BuildTaskPluginState(task)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"channel": "h3-global"}, state)
+}

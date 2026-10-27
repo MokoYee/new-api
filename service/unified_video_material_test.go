@@ -1327,6 +1327,29 @@ func TestSelectUnifiedVideoMaterialChannelUsesPriorityAndLargestID(t *testing.T)
 	assert.Equal(t, "asset_channel_unavailable", materialErr.Code)
 }
 
+func TestSelectUnifiedVideoMaterialChannelReportsNoAvailableChannelClearly(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	insertUnifiedTurboChannel(t, 269, server.URL, "default", false)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 269).Update("status", common.ChannelStatusManuallyDisabled).Error)
+
+	logBuffer := captureVideoMaterialTestLogs(t)
+	ctx := newUnifiedVideoMaterialTestContext(t, 2690, "default")
+	channel, _, materialErr := SelectUnifiedVideoMaterialChannel(ctx)
+
+	require.Nil(t, channel)
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_channel_unavailable", materialErr.Code)
+	assert.Equal(t, http.StatusServiceUnavailable, materialErr.StatusCode)
+	assert.Equal(t, "The current group has no available asset channel. Please check the channel configuration.", materialErr.Message)
+	selectionLine := lastVideoMaterialLogLine(t, logBuffer.String(), "unified material channel selection failed")
+	assert.Contains(t, selectionLine, "candidate_ids=[]")
+	assert.Contains(t, selectionLine, "configured_candidate_ids=[269]")
+}
+
 func TestUnifiedVideoMaterialCreateLogsChannelSelectionBeforeUpstreamCreate(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

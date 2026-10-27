@@ -163,10 +163,12 @@ export function buildSubmitRequest(ctx) {
   return { url: ctx.baseUrl + "/v2/video_generation", method: "POST", headers: headers, body: body, action: generationAction(body.content) };
 }
 
-export function parseSubmitResponse(_ctx, response) {
+export function parseSubmitResponse(ctx, response) {
   const body = response.body || {};
   if (typeof body.task_id !== "string" || !body.task_id.trim()) throw new Error("AIHub response is missing task_id");
-  return { taskId: body.task_id, taskData: body };
+  // 查询阶段不会再次提交 channel；把创建时的路由保存到插件私有状态，
+  // 让原生查询呈现器能够按渠道决定是否透传上游结果地址。
+  return { taskId: body.task_id, taskData: body, state: { channel: configuredChannel(ctx) } };
 }
 
 export function extractUsage(ctx) {
@@ -224,6 +226,9 @@ export function listArtifacts(task) {
   const data = task && task.data && typeof task.data === "object" ? task.data : task;
   const upstreamTask = data && data.task && typeof data.task === "object" ? data.task : null;
   const contentURL = upstreamTask && upstreamTask.content && typeof upstreamTask.content.url === "string" ? upstreamTask.content.url : "";
+  const channel = task && task.state && typeof task.state === "object" ? task.state.channel : "";
+  // h3-global 按合作方约定直接返回上游地址；其它路线仍由本站签发制品代理链接。
+  if (channel === "h3-global") return [];
   // 官方 MiniMax CDN 已验证支持匿名访问，直接返回原始链接；AIHub 及区域入口仍走本站代理。
   return task && task.status === "SUCCESS" && contentURL && !isPublicMiniMaxCDN(contentURL)
     ? [{ key: "video", type: "video", mimeType: "video/mp4" }]
@@ -238,6 +243,12 @@ function taskContentURL(task) {
   const data = task && task.data && typeof task.data === "object" ? task.data : task;
   const upstreamTask = data && data.task && typeof data.task === "object" ? data.task : null;
   return upstreamTask && upstreamTask.content && typeof upstreamTask.content.url === "string" ? upstreamTask.content.url : "";
+}
+
+function taskChannel(ctx) {
+  const state = ctx && ctx.state;
+  const channel = state && typeof state === "object" && !Array.isArray(state) ? state.channel : "";
+  return typeof channel === "string" ? channel : "";
 }
 
 export function buildContentRequest(ctx) {
@@ -282,7 +293,9 @@ export const native = {
     if (task.status === "SUCCESS") {
       const artifact = ctx.artifacts && ctx.artifacts.video;
       const directURL = taskContentURL(task);
-      const outputURL = artifact && artifact.url ? artifact.url : (isPublicMiniMaxCDN(directURL) ? directURL : "");
+      const outputURL = taskChannel(ctx) === "h3-global" && directURL
+        ? directURL
+        : (artifact && artifact.url ? artifact.url : (isPublicMiniMaxCDN(directURL) ? directURL : ""));
       if (!outputURL) throw new Error("video artifact is unavailable");
       detail.content = Object.assign({}, original.content || {}, { url: outputURL });
     }
@@ -333,7 +346,9 @@ function decodeUnified(ctx) {
 function videoText(ctx, task) {
   const artifact = ctx.artifacts && ctx.artifacts.video;
   const directURL = taskContentURL(task);
-  const outputURL = artifact && artifact.url ? artifact.url : (isPublicMiniMaxCDN(directURL) ? directURL : "");
+  const outputURL = taskChannel(ctx) === "h3-global" && directURL
+    ? directURL
+    : (artifact && artifact.url ? artifact.url : (isPublicMiniMaxCDN(directURL) ? directURL : ""));
   if (!outputURL) throw new Error("video artifact is unavailable");
   const url = outputURL.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
   return '<video controls src="' + url + '"></video>';

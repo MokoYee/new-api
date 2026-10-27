@@ -654,6 +654,9 @@ func GetTaskPluginOptions(c *gin.Context) {
 			if layer == 0 {
 				if row, rowErr := model.GetTaskPluginVersion(meta.Key, ""); rowErr == nil {
 					hasIcon = row.HasIcon()
+					if !hasIcon {
+						_, _, hasIcon = plugins.Icon(meta.Key)
+					}
 				}
 			} else {
 				_, _, hasIcon = plugins.Icon(meta.Key)

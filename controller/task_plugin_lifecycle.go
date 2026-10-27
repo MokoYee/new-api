@@ -418,7 +418,7 @@ func RetrieveMiniMaxVideoTask(c *gin.Context) {
 	renderMiniMaxVideoTask(c, pinned, task, "render")
 }
 
-// renderMiniMaxVideoTask 复用插件的官方报文投影；AIHub 注入本站代理，官方插件仍返回公开 CDN。
+// renderMiniMaxVideoTask 复用插件的官方报文投影；具体结果地址由插件按任务渠道和上游响应决定。
 func renderMiniMaxVideoTask(c *gin.Context, pinned pluginruntime.PinnedEndpoint, task *model.Task, renderer string) {
 	view, err := service.BuildTaskPluginView(task)
 	if err != nil {

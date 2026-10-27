@@ -109,6 +109,7 @@ func TestAIHubH3ContractAndProtectedContent(t *testing.T) {
 	assert.Equal(t, map[string]any{"seconds": float64(15), "resolution": "2K", "input_images": float64(0), "input_video_seconds": float64(0)}, callPluginHook(t, plugin, "extractUsage", ctx))
 	accepted := callPluginHook(t, plugin, "parseSubmitResponse", ctx, map[string]any{"body": map[string]any{"task_id": "private-1"}})
 	assert.Equal(t, "private-1", accepted["taskId"])
+	assert.Equal(t, map[string]any{"channel": "h3-global"}, accepted["state"])
 	assert.Equal(t, map[string]any{"task_id": "public-1"}, callPluginNative(t, plugin, "taskCreated", map[string]any{}, map[string]any{"task_id": "public-1", "data": accepted["taskData"]}))
 	query := callPluginHook(t, plugin, "buildQueryRequest", map[string]any{"baseUrl": "https://upstream.example/prefix", "taskId": "private-1", "apiKey": "private-key"})
 	assert.Equal(t, "https://upstream.example/prefix/v2/query/video_generation/private-1", query["url"])
@@ -146,6 +147,20 @@ func TestAIHubH3ContractAndProtectedContent(t *testing.T) {
 	artifacts, err = adaptor.ListArtifacts(protectedTask)
 	require.NoError(t, err)
 	assert.Equal(t, []channel.TaskArtifact{{Key: "video", Type: "video", MimeType: "video/mp4"}}, artifacts)
+	globalTask := &model.Task{Status: model.TaskStatusSuccess, PrivateData: model.TaskPrivateData{PluginState: []byte(`{"channel":"h3-global"}`)}, Data: protectedTask.Data}
+	artifacts, err = adaptor.ListArtifacts(globalTask)
+	require.NoError(t, err)
+	assert.Empty(t, artifacts)
+	regionalTask := &model.Task{Status: model.TaskStatusSuccess, PrivateData: model.TaskPrivateData{PluginState: []byte(`{"channel":"h3-vod"}`)}, Data: protectedTask.Data}
+	artifacts, err = adaptor.ListArtifacts(regionalTask)
+	require.NoError(t, err)
+	assert.Equal(t, []channel.TaskArtifact{{Key: "video", Type: "video", MimeType: "video/mp4"}}, artifacts)
+	globalPresentation := callPluginNative(t, plugin, "taskStatus", map[string]any{"state": map[string]any{"channel": "h3-global"}}, map[string]any{
+		"task_id": "public-1",
+		"status":  "SUCCESS",
+		"data":    map[string]any{"task": map[string]any{"content": map[string]any{"url": "https://api.chinarouter.net/v1/tasks/private-1/content?signature=upstream"}}},
+	})
+	assert.Equal(t, "https://api.chinarouter.net/v1/tasks/private-1/content?signature=upstream", globalPresentation["task"].(map[string]any)["content"].(map[string]any)["url"])
 
 	for _, tc := range []struct {
 		name, url      string

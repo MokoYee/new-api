@@ -3259,6 +3259,7 @@ export function ChannelMutateDrawer({
             disabled={sensitiveLocked}
             className='space-y-4 disabled:opacity-60'
           >
+            {aihubChannelFields}
             {/* Azure (type 3) */}
             {currentType === 3 && (
               <>
@@ -4421,7 +4422,6 @@ export function ChannelMutateDrawer({
                 className='space-y-4 disabled:opacity-60'
               >
                 {taskPollingFields}
-                {aihubChannelFields}
                 {proxyFields}
                 {httpProtocolFields}
                 {httpShardsFields}

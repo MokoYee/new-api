@@ -1059,11 +1059,9 @@ func taskArtifactContext(task *model.Task) (map[string]any, error) {
 	if task.PrivateData.Execution != nil && task.PrivateData.Execution.TaskPlugin != nil {
 		producerVersion = task.PrivateData.Execution.TaskPlugin.Version
 	}
-	var state any
-	if len(task.PrivateData.PluginState) > 0 {
-		if err := common.Unmarshal(task.PrivateData.PluginState, &state); err != nil {
-			return nil, fmt.Errorf("plugin state is invalid")
-		}
+	state, stateErr := service.BuildTaskPluginState(task)
+	if stateErr != nil {
+		return nil, fmt.Errorf("plugin state is invalid")
 	}
 	return map[string]any{
 		"taskId":          task.TaskID,

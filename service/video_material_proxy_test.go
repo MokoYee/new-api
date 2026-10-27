@@ -609,7 +609,8 @@ func TestProxyVideoMaterialRecreateKeepsPublicIDAndReuploadsSourceURL(t *testing
 	assert.Equal(t, "asset://asset-public", gjson.GetBytes(resp.Body, "asset_url").String())
 	require.JSONEq(t, `{"asset_type":"Image","url":"https://example.com/reference.png","name":"reference"}`, createBody)
 	assert.NotContains(t, createBody, "bot-")
-	assert.Equal(t, 2, getCalls)
+	// 旧素材确认包含瞬时查询重试，新素材创建后还要做一次最终确认。
+	assert.Equal(t, 4, getCalls)
 
 	stored, found, err := model.GetVideoAssetByTokenAndPublicID(42, "asset-public")
 	require.NoError(t, err)

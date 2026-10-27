@@ -354,7 +354,8 @@ func selectUnifiedVideoMaterialChannel(c *gin.Context, requiredProvider string) 
 	applyUnifiedVideoMaterialChannelContext(c, candidate.channel, adapter)
 	if _, err := resolveVideoMaterialLibrary(candidate.channel, adapter); err != nil {
 		selectionErr := newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel for the current group is temporarily unavailable.", http.StatusServiceUnavailable, err)
-		logUnifiedVideoMaterialChannelSelectionFailure(c, selectionErr, []int{candidate.channel.Id})
+		candidateIDs := []int{candidate.channel.Id}
+		logUnifiedVideoMaterialChannelSelectionFailure(c, selectionErr, candidateIDs, candidateIDs)
 		return nil, nil, "", selectionErr
 	}
 	logUnifiedVideoMaterialChannelSelection(c, available, candidate)
@@ -443,15 +444,28 @@ func selectUnifiedVideoMaterialCandidates(c *gin.Context, modelName, requiredPro
 	} else if requestRegion != "" && regionMatched == 0 {
 		selectionErr = unifiedVideoMaterialRegionError(requestRegion)
 	} else if len(available) == 0 {
-		selectionErr = newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel for the current group is temporarily unavailable.", http.StatusServiceUnavailable, nil)
+		selectionErr = newUnifiedVideoMaterialError(
+			"asset_channel_unavailable",
+			"The current group has no available asset channel. Please check the channel configuration.",
+			http.StatusServiceUnavailable,
+			nil,
+		)
 	}
 	if selectionErr != nil {
-		ids := make([]int, 0, len(allCandidates))
-		for id := range allCandidates {
-			ids = append(ids, id)
+		candidateIDs := make([]int, 0, len(available))
+		for _, candidate := range available {
+			if candidate == nil || candidate.channel == nil {
+				continue
+			}
+			candidateIDs = append(candidateIDs, candidate.channel.Id)
 		}
-		sort.Ints(ids)
-		logUnifiedVideoMaterialChannelSelectionFailure(c, selectionErr, ids)
+		sort.Ints(candidateIDs)
+		configuredCandidateIDs := make([]int, 0, len(allCandidates))
+		for id := range allCandidates {
+			configuredCandidateIDs = append(configuredCandidateIDs, id)
+		}
+		sort.Ints(configuredCandidateIDs)
+		logUnifiedVideoMaterialChannelSelectionFailure(c, selectionErr, candidateIDs, configuredCandidateIDs)
 		return nil, selectionErr
 	}
 
@@ -522,14 +536,18 @@ func applyUnifiedVideoMaterialBindingContext(c *gin.Context, channelID int, prov
 	}
 }
 
-func logUnifiedVideoMaterialChannelSelectionFailure(c *gin.Context, selectionErr *UnifiedVideoMaterialError, ids []int) {
+func logUnifiedVideoMaterialChannelSelectionFailure(c *gin.Context, selectionErr *UnifiedVideoMaterialError, candidateIDs, configuredCandidateIDs []int) {
 	if c == nil || c.Request == nil || selectionErr == nil {
 		return
 	}
-	logger.LogWarn(c.Request.Context(), fmt.Sprintf(
+	message := fmt.Sprintf(
 		"unified material channel selection failed code=%s token_id=%d groups=%q candidate_ids=%v",
-		selectionErr.Code, c.GetInt("token_id"), vvdanceAssetCandidateGroups(c), ids,
-	))
+		selectionErr.Code, c.GetInt("token_id"), vvdanceAssetCandidateGroups(c), candidateIDs,
+	)
+	if len(configuredCandidateIDs) > 0 && !slices.Equal(candidateIDs, configuredCandidateIDs) {
+		message += fmt.Sprintf(" configured_candidate_ids=%v", configuredCandidateIDs)
+	}
+	logger.LogWarn(c.Request.Context(), message)
 }
 
 // logUnifiedVideoMaterialChannelSelection 记录多渠道素材路由的决策快照。

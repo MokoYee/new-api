@@ -1161,6 +1161,11 @@ func taskPluginProtocolRendererContext(
 	if task == nil || task.Status != model.TaskStatusSuccess {
 		return rendererContext, nil
 	}
+	if state, stateErr := service.BuildTaskPluginState(task); stateErr != nil {
+		return nil, fmt.Errorf("decode task plugin state: %w", stateErr)
+	} else if state != nil {
+		rendererContext["state"] = state
+	}
 	if pinned.Plugin == nil {
 		return nil, errors.New("task artifact projection is unavailable")
 	}

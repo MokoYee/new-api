@@ -1214,6 +1214,12 @@ func renderTaskPluginQuery(
 	}
 	if !multiple {
 		rendererInput = views[0]
+		if state, stateErr := service.BuildTaskPluginState(tasksByID[taskIDs[0]]); stateErr != nil {
+			abortTaskPluginRouteError(c, http.StatusInternalServerError)
+			return
+		} else if state != nil {
+			rendererContext["state"] = state
+		}
 		// 原生公开 CDN 地址继续由插件呈现；仅声明需要代理的查询签发产物链接。
 		if pinned.Route.Artifacts && tasksByID[taskIDs[0]].Status == model.TaskStatusSuccess {
 			task := tasksByID[taskIDs[0]]
