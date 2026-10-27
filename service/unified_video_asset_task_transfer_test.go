@@ -238,7 +238,16 @@ func TestReuploadUnifiedVideoAssetsForTaskRetriesRateLimitOnceAndPollsSeedanceBe
 			}
 			_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"target-asset"}}`)
 		case "GetAsset":
-			if getCalls.Add(1) == 1 {
+			switch getCalls.Add(1) {
+			case 1:
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = io.WriteString(w, `{"ResponseMetadata":{"Error":{"Code":"InternalServiceError","Message":"temporary upstream error"}}}`)
+				return
+			case 2:
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, `{"ResponseMetadata":{"Error":{"Code":"QuotaReadQPMExceeded","Message":"rate limited"}}}`)
+				return
+			case 3:
 				_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"target-asset","GroupId":"target-group","Status":"Processing"}}`)
 				return
 			}
@@ -269,7 +278,7 @@ func TestReuploadUnifiedVideoAssetsForTaskRetriesRateLimitOnceAndPollsSeedanceBe
 	require.Nil(t, materialErr)
 	assert.Equal(t, map[string]string{"asset-source-seedanceBearer-transfer": "asset://target-asset"}, replacements)
 	assert.EqualValues(t, 2, createCalls.Load(), "429 只允许对本次目标素材重试一次")
-	assert.GreaterOrEqual(t, getCalls.Load(), int32(2), "异步素材必须轮询到 Active")
+	assert.EqualValues(t, 4, getCalls.Load(), "首次确认容忍 5xx 和限流后，异步素材仍须轮询到 Active")
 }
 
 func TestReuploadUnifiedVideoAssetsForTaskRejectsDifferentUser(t *testing.T) {

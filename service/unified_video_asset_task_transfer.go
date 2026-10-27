@@ -40,7 +40,7 @@ const (
 	taskVideoAssetTransferPollInterval   = 300 * time.Millisecond
 	taskVideoAssetTransferRetryDelay     = 500 * time.Millisecond
 	videoMaterialAssetInitialVerifyDelay = time.Second
-	videoMaterialAssetRetryDelay         = 3 * time.Second
+	videoMaterialAssetRetryBaseDelay     = time.Second
 	videoMaterialAssetRefreshAttempts    = 3
 )
 

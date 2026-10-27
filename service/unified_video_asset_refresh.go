@@ -35,7 +35,9 @@ func refreshUnifiedVideoMaterialAssetWithRetry(ctx context.Context, adapter vide
 		if attempt == videoMaterialAssetRefreshAttempts-1 {
 			break
 		}
-		if err := waitUnifiedVideoMaterialAssetRefresh(ctx, videoMaterialAssetRetryDelay); err != nil {
+		// 失败后依次等待 1 秒、2 秒，避免同步任务提交过度等待。
+		retryDelay := time.Duration(attempt+1) * videoMaterialAssetRetryBaseDelay
+		if err := waitUnifiedVideoMaterialAssetRefresh(ctx, retryDelay); err != nil {
 			if lastErr == nil {
 				lastErr = &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusRequestTimeout, OutcomeUnknown: true}
 			}
