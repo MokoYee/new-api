@@ -45,8 +45,8 @@ export function MaterialLogsStats() {
   if (isLoading) {
     return (
       <div className='flex flex-wrap items-center gap-2'>
-        <Skeleton className='h-8 w-36 rounded-full' />
-        <Skeleton className='h-8 w-36 rounded-full' />
+        <Skeleton className='h-7 w-24 rounded-md' />
+        <Skeleton className='h-7 w-36 rounded-md' />
       </div>
     )
   }
@@ -54,16 +54,14 @@ export function MaterialLogsStats() {
   return (
     <div className='flex flex-wrap items-center gap-2'>
       <StatBadge
-        label={t('24h Peak QPM')}
-        value={stats?.peak_24h ?? '—'}
-        accent='bg-sky-500/70'
-        className='h-8 rounded-full px-3 text-sm'
+        label={t('QPM')}
+        value={stats?.current ?? '—'}
+        accent='bg-rose-500/65'
       />
       <StatBadge
-        label={t('Current QPM')}
-        value={stats?.current ?? '—'}
-        accent='bg-rose-500/70'
-        className='h-8 rounded-full px-3 text-sm'
+        label={t('24H Max QPM')}
+        value={stats?.peak_24h ?? '—'}
+        accent='bg-sky-500/70'
       />
     </div>
   )

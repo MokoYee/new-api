@@ -74,14 +74,17 @@ test('shows both QPM capsules and updates the username filter without sending da
   )
 
   expect(await screen.findByText('12')).toBeVisible()
-  expect(screen.getByText('24h Peak QPM')).toBeVisible()
-  expect(screen.getByText('Current QPM')).toBeVisible()
-  expect(screen.getByText('24h Peak QPM').parentElement).toHaveClass(
-    'rounded-full'
-  )
-  expect(screen.getByText('Current QPM').parentElement).toHaveClass(
-    'rounded-full'
-  )
+  const current = screen.getByText('QPM')
+  const peak = screen.getByText('24H Max QPM')
+  expect(current).toBeVisible()
+  expect(peak).toBeVisible()
+  expect(
+    current.compareDocumentPosition(peak) & Node.DOCUMENT_POSITION_FOLLOWING
+  ).not.toBe(0)
+  for (const label of [current, peak]) {
+    expect(label.parentElement).toHaveClass('h-7', 'rounded-md', 'text-xs')
+    expect(label.parentElement).not.toHaveClass('rounded-full')
+  }
   expect(screen.getByText('5')).toBeVisible()
   await router.navigate({
     to: '/usage-logs/$section',

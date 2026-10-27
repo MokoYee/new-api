@@ -6948,6 +6948,8 @@
     "Text to 3D": "Văn bản thành 3D",
     "Tripo": "Tripo",
     "AIHub Channel": "Kênh AIHub",
-    "AIHub upstream route used for MiniMax-H3 requests": "Tuyến AIHub dùng cho yêu cầu MiniMax-H3"
+    "AIHub upstream route used for MiniMax-H3 requests": "Tuyến AIHub dùng cho yêu cầu MiniMax-H3",
+    "24H Max QPM": "QPM tối đa 24h",
+    "QPM": "QPM"
   }
 }

@@ -6948,6 +6948,8 @@
     "Text to 3D": "文字轉 3D",
     "Tripo": "Tripo",
     "AIHub Channel": "AIHub 渠道",
-    "AIHub upstream route used for MiniMax-H3 requests": "MiniMax-H3 請求使用的 AIHub 上游路由"
+    "AIHub upstream route used for MiniMax-H3 requests": "MiniMax-H3 請求使用的 AIHub 上游路由",
+    "24H Max QPM": "24H Max QPM",
+    "QPM": "QPM"
   }
 }

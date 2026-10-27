@@ -6948,6 +6948,8 @@
     "Text to 3D": "Text to 3D",
     "Tripo": "Tripo",
     "AIHub Channel": "AIHub Channel",
-    "AIHub upstream route used for MiniMax-H3 requests": "AIHub upstream route used for MiniMax-H3 requests"
+    "AIHub upstream route used for MiniMax-H3 requests": "AIHub upstream route used for MiniMax-H3 requests",
+    "24H Max QPM": "24H Max QPM",
+    "QPM": "QPM"
   }
 }
