@@ -118,7 +118,7 @@ func TestRepairUnifiedTurboVideoAssetRecreatesPollsAndSwitchesBinding(t *testing
 	require.Nil(t, repairErr)
 	require.True(t, repaired)
 	require.Equal(t, int32(1), createCalls.Load())
-	require.Equal(t, int32(1), oldLookupCalls.Load())
+	require.Equal(t, int32(3), oldLookupCalls.Load(), "旧素材连续三次不存在后才进入重传")
 	require.Equal(t, int32(1), newLookupCalls.Load())
 	require.JSONEq(t, `{
 		"group_id":"upstream-group",
@@ -480,7 +480,7 @@ func TestRepairUnifiedTurboVideoAssetDoesNotRepeatFailedLegacyRetry(t *testing.T
 	require.NotNil(t, repairErr)
 	require.Equal(t, "asset_reupload_required", repairErr.Code)
 	firstCallCount := upstreamCalls.Load()
-	require.Equal(t, int32(2), firstCallCount)
+	require.Equal(t, int32(4), firstCallCount, "三次只读确认后只重传一次")
 
 	repaired, repairErr = RepairUnifiedTurboVideoAssets(context.Background(), tokenID, channelID, expected, "request-legacy-retry-failed-2")
 	require.False(t, repaired)

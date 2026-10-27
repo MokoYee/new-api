@@ -1276,6 +1276,7 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 			c.GetString(common.RequestIdKey),
 		)
 		if repairErr != nil {
+			recordUnifiedVideoAssetReuploadFailureLog(c, info, nil, repairErr, false)
 			return false, service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
 		}
 		repaired = repaired || primaryRepaired
@@ -1286,6 +1287,7 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 			taskInfo.VideoAssetRepairTargetChannel, cachedMissing, c.GetString(common.RequestIdKey),
 		)
 		if repairErr != nil {
+			recordUnifiedVideoAssetReuploadFailureLog(c, info, nil, repairErr, true)
 			return false, service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
 		}
 		repaired = repaired || cachedRepaired

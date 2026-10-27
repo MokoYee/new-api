@@ -230,6 +230,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			repairBindings, repairBindings, c.GetString(common.RequestIdKey),
 		)
 		if repairErr != nil {
+			recordUnifiedVideoAssetReuploadFailureLog(c, info, channel, repairErr, false)
 			return service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
 		}
 		if !repaired {
@@ -270,10 +271,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			taskTransferSources, c.GetString(common.RequestIdKey),
 		)
 		if transferErr != nil {
-			if !transferErr.AutomaticReupload {
-				return service.TaskErrorWrapperLocal(transferErr, transferErr.Code, transferErr.StatusCode)
-			}
-			recordUnifiedVideoAssetTransferFailureLog(c, info, channel, transferErr)
+			recordUnifiedVideoAssetReuploadFailureLog(c, info, channel, transferErr, true)
 			return service.TaskErrorWrapperLocal(transferErr, transferErr.Code, transferErr.StatusCode)
 		}
 		rewrittenTransferReplacements := make(map[string]string, len(transferReplacements)*2)
@@ -338,11 +336,14 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	return lockUnifiedVideoTaskChannel(c, info, channel, allowedGroup)
 }
 
-// recordUnifiedVideoAssetTransferFailureLog 将任务提交前自动重传失败写入使用错误日志。
-// 这条路径早于上游任务请求，无法经过通用渠道错误日志，因此必须在素材解析阶段补记。
-func recordUnifiedVideoAssetTransferFailureLog(c *gin.Context, info *relaycommon.RelayInfo, channel *model.Channel, materialErr *service.UnifiedVideoMaterialError) {
-	if !constant.ErrorLogEnabled || c == nil || c.Request == nil || info == nil || channel == nil || materialErr == nil {
+// recordUnifiedVideoAssetReuploadFailureLog 将自动修复或跨渠道重传失败关联到当前任务请求。
+// 素材编排错误按本地错误返回，不经过通用渠道错误日志，因此在调用处补记。
+func recordUnifiedVideoAssetReuploadFailureLog(c *gin.Context, info *relaycommon.RelayInfo, channel *model.Channel, materialErr *service.UnifiedVideoMaterialError, sourceAssetTransfer bool) {
+	if !constant.ErrorLogEnabled || c == nil || c.Request == nil || info == nil || materialErr == nil || !materialErr.AutomaticReupload {
 		return
+	}
+	if channel == nil {
+		channel = &model.Channel{Id: info.ChannelId, Name: common.GetContextKeyString(c, constant.ContextKeyChannelName)}
 	}
 	other := model.NewLogOther()
 	other.SetPublic("request_path", c.Request.URL.Path)
@@ -350,7 +351,7 @@ func recordUnifiedVideoAssetTransferFailureLog(c *gin.Context, info *relaycommon
 	other.SetPublic("error_code", materialErr.Code)
 	other.SetPublic("status_code", materialErr.StatusCode)
 	other.SetAdmin("automatic_reupload", true)
-	other.SetAdmin("source_asset_transfer", true)
+	other.SetAdmin("source_asset_transfer", sourceAssetTransfer)
 	other.SetAdmin("channel_id", channel.Id)
 	other.SetAdmin("channel_name", channel.Name)
 	content := fmt.Sprintf("video asset automatic reupload failed: %s", common.MaskSensitiveInfo(materialErr.Message))

@@ -259,7 +259,7 @@ func RepairUnifiedTurboVideoAssets(ctx context.Context, tokenID, channelID int, 
 	return RepairUnifiedVideoAssets(ctx, tokenID, channelID, model.VideoAssetProviderTurboVideo, expectedBindings, expectedBindings, requestID)
 }
 
-func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, group *model.VideoAssetGroup, snapshot *model.VideoAsset, expectedUpstreamAssetID, leaseOwner, requestID string, legacyGroupRecoveryRetry bool) (bool, *UnifiedVideoMaterialError) {
+func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, group *model.VideoAssetGroup, snapshot *model.VideoAsset, expectedUpstreamAssetID, leaseOwner, requestID string, legacyGroupRecoveryRetry bool) (repaired bool, materialErr *UnifiedVideoMaterialError) {
 	leaseUntil := common.GetTimestamp() + int64(unifiedVideoAssetRepairLeaseDuration/time.Second)
 	asset, claimed, err := model.ClaimVideoAssetRepairToChannel(
 		snapshot.TokenID, snapshot.PublicAssetID, snapshot.ChannelID, snapshot.Provider,
@@ -288,6 +288,13 @@ func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapte
 	if asset.RepairTargetChannelID != channel.Id || asset.RepairTargetProvider != adapter.Provider() {
 		return false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset channel is being switched. Please retry the video task later.", http.StatusConflict, nil)
 	}
+	// 已取得修复租约，后续补组、源地址检查和候选续查失败都属于本次自动重传。
+	defer func() {
+		if materialErr != nil {
+			materialErr.AutomaticReupload = true
+		}
+		logTaskVideoAssetTransferMaterialLog(ctx, snapshot, snapshot.TokenID, channel, materialErr)
+	}()
 
 	logUnifiedVideoAssetRepair(ctx, unifiedVideoAssetRepairLog{
 		Event:           "video_asset_repair",

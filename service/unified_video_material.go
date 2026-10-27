@@ -51,7 +51,7 @@ type UnifiedVideoMaterialError struct {
 	Message    string
 	StatusCode int
 	Cause      error
-	// AutomaticReupload 表示任务阶段已经实际调用过目标渠道的素材写入。
+	// AutomaticReupload 表示任务已进入自动补组、重传或续查候选素材的流程。
 	// 任务提交失败时由控制器据此补记使用错误日志，避免把普通素材校验错误误标成重传失败。
 	AutomaticReupload bool
 	arkCode           string
@@ -1879,37 +1879,13 @@ func syncUnifiedVideoMaterialGroupBinding(ctx context.Context, group *model.Vide
 			}
 			return nil
 		}
-		// 同渠道已确认的重建同步主记录；跨渠道投影不满足旧绑定 CAS，原组不会被迁移。
-		_, rebound, err := model.RebindActiveVideoAssetGroup(group.TokenID, group.PublicGroupID,
-			model.VideoAssetGroupBinding{ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: group.UpstreamGroupID},
-			model.VideoAssetGroupBinding{ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: upstreamGroupID})
-		if err != nil {
-			return err
-		}
-		if !rebound {
-			updated, updateErr := model.UpdateVideoAssetGroup(group.TokenID, group.PublicGroupID, model.VideoAssetGroupUpdate{
-				UpstreamGroupID: common.GetPointer(upstreamGroupID),
-				RequireStatus:   common.GetPointer(model.VideoAssetGroupStatusActive),
-			})
-			if updateErr != nil {
-				return updateErr
-			}
-			if !updated {
-				return fmt.Errorf("replacement upstream group binding was not applied")
-			}
-		}
-		group.UpstreamGroupID = upstreamGroupID
-		return nil
 	}
-	updated, err := model.UpdateVideoAssetGroup(group.TokenID, group.PublicGroupID, model.VideoAssetGroupUpdate{
-		UpstreamGroupID: common.GetPointer(upstreamGroupID),
-		RequireStatus:   common.GetPointer(model.VideoAssetGroupStatusActive),
-	})
+	// WARNING: 条件更新未命中可能是跨渠道投影或并发重建，不能再无条件覆盖主组。
+	_, _, err := model.RebindActiveVideoAssetGroup(group.TokenID, group.PublicGroupID,
+		model.VideoAssetGroupBinding{ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: group.UpstreamGroupID},
+		model.VideoAssetGroupBinding{ChannelID: group.ChannelID, Provider: group.Provider, UpstreamGroupID: upstreamGroupID})
 	if err != nil {
 		return err
-	}
-	if !updated {
-		return fmt.Errorf("replacement upstream group binding was not applied")
 	}
 	group.UpstreamGroupID = upstreamGroupID
 	return nil

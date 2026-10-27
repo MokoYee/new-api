@@ -28,6 +28,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -40,7 +41,173 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
+
+// 旧素材修复与跨渠道重传都必须将失败关联到当前任务请求，普通参数错误不标记为重传。
+func TestUnifiedVideoAssetRepairFailureLogs(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		afterSubmit  bool
+		crossChannel bool
+		groupFailure bool
+		candidate    bool
+		invalidURL   bool
+		unregistered bool
+		logsDisabled bool
+	}{
+		{name: "before_submission"},
+		{name: "after_upstream_rejection", afterSubmit: true},
+		{name: "cross_channel", crossChannel: true},
+		{name: "group_creation_failed", groupFailure: true},
+		{name: "candidate_lookup_failed", candidate: true},
+		{name: "invalid_source_url", invalidURL: true},
+		{name: "unregistered_asset", unregistered: true},
+		{name: "usage_error_logs_disabled", logsDisabled: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupVideoAssetResolveTestDB(t)
+			require.NoError(t, model.DB.AutoMigrate(&model.User{}, &model.Log{}, &model.VideoMaterialLog{}))
+			require.NoError(t, model.DB.Create(&model.User{Id: 7, Username: "repair-owner", Group: "default"}).Error)
+			previousErrorLogs, previousRedis := constant.ErrorLogEnabled, common.RedisEnabled
+			constant.ErrorLogEnabled, common.RedisEnabled = !tc.logsDisabled, false
+			t.Cleanup(func() { constant.ErrorLogEnabled, common.RedisEnabled = previousErrorLogs, previousRedis })
+			var assetCreates, detailQueries atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Query().Get("Action") {
+				case "CreateAssetGroup":
+					if tc.groupFailure {
+						w.WriteHeader(http.StatusServiceUnavailable)
+						_, _ = io.WriteString(w, `{"ResponseMetadata":{"Error":{"Code":"ServiceUnavailable","Message":"group temporarily unavailable"}}}`)
+						return
+					}
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"target-group"}}`)
+				case "CreateAsset":
+					assetCreates.Add(1)
+					w.WriteHeader(http.StatusBadRequest)
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{"Error":{"Code":"InvalidParameter","Message":"source media unavailable"}}}`)
+				case "GetAsset":
+					detailQueries.Add(1)
+					w.WriteHeader(http.StatusServiceUnavailable)
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{"Error":{"Code":"ServiceUnavailable","Message":"asset temporarily unavailable"}}}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			const modelName = "doubao-seedance-2-0"
+			insertVideoAssetResolveChannel(t, 9902, "default", modelName)
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 9902).Updates(map[string]any{
+				"type": constant.ChannelTypeVVDance, "key": "test-key|test-secret", "base_url": server.URL,
+			}).Error)
+			sourceChannelID := 9902
+			if tc.crossChannel {
+				sourceChannelID = 9903
+				insertVideoAssetResolveChannel(t, sourceChannelID, "legacy", modelName)
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", sourceChannelID).Update("type", constant.ChannelTypeVVDance).Error)
+			}
+			group := &model.VideoAssetGroup{
+				PublicGroupID: "group-repair-log", UserID: 7, TokenID: 8,
+				ChannelID: sourceChannelID, Provider: model.VideoAssetProviderVVDance,
+				UpstreamGroupID: "source-group", Name: "repair-log", Status: model.VideoAssetGroupStatusActive,
+			}
+			if tc.groupFailure {
+				group.UpstreamGroupID = ""
+			}
+			require.NoError(t, model.InsertVideoAssetGroup(group))
+			asset := &model.VideoAsset{
+				PublicAssetID: "asset-repair-log", UserID: 7, TokenID: 8, GroupID: group.ID,
+				ChannelID: sourceChannelID, Provider: model.VideoAssetProviderVVDance,
+				AssetType: "Image", Status: model.VideoAssetStatusStale, DisplayName: "reference",
+				SourceURL: "https://cdn.example.com/reference.png", UpstreamAssetID: "asset-old", UpstreamAssetURL: "asset://asset-old",
+			}
+			if tc.afterSubmit || tc.crossChannel {
+				asset.Status = model.VideoAssetStatusCompleted
+			}
+			if tc.invalidURL {
+				asset.SourceURL = ""
+			}
+			if tc.candidate {
+				asset.Status = model.VideoAssetStatusRepairing
+				asset.RepairLeaseOwner = "expired-worker"
+				asset.RepairCreateStartedAt = common.GetTimestamp()
+				asset.RepairUpstreamAssetID = "asset-candidate"
+				asset.RepairUpstreamAssetURL = "asset://asset-candidate"
+			}
+			require.NoError(t, model.InsertVideoAssetForActiveGroup(group, asset))
+			ctx := newVideoAssetResolveContext(t, `{"model":"doubao-seedance-2-0","content":[{"type":"image_url","image_url":{"url":"asset://asset-repair-log"}}]}`)
+			if tc.unregistered {
+				ctx.Request.Body = io.NopCloser(strings.NewReader(`{"model":"doubao-seedance-2-0","content":[{"type":"image_url","image_url":{"url":"asset://unknown-upstream-id"}}]}`))
+			}
+			t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+			ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+			requestID := "request-repair-log-" + tc.name
+			ctx.Set(common.RequestIdKey, requestID)
+			info := &relaycommon.RelayInfo{OriginModelName: modelName}
+			var taskErr *dto.TaskError
+			if tc.afterSubmit {
+				ctx.Set("channel_type", constant.ChannelTypeVVDance)
+				common.SetContextKey(ctx, constant.ContextKeyChannelName, "channel-9902")
+				info.ChannelMeta = &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeVVDance, ChannelId: 9902}
+				info.TaskRelayInfo = &relaycommon.TaskRelayInfo{
+					VideoAssetRepairOriginalBody:  []byte(`{"model":"doubao-seedance-2-0"}`),
+					VideoAssetRepairBindings:      map[string]string{asset.PublicAssetID: asset.UpstreamAssetID},
+					VideoAssetRepairTargetChannel: 9902, VideoAssetRepairTargetProvider: model.VideoAssetProviderVVDance,
+				}
+				retry, repairErr := retryVideoAssetMapping(ctx, info, &dto.TaskError{
+					Code: "fail_to_fetch_task", StatusCode: http.StatusBadRequest,
+					Message: `{"error":{"code":"InvalidParameter","message":"The specified asset asset-old is not found"}}`,
+				})
+				assert.False(t, retry)
+				taskErr = repairErr
+			} else {
+				taskErr = resolveVideoAssetsForTask(ctx, info)
+			}
+			require.NotNil(t, taskErr)
+			var usageLogs []*model.Log
+			require.NoError(t, model.LOG_DB.Where("request_id = ?", requestID).Find(&usageLogs).Error)
+			if tc.logsDisabled || tc.unregistered {
+				assert.Empty(t, usageLogs)
+			} else {
+				require.Len(t, usageLogs, 1)
+				entry := usageLogs[0]
+				assert.Equal(t, model.LogTypeError, entry.Type)
+				assert.Equal(t, 9902, entry.ChannelId)
+				assert.Equal(t, modelName, entry.ModelName)
+				assert.Zero(t, entry.Quota)
+				assert.Contains(t, entry.Content, "automatic reupload failed")
+				assert.Equal(t, taskErr.Code, gjson.Get(entry.Other, "error_code").String())
+				assert.True(t, gjson.Get(entry.Other, "admin_info.automatic_reupload").Bool())
+				assert.Equal(t, tc.crossChannel, gjson.Get(entry.Other, "admin_info.source_asset_transfer").Bool())
+			}
+			if tc.invalidURL {
+				assert.Zero(t, assetCreates.Load())
+			}
+			if tc.unregistered {
+				assert.Zero(t, assetCreates.Load())
+				return
+			}
+			var materialLog *model.VideoMaterialLog
+			require.Eventually(t, func() bool {
+				entry, err := model.GetVideoMaterialLogByRequestID(context.Background(), requestID+":reupload:"+asset.PublicAssetID)
+				if err != nil || entry == nil {
+					return false
+				}
+				materialLog = entry
+				return true
+			}, 2*time.Second, 10*time.Millisecond)
+			assert.Equal(t, "ReuploadAsset", materialLog.Action)
+			assert.Equal(t, model.VideoMaterialLogOutcomeFailure, materialLog.Outcome)
+			assert.Equal(t, taskErr.Code, materialLog.ErrorCode)
+			assert.Equal(t, 9902, materialLog.ChannelID)
+			if tc.candidate {
+				assert.Zero(t, assetCreates.Load(), "续查候选失败不能重复创建素材")
+				assert.EqualValues(t, 3, detailQueries.Load())
+			}
+		})
+	}
+}
 
 // TestUnifiedVideoMultiChannelRouting 验证两个统一入口都先按模型路由，再复用目标素材快照。
 func TestUnifiedVideoMultiChannelRouting(t *testing.T) {
