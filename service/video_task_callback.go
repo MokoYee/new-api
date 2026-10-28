@@ -17,8 +17,7 @@ func NormalizeVideoTaskCallbackURL(value string) (string, error) {
 }
 
 // normalizeVideoCallbackURL 复用不同 Ark 能力的回调地址校验规则。
-// 真人认证会话的 CallbackURL 是上游接口字段，保留其历史 HTTPS/IP 兼容性；
-// 统一视频任务的 callback_url 使用 NormalizeVideoTaskCallbackURL 的更严格规则。
+// 真人认证会话和统一视频任务均允许公网 HTTP/HTTPS 域名，并拒绝 IP 字面量。
 func normalizeVideoCallbackURL(value string, requireHTTPS, rejectIPLiteral bool) (string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {

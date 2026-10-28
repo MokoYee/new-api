@@ -116,7 +116,7 @@ func TestUnifiedVideoMaterialVisualValidationReturnsUnsupportedForTurboChannel(t
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=CreateVisualValidateSession&Version=2024-01-01", strings.NewReader(`{
-		"CallbackURL":"https://1.1.1.1/callback",
+		"CallbackURL":"http://example.com/callback",
 		"ProjectName":"default"
 	}`))
 	c.Request.Header.Set("Content-Type", "application/json")

@@ -42,8 +42,8 @@ func TestUnifiedVideoVisualValidationCreatesAndRegistersSeedanceBearerGroup(t *t
 		require.NoError(t, err)
 		switch r.URL.Query().Get("Action") {
 		case "CreateVisualValidateSession":
-			assert.JSONEq(t, `{"CallbackURL":"https://1.1.1.1/callback","ProjectName":"default"}`, string(body))
-			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"vvs-unified-session","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-unified-session","CallbackURL":"https://1.1.1.1/callback"}}`)
+			assert.JSONEq(t, `{"CallbackURL":"http://example.com/callback","ProjectName":"default"}`, string(body))
+			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"vvs-unified-session","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-unified-session","CallbackURL":"http://example.com/callback"}}`)
 		case "GetVisualValidateResult":
 			resultCalls.Add(1)
 			writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"GroupId":"group-unified-liveness"}`)
@@ -57,7 +57,7 @@ func TestUnifiedVideoVisualValidationCreatesAndRegistersSeedanceBearerGroup(t *t
 
 	createContext := newUnifiedVideoMaterialTestContext(t, 1900, "default")
 	created, materialErr := CreateUnifiedVideoVisualValidationSession(createContext, dto.VolcArkCreateVisualValidateSessionRequest{
-		CallbackURL: "https://1.1.1.1/callback",
+		CallbackURL: "http://example.com/callback",
 	})
 	require.Nil(t, materialErr)
 	require.NotNil(t, created)
@@ -98,8 +98,8 @@ func TestUnifiedVideoVisualValidationSupportsVVDanceWithPlatformPublicGroupID(t 
 		require.NoError(t, err)
 		switch r.URL.Query().Get("Action") {
 		case "CreateVisualValidateSession":
-			assert.JSONEq(t, `{"CallbackURL":"https://1.1.1.1/callback","ProjectName":"default"}`, string(body))
-			writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"vvs-vv-unified","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-vv-unified","CallbackURL":"https://1.1.1.1/callback"}}`)
+			assert.JSONEq(t, `{"CallbackURL":"http://example.com/callback","ProjectName":"default"}`, string(body))
+			writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"vvs-vv-unified","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=vvs-vv-unified","CallbackURL":"http://example.com/callback"}}`)
 		case "GetVisualValidateResult":
 			assert.JSONEq(t, `{"BytedToken":"vvs-vv-unified","ProjectName":"default"}`, string(body))
 			writeVVDanceMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"Status":"accepted","ResultCode":"10000","GroupId":"group-vv-upstream"}}`)
@@ -112,7 +112,7 @@ func TestUnifiedVideoVisualValidationSupportsVVDanceWithPlatformPublicGroupID(t 
 
 	createContext := newUnifiedVideoMaterialTestContext(t, 1950, "default")
 	created, materialErr := CreateUnifiedVideoVisualValidationSession(createContext, dto.VolcArkCreateVisualValidateSessionRequest{
-		CallbackURL: "https://1.1.1.1/callback", ProjectName: "default",
+		CallbackURL: "http://example.com/callback", ProjectName: "default",
 	})
 	require.Nil(t, materialErr)
 	require.NotNil(t, created)
@@ -144,7 +144,7 @@ func TestUnifiedVideoVisualValidationRejectsUnsupportedConfiguredAdapter(t *test
 	ctx := newUnifiedVideoMaterialTestContext(t, 1901, "default")
 
 	result, materialErr := CreateUnifiedVideoVisualValidationSession(ctx, dto.VolcArkCreateVisualValidateSessionRequest{
-		CallbackURL: "https://1.1.1.1/callback", ProjectName: "default",
+		CallbackURL: "http://example.com/callback", ProjectName: "default",
 	})
 
 	assert.Nil(t, result)
@@ -234,7 +234,7 @@ func TestRedactVideoVisualValidationPayloadRemovesCredentials(t *testing.T) {
 
 func TestNormalizeVideoVisualValidationCallbackURLRejectsUnsafeTargets(t *testing.T) {
 	for _, callbackURL := range []string{
-		"http://example.com/callback",
+		"https://1.1.1.1/callback",
 		"https://127.0.0.1/callback",
 		"https://user:pass@example.com/callback",
 		"https://example.com/callback#fragment",
@@ -242,4 +242,10 @@ func TestNormalizeVideoVisualValidationCallbackURLRejectsUnsafeTargets(t *testin
 		_, err := normalizeVideoVisualValidationCallbackURL(callbackURL)
 		require.Error(t, err, callbackURL)
 	}
+}
+
+func TestNormalizeVideoVisualValidationCallbackURLAllowsHTTPDomain(t *testing.T) {
+	callbackURL, err := normalizeVideoVisualValidationCallbackURL("http://example.com/callback")
+	require.NoError(t, err)
+	assert.Equal(t, "http://example.com/callback", callbackURL)
 }

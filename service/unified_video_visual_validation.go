@@ -240,9 +240,8 @@ func normalizeVideoVisualValidationCallbackURL(value string) (string, error) {
 	if value == "" {
 		return "", fmt.Errorf("CallbackURL is required and cannot exceed 2048 bytes")
 	}
-	// 真人认证会话的 CallbackURL 保持原有 HTTPS/IP 兼容规则；统一视频任务
-	// 的 callback_url 才使用域名限制和 HTTP 兼容规则。
-	normalized, err := normalizeVideoCallbackURL(value, true, false)
+	// 真人认证与创建任务使用一致的回调规则：允许公网 HTTP/HTTPS 域名，拒绝 IP 字面量。
+	normalized, err := normalizeVideoCallbackURL(value, false, true)
 	if err != nil {
 		return "", err
 	}

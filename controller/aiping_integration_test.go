@@ -103,7 +103,7 @@ func TestAIPingMaterialIntegration(t *testing.T) {
 					_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{"Action":"GetAsset","Region":"cn-beijing"},"Result":{"Id":%q,"GroupId":"group-provider-internal","ProjectName":"tty0910","Status":"Active","AssetType":"Image","URL":"https://ark-media-asset.tos-cn-beijing.volces.com/actual.jpg"}}`, request.ID)
 				case "CreateVisualValidateSession":
 					assert.True(t, isVisual)
-					assert.JSONEq(t, `{"CallbackURL":"https://1.1.1.1/callback"}`, string(body))
+					assert.JSONEq(t, `{"CallbackURL":"http://example.com/callback"}`, string(body))
 					_, _ = io.WriteString(w, `{"Result":{"BytedToken":"aiping-private-session-token","H5Link":"https://ark.volcengine.com/verify/h5?byted_token=aiping-private-session-token"}}`)
 				case "GetVisualValidateResult":
 					assert.True(t, isVisual)
@@ -229,7 +229,7 @@ func TestAIPingMaterialIntegration(t *testing.T) {
 			assert.Equal(t, "public_asset_not_supported", publicErr.Code)
 
 			// 两步认证产生真实组绑定，但保留客户项目和平台组 ID。
-			session, materialErr := service.CreateUnifiedVideoVisualValidationSession(aiCtx, dto.VolcArkCreateVisualValidateSessionRequest{ProjectName: "customer-project", CallbackURL: "https://1.1.1.1/callback"})
+			session, materialErr := service.CreateUnifiedVideoVisualValidationSession(aiCtx, dto.VolcArkCreateVisualValidateSessionRequest{ProjectName: "customer-project", CallbackURL: "http://example.com/callback"})
 			require.Nil(t, materialErr)
 			validated, materialErr := service.GetUnifiedVideoVisualValidationResult(aiCtx, dto.VolcArkGetVisualValidateResultRequest{BytedToken: session.BytedToken, ProjectName: "customer-project"})
 			require.Nil(t, materialErr)
