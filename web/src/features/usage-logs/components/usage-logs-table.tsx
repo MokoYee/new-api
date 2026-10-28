@@ -122,7 +122,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     navigate: route.useNavigate(),
     pagination: {
       defaultPage: 1,
-      defaultPageSize: logCategory === 'seedance' || isMobile ? 20 : 100,
+    defaultPageSize: logCategory === 'video' || logCategory === 'seedance' || isMobile ? 20 : 100,
     },
     globalFilter: { enabled: false },
     columnFilters: [
@@ -280,7 +280,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   let toolbar: React.ReactNode
   if (isCommon) {
     toolbar = <CommonLogsFilterBar table={table} />
-  } else if (logCategory === 'seedance') {
+  } else if (logCategory === 'video' || logCategory === 'seedance') {
     toolbar = (
       <SeedanceLogsFilterBar
         table={table}

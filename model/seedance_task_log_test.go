@@ -82,6 +82,43 @@ func TestUpsertSeedanceTaskLogKeepsPreConsumedQuotaAfterSettlement(t *testing.T)
 	assert.Equal(t, "upstream-seedance-settlement", log.UpstreamTaskID)
 }
 
+func TestVideoTaskTypeForTaskClassifiesSeedanceWanAndMiniMax(t *testing.T) {
+	tests := []struct {
+		name     string
+		task     *Task
+		wantType string
+	}{
+		{name: "seedance channel", task: &Task{Platform: constant.TaskPlatform("10025")}, wantType: VideoTaskTypeSeedance},
+		{name: "wan model", task: &Task{Platform: constant.TaskPlatform("17"), Properties: Properties{OriginModelName: "wan3.0-video"}}, wantType: VideoTaskTypeWan},
+		{name: "minimax plugin", task: &Task{Platform: constant.TaskPlatform("aihub"), Properties: Properties{OriginModelName: "MiniMax-H3"}}, wantType: VideoTaskTypeMiniMax},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			assert.Equal(t, test.wantType, VideoTaskTypeForTask(test.task))
+		})
+	}
+}
+
+func TestSeedanceTaskQueryFiltersVideoType(t *testing.T) {
+	originalDB := DB
+	db, err := gorm.Open(sqlite.Open("file:video-task-type-filter?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&Task{}, &Token{}, &User{}, &SeedanceTaskLog{}))
+	DB = db
+	t.Cleanup(func() { DB = originalDB })
+	seedance := &Task{ID: 1, TaskID: "seedance-filter", Platform: constant.TaskPlatform("10025"), Properties: Properties{OriginModelName: "doubao-seedance-2-0"}, Status: TaskStatusSuccess, SubmitTime: 100}
+	wan := &Task{ID: 2, TaskID: "wan-filter", Platform: constant.TaskPlatform("17"), Properties: Properties{OriginModelName: "wan3.0-video"}, Status: TaskStatusSuccess, SubmitTime: 90}
+	minimax := &Task{ID: 3, TaskID: "minimax-filter", Platform: constant.TaskPlatform("aihub"), Properties: Properties{OriginModelName: "MiniMax-H3"}, Status: TaskStatusSuccess, SubmitTime: 80}
+	for _, task := range []*Task{seedance, wan, minimax} {
+		require.NoError(t, db.Create(task).Error)
+		require.NoError(t, UpsertSeedanceTaskLog(task))
+	}
+	items, err := GetSeedanceTaskLogs(0, 20, SeedanceTaskQueryParams{Type: VideoTaskTypeWan})
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "wan-filter", items[0].TaskID)
+}
+
 func intPointer(value int) *int {
 	return &value
 }

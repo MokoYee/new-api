@@ -50,6 +50,7 @@ const usageLogsSearchSchema = z.object({
   upstreamRequestId: z.string().optional().catch(''),
   publicAssetId: z.string().optional().catch(''),
   outcome: z.enum(['success', 'failure']).optional().catch(undefined),
+  videoType: z.enum(['seedance', 'wan', 'minimax']).optional().catch(undefined),
   status: z
 	.enum(['NOT_START', 'SUBMITTED', 'QUEUED', 'IN_PROGRESS', 'SUCCESS', 'FAILURE'])
     .optional()
@@ -81,6 +82,14 @@ export const Route = createFileRoute('/_authenticated/usage-logs/$section')({
         to: '/usage-logs/$section',
         params: { section: params.section },
         search: { ...search, type: undefined },
+        replace: true,
+      })
+    }
+    if (params.section !== 'video' && search.videoType) {
+      throw redirect({
+        to: '/usage-logs/$section',
+        params: { section: params.section },
+        search: { ...search, videoType: undefined },
         replace: true,
       })
     }

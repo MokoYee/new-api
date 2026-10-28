@@ -69,6 +69,7 @@ func getSeedanceTaskLogs(c *gin.Context, scope taskLogScope, userIDs []int) {
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
 	params := model.SeedanceTaskQueryParams{
+		Type:           strings.TrimSpace(c.Query("type")),
 		ModelName:      strings.TrimSpace(c.Query("model_name")),
 		Group:          strings.TrimSpace(c.Query("group")),
 		TokenName:      strings.TrimSpace(c.Query("token_name")),
@@ -133,29 +134,42 @@ func seedanceTaskLogsToDto(logs []*model.SeedanceTaskLog, scope taskLogScope) []
 	channelNameByID, _ := model.GetChannelNamesByIds(channelIDs.Items())
 	result := make([]*dto.SeedanceTaskLogDto, 0, len(logs))
 	for _, log := range logs {
+		videoType := log.Type
+		if videoType == "" {
+			videoType = model.VideoTaskTypeForTask(&model.Task{
+				Platform:   log.Platform,
+				Properties: model.Properties{OriginModelName: log.ModelName, UpstreamModelName: log.UpstreamModelName},
+			})
+		}
 		item := &dto.SeedanceTaskLogDto{
-			ID:               log.ID,
-			UserID:           log.UserID,
-			Group:            log.Group,
-			TokenID:          log.TokenID,
-			TokenName:        log.TokenName,
-			SubmitTime:       log.SubmitTime,
-			FinishTime:       log.FinishTime,
-			TaskID:           log.TaskID,
-			Status:           string(log.Status),
-			Model:            log.ModelName,
-			Resolution:       log.Resolution,
-			Duration:         log.Duration,
-			InputHasVideo:    log.InputHasVideo,
-			ModelPrice:       log.ModelPrice,
-			BillingExprB64:   log.BillingExprB64,
-			MatchedTier:      log.MatchedTier,
-			GroupRatio:       log.GroupRatio,
-			PreConsumedQuota: log.PreConsumedQuota,
-			TotalTokens:      log.TotalTokens,
-			CompletionTokens: log.CompletionTokens,
-			FailReason:       log.FailReason,
-			ResultURL:        log.ResultURL,
+			ID:                     log.ID,
+			Type:                   videoType,
+			UserID:                 log.UserID,
+			Group:                  log.Group,
+			TokenID:                log.TokenID,
+			TokenName:              log.TokenName,
+			SubmitTime:             log.SubmitTime,
+			FinishTime:             log.FinishTime,
+			TaskID:                 log.TaskID,
+			Status:                 string(log.Status),
+			Model:                  log.ModelName,
+			Resolution:             log.Resolution,
+			Duration:               log.Duration,
+			InputHasVideo:          log.InputHasVideo,
+			ModelPrice:             log.ModelPrice,
+			BillingExprB64:         log.BillingExprB64,
+			MatchedTier:            log.MatchedTier,
+			GroupRatio:             log.GroupRatio,
+			PreConsumedQuota:       log.PreConsumedQuota,
+			TotalTokens:            log.TotalTokens,
+			CompletionTokens:       log.CompletionTokens,
+			UsageTotalSeconds:      log.UsageTotalSeconds,
+			UsageInputSeconds:      log.UsageInputSeconds,
+			UsageOutputSeconds:     log.UsageOutputSeconds,
+			UsageInputImages:       log.UsageInputImages,
+			UsageInputAudioSeconds: log.UsageInputAudioSeconds,
+			FailReason:             log.FailReason,
+			ResultURL:              log.ResultURL,
 		}
 		if log.Status == model.TaskStatusSuccess || log.Status == model.TaskStatusFailure {
 			actualQuota := log.ActualQuota

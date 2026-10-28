@@ -426,7 +426,7 @@ export function UsageLogsMobileList<TData>({
             {logCategory === 'task' && <TaskLogsCard cells={cells} />}
             {logCategory === 'drawing' && <DrawingLogsCard cells={cells} />}
             {logCategory === 'material' && <MaterialLogsCard cells={cells} />}
-            {logCategory === 'seedance' && <SeedanceLogsCard cells={cells} />}
+            {(logCategory === 'video' || logCategory === 'seedance') && <SeedanceLogsCard cells={cells} />}
           </div>
         )
       })}

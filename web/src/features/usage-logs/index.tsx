@@ -22,7 +22,6 @@ import { useTranslation } from 'react-i18next'
 
 import { SectionPageLayout } from '@/components/layout'
 import type { NavGroup } from '@/components/layout/types'
-import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { CacheStatsDialog } from '@/features/system-settings/general/channel-affinity/cache-stats-dialog'
 import { useSidebarConfig } from '@/hooks/use-sidebar-config'
@@ -37,7 +36,6 @@ import {
 import { UsageLogsTable } from './components/usage-logs-table'
 import { UsageStatisticsTable } from './components/usage-statistics-table'
 import { UsageStatisticsWatermark } from './components/usage-statistics-watermark'
-import { getDefaultSeedanceTimeRange, getDefaultTimeRange } from './lib/utils'
 import {
   isUsageLogsSectionId,
   USAGE_LOGS_DEFAULT_SECTION,
@@ -46,8 +44,8 @@ import {
 import type { LogCategory } from './types'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
-const TASK_LOG_SECTIONS = ['drawing', 'task'] as const
-const ADMIN_TASK_LOG_SECTIONS = ['drawing', 'task', 'material'] as const
+const TASK_LOG_SECTIONS = ['drawing', 'task', 'video'] as const
+const ADMIN_TASK_LOG_SECTIONS = ['drawing', 'task', 'video', 'material'] as const
 
 const SECTION_META: Record<UsageLogsSectionId, { titleKey: string }> = {
   common: {
@@ -59,9 +57,8 @@ const SECTION_META: Record<UsageLogsSectionId, { titleKey: string }> = {
   task: {
     titleKey: 'Task Logs',
   },
-  material: {
-    titleKey: 'Material Logs',
-  },
+  material: { titleKey: 'Material Logs' },
+  video: { titleKey: 'Video Logs' },
   statistics: {
     titleKey: 'Usage Statistics',
   },
@@ -70,15 +67,12 @@ const SECTION_META: Record<UsageLogsSectionId, { titleKey: string }> = {
 function UsageLogsContent() {
   const { t } = useTranslation()
   const navigate = useNavigate()
-  const searchParams = route.useSearch()
   const params = route.useParams()
   const activeCategory: UsageLogsSectionId =
     params.section && isUsageLogsSectionId(params.section)
       ? params.section
       : USAGE_LOGS_DEFAULT_SECTION
   const {
-    viewMode,
-    setViewMode,
     selectedUserId,
     userInfoDialogOpen,
     setUserInfoDialogOpen,
@@ -133,75 +127,9 @@ function UsageLogsContent() {
     [setViewScope]
   )
 
-  const handleViewModeChange = useCallback(
-    (seedance: boolean) => {
-      const nextMode = seedance ? 'seedance' : 'common'
-      const range = seedance
-        ? getDefaultSeedanceTimeRange()
-        : getDefaultTimeRange()
-      void navigate({
-        to: '/usage-logs/$section',
-        params: { section: activeCategory },
-        search: {
-          page: 1,
-          pageSize: searchParams.pageSize,
-          startTime: range.start.getTime(),
-          endTime: range.end.getTime(),
-        },
-      }).then(() => setViewMode(nextMode))
-    },
-    [activeCategory, navigate, searchParams.pageSize, setViewMode]
-  )
-
-  let pageMeta = SECTION_META.task
-  if (
-    viewMode === 'seedance' &&
-    activeCategory !== 'statistics' &&
-    activeCategory !== 'material'
-  ) {
-    pageMeta = { titleKey: 'Seedance Logs' }
-  } else if (activeCategory === 'common' || activeCategory === 'statistics') {
-    pageMeta = SECTION_META[activeCategory]
-  }
-  const showTaskSwitcher =
-    viewMode !== 'seedance' &&
-    activeCategory !== 'common' &&
-    activeCategory !== 'statistics' &&
-    visibleSections.length > 1
-  const viewModeSwitch = activeCategory !== 'statistics' &&
-    activeCategory !== 'material' && (
-      <div className='flex items-center gap-2 text-xs font-medium'>
-        <span
-          className={
-            viewMode === 'common' ? 'text-foreground' : 'text-muted-foreground'
-          }
-        >
-          {t('Common')}
-        </span>
-        <Switch
-          checked={viewMode === 'seedance'}
-          onCheckedChange={handleViewModeChange}
-          aria-label={t('Switch log view')}
-        />
-        <span
-          className={
-            viewMode === 'seedance'
-              ? 'text-foreground'
-              : 'text-muted-foreground'
-          }
-        >
-          Seedance
-        </span>
-      </div>
-    )
+  const pageMeta = SECTION_META[activeCategory]
   let content: ReactNode
-  if (
-    viewMode === 'seedance' &&
-    activeCategory !== 'statistics' &&
-    activeCategory !== 'material'
-  ) {
-    content = <UsageLogsTable logCategory='seedance' />
-  } else if (activeCategory === 'statistics') {
+  if (activeCategory === 'statistics') {
     content = (
       <UsageStatisticsWatermark>
         <UsageStatisticsTable />
@@ -217,12 +145,8 @@ function UsageLogsContent() {
         <SectionPageLayout.Title>
           {t(pageMeta.titleKey)}
         </SectionPageLayout.Title>
-        {(viewModeSwitch ||
-          (canManageScope &&
-            activeCategory !== 'statistics' &&
-            activeCategory !== 'material')) && (
+        {canManageScope && activeCategory !== 'statistics' && activeCategory !== 'material' && (
           <SectionPageLayout.Actions>
-            {viewModeSwitch}
             {canManageScope && (
               <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
                 <TabsList>
@@ -237,7 +161,7 @@ function UsageLogsContent() {
         )}
         <SectionPageLayout.Content>
           <div className='flex h-full min-h-0 flex-col gap-4'>
-            {showTaskSwitcher && (
+            {visibleSections.length > 1 && activeCategory !== 'common' && activeCategory !== 'statistics' && (
               <Tabs value={activeCategory} onValueChange={handleSectionChange}>
                 <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
                   {visibleSections.map((section) => (

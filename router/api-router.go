@@ -417,7 +417,7 @@ func SetApiRouter(router *gin.Engine) {
 			taskRoute.GET("", middleware.AdminAuth(), controller.GetAllTask)
 			taskRoute.GET("/:task_id/artifacts", middleware.UserAuth(), controller.GetDashboardTaskArtifacts)
 		}
-		seedanceTaskLogRoute := apiRouter.Group("/seedance-task-log")
+		seedanceTaskLogRoute := apiRouter.Group("/video-task-log")
 		{
 			seedanceTaskLogRoute.POST("/backfill", middleware.RootAuth(), controller.BackfillSeedanceTaskLogs)
 			seedanceTaskLogRoute.GET("/self", middleware.UserAuth(), controller.GetUserSeedanceTaskLogs)

@@ -335,6 +335,20 @@ export function useSeedanceLogsColumns(
       meta: { mobileTitle: true },
     },
     {
+      accessorKey: 'type',
+      header: t('Video Type'),
+      cell: ({ row }) => {
+        const labels: Record<string, string> = {
+          seedance: t('Seedance'),
+          wan: t('Wan'),
+          minimax: t('MiniMax'),
+        }
+        return <StatusBadge label={labels[row.original.type || ''] || '-'} size='sm' copyable={false} />
+      },
+      size: 120,
+      maxSize: 140,
+    },
+    {
       id: 'parameters',
       header: t('Main Parameters'),
       cell: ({ row }) => (
@@ -407,7 +421,7 @@ export function useSeedanceLogsColumns(
     },
     {
       id: 'duration',
-      header: t('Duration'),
+      header: t('Execution Time'),
       cell: ({ row }) => {
         const duration = formatDuration(
           row.original.submit_time,
@@ -425,6 +439,22 @@ export function useSeedanceLogsColumns(
       },
       size: 100,
       maxSize: 120,
+    },
+    {
+      id: 'usage',
+      header: t('Video Usage'),
+      cell: ({ row }) => {
+        const log = row.original
+        const parts: string[] = []
+        if (log.usage_total_seconds != null) parts.push(`${t('Total')} ${log.usage_total_seconds}s`)
+        if (log.usage_input_seconds != null && log.usage_input_seconds > 0) parts.push(`${t('Input')} ${log.usage_input_seconds}s`)
+        if (log.usage_output_seconds != null) parts.push(`${t('Output')} ${log.usage_output_seconds}s`)
+        if (log.usage_input_images != null && log.usage_input_images > 0) parts.push(`${log.usage_input_images} ${t('Images')}`)
+        if (log.usage_input_audio_seconds != null && log.usage_input_audio_seconds > 0) parts.push(`${t('Audio')} ${log.usage_input_audio_seconds}s`)
+        return parts.length > 0 ? <span className='text-xs tabular-nums'>{parts.join(' · ')}</span> : <span className='text-muted-foreground/60'>-</span>
+      },
+      size: 170,
+      maxSize: 220,
     }
   )
   return columns

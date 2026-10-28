@@ -173,7 +173,7 @@ export async function getSeedanceTaskLogs(
   dataScope: LogsDataScope
 ): Promise<GetSeedanceTaskLogsResponse> {
   const queryParams = buildQueryParams(params as Record<string, unknown>)
-  const path = buildApiPath('/api/seedance-task-log', dataScope)
+  const path = buildApiPath('/api/video-task-log', dataScope)
   const res = await api.get(`${path}?${queryParams}`)
   return res.data
 }

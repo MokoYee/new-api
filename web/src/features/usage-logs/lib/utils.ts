@@ -311,6 +311,7 @@ export function buildSeedanceLogSearchKey(
     searchParams.filter,
     searchParams.channel,
     searchParams.status,
+    searchParams.videoType,
   ]
     .map((value) => String(value ?? ''))
     .join('\u001f')
@@ -367,7 +368,7 @@ export async function fetchLogsByCategory(
     cursorMode,
   } = config
 
-  if (logCategory === 'seedance') {
+  if (logCategory === 'video' || logCategory === 'seedance') {
     const defaultRange = getDefaultSeedanceTimeRange()
     const params: GetSeedanceTaskLogsParams = {
       p: page,
@@ -394,6 +395,9 @@ export async function fetchLogsByCategory(
         : {}),
       ...(dataScope === 'all' && searchParams.channel
         ? { channel_id: String(searchParams.channel) }
+        : {}),
+      ...(searchParams.videoType
+        ? { type: String(searchParams.videoType) as GetSeedanceTaskLogsParams['type'] }
         : {}),
     }
     return await getSeedanceTaskLogs(params, dataScope)

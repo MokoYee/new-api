@@ -63,6 +63,7 @@ type SeedanceFilters = {
   taskId?: string
   channel?: string
   status?: TaskLogStatusFilter
+  type?: 'seedance' | 'wan' | 'minimax'
 }
 
 export function SeedanceLogsFilterBar<TData>(props: {
@@ -80,7 +81,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
     seedanceInternalDetailsVisible,
     setSeedanceInternalDetailsVisible,
   } = useUsageLogsContext()
-  const fetchingLogs = useIsFetching({ queryKey: ['logs', 'seedance'] })
+  const fetchingLogs = useIsFetching({ queryKey: ['logs', 'video'] })
   const defaultRange = useMemo(() => getDefaultSeedanceTimeRange(), [])
   const [filters, setFilters] = useState<SeedanceFilters>(() => ({
     startTime: searchParams.startTime
@@ -96,6 +97,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
     taskId: searchParams.filter || undefined,
     channel: searchParams.channel || undefined,
     status: searchParams.status,
+    type: searchParams.videoType as SeedanceFilters['type'],
   }))
   const statusItems = useMemo(
     () => [
@@ -107,6 +109,16 @@ export function SeedanceLogsFilterBar<TData>(props: {
     ],
     [t]
   )
+  const videoTypeItems = useMemo(
+    () => [
+      { value: 'all', label: t('All Video Types') },
+      { value: 'seedance', label: t('Seedance') },
+      { value: 'wan', label: t('Wan') },
+      { value: 'minimax', label: t('MiniMax') },
+    ],
+    [t]
+  )
+  const videoTypeValue = filters.type ?? 'all'
   const statusValue = filters.status ?? ALL_STATUS_VALUE
   const statusLabel =
     statusItems.find((item) => item.value === statusValue)?.label ??
@@ -126,13 +138,14 @@ export function SeedanceLogsFilterBar<TData>(props: {
       filter: filters.taskId,
       channel: showAdminFields ? filters.channel : undefined,
       status: filters.status,
+      videoType: filters.type,
     }
     if (
       buildSeedanceLogSearchKey(nextSearch) ===
       buildSeedanceLogSearchKey(searchParams)
     ) {
       void queryClient.invalidateQueries({
-        queryKey: ['logs', 'seedance', dataScope],
+        queryKey: ['logs', 'video', dataScope],
       })
       return
     }
@@ -157,7 +170,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
       buildSeedanceLogSearchKey(searchParams)
     ) {
       void queryClient.invalidateQueries({
-        queryKey: ['logs', 'seedance', dataScope],
+        queryKey: ['logs', 'video', dataScope],
       })
       return
     }
@@ -220,6 +233,30 @@ export function SeedanceLogsFilterBar<TData>(props: {
       </Select>
     </LogsFilterField>
   )
+  const videoTypeFilter = (
+    <LogsFilterField>
+      <Select
+        items={videoTypeItems}
+        value={videoTypeValue}
+        onValueChange={(value) =>
+          change('type', value == null || value === 'all' ? undefined : (value as SeedanceFilters['type']))
+        }
+      >
+        <SelectTrigger aria-label={t('Video Type')}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false}>
+          <SelectGroup>
+            {videoTypeItems.map((item) => (
+              <SelectItem key={item.value} value={item.value}>
+                {item.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
+    </LogsFilterField>
+  )
   const fields = (
     <>
       <LogsFilterField>
@@ -254,6 +291,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
         />
       </LogsFilterField>
       {statusFilter}
+          {videoTypeFilter}
     </>
   )
   const advanced = (
@@ -295,6 +333,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
     filters.group,
     filters.taskId,
     filters.status,
+    filters.type,
     filters.token,
     showUserFields ? filters.username : undefined,
     showAdminFields ? filters.channel : undefined,
@@ -328,6 +367,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
         <>
           {fields}
           {advanced}
+          {videoTypeFilter}
         </>
       }
       stats={<SeedanceLogsStats summary={props.summary} />}

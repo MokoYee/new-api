@@ -354,6 +354,7 @@ export const LOG_CATEGORY_LABELS: Record<LogCategory, string> = {
   drawing: 'Drawing',
   task: 'Task',
   material: 'Material Logs',
+  video: 'Video Logs',
   seedance: 'Seedance Logs',
 }
 

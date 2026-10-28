@@ -14,52 +14,71 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// SeedanceTaskLog 是异步 Seedance 任务的一任务一行查询投影。
+// VideoTaskLog 是异步视频任务的一任务一行查询投影。
 // tasks 继续负责状态机、轮询和计费；ResponseData 保存脱敏后的完整上游详情，
 // 便于后续增加官方字段时从中央投影层补齐，不需要修改每个适配器。
-type SeedanceTaskLog struct {
-	ID                int64                 `json:"id" gorm:"primaryKey;autoIncrement:false"`
-	TaskID            string                `json:"task_id" gorm:"type:varchar(191);index"`
-	UpstreamTaskID    string                `json:"-" gorm:"type:varchar(191)"`
-	Platform          constant.TaskPlatform `json:"platform" gorm:"type:varchar(30);index"`
-	UserID            int                   `json:"user_id" gorm:"index"`
-	Username          string                `json:"username" gorm:"type:varchar(191);index"`
-	Group             string                `json:"group" gorm:"type:varchar(64);index"`
-	TokenID           int                   `json:"token_id" gorm:"index"`
-	TokenName         string                `json:"token_name" gorm:"type:varchar(255);index"`
-	ChannelID         int                   `json:"channel_id" gorm:"index"`
-	ModelName         string                `json:"model_name" gorm:"type:varchar(191);index"`
-	UpstreamModelName string                `json:"upstream_model_name,omitempty" gorm:"type:varchar(191)"`
-	Action            string                `json:"action" gorm:"type:varchar(40);index"`
-	Status            TaskStatus            `json:"status" gorm:"type:varchar(20);index"`
-	SubmitTime        int64                 `json:"submit_time" gorm:"index:idx_seedance_submit_id,priority:1,sort:desc"`
-	StartTime         int64                 `json:"start_time"`
-	FinishTime        int64                 `json:"finish_time"`
-	UpdatedAt         int64                 `json:"updated_at" gorm:"index"`
-	Progress          string                `json:"progress" gorm:"type:varchar(20)"`
-	Resolution        string                `json:"resolution,omitempty" gorm:"type:varchar(32)"`
-	Ratio             string                `json:"ratio,omitempty" gorm:"type:varchar(16)"`
-	Duration          int                   `json:"duration,omitempty"`
-	Frames            int                   `json:"frames,omitempty"`
-	FramesPerSecond   int                   `json:"framespersecond,omitempty"`
-	GenerateAudio     *bool                 `json:"generate_audio,omitempty"`
-	InputHasVideo     *bool                 `json:"input_has_video,omitempty"`
-	ModelPrice        float64               `json:"model_price,omitempty"`
-	GroupRatio        float64               `json:"group_ratio"`
-	PreConsumedQuota  int                   `json:"pre_consumed_quota"`
-	ActualQuota       int                   `json:"actual_quota"`
-	QuotaDelta        int                   `json:"quota_delta"`
-	CompletionTokens  int                   `json:"completion_tokens"`
-	TotalTokens       int                   `json:"total_tokens"`
-	MatchedTier       string                `json:"matched_tier,omitempty"`
-	BillingExprB64    string                `json:"-" gorm:"type:text"`
-	ResultURL         string                `json:"result_url,omitempty"`
-	FailReason        string                `json:"fail_reason,omitempty" gorm:"type:text"`
-	RequestID         string                `json:"request_id,omitempty" gorm:"type:varchar(64);index"`
-	ResponseData      json.RawMessage       `json:"-" gorm:"type:json"`
+type VideoTaskLog struct {
+	ID                     int64                 `json:"id" gorm:"primaryKey;autoIncrement:false"`
+	TaskID                 string                `json:"task_id" gorm:"type:varchar(191);index"`
+	UpstreamTaskID         string                `json:"-" gorm:"type:varchar(191)"`
+	Platform               constant.TaskPlatform `json:"platform" gorm:"type:varchar(30);index"`
+	Type                   string                `json:"type" gorm:"type:varchar(16);index"`
+	UserID                 int                   `json:"user_id" gorm:"index"`
+	Username               string                `json:"username" gorm:"type:varchar(191);index"`
+	Group                  string                `json:"group" gorm:"type:varchar(64);index"`
+	TokenID                int                   `json:"token_id" gorm:"index"`
+	TokenName              string                `json:"token_name" gorm:"type:varchar(255);index"`
+	ChannelID              int                   `json:"channel_id" gorm:"index"`
+	ModelName              string                `json:"model_name" gorm:"type:varchar(191);index"`
+	UpstreamModelName      string                `json:"upstream_model_name,omitempty" gorm:"type:varchar(191)"`
+	Action                 string                `json:"action" gorm:"type:varchar(40);index"`
+	Status                 TaskStatus            `json:"status" gorm:"type:varchar(20);index"`
+	SubmitTime             int64                 `json:"submit_time" gorm:"index:idx_seedance_submit_id,priority:1,sort:desc"`
+	StartTime              int64                 `json:"start_time"`
+	FinishTime             int64                 `json:"finish_time"`
+	UpdatedAt              int64                 `json:"updated_at" gorm:"index"`
+	Progress               string                `json:"progress" gorm:"type:varchar(20)"`
+	Resolution             string                `json:"resolution,omitempty" gorm:"type:varchar(32)"`
+	Ratio                  string                `json:"ratio,omitempty" gorm:"type:varchar(16)"`
+	Duration               int                   `json:"duration,omitempty"`
+	Frames                 int                   `json:"frames,omitempty"`
+	FramesPerSecond        int                   `json:"framespersecond,omitempty"`
+	GenerateAudio          *bool                 `json:"generate_audio,omitempty"`
+	InputHasVideo          *bool                 `json:"input_has_video,omitempty"`
+	ModelPrice             float64               `json:"model_price,omitempty"`
+	GroupRatio             float64               `json:"group_ratio"`
+	PreConsumedQuota       int                   `json:"pre_consumed_quota"`
+	ActualQuota            int                   `json:"actual_quota"`
+	QuotaDelta             int                   `json:"quota_delta"`
+	CompletionTokens       int                   `json:"completion_tokens"`
+	TotalTokens            int                   `json:"total_tokens"`
+	UsageTotalSeconds      *float64              `json:"usage_total_seconds,omitempty"`
+	UsageInputSeconds      *float64              `json:"usage_input_seconds,omitempty"`
+	UsageOutputSeconds     *float64              `json:"usage_output_seconds,omitempty"`
+	UsageInputImages       *int                  `json:"usage_input_images,omitempty"`
+	UsageInputAudioSeconds *float64              `json:"usage_input_audio_seconds,omitempty"`
+	MatchedTier            string                `json:"matched_tier,omitempty"`
+	BillingExprB64         string                `json:"-" gorm:"type:text"`
+	ResultURL              string                `json:"result_url,omitempty"`
+	FailReason             string                `json:"fail_reason,omitempty" gorm:"type:text"`
+	RequestID              string                `json:"request_id,omitempty" gorm:"type:varchar(64);index"`
+	ResponseData           json.RawMessage       `json:"-" gorm:"type:json"`
 }
 
+// SeedanceTaskLog 保留 Go 层类型别名，避免历史统计代码和迁移代码重复改动。
+// 对外查询契约统一使用 video task log，不再提供独立 Seedance 视图。
+type SeedanceTaskLog = VideoTaskLog
+
+func (VideoTaskLog) TableName() string { return "seedance_task_logs" }
+
+const (
+	VideoTaskTypeSeedance = "seedance"
+	VideoTaskTypeWan      = "wan"
+	VideoTaskTypeMiniMax  = "minimax"
+)
+
 type SeedanceTaskQueryParams struct {
+	Type           string
 	ModelName      string
 	Group          string
 	TokenName      string
@@ -94,16 +113,58 @@ var seedanceTaskPlatforms = []constant.TaskPlatform{
 }
 
 func IsSeedanceTaskPlatform(platform constant.TaskPlatform) bool {
+	return VideoTaskTypeForTask(&Task{Platform: platform}) == VideoTaskTypeSeedance
+}
+
+// VideoTaskTypeForTask 按持久化任务的平台和模型识别视频类型。
+// 模型优先于渠道类型，避免 Ali 渠道中 Wan 与其它异步任务混淆；插件任务按
+// plugin key / 模型识别 MiniMax，覆盖 Hailuo 与 AIHub 两种接入方式。
+func VideoTaskTypeForTask(task *Task) string {
+	if task == nil {
+		return ""
+	}
+	modelName := strings.ToLower(strings.TrimSpace(task.Properties.OriginModelName))
+	if modelName == "" {
+		modelName = strings.ToLower(strings.TrimSpace(task.Properties.UpstreamModelName))
+	}
+	platform := strings.ToLower(strings.TrimSpace(string(task.Platform)))
+	if strings.HasPrefix(modelName, "wan") {
+		return VideoTaskTypeWan
+	}
+	if strings.Contains(modelName, "minimax") || platform == "aihub" || platform == "hailuo" ||
+		platform == strconv.Itoa(constant.ChannelTypeMiniMax) {
+		return VideoTaskTypeMiniMax
+	}
 	for _, supported := range seedanceTaskPlatforms {
-		if platform == supported {
-			return true
+		if task.Platform == supported || platform == "seedance" {
+			return VideoTaskTypeSeedance
 		}
 	}
-	return false
+	return ""
+}
+
+func IsVideoTaskPlatform(platform constant.TaskPlatform) bool {
+	return VideoTaskTypeForTask(&Task{Platform: platform}) != ""
 }
 
 func seedanceTaskLogQuery(params SeedanceTaskQueryParams) *gorm.DB {
-	query := DB.Model(&SeedanceTaskLog{}).Where("platform IN ?", seedanceTaskPlatforms)
+	query := DB.Model(&VideoTaskLog{}).Where(
+		"(type IN ? OR (type = ? AND (platform IN ? OR LOWER(model_name) LIKE ? OR LOWER(model_name) LIKE ? OR platform IN ?)))",
+		[]string{VideoTaskTypeSeedance, VideoTaskTypeWan, VideoTaskTypeMiniMax}, "", seedanceTaskPlatforms, "wan%", "%minimax%",
+		[]string{"aihub", "hailuo", strconv.Itoa(constant.ChannelTypeMiniMax)},
+	)
+	if params.Type != "" {
+		switch params.Type {
+		case VideoTaskTypeSeedance:
+			query = query.Where("type = ? OR (type = '' AND platform IN ?)", VideoTaskTypeSeedance, seedanceTaskPlatforms)
+		case VideoTaskTypeWan:
+			query = query.Where("type = ? OR (type = '' AND LOWER(model_name) LIKE ?)", VideoTaskTypeWan, "wan%")
+		case VideoTaskTypeMiniMax:
+			query = query.Where("type = ? OR (type = '' AND (LOWER(model_name) LIKE ? OR platform IN ?))", VideoTaskTypeMiniMax, "%minimax%", []string{"aihub", "hailuo", strconv.Itoa(constant.ChannelTypeMiniMax)})
+		default:
+			query = query.Where("1 = 0")
+		}
+	}
 	if len(params.UserIDs) > 0 {
 		query = query.Where("user_id IN ?", params.UserIDs)
 	}
@@ -163,7 +224,7 @@ func GetSeedanceTaskUsageLogs(startTimestamp, endTimestamp int64) ([]*SeedanceTa
 		"id", "task_id", "platform", "user_id", "username", "group", "token_id", "token_name",
 		"channel_id", "model_name", "upstream_model_name", "status", "submit_time",
 		"request_id", "completion_tokens", "total_tokens",
-	).Where("platform IN ? and status = ? and submit_time >= ? and submit_time < ?", seedanceTaskPlatforms, TaskStatusSuccess, startTimestamp, endTimestamp).
+	).Where("(type = ? OR (type = '' AND platform IN ?)) and status = ? and submit_time >= ? and submit_time < ?", VideoTaskTypeSeedance, seedanceTaskPlatforms, TaskStatusSuccess, startTimestamp, endTimestamp).
 		Where("completion_tokens > ? or total_tokens > ?", 0, 0).
 		Order("submit_time asc, id asc").Find(&logs).Error
 	return logs, err
@@ -197,7 +258,7 @@ func UpsertSeedanceTaskLogSettlement(task *Task, matchedTier string) error {
 }
 
 func upsertSeedanceTaskLog(task *Task, matchedTier string) error {
-	if task == nil || task.ID <= 0 || !IsSeedanceTaskPlatform(task.Platform) {
+	if task == nil || task.ID <= 0 || VideoTaskTypeForTask(task) == "" {
 		return nil
 	}
 	projection := seedanceTaskLogFromTask(task)
@@ -208,11 +269,12 @@ func upsertSeedanceTaskLog(task *Task, matchedTier string) error {
 		Columns: []clause.Column{{Name: "id"}},
 		// 预扣额度只在创建投影时写入；后续结算/退款更新不得用实际额度覆盖它。
 		DoUpdates: clause.AssignmentColumns([]string{
-			"task_id", "upstream_task_id", "platform", "user_id", "username", "group", "token_id", "token_name",
+			"task_id", "upstream_task_id", "platform", "type", "user_id", "username", "group", "token_id", "token_name",
 			"channel_id", "model_name", "upstream_model_name", "action", "status", "submit_time",
 			"start_time", "finish_time", "updated_at", "progress", "resolution", "ratio", "duration",
 			"frames", "frames_per_second", "generate_audio", "input_has_video", "model_price", "group_ratio",
 			"actual_quota", "quota_delta", "completion_tokens", "total_tokens", "matched_tier",
+			"usage_total_seconds", "usage_input_seconds", "usage_output_seconds", "usage_input_images", "usage_input_audio_seconds",
 			"billing_expr_b64", "result_url", "fail_reason", "request_id", "response_data",
 		}),
 	}).Create(projection).Error
@@ -266,13 +328,22 @@ func seedanceTaskLogFromTask(task *Task) *SeedanceTaskLog {
 		}
 	}
 	completionTokens, totalTokens := commonRelay.ExtractTaskUsageTokens(task.Data)
+	usageTotalSeconds := firstUsageFloat(task.Data, "total_seconds", "duration")
+	usageInputSeconds := firstUsageFloat(task.Data, "input_seconds", "input_video_duration")
+	usageOutputSeconds := firstUsageFloat(task.Data, "output_seconds", "output_video_duration")
+	usageInputImagesValue := firstSeedanceInt(task.Data, "input_image_count")
+	var usageInputImages *int
+	if usageInputImagesValue > 0 {
+		usageInputImages = &usageInputImagesValue
+	}
+	usageInputAudioSeconds := firstSeedanceFloat(task.Data, "input_audio_seconds")
 	actualQuota := 0
 	if task.Status == TaskStatusSuccess || task.Status == TaskStatusFailure {
 		actualQuota = task.Quota
 	}
-	projection := &SeedanceTaskLog{
+	projection := &VideoTaskLog{
 		ID: task.ID, TaskID: task.TaskID, UpstreamTaskID: task.PrivateData.UpstreamTaskID,
-		Platform: task.Platform, UserID: task.UserId, Username: username,
+		Platform: task.Platform, Type: VideoTaskTypeForTask(task), UserID: task.UserId, Username: username,
 		Group: task.Group, TokenID: tokenID, TokenName: tokenName, ChannelID: task.ChannelId,
 		ModelName: modelName, UpstreamModelName: upstreamModelName, Action: task.Action,
 		Status: task.Status, SubmitTime: task.SubmitTime, StartTime: task.StartTime,
@@ -282,8 +353,11 @@ func seedanceTaskLogFromTask(task *Task) *SeedanceTaskLog {
 		ModelPrice: modelPrice, GroupRatio: groupRatio, PreConsumedQuota: preConsumedQuota,
 		ActualQuota: actualQuota, QuotaDelta: actualQuota - preConsumedQuota,
 		CompletionTokens: completionTokens, TotalTokens: totalTokens, MatchedTier: matchedTier,
-		BillingExprB64: billingExprB64,
-		ResultURL:      task.GetResultURL(), FailReason: task.FailReason, RequestID: task.GetRequestID(),
+		UsageTotalSeconds: usageTotalSeconds, UsageInputSeconds: usageInputSeconds,
+		UsageOutputSeconds: usageOutputSeconds, UsageInputImages: usageInputImages,
+		UsageInputAudioSeconds: usageInputAudioSeconds,
+		BillingExprB64:         billingExprB64,
+		ResultURL:              task.GetResultURL(), FailReason: task.FailReason, RequestID: task.GetRequestID(),
 		ResponseData: append(json.RawMessage(nil), task.Data...),
 	}
 	if inputHasVideo != nil {
@@ -316,6 +390,40 @@ func firstSeedanceInt(data []byte, field string) int {
 	return 0
 }
 
+func firstSeedanceFloat(data []byte, field string) *float64 {
+	for _, path := range seedanceDataPaths(field) {
+		value := gjson.GetBytes(data, path)
+		if value.Exists() && value.Type == gjson.Number {
+			parsed := value.Float()
+			if parsed >= 0 {
+				return &parsed
+			}
+		}
+	}
+	return nil
+}
+
+// firstUsageFloat 只读取上游 usage 对象，避免把请求参数 duration 错当成实际用量。
+func firstUsageFloat(data []byte, fields ...string) *float64 {
+	for _, field := range fields {
+		for _, path := range []string{
+			"usage." + field,
+			"task.usage." + field,
+			"data.usage." + field,
+			"data.task.usage." + field,
+			"response.usage." + field,
+			"response.data.usage." + field,
+		} {
+			value := gjson.GetBytes(data, path)
+			if value.Exists() && value.Type == gjson.Number && value.Float() >= 0 {
+				parsed := value.Float()
+				return &parsed
+			}
+		}
+	}
+	return nil
+}
+
 func firstSeedanceBool(data []byte, field string) (bool, bool) {
 	for _, path := range seedanceDataPaths(field) {
 		value := gjson.GetBytes(data, path)
@@ -344,7 +452,7 @@ func BackfillSeedanceTaskLogs(afterID int64, batchSize int) (int64, int64, error
 		batchSize = 200
 	}
 	var tasks []*Task
-	if err := DB.Where("id > ? AND platform IN ?", afterID, seedanceTaskPlatforms).
+	if err := DB.Where("id > ?", afterID).
 		Order("id ASC").Limit(batchSize).Find(&tasks).Error; err != nil {
 		return 0, afterID, err
 	}

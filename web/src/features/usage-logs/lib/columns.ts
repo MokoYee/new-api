@@ -57,6 +57,7 @@ export function useColumnsByCategory(
       return taskColumns
     case 'material':
       return materialColumns
+    case 'video':
     case 'seedance':
       return seedanceColumns
     default:

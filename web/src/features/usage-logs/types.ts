@@ -34,9 +34,9 @@ export type LogCategory =
   | 'drawing'
   | 'task'
   | 'material'
+  | 'video'
   | 'seedance'
 export type LogsDataScope = 'all' | 'managed' | 'self'
-export type UsageLogsViewMode = 'common' | 'seedance'
 
 // ============================================================================
 // Filter Types
@@ -430,6 +430,7 @@ export interface TaskArtifactsResponse {
 
 export interface SeedanceTaskLog {
   id: number
+  type?: 'seedance' | 'wan' | 'minimax' | string
   user_id: number
   username?: string
   group: string
@@ -452,6 +453,11 @@ export interface SeedanceTaskLog {
   quota_delta?: number
   total_tokens: number
   completion_tokens: number
+  usage_total_seconds?: number
+  usage_input_seconds?: number
+  usage_output_seconds?: number
+  usage_input_images?: number
+  usage_input_audio_seconds?: number
   fail_reason?: string
   result_url?: string
   channel_id?: number
@@ -492,6 +498,7 @@ export interface GetSeedanceTaskLogsParams {
   start_timestamp?: number
   end_timestamp?: number
   channel_id?: string
+  type?: 'seedance' | 'wan' | 'minimax'
 }
 
 // ============================================================================

@@ -333,9 +333,9 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
         <>
           {dateRangeFilter}
           {usernameFilter}
+          {channelFilter}
           {requestIdFilter}
           {taskIdFilter}
-          {channelFilter}
           {statusFilter}
         </>
       }
@@ -343,9 +343,9 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       mobileFilters={
         <>
           {usernameFilter}
+          {channelFilter}
           {requestIdFilter}
           {taskIdFilter}
-          {channelFilter}
           {statusFilter}
         </>
       }
