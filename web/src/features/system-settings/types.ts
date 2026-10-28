@@ -153,6 +153,9 @@ export type SiteSettings = {
   CustomerServiceWhatsAppQRCodeURL: string
   CustomerServiceWhatsAppPhone: string
   CustomerServiceWhatsAppContactURL: string
+  VisualValidationLandingEnabled: boolean
+  VisualValidationLandingHost: string
+  VisualValidationLandingCompanyName: string
 }
 
 export type AuthSettings = {

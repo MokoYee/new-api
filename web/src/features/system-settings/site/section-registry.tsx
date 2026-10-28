@@ -29,6 +29,7 @@ import { SidebarModulesSection } from '../maintenance/sidebar-modules-section'
 import type { SiteSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 import { CustomerServiceSection } from './customer-service-section'
+import { VisualValidationLandingSection } from './visual-validation-landing-section'
 
 const SITE_SECTIONS = [
   {
@@ -78,6 +79,20 @@ const SITE_SECTIONS = [
           CustomerServiceWhatsAppPhone: settings.CustomerServiceWhatsAppPhone,
           CustomerServiceWhatsAppContactURL:
             settings.CustomerServiceWhatsAppContactURL,
+        }}
+      />
+    ),
+  },
+  {
+    id: 'liveness-authentication',
+    titleKey: 'Liveness authentication configuration',
+    build: (settings: SiteSettings) => (
+      <VisualValidationLandingSection
+        defaultValues={{
+          VisualValidationLandingEnabled: settings.VisualValidationLandingEnabled,
+          VisualValidationLandingHost: settings.VisualValidationLandingHost,
+          VisualValidationLandingCompanyName:
+            settings.VisualValidationLandingCompanyName,
         }}
       />
     ),

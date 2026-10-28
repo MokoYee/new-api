@@ -6849,7 +6849,6 @@
     "Video Type": "Video Type",
     "Video Usage": "Video Usage",
     "Execution Time": "Execution Time",
-    "Total": "Total",
     "Images": "Images",
     "Seedance model IDs exposed by this channel": "Seedance model IDs exposed by this channel",
     "Select a main account": "Select a main account",
@@ -6957,6 +6956,18 @@
     "AIHub Channel": "AIHub Channel",
     "AIHub upstream route used for MiniMax-H3 requests": "AIHub upstream route used for MiniMax-H3 requests",
     "24H Max QPM": "24H Max QPM",
-    "QPM": "QPM"
+    "QPM": "QPM",
+    "Visual validation landing page": "Visual validation landing page",
+    "Enable visual validation landing page": "Enable visual validation landing page",
+    "When disabled, the API returns the original CallbackURL.": "When disabled, the API returns the original CallbackURL.",
+    "Landing page host": "Landing page host",
+    "Leave empty to use the system address": "Leave empty to use the system address",
+    "Use an HTTP(S) origin without a path. The request Host header is not used.": "Use an HTTP(S) origin without a path. The request Host header is not used.",
+    "Save visual validation landing settings": "Save visual validation landing settings",
+    "Visual validation whitelist": "Visual validation whitelist",
+    "Liveness authentication configuration": "Liveness authentication configuration",
+    "Certification company name": "Certification company name",
+    "Leave empty to hide the company name": "Leave empty to hide the company name",
+    "This name is used only on the liveness authentication page.": "This name is used only on the liveness authentication page."
   }
 }

@@ -45,6 +45,9 @@ const defaultSiteSettings: SiteSettings = {
   CustomerServiceWhatsAppQRCodeURL: '',
   CustomerServiceWhatsAppPhone: '',
   CustomerServiceWhatsAppContactURL: '',
+  VisualValidationLandingEnabled: false,
+  VisualValidationLandingHost: '',
+  VisualValidationLandingCompanyName: '',
 }
 
 export function SiteSettings() {

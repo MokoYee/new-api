@@ -6849,7 +6849,6 @@
     "Video Type": "视频类型",
     "Video Usage": "视频用量",
     "Execution Time": "执行耗时",
-    "Total": "总计",
     "Images": "图片",
     "Seedance model IDs exposed by this channel": "此渠道对外提供的 Seedance 模型 ID",
     "Select a main account": "选择主账号",
@@ -6957,6 +6956,18 @@
     "AIHub Channel": "AIHub 渠道",
     "AIHub upstream route used for MiniMax-H3 requests": "MiniMax-H3 请求使用的 AIHub 上游路由",
     "24H Max QPM": "24H Max QPM",
-    "QPM": "QPM"
+    "QPM": "QPM",
+    "Visual validation landing page": "视觉认证落地页",
+    "Enable visual validation landing page": "启用视觉认证落地页",
+    "When disabled, the API returns the original CallbackURL.": "关闭时接口返回原始 CallbackURL。",
+    "Landing page host": "落地页 Host",
+    "Leave empty to use the system address": "留空使用系统地址",
+    "Use an HTTP(S) origin without a path. The request Host header is not used.": "填写不带路径的 HTTP(S) 来源地址，系统不会使用请求 Host 头。",
+    "Save visual validation landing settings": "保存视觉认证落地页设置",
+    "Visual validation whitelist": "视觉认证白名单",
+    "Liveness authentication configuration": "活体认证配置",
+    "Certification company name": "认证公司主体",
+    "Leave empty to hide the company name": "留空则不显示公司主体",
+    "This name is used only on the liveness authentication page.": "此名称仅用于活体认证页面。"
   }
 }

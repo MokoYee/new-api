@@ -6848,6 +6848,7 @@
     "All Video Types": "Tous les types de vidéo",
     "Video Type": "Type de vidéo",
     "Video Usage": "Utilisation vidéo",
+    "Execution Time": "Temps d’exécution",
     "Images": "Images",
     "Seedance model IDs exposed by this channel": "Identifiants de modèles Seedance exposés par ce canal",
     "Select a main account": "Sélectionner un compte principal",
@@ -6955,6 +6956,18 @@
     "AIHub Channel": "Canal AIHub",
     "AIHub upstream route used for MiniMax-H3 requests": "Route amont AIHub utilisée pour les requêtes MiniMax-H3",
     "24H Max QPM": "QPM max 24 h",
-    "QPM": "QPM"
+    "QPM": "QPM",
+    "Visual validation landing page": "Page d’atterrissage de validation visuelle",
+    "Enable visual validation landing page": "Activer la page de validation visuelle",
+    "When disabled, the API returns the original CallbackURL.": "Lorsque cette option est désactivée, l’API renvoie le CallbackURL d’origine.",
+    "Landing page host": "Hôte de la page de destination",
+    "Leave empty to use the system address": "Laisser vide pour utiliser l’adresse système",
+    "Use an HTTP(S) origin without a path. The request Host header is not used.": "Utilisez une origine HTTP(S) sans chemin. L’en-tête Host de la requête n’est pas utilisé.",
+    "Save visual validation landing settings": "Enregistrer les paramètres de validation visuelle",
+    "Visual validation whitelist": "Liste blanche de validation visuelle",
+    "Liveness authentication configuration": "Configuration de l’authentification de présence",
+    "Certification company name": "Nom de l’entreprise de certification",
+    "Leave empty to hide the company name": "Laisser vide pour masquer le nom de l’entreprise",
+    "This name is used only on the liveness authentication page.": "Ce nom est utilisé uniquement sur la page d’authentification de présence."
   }
 }

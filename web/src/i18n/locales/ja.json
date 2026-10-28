@@ -6848,6 +6848,7 @@
     "All Video Types": "すべての動画タイプ",
     "Video Type": "動画タイプ",
     "Video Usage": "動画使用量",
+    "Execution Time": "実行時間",
     "Images": "画像",
     "Seedance model IDs exposed by this channel": "このチャネルで公開する Seedance モデル ID",
     "Select a main account": "メインアカウントを選択",
@@ -6955,6 +6956,18 @@
     "AIHub Channel": "AIHub チャネル",
     "AIHub upstream route used for MiniMax-H3 requests": "MiniMax-H3 リクエストに使用する AIHub 上流ルート",
     "24H Max QPM": "24時間最大QPM",
-    "QPM": "QPM"
+    "QPM": "QPM",
+    "Visual validation landing page": "ビジュアル認証ランディングページ",
+    "Enable visual validation landing page": "ビジュアル認証ランディングページを有効化",
+    "When disabled, the API returns the original CallbackURL.": "無効時は元の CallbackURL を返します。",
+    "Landing page host": "ランディングページのホスト",
+    "Leave empty to use the system address": "空欄でシステムアドレスを使用",
+    "Use an HTTP(S) origin without a path. The request Host header is not used.": "パスのない HTTP(S) オリジンを指定してください。リクエストの Host ヘッダーは使用しません。",
+    "Save visual validation landing settings": "ビジュアル認証ランディング設定を保存",
+    "Visual validation whitelist": "ビジュアル認証の許可リスト",
+    "Liveness authentication configuration": "ライブネス認証設定",
+    "Certification company name": "認証会社名",
+    "Leave empty to hide the company name": "空欄の場合は会社名を表示しません",
+    "This name is used only on the liveness authentication page.": "この名前はライブネス認証ページでのみ使用されます。"
   }
 }
