@@ -111,6 +111,9 @@ func InitOptionMap() {
 	common.OptionMap["SystemName"] = common.SystemName
 	common.OptionMap["Logo"] = common.Logo
 	common.OptionMap["ServerAddress"] = ""
+	common.OptionMap["VisualValidationLandingEnabled"] = "false"
+	common.OptionMap["VisualValidationLandingHost"] = ""
+	common.OptionMap["VisualValidationLandingCompanyName"] = ""
 	customerServiceSettings := system_setting.GetCustomerServiceSettings()
 	common.OptionMap["CustomerServiceEnabled"] = strconv.FormatBool(customerServiceSettings.Enabled)
 	common.OptionMap["CustomerServiceWorkTime"] = customerServiceSettings.WorkTime
@@ -280,6 +283,10 @@ func parseErrorLogDetailMaxBytes(value string) (int, error) {
 
 func validateOptionValue(key string, value string) error {
 	switch key {
+	case "VisualValidationLandingEnabled":
+		if value != "true" && value != "false" {
+			return fmt.Errorf("visual validation landing mode must be true or false")
+		}
 	case operation_setting.ToolPriceOptionKey:
 		return operation_setting.ValidateToolPricesJSON(value)
 	case "MaxTokenAutoGroups":
@@ -321,6 +328,7 @@ func validateOptionValue(key string, value string) error {
 	default:
 		return nil
 	}
+	return nil
 }
 
 func validateCustomerServiceURL(value string) error {

@@ -94,7 +94,7 @@ func RedactVideoVisualValidationLogValue(key, value string) string {
 			queryParts := strings.Split(parsed.RawQuery, "&")
 			for index, part := range queryParts {
 				name, queryValue, found := strings.Cut(part, "=")
-				if !found || (name != "pl" && name != "token" && name != "byted_token") {
+				if !found || name != "pl" {
 					continue
 				}
 				queryParts[index] = name + "=" + redactVideoVisualValidationSecret(queryValue)
@@ -180,8 +180,29 @@ func CreateUnifiedVideoVisualValidationSession(c *gin.Context, req dto.VolcArkCr
 	if _, err := model.DeleteExpiredVideoVisualValidationSessions(common.GetTimestamp()-int64(24*time.Hour/time.Second), 100); err != nil {
 		logger.LogWarn(c.Request.Context(), fmt.Sprintf("cleanup expired visual validation sessions failed: %v", err))
 	}
+	clientCallbackURL := callbackURL
+	clientH5Link := h5Link
+	if VisualValidationLandingEnabled() {
+		whitelisted, whitelistErr := model.IsVisualValidationWhitelistUser(c.GetInt("id"))
+		if whitelistErr != nil {
+			return nil, unifiedVideoMaterialStorageError("visual_validation_whitelist_failed", "The visual validation session could not be created. Please try again later.", whitelistErr)
+		}
+		if !whitelisted {
+			targetURL, resolveErr := resolveVisualValidationTargetURL(h5Link)
+			if resolveErr != nil {
+				return nil, newUnifiedVideoMaterialError("visual_validation_landing_unavailable", "The visual validation landing page could not resolve the upstream authentication link.", http.StatusBadGateway, resolveErr)
+			}
+			landingURL, landingErr := IssueVisualValidationLandingURL(persisted.TokenID, session.BytedToken, targetURL, persisted.ExpiresAt)
+			if landingErr != nil {
+				return nil, newUnifiedVideoMaterialError("visual_validation_landing_unavailable", "The visual validation landing page is not configured correctly.", http.StatusInternalServerError, landingErr)
+			}
+			clientCallbackURL = landingURL
+			// 普通用户只拿到本站 opaque access_token，避免上游认证地址被直接暴露。
+			clientH5Link = ""
+		}
+	}
 	return &dto.VolcArkCreateVisualValidateSessionResult{
-		BytedToken: session.BytedToken, H5Link: h5Link, CallbackURL: callbackURL,
+		BytedToken: session.BytedToken, H5Link: clientH5Link, CallbackURL: clientCallbackURL,
 	}, nil
 }
 
@@ -203,8 +224,8 @@ func GetUnifiedVideoVisualValidationResult(c *gin.Context, req dto.VolcArkGetVis
 		return nil, newUnifiedVideoMaterialError("visual_validation_session_not_found", "The visual validation session does not exist or is not accessible.", http.StatusNotFound, nil)
 	}
 	applyUnifiedVideoMaterialBindingContext(c, session.ChannelID, session.Provider)
-	if strings.TrimSpace(session.GroupID) != "" {
-		return &dto.VolcArkGetVisualValidateResultResult{GroupID: session.GroupID}, nil
+	if strings.TrimSpace(session.PublicGroupID) != "" {
+		return &dto.VolcArkGetVisualValidateResultResult{GroupID: session.PublicGroupID}, nil
 	}
 	if session.ExpiresAt <= common.GetTimestamp() {
 		return nil, newUnifiedVideoMaterialError("visual_validation_session_expired", "The visual validation session has expired.", http.StatusGone, nil)

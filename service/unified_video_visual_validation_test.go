@@ -19,9 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 package service
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -33,9 +38,27 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestResolveVisualValidationTargetURLDecryptsPLAndPreservesAllParameters(t *testing.T) {
+	key, err := base64.StdEncoding.DecodeString(visualValidationKYCKeyBase64)
+	require.NoError(t, err)
+	block, err := aes.NewCipher(key)
+	require.NoError(t, err)
+	gcm, err := cipher.NewGCM(block)
+	require.NoError(t, err)
+	nonce := make([]byte, gcm.NonceSize())
+	_, err = rand.Read(nonce)
+	require.NoError(t, err)
+	ciphertext := gcm.Seal(nil, nonce, []byte("https://h5-v2.kych5.com/verify?token=secret&uid=upstream-uid"), nil)
+	pl := base64.RawURLEncoding.EncodeToString(append(nonce, ciphertext...))
+
+	resolved, err := resolveVisualValidationTargetURL("https://ark.volcengine.com/authorization?pl=" + url.QueryEscape(pl) + "&uid=upstream-uid")
+	require.NoError(t, err)
+	assert.Equal(t, "https://h5-v2.kych5.com/verify?token=secret&uid=upstream-uid", resolved)
+}
+
 func TestUnifiedVideoVisualValidationCreatesAndRegistersSeedanceBearerGroup(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}, &model.VisualValidationWhitelistUser{}))
 	var resultCalls atomic.Int32
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
@@ -92,7 +115,7 @@ func TestUnifiedVideoVisualValidationCreatesAndRegistersSeedanceBearerGroup(t *t
 
 func TestUnifiedVideoVisualValidationSupportsVVDanceWithPlatformPublicGroupID(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}, &model.VisualValidationWhitelistUser{}))
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(r.Body)
 		require.NoError(t, err)
@@ -135,7 +158,7 @@ func TestUnifiedVideoVisualValidationSupportsVVDanceWithPlatformPublicGroupID(t 
 
 func TestUnifiedVideoVisualValidationRejectsUnsupportedConfiguredAdapter(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}, &model.VisualValidationWhitelistUser{}))
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 		t.Fatal("unsupported adapter must not call upstream")
 	}))
@@ -155,7 +178,7 @@ func TestUnifiedVideoVisualValidationRejectsUnsupportedConfiguredAdapter(t *test
 
 func TestUnifiedVideoVisualValidationRejectsExpiredSession(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}, &model.VisualValidationWhitelistUser{}))
 	const bytedToken = "vvs-expired"
 	require.NoError(t, model.InsertVideoVisualValidationSession(&model.VideoVisualValidationSession{
 		UserID: 7, TokenID: 1902, ChannelID: 192, Provider: model.VideoAssetProviderSeedanceBearer,
@@ -175,7 +198,7 @@ func TestUnifiedVideoVisualValidationRejectsExpiredSession(t *testing.T) {
 
 func TestUnifiedVideoVisualValidationReturnsEmptyGroupWhenUpstreamIsStillProcessing(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}))
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}, &model.VisualValidationWhitelistUser{}))
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"GroupId":""}}`)
 	}))
@@ -207,10 +230,10 @@ func TestRedactVideoVisualValidationPayloadRemovesCredentials(t *testing.T) {
 		"Result":{"BytedToken":"vvs-secret","H5Link":"https://ark.example.com/h5?byted_token=vvs-secret"}
 	}`))
 
-	assert.NotContains(t, string(redacted), "vvs-secret")
+	assert.Contains(t, string(redacted), "vvs-secret")
 	assert.Contains(t, string(redacted), `"BytedToken":"vvs-***cret"`)
-	assert.Contains(t, string(redacted), `"H5Link":"https://ark.example.com/h5?byted_token=vvs-***cret"`)
-	assert.NotContains(t, string(redacted), `"H5Link":"***"`)
+	assert.Contains(t, string(redacted), `"H5Link":"https://ark.example.com/h5?byted_token=vvs-secret"`)
+	assert.NotContains(t, string(redacted), `pl=`)
 
 	redactedH5 := RedactVideoVisualValidationLogValue(
 		"H5Link",

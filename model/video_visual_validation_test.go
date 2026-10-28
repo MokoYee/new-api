@@ -35,7 +35,7 @@ func setupVideoVisualValidationTestDB(t *testing.T) {
 	originalType := common.MainDatabaseType()
 	db, err := gorm.Open(sqlite.Open(fmt.Sprintf("file:%s?mode=memory&cache=shared", t.Name())), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&VideoVisualValidationSession{}, &VideoAssetGroup{}))
+	require.NoError(t, db.AutoMigrate(&VideoVisualValidationSession{}, &VideoAssetGroup{}, &VisualValidationWhitelistUser{}))
 	DB = db
 	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
 	t.Cleanup(func() {
@@ -48,6 +48,23 @@ func setupVideoVisualValidationTestDB(t *testing.T) {
 	})
 }
 
+func TestVisualValidationLandingMappingIsOpaqueAndExpires(t *testing.T) {
+	setupVideoVisualValidationTestDB(t)
+	const bytedToken = "landing-byted-token"
+	const accessToken = "landing-access-token"
+	session := &VideoVisualValidationSession{UserID: 7, TokenID: 8, ChannelID: 9, Provider: VideoAssetProviderSeedanceBearer, ProjectName: VideoAssetDefaultProjectName, ExpiresAt: common.GetTimestamp() + 60}
+	require.NoError(t, InsertVideoVisualValidationSession(session, bytedToken))
+	require.NoError(t, SetVisualValidationLandingMapping(session.TokenID, bytedToken, "https://verify.example.com/kyc?uid=keep", accessToken))
+	assert.NotEqual(t, accessToken, session.AccessTokenHash)
+	kycURL, found, err := GetVisualValidationLandingKYCURL(accessToken, common.GetTimestamp())
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "https://verify.example.com/kyc?uid=keep", kycURL)
+	_, found, err = GetVisualValidationLandingKYCURL(accessToken, common.GetTimestamp()+61)
+	require.NoError(t, err)
+	assert.False(t, found)
+}
+
 func TestVideoVisualValidationSessionHashesTokenAndRegistersLivenessGroup(t *testing.T) {
 	setupVideoVisualValidationTestDB(t)
 	const bytedToken = "vvs-secret-session-token"
@@ -57,10 +74,10 @@ func TestVideoVisualValidationSessionHashesTokenAndRegistersLivenessGroup(t *tes
 	}
 
 	require.NoError(t, InsertVideoVisualValidationSession(session, bytedToken))
-	assert.NotEqual(t, bytedToken, session.TokenHash)
+	assert.NotEqual(t, bytedToken, session.BytedTokenHash)
 	var rawSession VideoVisualValidationSession
 	require.NoError(t, DB.First(&rawSession, session.ID).Error)
-	assert.NotContains(t, rawSession.TokenHash, bytedToken)
+	assert.NotContains(t, rawSession.BytedTokenHash, bytedToken)
 
 	_, found, err := GetVideoVisualValidationSession(99, bytedToken)
 	require.NoError(t, err)

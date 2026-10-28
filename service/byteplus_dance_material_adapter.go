@@ -508,7 +508,7 @@ func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *mode
 	}
 	loggedResponseBody := response.Body
 	if IsVideoVisualValidationAction(action) {
-		loggedResponseBody = []byte(`{"redacted":true}`)
+		loggedResponseBody = RedactVideoVisualValidationPayload(action, response.Body)
 	}
 	var envelope bytePlusMaterialEnvelope
 	if err := common.Unmarshal(response.Body, &envelope); err != nil {
