@@ -70,10 +70,10 @@ export function VisualValidationLandingSection(props: Props) {
   return (
     <>
       <FormNavigationGuard when={isDirty} />
-      <SettingsSection title={t('Liveness authentication configuration')}>
+      <SettingsSection title={t('Liveness authentication')}>
         <Form {...form}>
           <SettingsForm onSubmit={handleSubmit}>
-            <SettingsPageFormActions onSave={handleSubmit} onReset={handleReset} isSaving={isSubmitting || updateOption.isPending} isResetDisabled={!isDirty} saveLabel={t('Save visual validation landing settings')} />
+            <SettingsPageFormActions onSave={handleSubmit} onReset={handleReset} isSaving={isSubmitting || updateOption.isPending} isResetDisabled={!isDirty} saveLabel={t('Save')} />
             <FormDirtyIndicator isDirty={isDirty} />
             <FormField control={form.control} name='VisualValidationLandingEnabled' render={({ field }) => (
               <FormItem className='flex items-center justify-between rounded-lg border p-4'>

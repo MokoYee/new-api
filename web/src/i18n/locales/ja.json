@@ -6965,7 +6965,7 @@
     "Use an HTTP(S) origin without a path. The request Host header is not used.": "パスのない HTTP(S) オリジンを指定してください。リクエストの Host ヘッダーは使用しません。",
     "Save visual validation landing settings": "ビジュアル認証ランディング設定を保存",
     "Visual validation whitelist": "ビジュアル認証の許可リスト",
-    "Liveness authentication configuration": "ライブネス認証設定",
+    "Liveness authentication configuration": "ライブネス認証",
     "Certification company name": "認証会社名",
     "Leave empty to hide the company name": "空欄の場合は会社名を表示しません",
     "This name is used only on the liveness authentication page.": "この名前はライブネス認証ページでのみ使用されます。"

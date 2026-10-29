@@ -196,9 +196,9 @@ func CreateUnifiedVideoVisualValidationSession(c *gin.Context, req dto.VolcArkCr
 			if landingErr != nil {
 				return nil, newUnifiedVideoMaterialError("visual_validation_landing_unavailable", "The visual validation landing page is not configured correctly.", http.StatusInternalServerError, landingErr)
 			}
-			clientCallbackURL = landingURL
+			clientCallbackURL = callbackURL
 			// 普通用户只拿到本站 opaque access_token，避免上游认证地址被直接暴露。
-			clientH5Link = ""
+			clientH5Link = landingURL
 		}
 	}
 	return &dto.VolcArkCreateVisualValidateSessionResult{

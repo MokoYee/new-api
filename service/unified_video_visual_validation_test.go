@@ -85,6 +85,7 @@ func TestUnifiedVideoVisualValidationCreatesAndRegistersSeedanceBearerGroup(t *t
 	require.Nil(t, materialErr)
 	require.NotNil(t, created)
 	assert.Equal(t, "vvs-unified-session", created.BytedToken)
+	assert.Equal(t, "http://example.com/callback", created.CallbackURL)
 	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 190).Update("status", common.ChannelStatusManuallyDisabled).Error)
 
 	resultContext := newUnifiedVideoMaterialTestContext(t, 1900, "default")

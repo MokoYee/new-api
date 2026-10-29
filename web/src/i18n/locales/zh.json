@@ -6965,7 +6965,7 @@
     "Use an HTTP(S) origin without a path. The request Host header is not used.": "填写不带路径的 HTTP(S) 来源地址，系统不会使用请求 Host 头。",
     "Save visual validation landing settings": "保存视觉认证落地页设置",
     "Visual validation whitelist": "视觉认证白名单",
-    "Liveness authentication configuration": "活体认证配置",
+    "Liveness authentication configuration": "活体认证",
     "Certification company name": "认证公司主体",
     "Leave empty to hide the company name": "留空则不显示公司主体",
     "This name is used only on the liveness authentication page.": "此名称仅用于活体认证页面。"
