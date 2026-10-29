@@ -226,11 +226,8 @@ export function listArtifacts(task) {
   const data = task && task.data && typeof task.data === "object" ? task.data : task;
   const upstreamTask = data && data.task && typeof data.task === "object" ? data.task : null;
   const contentURL = upstreamTask && upstreamTask.content && typeof upstreamTask.content.url === "string" ? upstreamTask.content.url : "";
-  const channel = task && task.state && typeof task.state === "object" ? task.state.channel : "";
-  // h3-global 按合作方约定直接返回上游地址；其它路线仍由本站签发制品代理链接。
-  if (channel === "h3-global") return [];
-  // 官方 MiniMax CDN 已验证支持匿名访问，直接返回原始链接；AIHub 及区域入口仍走本站代理。
-  return task && task.status === "SUCCESS" && contentURL && !isPublicMiniMaxCDN(contentURL)
+  // 任务日志始终登记可用制品；原生 h3-global 直链由响应呈现逻辑独立决定。
+  return task && task.status === "SUCCESS" && contentURL
     ? [{ key: "video", type: "video", mimeType: "video/mp4" }]
     : [];
 }

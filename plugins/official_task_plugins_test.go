@@ -142,7 +142,7 @@ func TestAIHubH3ContractAndProtectedContent(t *testing.T) {
 	directTask := &model.Task{Status: model.TaskStatusSuccess, Data: []byte(`{"task":{"content":{"url":"https://video-product.cdn.minimax.io/video.mp4?signature=direct"}}}`)}
 	artifacts, err := adaptor.ListArtifacts(directTask)
 	require.NoError(t, err)
-	assert.Empty(t, artifacts)
+	assert.Equal(t, []channel.TaskArtifact{{Key: "video", Type: "video", MimeType: "video/mp4"}}, artifacts)
 	protectedTask := &model.Task{Status: model.TaskStatusSuccess, Data: []byte(`{"task":{"content":{"url":"https://api.chinarouter.net/v1/tasks/private-1/artifacts/video/content?access=signed"}}}`)}
 	artifacts, err = adaptor.ListArtifacts(protectedTask)
 	require.NoError(t, err)
@@ -150,7 +150,7 @@ func TestAIHubH3ContractAndProtectedContent(t *testing.T) {
 	globalTask := &model.Task{Status: model.TaskStatusSuccess, PrivateData: model.TaskPrivateData{PluginState: []byte(`{"channel":"h3-global"}`)}, Data: protectedTask.Data}
 	artifacts, err = adaptor.ListArtifacts(globalTask)
 	require.NoError(t, err)
-	assert.Empty(t, artifacts)
+	assert.Equal(t, []channel.TaskArtifact{{Key: "video", Type: "video", MimeType: "video/mp4"}}, artifacts)
 	regionalTask := &model.Task{Status: model.TaskStatusSuccess, PrivateData: model.TaskPrivateData{PluginState: []byte(`{"channel":"h3-vod"}`)}, Data: protectedTask.Data}
 	artifacts, err = adaptor.ListArtifacts(regionalTask)
 	require.NoError(t, err)
