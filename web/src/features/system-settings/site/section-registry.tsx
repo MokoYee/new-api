@@ -85,11 +85,12 @@ const SITE_SECTIONS = [
   },
   {
     id: 'liveness-authentication',
-    titleKey: 'Liveness authentication',
+    titleKey: 'Liveness authentication configuration',
     build: (settings: SiteSettings) => (
       <VisualValidationLandingSection
         defaultValues={{
-          VisualValidationLandingEnabled: settings.VisualValidationLandingEnabled,
+          VisualValidationLandingEnabled:
+            settings.VisualValidationLandingEnabled,
           VisualValidationLandingHost: settings.VisualValidationLandingHost,
           VisualValidationLandingCompanyName:
             settings.VisualValidationLandingCompanyName,
