@@ -193,8 +193,14 @@ describe('video log sidebar entry', () => {
     const taskLogs = result.current
       .find((group) => group.id === 'general')
       ?.items.find((item) => item.title === 'Task Logs')
-    expect(taskLogs && 'items' in taskLogs ? taskLogs.items : []).toEqual([
-      expect.objectContaining({ title: 'Task Logs', url: '/usage-logs/task' }),
-    ])
+    expect(taskLogs).toMatchObject({
+      title: 'Task Logs',
+      url: '/usage-logs/task',
+    })
+    expect(
+      result.current
+        .flatMap((group) => group.items)
+        .some((item) => item.title === 'Video Logs')
+    ).toBe(false)
   })
 })

@@ -36,6 +36,7 @@ import {
   Ticket,
   User,
   Users,
+  Video,
   Wallet,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -104,23 +105,19 @@ export function useSidebarData(): SidebarData {
           },
           {
             title: t('Task Logs'),
-            icon: ListTodo,
-            items: [
-              {
-                title: t('Task Logs'),
-                url: '/usage-logs/task',
-                activeUrls: ['/usage-logs/drawing', '/usage-logs/material'],
-                configUrls: [
-                  '/usage-logs/drawing',
-                  '/usage-logs/task',
-                  '/usage-logs/material',
-                ],
-              },
-              {
-                title: t('Video Logs'),
-                url: '/usage-logs/video',
-              },
+            url: '/usage-logs/task',
+            activeUrls: ['/usage-logs/drawing', '/usage-logs/material'],
+            configUrls: [
+              '/usage-logs/drawing',
+              '/usage-logs/task',
+              '/usage-logs/material',
             ],
+            icon: ListTodo,
+          },
+          {
+            title: t('Video Logs'),
+            url: '/usage-logs/video',
+            icon: Video,
           },
           {
             title: t('Usage Statistics'),

@@ -231,9 +231,7 @@ function isNavItemVisible(
   if ('items' in item && item.items) {
     // If has sub-items, show this collapsible item if at least one sub-item is visible
     return item.items.some((subItem) =>
-      (subItem.configUrls ?? [subItem.url]).some((url) =>
-        isModuleEnabled(url as string, adminConfig, userConfig)
-      )
+      isModuleEnabled(subItem.url as string, adminConfig, userConfig)
     )
   }
 
@@ -253,9 +251,7 @@ function filterNavItems(
       // If collapsible item, also filter its sub-items
       if ('items' in item && item.items) {
         const filteredSubItems = item.items.filter((subItem) =>
-          (subItem.configUrls ?? [subItem.url]).some((url) =>
-            isModuleEnabled(url as string, adminConfig, userConfig)
-          )
+          isModuleEnabled(subItem.url as string, adminConfig, userConfig)
         )
 
         return {
