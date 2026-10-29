@@ -59,6 +59,9 @@ jobs:
     needs: [prepare]
     runs-on: ubuntu-latest
 
+    outputs:
+      image_digest: ${{ steps.build.outputs.digest }}
+
     permissions:
       contents: read
       packages: write
@@ -126,3 +129,103 @@ jobs:
           echo "${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${BASE_TAG}" >> "${GITHUB_STEP_SUMMARY}"
           echo "${{ steps.build.outputs.digest }}" >> "${GITHUB_STEP_SUMMARY}"
           echo '```' >> "${GITHUB_STEP_SUMMARY}"
+
+  notify_wecom:
+    name: Notify image build result
+    if: ${{ always() && !github.event.deleted }}
+    needs: [prepare, build_single_arch]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Send enterprise WeChat notification
+        continue-on-error: true
+        env:
+          WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
+          PREPARE_RESULT: ${{ needs.prepare.result }}
+          BUILD_RESULT: ${{ needs.build_single_arch.result }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.base_tag }}
+          IMAGE_NAME: ${{ env.IMAGE_NAME }}
+          WORKFLOW_NAME: ${{ github.workflow }}
+          REPOSITORY: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          COMMIT_SHA: ${{ github.sha }}
+          ACTOR: ${{ github.actor }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          ALIYUN_REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
+          ALIYUN_NAMESPACE: ${{ secrets.ALIYUN_NAMESPACE }}
+          IMAGE_DIGEST: ${{ needs.build_single_arch.outputs.image_digest }}
+        run: |
+          set -euo pipefail
+
+          # 未配置 Secret 时静默跳过，不能因通知配置缺失影响镜像构建结论。
+          if [[ -z "${WECOM_WEBHOOK_URL//[[:space:]]/}" ]]; then
+            echo "WECOM_WEBHOOK_URL is not configured; skip notification."
+            exit 0
+          fi
+
+          if [[ "${BUILD_RESULT}" == "success" ]]; then
+            STATUS="成功"
+            STATUS_MARK="✅"
+          elif [[ "${PREPARE_RESULT}" == "cancelled" || "${BUILD_RESULT}" == "cancelled" ]]; then
+            STATUS="已取消"
+            STATUS_MARK="⚪"
+          else
+            STATUS="失败"
+            STATUS_MARK="❌"
+          fi
+
+          TAG="${RELEASE_TAG}"
+          if [[ -z "${TAG}" ]]; then
+            TAG="未生成（准备阶段失败）"
+          fi
+
+          GHCR_IMAGE="${IMAGE_NAME}:${TAG}"
+          ALIYUN_IMAGE="${ALIYUN_REGISTRY}/${ALIYUN_NAMESPACE}/new-api:${TAG}"
+
+          CONTENT=$(cat <<EOF
+          ${STATUS_MARK} **GitHub 镜像构建${STATUS}**
+
+          > **项目**：${REPOSITORY}
+          > **工作流**：${WORKFLOW_NAME}
+          > **标签**：${TAG}
+          > **分支/引用**：${REF_NAME}
+          > **提交**：${COMMIT_SHA:0:12}
+          > **触发者**：${ACTOR}
+
+          **镜像**
+          > GHCR：\`${GHCR_IMAGE}\`
+          > 阿里云：\`${ALIYUN_IMAGE}\`
+          > Digest：\`${IMAGE_DIGEST:-未生成}\`
+
+          **构建结果**
+          > 准备阶段：${PREPARE_RESULT}
+          > 镜像构建：${BUILD_RESULT}
+
+          [查看 GitHub Actions 运行详情](${RUN_URL})
+          EOF
+          )
+
+          PAYLOAD=$(jq -n --arg content "${CONTENT}" \
+            '{msgtype: "markdown_v2", markdown_v2: {content: $content}}')
+
+          HTTP_STATUS=$(curl --silent --show-error --output /tmp/wecom-response.json \
+            --write-out '%{http_code}' \
+            --connect-timeout 5 --max-time 15 \
+            --header 'Content-Type: application/json; charset=utf-8' \
+            --data "${PAYLOAD}" \
+            "${WECOM_WEBHOOK_URL}")
+
+          if [[ "${HTTP_STATUS}" != 2* ]]; then
+            echo "Enterprise WeChat notification failed with HTTP status ${HTTP_STATUS}." >&2
+            cat /tmp/wecom-response.json >&2
+            exit 1
+          fi
+
+          ERR_CODE=$(jq -r '.errcode // 0' /tmp/wecom-response.json)
+          if [[ "${ERR_CODE}" != "0" ]]; then
+            echo "Enterprise WeChat notification rejected with errcode ${ERR_CODE}." >&2
+            cat /tmp/wecom-response.json >&2
+            exit 1
+          fi
+
+          echo "Enterprise WeChat notification sent."
