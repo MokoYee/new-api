@@ -892,7 +892,7 @@ func TestUnifiedVideoMaterialPropagatesVVDanceUpstreamError(t *testing.T) {
 	assert.NotContains(t, materialErr.Message, "must-not-leak")
 }
 
-func TestUnifiedVideoMaterialPropagatesVVDanceDeleteErrorAndRestoresState(t *testing.T) {
+func TestUnifiedVideoMaterialDeletesLocallyAfterVVDanceDeleteRejection(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -921,16 +921,11 @@ func TestUnifiedVideoMaterialPropagatesVVDanceDeleteErrorAndRestoresState(t *tes
 	require.NotNil(t, record)
 
 	materialErr = DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, "")
-	require.NotNil(t, materialErr)
-	assert.Equal(t, "AssetBusy", materialErr.Code)
-	assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
-	assert.Equal(t, "asset is still processing", materialErr.Message)
-	assert.NotContains(t, materialErr.Message, "must-not-leak")
+	require.Nil(t, materialErr)
 
-	stored, found, err := model.GetVideoAssetByTokenAndPublicID(record.Asset.TokenID, record.Asset.PublicAssetID)
+	_, found, err := model.GetVideoAssetByTokenAndPublicID(record.Asset.TokenID, record.Asset.PublicAssetID)
 	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, "completed", stored.Status)
+	assert.False(t, found)
 }
 
 func TestUnifiedVideoMaterialFallsBackWhenUpstreamErrorHasNoPublicMessage(t *testing.T) {
@@ -1277,9 +1272,9 @@ func TestUnifiedVVDanceUsesArkGroupAndFixedChannel(t *testing.T) {
 	require.Len(t, requestActions, 2, "统一列表不能访问共享上游列表")
 
 	require.Nil(t, DeleteUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, ""))
-	require.Equal(t, []string{"CreateAssetGroup", "CreateAsset", "GetAsset", "DeleteAsset"}, requestActions)
+	require.Equal(t, []string{"CreateAssetGroup", "CreateAsset", "DeleteAsset"}, requestActions)
 	require.Nil(t, DeleteUnifiedVideoAssetGroup(ctx, group.PublicGroupID, ""))
-	require.Equal(t, []string{"CreateAssetGroup", "CreateAsset", "GetAsset", "DeleteAsset", "DeleteAssetGroup"}, requestActions)
+	require.Equal(t, []string{"CreateAssetGroup", "CreateAsset", "DeleteAsset", "DeleteAssetGroup"}, requestActions)
 }
 
 func TestSelectUnifiedVideoMaterialChannelUsesPriorityAndLargestID(t *testing.T) {
@@ -1796,6 +1791,108 @@ func TestCreateUnifiedVideoAssetRejectsDifferentSpecificChannel(t *testing.T) {
 	assert.Zero(t, upstreamCalls.Load())
 }
 
+func TestUnifiedVideoMaterialDeletionIgnoresUnavailableUpstream(t *testing.T) {
+	testCases := []struct {
+		name       string
+		statusCode int
+		binding    string
+	}{
+		{name: "forbidden", statusCode: http.StatusForbidden},
+		{name: "not_found", statusCode: http.StatusNotFound},
+		{name: "unsupported", statusCode: http.StatusMethodNotAllowed},
+		{name: "server_error", statusCode: http.StatusInternalServerError},
+		{name: "transport_error"},
+		{name: "missing_channel", binding: "missing"},
+		{name: "unavailable_adapter", binding: "unavailable"},
+	}
+	for _, test := range testCases {
+		t.Run(test.name, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			var upstreamCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				upstreamCalls.Add(1)
+				assert.Equal(t, http.MethodDelete, r.Method, "删除不能触发查询或重传")
+				if test.statusCode == 0 {
+					// 主动断开连接，确定性覆盖上游结果未知，不使用等待超时的测试。
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if assert.NoError(t, err) {
+						assert.NoError(t, conn.Close())
+					}
+					return
+				}
+				http.Error(w, `{"error":"upstream deletion failed"}`, test.statusCode)
+			}))
+			t.Cleanup(server.Close)
+			if test.binding != "missing" {
+				insertUnifiedTurboChannel(t, 2105, server.URL, "default", false)
+				if test.binding == "unavailable" {
+					require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 2105).Update("type", constant.ChannelTypeOpenAI).Error)
+				}
+			}
+			ctx := newUnifiedVideoMaterialTestContext(t, 8105, "default")
+			common.SetContextKey(ctx, constant.ContextKeyVideoMaterialRequestRegion, "cn-beijing")
+			for _, cascade := range []bool{false, true} {
+				group := &model.VideoAssetGroup{
+					PublicGroupID: fmt.Sprintf("group-delete-local-%t", cascade), UserID: 7, TokenID: 8105,
+					ChannelID: 2105, Provider: model.VideoAssetProviderTurboVideo, UpstreamGroupID: "upstream-group",
+					Name: "delete-local", Status: model.VideoAssetGroupStatusActive,
+				}
+				require.NoError(t, model.InsertVideoAssetGroup(group))
+				asset := &model.VideoAsset{
+					PublicAssetID: fmt.Sprintf("asset-delete-local-%t", cascade), UserID: group.UserID, TokenID: group.TokenID,
+					GroupID: group.ID, ChannelID: group.ChannelID, Provider: group.Provider, AssetType: "Image",
+					Status: model.VideoAssetStatusCompleted, SourceURL: "https://cdn.example.com/reference.png",
+					UpstreamAssetID: "upstream-asset", UpstreamAssetURL: "asset://upstream-asset",
+				}
+				require.NoError(t, model.InsertVideoAssetForActiveGroup(group, asset))
+				if cascade {
+					require.Nil(t, RequestUnifiedVideoAssetGroupCascadeDeletion(ctx, group.PublicGroupID, ""))
+					_, materialErr := GetUnifiedVideoAssetGroup(ctx, group.PublicGroupID, "")
+					require.NotNil(t, materialErr)
+					assert.Equal(t, http.StatusNotFound, materialErr.StatusCode)
+					_, materialErr = GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
+					require.NotNil(t, materialErr)
+					assert.Equal(t, http.StatusNotFound, materialErr.StatusCode)
+					// 级联清理前列表已经不可见，后台进度不影响客户端删除结果。
+					records, total, _, _, materialErr := ListUnifiedVideoAssets(ctx, dto.VolcArkListAssetsRequest{})
+					require.Nil(t, materialErr)
+					assert.Empty(t, records)
+					assert.Zero(t, total)
+					summary, err := RunVideoAssetGroupCleanupOnce(context.Background())
+					require.NoError(t, err)
+					assert.Equal(t, 1, summary.GroupsCompleted)
+					assert.Equal(t, 1, summary.AssetsDeleted)
+					assert.Zero(t, summary.GroupsDeferred)
+				} else {
+					otherTokenCtx := newUnifiedVideoMaterialTestContext(t, group.TokenID+1, "default")
+					require.Nil(t, DeleteUnifiedVideoAsset(otherTokenCtx, asset.PublicAssetID, ""))
+					require.Nil(t, DeleteUnifiedVideoAssetGroup(otherTokenCtx, group.PublicGroupID, ""))
+					require.Nil(t, DeleteUnifiedVideoAsset(ctx, asset.PublicAssetID, "other-project"))
+					_, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+					require.NoError(t, err)
+					require.True(t, found, "跨 Token 或项目的删除不能修改素材")
+					require.Zero(t, upstreamCalls.Load())
+					require.Nil(t, DeleteUnifiedVideoAsset(ctx, asset.PublicAssetID, ""))
+					require.Nil(t, DeleteUnifiedVideoAsset(ctx, asset.PublicAssetID, ""))
+					require.Nil(t, DeleteUnifiedVideoAssetGroup(ctx, group.PublicGroupID, ""))
+					require.Nil(t, DeleteUnifiedVideoAssetGroup(ctx, group.PublicGroupID, ""))
+				}
+				_, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+				require.NoError(t, err)
+				assert.False(t, found)
+				_, found, err = model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
+				require.NoError(t, err)
+				assert.False(t, found)
+			}
+			if test.binding == "" {
+				assert.Equal(t, int32(4), upstreamCalls.Load())
+			} else {
+				assert.Zero(t, upstreamCalls.Load())
+			}
+		})
+	}
+}
+
 func TestDeleteUnifiedVVDancePendingAssetRequiresCompletion(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	group := &model.VideoAssetGroup{
@@ -2085,8 +2182,7 @@ func TestConcurrentUnifiedAssetDeleteCallsUpstreamOnce(t *testing.T) {
 	var secondErr *UnifiedVideoMaterialError
 	select {
 	case secondErr = <-secondResult:
-		require.NotNil(t, secondErr)
-		assert.Equal(t, "asset_delete_in_progress", secondErr.Code)
+		assert.Nil(t, secondErr, "本地删除完成后，上游清理未结束也应幂等成功")
 	case <-secondDeleteStarted:
 		assert.Fail(t, "并发删除重复调用了上游")
 	case <-time.After(5 * time.Second):

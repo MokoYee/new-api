@@ -427,7 +427,12 @@ func TestSophnetAssetLookupSafety(t *testing.T) {
 			retry, repairErr = retryVideoAssetMapping(ctx, info, taskErr)
 			assert.False(t, retry)
 			assert.Nil(t, repairErr)
-			assert.EqualValues(t, 1, queries.Load())
+			// 首次核查失败会执行既有的三次只读确认；同一任务不能重复启动核查或素材写入。
+			expectedQueries := 1
+			if test.checkFailed {
+				expectedQueries = 3
+			}
+			assert.EqualValues(t, expectedQueries, queries.Load())
 			assert.Zero(t, writes.Load())
 		})
 	}

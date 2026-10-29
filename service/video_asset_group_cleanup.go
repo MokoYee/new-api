@@ -93,13 +93,6 @@ func cleanupVideoAssetGroup(parent context.Context, group *model.VideoAssetGroup
 		if !ready || asset == nil {
 			continue
 		}
-		if deleteErr := deleteVideoAssetGroupChildBindings(ctx, asset); deleteErr != nil {
-			_ = model.RecordVideoAssetDeleteUnknown(asset.TokenID, asset.PublicAssetID, deleteErr.Error())
-			if firstErr == nil {
-				firstErr = deleteErr
-			}
-			continue
-		}
 		deleted, completeErr := model.CompleteVideoAssetDeletion(asset.TokenID, asset.PublicAssetID)
 		if completeErr != nil || !deleted {
 			if completeErr == nil {
@@ -111,6 +104,7 @@ func cleanupVideoAssetGroup(parent context.Context, group *model.VideoAssetGroup
 			continue
 		}
 		deletedCount++
+		deleteVideoAssetUpstreamBindings(ctx, asset)
 	}
 
 	remaining, err := model.CountVideoAssetsPendingGroupCleanup(group.TokenID, group.ID)
@@ -129,15 +123,6 @@ func cleanupVideoAssetGroup(parent context.Context, group *model.VideoAssetGroup
 		return deletedCount, false, nil
 	}
 
-	if upstreamGroupID := strings.TrimSpace(group.UpstreamGroupID); upstreamGroupID != "" {
-		channel, adapter, loadErr := loadVideoAssetCleanupAdapter(group.ChannelID, group.Provider)
-		if loadErr != nil {
-			return deletedCount, false, scheduleVideoAssetGroupCleanupRetry(group, loadErr)
-		}
-		if adapterErr := adapter.DeleteGroup(ctx, channel, upstreamGroupID); adapterErr != nil {
-			return deletedCount, false, scheduleVideoAssetGroupCleanupRetry(group, adapterErr)
-		}
-	}
 	completed, err := model.CompleteVideoAssetGroupDeletion(group.TokenID, group.PublicGroupID)
 	if err != nil || !completed {
 		if err == nil {
@@ -145,6 +130,7 @@ func cleanupVideoAssetGroup(parent context.Context, group *model.VideoAssetGroup
 		}
 		return deletedCount, false, scheduleVideoAssetGroupCleanupRetry(group, err)
 	}
+	deleteVideoAssetGroupUpstream(ctx, group)
 	logger.LogInfo(ctx, fmt.Sprintf(
 		"video_asset_group_cleanup group_id=%q channel_id=%d provider=%q result=%q assets_deleted=%d",
 		group.PublicGroupID, group.ChannelID, group.Provider, "completed", deletedCount,
@@ -152,9 +138,10 @@ func cleanupVideoAssetGroup(parent context.Context, group *model.VideoAssetGroup
 	return deletedCount, true, nil
 }
 
-func deleteVideoAssetGroupChildBindings(ctx context.Context, asset *model.VideoAsset) error {
+// deleteVideoAssetUpstreamBindings 尽力清理当前及修复候选绑定，上游错误不阻塞本地删除。
+func deleteVideoAssetUpstreamBindings(ctx context.Context, asset *model.VideoAsset) {
 	if asset == nil {
-		return fmt.Errorf("video asset cleanup binding is missing")
+		return
 	}
 	type binding struct {
 		channelID        int
@@ -200,7 +187,11 @@ func deleteVideoAssetGroupChildBindings(ctx context.Context, asset *model.VideoA
 		seen[key] = struct{}{}
 		channel, adapter, err := loadVideoAssetCleanupAdapter(item.channelID, item.provider)
 		if err != nil {
-			return err
+			logger.LogWarn(ctx, fmt.Sprintf(
+				"video_asset_upstream_delete asset_id=%q channel_id=%d provider=%q result=%q reason=%q",
+				asset.PublicAssetID, item.channelID, item.provider, "skipped", "binding_unavailable",
+			))
+			continue
 		}
 		candidate := *asset
 		candidate.ChannelID = item.channelID
@@ -209,10 +200,33 @@ func deleteVideoAssetGroupChildBindings(ctx context.Context, asset *model.VideoA
 		candidate.UpstreamAssetID = item.upstreamAssetID
 		candidate.UpstreamAssetURL = item.upstreamAssetURL
 		if adapterErr := adapter.DeleteAsset(ctx, channel, &candidate); adapterErr != nil {
-			return adapterErr
+			logger.LogWarn(ctx, fmt.Sprintf(
+				"video_asset_upstream_delete asset_id=%q channel_id=%d provider=%q result=%q status_code=%d outcome_unknown=%t",
+				asset.PublicAssetID, item.channelID, item.provider, "failed", adapterErr.StatusCode, adapterErr.OutcomeUnknown,
+			))
 		}
 	}
-	return nil
+}
+
+// deleteVideoAssetGroupUpstream 仅执行一次上游清理；本地删除状态不依赖其结果。
+func deleteVideoAssetGroupUpstream(ctx context.Context, group *model.VideoAssetGroup) {
+	if group == nil || strings.TrimSpace(group.UpstreamGroupID) == "" {
+		return
+	}
+	channel, adapter, err := loadVideoAssetCleanupAdapter(group.ChannelID, group.Provider)
+	if err != nil {
+		logger.LogWarn(ctx, fmt.Sprintf(
+			"video_asset_group_upstream_delete group_id=%q channel_id=%d provider=%q result=%q reason=%q",
+			group.PublicGroupID, group.ChannelID, group.Provider, "skipped", "binding_unavailable",
+		))
+		return
+	}
+	if adapterErr := adapter.DeleteGroup(ctx, channel, group.UpstreamGroupID); adapterErr != nil {
+		logger.LogWarn(ctx, fmt.Sprintf(
+			"video_asset_group_upstream_delete group_id=%q channel_id=%d provider=%q result=%q status_code=%d outcome_unknown=%t",
+			group.PublicGroupID, group.ChannelID, group.Provider, "failed", adapterErr.StatusCode, adapterErr.OutcomeUnknown,
+		))
+	}
 }
 
 func loadVideoAssetCleanupAdapter(channelID int, provider string) (*model.Channel, videoMaterialAdapter, error) {

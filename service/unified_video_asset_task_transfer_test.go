@@ -298,9 +298,14 @@ func TestReuploadUnifiedVideoAssetsForTaskRejectsDifferentUser(t *testing.T) {
 
 func TestReuploadUnifiedVideoAssetsForTaskDoesNotReturnAfterOneAssetFails(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
-	var deleteCalls atomic.Int32
+	var deleteCalls, getCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/target-ok" {
+			getCalls.Add(1)
+			_, _ = io.WriteString(w, `{"id":"target-ok","status":"Active"}`)
+			return
+		}
 		if r.Method == http.MethodDelete && r.URL.Path == "/api/v1/assets/target-ok" {
 			deleteCalls.Add(1)
 			_, _ = io.WriteString(w, `{}`)
@@ -310,7 +315,8 @@ func TestReuploadUnifiedVideoAssetsForTaskDoesNotReturnAfterOneAssetFails(t *tes
 			http.NotFound(w, r)
 			return
 		}
-		body, _ := io.ReadAll(r.Body)
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
 		if strings.Contains(string(body), `"name":"fail"`) {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = io.WriteString(w, `{"error":{"code":"InvalidParameter","message":"rejected"}}`)
@@ -330,6 +336,7 @@ func TestReuploadUnifiedVideoAssetsForTaskDoesNotReturnAfterOneAssetFails(t *tes
 	assert.Nil(t, replacements)
 	require.NotNil(t, materialErr)
 	assert.Equal(t, "InvalidParameter", materialErr.Code)
+	assert.EqualValues(t, 1, getCalls.Load(), "单个素材失败不能中断其它素材的详情确认")
 	assert.Zero(t, deleteCalls.Load(), "目标绑定已持久化，任务失败后保留以供后续任务复用")
 	targetChannel, err := model.GetChannelById(2331, true)
 	require.NoError(t, err)

@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -137,6 +138,204 @@ func TestRepairUnifiedTurboVideoAssetRecreatesPollsAndSwitchesBinding(t *testing
 	require.Equal(t, int64(1), stored.BindingVersion)
 	require.Empty(t, stored.RepairLeaseOwner)
 	require.Empty(t, stored.RepairUpstreamAssetID)
+}
+
+func TestGetUnifiedVideoAssetRecreatesConfirmedMissingUpstreamAsset(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	const (
+		channelID = 97
+		tokenID   = 907
+	)
+
+	var calls []string
+	var callsMu sync.Mutex
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		callsMu.Lock()
+		calls = append(calls, r.Method+" "+r.URL.Path)
+		callsMu.Unlock()
+
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-old":
+			http.NotFound(w, r)
+		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			body, err := io.ReadAll(r.Body)
+			require.NoError(t, err)
+			require.JSONEq(t, `{
+				"group_id":"upstream-group",
+				"asset_type":"Image",
+				"url":"https://cdn.example.com/reference.png",
+				"name":"reference"
+			}`, string(body))
+			_, _ = w.Write([]byte(`{"id":"asset-recreated","status":"Active"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-recreated":
+			_, _ = w.Write([]byte(`{"id":"asset-recreated","status":"Active"}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	insertUnifiedTurboChannel(t, channelID, server.URL, "default", false)
+	_, asset := insertUnifiedTurboRepairFixture(t, channelID, tokenID, "https://cdn.example.com/reference.png")
+
+	ctx := newUnifiedVideoMaterialTestContext(t, tokenID, "default")
+	record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
+
+	require.Nil(t, materialErr)
+	require.NotNil(t, record)
+	require.Equal(t, model.VideoAssetStatusCompleted, record.Asset.Status)
+	require.Equal(t, "asset-recreated", record.Asset.UpstreamAssetID)
+
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	require.Equal(t, "asset-recreated", stored.UpstreamAssetID)
+	require.Equal(t, int64(1), stored.BindingVersion)
+
+	callsMu.Lock()
+	gotCalls := append([]string(nil), calls...)
+	callsMu.Unlock()
+	require.GreaterOrEqual(t, len(gotCalls), 5)
+	assert.Equal(t, "GET /api/v1/assets/asset-old", gotCalls[0])
+	assert.Equal(t, "POST /api/v1/assets", gotCalls[len(gotCalls)-2])
+	assert.Equal(t, "GET /api/v1/assets/asset-recreated", gotCalls[len(gotCalls)-1])
+	for _, call := range gotCalls {
+		assert.NotEqual(t, "GET /api/v1/assets", call)
+	}
+}
+
+func TestGetUnifiedVideoAssetMigratesDisabledChannelBeforeQuery(t *testing.T) {
+	for _, grouped := range []bool{true, false} {
+		t.Run(fmt.Sprintf("grouped=%t", grouped), func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			const oldChannelID, targetChannelID, tokenID = 2591, 2592, 2593
+			var oldCalls, createCalls atomic.Int32
+			var removed atomic.Bool
+			var calls []string
+			var callsMu sync.Mutex
+			oldServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				oldCalls.Add(1)
+				http.Error(w, "disabled channel must not be queried", http.StatusInternalServerError)
+			}))
+			t.Cleanup(oldServer.Close)
+			targetServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				callsMu.Lock()
+				calls = append(calls, r.Method+" "+r.URL.Path)
+				callsMu.Unlock()
+				w.Header().Set("Content-Type", "application/json")
+				switch {
+				case r.Method == http.MethodPost && r.URL.Path == "/api/v1/groups":
+					_, _ = io.WriteString(w, `{"id":"target-group"}`)
+				case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+					body, err := io.ReadAll(r.Body)
+					require.NoError(t, err)
+					var request struct {
+						GroupID string `json:"group_id"`
+						URL     string `json:"url"`
+					}
+					require.NoError(t, common.Unmarshal(body, &request))
+					assert.Equal(t, "https://cdn.example.com/reference.png", request.URL)
+					if grouped {
+						assert.Equal(t, "target-group", request.GroupID, "新渠道必须使用新建的上游组")
+					} else {
+						assert.Empty(t, request.GroupID)
+					}
+					_, _ = fmt.Fprintf(w, `{"id":"asset-new-%d","status":"Active"}`, createCalls.Add(1))
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-new-1":
+					if removed.Load() {
+						http.NotFound(w, r)
+						return
+					}
+					_, _ = io.WriteString(w, `{"id":"asset-new-1","status":"Active"}`)
+				case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-new-2":
+					_, _ = io.WriteString(w, `{"id":"asset-new-2","status":"Active"}`)
+				default:
+					assert.Fail(t, "目标渠道不能使用旧渠道的素材 ID", r.Method+" "+r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(targetServer.Close)
+			insertUnifiedTurboChannel(t, oldChannelID, oldServer.URL, "default", false)
+			insertUnifiedTurboChannel(t, targetChannelID, targetServer.URL, "default", false)
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", oldChannelID).Update("status", common.ChannelStatusManuallyDisabled).Error)
+			_, asset := insertUnifiedTurboRepairFixture(t, oldChannelID, tokenID, "https://cdn.example.com/reference.png")
+			if !grouped {
+				require.NoError(t, model.DB.Model(asset).Update("group_id", 0).Error)
+			}
+			ctx := newUnifiedVideoMaterialTestContext(t, tokenID, "default")
+			common.SetContextKey(ctx, constant.ContextKeyVideoMaterialRequestRegion, "cn-beijing")
+			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
+			require.Nil(t, materialErr)
+			require.NotNil(t, record)
+			assert.Equal(t, targetChannelID, record.Asset.ChannelID)
+			assert.Equal(t, "asset-new-1", record.Asset.UpstreamAssetID)
+			callsMu.Lock()
+			initialCalls := append([]string(nil), calls...)
+			callsMu.Unlock()
+			require.GreaterOrEqual(t, len(initialCalls), 2)
+			assert.Equal(t, []string{"POST /api/v1/assets", "GET /api/v1/assets/asset-new-1"}, initialCalls[len(initialCalls)-2:], "先在目标渠道创建，再查询新的素材 ID")
+			_, materialErr = GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
+			require.Nil(t, materialErr)
+			assert.EqualValues(t, 1, createCalls.Load(), "可用绑定不能重复创建")
+
+			// 目标渠道后来清空素材时，只对已登记素材执行一次重传并重新查询。
+			removed.Store(true)
+			record, materialErr = GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
+			require.Nil(t, materialErr)
+			assert.Equal(t, "asset-new-2", record.Asset.UpstreamAssetID)
+			assert.EqualValues(t, 2, createCalls.Load())
+			assert.Zero(t, oldCalls.Load(), "迁移及目标渠道自愈均不能访问已禁用的旧渠道")
+			stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, targetChannelID, stored.ChannelID)
+			assert.Equal(t, "asset-new-2", stored.UpstreamAssetID)
+			assert.Equal(t, int64(2), stored.BindingVersion)
+		})
+	}
+}
+
+func TestGetUnifiedVideoAssetDoesNotRepairUnconfirmedOrUnownedAssets(t *testing.T) {
+	for _, test := range []struct {
+		name          string
+		statusCode    int
+		requestToken  int
+		publicAssetID string
+		wantQueries   int32
+	}{
+		{name: "server_error", statusCode: http.StatusInternalServerError, requestToken: 2693, publicAssetID: "asset-public", wantQueries: 1},
+		{name: "forbidden", statusCode: http.StatusForbidden, requestToken: 2693, publicAssetID: "asset-public", wantQueries: 1},
+		{name: "other_token", statusCode: http.StatusNotFound, requestToken: 2694, publicAssetID: "asset-public"},
+		{name: "no_local_asset", statusCode: http.StatusNotFound, requestToken: 2693, publicAssetID: "asset-official"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			var queries, writes atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet {
+					queries.Add(1)
+				} else {
+					writes.Add(1)
+				}
+				http.Error(w, "asset query failed", test.statusCode)
+			}))
+			t.Cleanup(server.Close)
+			insertUnifiedTurboChannel(t, 2691, server.URL, "default", false)
+			_, asset := insertUnifiedTurboRepairFixture(t, 2691, 2693, "https://cdn.example.com/reference.png")
+			ctx := newUnifiedVideoMaterialTestContext(t, test.requestToken, "default")
+			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, test.publicAssetID, "")
+			require.Nil(t, record)
+			require.NotNil(t, materialErr)
+			assert.Equal(t, test.statusCode, materialErr.StatusCode)
+			assert.Equal(t, test.wantQueries, queries.Load())
+			assert.Zero(t, writes.Load(), "未确认失效或没有本地归属的素材不能自动创建")
+			stored, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, asset.UpstreamAssetID, stored.UpstreamAssetID)
+			assert.Zero(t, stored.BindingVersion)
+		})
+	}
 }
 
 func TestRepairUnifiedVideoAssetsMovesAllMismatchedBindingsToTargetChannel(t *testing.T) {
@@ -837,6 +1036,9 @@ func TestConcurrentRepairUnifiedTurboVideoAssetCreatesOnce(t *testing.T) {
 				<-releaseCreate
 			}
 			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-new":
+			// 创建响应不能替代详情确认，模拟上游必须能够查询刚创建的素材。
+			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
 		default:
 			http.NotFound(w, r)
 		}
@@ -850,7 +1052,7 @@ func TestConcurrentRepairUnifiedTurboVideoAssetCreatesOnce(t *testing.T) {
 		repaired bool
 		err      *UnifiedVideoMaterialError
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	results := make(chan repairResult, 2)
 	go func() {

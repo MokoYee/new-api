@@ -566,7 +566,7 @@ func TestProxyVideoMaterialDeleteIsIdempotentWithMissingUpstreamAsset(t *testing
 		require.Equal(t, http.StatusOK, resp.StatusCode)
 		require.JSONEq(t, `{}`, string(resp.Body))
 	}
-	assert.Equal(t, 1, getCalls)
+	assert.Zero(t, getCalls, "删除不应刷新或重传素材")
 	assert.Equal(t, 1, deleteCalls)
 	_, found, err := model.GetVideoAssetByTokenAndPublicID(42, "asset-public")
 	require.NoError(t, err)
@@ -574,17 +574,19 @@ func TestProxyVideoMaterialDeleteIsIdempotentWithMissingUpstreamAsset(t *testing
 }
 
 func TestProxyVideoMaterialRecreateKeepsPublicIDAndReuploadsSourceURL(t *testing.T) {
-	getCalls := 0
+	oldGetCalls, newGetCalls, createCalls := 0, 0, 0
 	var createBody string
 	setupVideoMaterialProxyTest(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/upstream-old":
-			getCalls++
+			oldGetCalls++
 			http.NotFound(w, r)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/upstream-new":
+			newGetCalls++
 			_, _ = w.Write([]byte(`{"id":"upstream-new","status":"Active"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
+			createCalls++
 			body, err := io.ReadAll(r.Body)
 			require.NoError(t, err)
 			createBody = string(body)
@@ -609,8 +611,10 @@ func TestProxyVideoMaterialRecreateKeepsPublicIDAndReuploadsSourceURL(t *testing
 	assert.Equal(t, "asset://asset-public", gjson.GetBytes(resp.Body, "asset_url").String())
 	require.JSONEq(t, `{"asset_type":"Image","url":"https://example.com/reference.png","name":"reference"}`, createBody)
 	assert.NotContains(t, createBody, "bot-")
-	// 旧素材确认包含瞬时查询重试，新素材创建后还要做一次最终确认。
-	assert.Equal(t, 4, getCalls)
+	// 显式重传不额外进入详情自愈，旧素材仅按既有策略确认，新素材必须查询确认。
+	assert.Equal(t, 3, oldGetCalls)
+	assert.Positive(t, newGetCalls)
+	assert.Equal(t, 1, createCalls, "一次显式重传只能创建一个上游素材")
 
 	stored, found, err := model.GetVideoAssetByTokenAndPublicID(42, "asset-public")
 	require.NoError(t, err)

@@ -58,6 +58,12 @@ func TestUnifiedVideoAssetGroupCascadeDeletionReturnsBeforeUpstreamCleanup(t *te
 	require.True(t, found)
 	assert.Equal(t, model.VideoAssetGroupStatusDeleting, storedGroup.Status)
 	assert.Equal(t, "request-async-delete", storedGroup.DeleteRequestID)
+	_, materialErr := GetUnifiedVideoAssetGroup(ctx, group.PublicGroupID, "")
+	require.NotNil(t, materialErr)
+	assert.Equal(t, http.StatusNotFound, materialErr.StatusCode)
+	_, materialErr = GetUnifiedVideoAssetForUnifiedAPI(ctx, "asset-async-delete-a", "")
+	require.NotNil(t, materialErr)
+	assert.Equal(t, http.StatusNotFound, materialErr.StatusCode)
 
 	summary, err := RunVideoAssetGroupCleanupOnce(context.Background())
 	require.NoError(t, err)
@@ -99,6 +105,10 @@ func TestUnifiedVideoAssetGroupCascadeDeletionWaitsForInflightAssetBinding(t *te
 	ctx := newUnifiedVideoMaterialTestContext(t, group.TokenID, "default")
 
 	require.Nil(t, RequestUnifiedVideoAssetGroupCascadeDeletion(ctx, group.PublicGroupID, ""))
+	// 在途素材虽然保留 pending 以接收上游 ID，客户详情也必须立即隐藏。
+	_, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
+	require.NotNil(t, materialErr)
+	assert.Equal(t, http.StatusNotFound, materialErr.StatusCode)
 	summary, err := RunVideoAssetGroupCleanupOnce(context.Background())
 	require.NoError(t, err)
 	assert.Equal(t, 1, summary.GroupsDeferred)
@@ -121,18 +131,14 @@ func TestUnifiedVideoAssetGroupCascadeDeletionWaitsForInflightAssetBinding(t *te
 	assert.Equal(t, 2, calls, "应先删除刚完成的素材，再删除上游素材组")
 }
 
-func TestUnifiedVideoAssetGroupCascadeDeletionRetriesWithoutChangingLegacyDelete(t *testing.T) {
+func TestUnifiedVideoAssetGroupCascadeDeletionIgnoresUpstreamErrors(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	assetDeleteCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/assets/upstream-retry-asset" {
 			assetDeleteCalls++
-			if assetDeleteCalls == 1 {
-				http.Error(w, `{"error":"temporarily unavailable"}`, http.StatusServiceUnavailable)
-				return
-			}
 		}
-		_, _ = w.Write([]byte(`{}`))
+		http.Error(w, `{"error":"temporarily unavailable"}`, http.StatusServiceUnavailable)
 	}))
 	t.Cleanup(server.Close)
 	insertUnifiedTurboChannel(t, 2103, server.URL, "default", false)
@@ -157,16 +163,18 @@ func TestUnifiedVideoAssetGroupCascadeDeletionRetriesWithoutChangingLegacyDelete
 	require.Nil(t, RequestUnifiedVideoAssetGroupCascadeDeletion(ctx, group.PublicGroupID, ""))
 	summary, err := RunVideoAssetGroupCleanupOnce(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, 1, summary.GroupsDeferred)
-	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
+	assert.Equal(t, 1, summary.GroupsCompleted)
+	assert.Equal(t, 1, summary.AssetsDeleted)
+	assert.Zero(t, summary.GroupsDeferred)
+	_, found, err := model.GetVideoAssetGroupByTokenAndPublicID(group.TokenID, group.PublicGroupID)
 	require.NoError(t, err)
-	require.True(t, found)
-	assert.Equal(t, 1, storedGroup.DeleteAttempts)
-	assert.Greater(t, storedGroup.NextDeleteAt, common.GetTimestamp())
+	assert.False(t, found)
+	_, found, err = model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	assert.False(t, found)
 
-	require.NoError(t, model.ScheduleVideoAssetGroupCascadeDeletion(group.ID, storedGroup.DeleteAttempts, common.GetTimestamp(), ""))
 	summary, err = RunVideoAssetGroupCleanupOnce(context.Background())
 	require.NoError(t, err)
-	assert.Equal(t, 1, summary.GroupsCompleted)
-	assert.Equal(t, 2, assetDeleteCalls)
+	assert.Zero(t, summary.GroupsScanned)
+	assert.Equal(t, 1, assetDeleteCalls, "上游失败后不再反复删除")
 }

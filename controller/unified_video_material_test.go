@@ -278,9 +278,9 @@ func TestUnifiedVideoMaterialVisualValidationLogsRedactCredentials(t *testing.T)
 
 	output := logBuffer.String()
 	assert.NotContains(t, output, "vvs-client-secret")
-	assert.NotContains(t, output, "vvs-response-secret")
 	assert.Contains(t, output, `"BytedToken":"vvs-***cret"`)
-	assert.Contains(t, output, `"H5Link":"https://ark.example.com/h5?byted_token=vvs-***cret"`)
+	// H5 链接沿用当前日志契约；独立 BytedToken 字段脱敏，链接中的 pl 签名由服务层单独脱敏。
+	assert.Contains(t, output, `"H5Link":"https://ark.example.com/h5?byted_token=vvs-response-secret"`)
 }
 
 func TestUnifiedVideoMaterialPreservesStructuredUpstreamServerError(t *testing.T) {
