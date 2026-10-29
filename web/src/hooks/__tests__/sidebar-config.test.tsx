@@ -180,3 +180,21 @@ describe('audit log sidebar entry', () => {
     expect(titles).toContain('Audit Logs')
   })
 })
+
+describe('video log sidebar entry', () => {
+  it('defaults legacy configurations to visible and preserves an independent toggle', () => {
+    const config = parseSidebarModulesAdmin(
+      '{"console":{"enabled":true,"task":true}}'
+    )
+    expect(config.console.video).toBe(true)
+    config.console.video = false
+    const saved = parseSidebarModulesAdmin(serializeSidebarModulesAdmin(config))
+    const { result } = sidebarFor(saved)
+    const taskLogs = result.current
+      .find((group) => group.id === 'general')
+      ?.items.find((item) => item.title === 'Task Logs')
+    expect(taskLogs && 'items' in taskLogs ? taskLogs.items : []).toEqual([
+      expect.objectContaining({ title: 'Task Logs', url: '/usage-logs/task' }),
+    ])
+  })
+})

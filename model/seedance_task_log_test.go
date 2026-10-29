@@ -117,6 +117,30 @@ func TestSeedanceTaskQueryFiltersVideoType(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	assert.Equal(t, "wan-filter", items[0].TaskID)
+
+	// 旧版本没有 type 列，升级后历史行的值可能为 NULL，不能只按空字符串兼容。
+	require.NoError(t, db.Model(&SeedanceTaskLog{}).Where("1 = 1").Update("type", nil).Error)
+	for _, test := range []struct {
+		name      string
+		videoType string
+		wantID    string
+	}{
+		{name: "all legacy rows", wantID: "seedance-filter"},
+		{name: "legacy Seedance", videoType: VideoTaskTypeSeedance, wantID: "seedance-filter"},
+		{name: "legacy Wan", videoType: VideoTaskTypeWan, wantID: "wan-filter"},
+		{name: "legacy MiniMax", videoType: VideoTaskTypeMiniMax, wantID: "minimax-filter"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			legacyItems, queryErr := GetSeedanceTaskLogs(0, 20, SeedanceTaskQueryParams{Type: test.videoType})
+			require.NoError(t, queryErr)
+			if test.videoType == "" {
+				require.Len(t, legacyItems, 3)
+			} else {
+				require.Len(t, legacyItems, 1)
+			}
+			assert.Equal(t, test.wantID, legacyItems[0].TaskID)
+		})
+	}
 }
 
 func intPointer(value int) *int {

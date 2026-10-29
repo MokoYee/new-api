@@ -149,18 +149,18 @@ func IsVideoTaskPlatform(platform constant.TaskPlatform) bool {
 
 func seedanceTaskLogQuery(params SeedanceTaskQueryParams) *gorm.DB {
 	query := DB.Model(&VideoTaskLog{}).Where(
-		"(type IN ? OR (type = ? AND (platform IN ? OR LOWER(model_name) LIKE ? OR LOWER(model_name) LIKE ? OR platform IN ?)))",
+		"(type IN ? OR (COALESCE(type, '') = ? AND (platform IN ? OR LOWER(model_name) LIKE ? OR LOWER(model_name) LIKE ? OR platform IN ?)))",
 		[]string{VideoTaskTypeSeedance, VideoTaskTypeWan, VideoTaskTypeMiniMax}, "", seedanceTaskPlatforms, "wan%", "%minimax%",
 		[]string{"aihub", "hailuo", strconv.Itoa(constant.ChannelTypeMiniMax)},
 	)
 	if params.Type != "" {
 		switch params.Type {
 		case VideoTaskTypeSeedance:
-			query = query.Where("type = ? OR (type = '' AND platform IN ?)", VideoTaskTypeSeedance, seedanceTaskPlatforms)
+			query = query.Where("type = ? OR (COALESCE(type, '') = '' AND platform IN ?)", VideoTaskTypeSeedance, seedanceTaskPlatforms)
 		case VideoTaskTypeWan:
-			query = query.Where("type = ? OR (type = '' AND LOWER(model_name) LIKE ?)", VideoTaskTypeWan, "wan%")
+			query = query.Where("type = ? OR (COALESCE(type, '') = '' AND LOWER(model_name) LIKE ?)", VideoTaskTypeWan, "wan%")
 		case VideoTaskTypeMiniMax:
-			query = query.Where("type = ? OR (type = '' AND (LOWER(model_name) LIKE ? OR platform IN ?))", VideoTaskTypeMiniMax, "%minimax%", []string{"aihub", "hailuo", strconv.Itoa(constant.ChannelTypeMiniMax)})
+			query = query.Where("type = ? OR (COALESCE(type, '') = '' AND (LOWER(model_name) LIKE ? OR platform IN ?))", VideoTaskTypeMiniMax, "%minimax%", []string{"aihub", "hailuo", strconv.Itoa(constant.ChannelTypeMiniMax)})
 		default:
 			query = query.Where("1 = 0")
 		}

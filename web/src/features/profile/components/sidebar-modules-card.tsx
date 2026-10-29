@@ -109,6 +109,11 @@ export function SidebarModulesCard() {
           title: t('Task Logs'),
           description: t('System task records'),
         },
+        {
+          key: 'video',
+          title: t('Video Logs'),
+          description: t('Video task records'),
+        },
       ],
     },
     {

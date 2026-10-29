@@ -16,7 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { getCoreRowModel, useReactTable, flexRender } from '@tanstack/react-table'
+import {
+  getCoreRowModel,
+  useReactTable,
+  flexRender,
+} from '@tanstack/react-table'
 import { render, screen } from '@testing-library/react'
 import { expect, test } from 'vitest'
 
@@ -25,43 +29,148 @@ import { useSeedanceLogsColumns } from '../columns/seedance-logs-columns'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
 const baseLog: SeedanceTaskLog = {
-  id: 1, user_id: 1, token_id: 1, token_name: 'customer', group: 'default',
-  submit_time: 100, task_id: 'cgt-public', model: 'customer-seedance',
-  status: 'SUCCESS', resolution: '720p', duration: 5, input_has_video: false,
-  group_ratio: 0.8, pre_consumed_quota: 2000000, actual_quota: 1000000,
-  quota_delta: -1000000, completion_tokens: 108900, total_tokens: 108900,
+  id: 1,
+  user_id: 1,
+  token_id: 1,
+  token_name: 'customer',
+  group: 'default',
+  submit_time: 100,
+  task_id: 'cgt-public',
+  model: 'customer-seedance',
+  status: 'SUCCESS',
+  resolution: '720p',
+  duration: 5,
+  input_has_video: false,
+  group_ratio: 0.8,
+  pre_consumed_quota: 2000000,
+  actual_quota: 1000000,
+  quota_delta: -1000000,
+  completion_tokens: 108900,
+  total_tokens: 108900,
 }
 
 function BillingCells(props: { log: SeedanceTaskLog }) {
   const table = useReactTable({
-    data: [props.log], columns: useSeedanceLogsColumns(false, false),
+    data: [props.log],
+    columns: useSeedanceLogsColumns(false, false),
     getCoreRowModel: getCoreRowModel(),
   })
-  return <>{table.getRowModel().rows[0].getVisibleCells()
-    .filter(cell => ['model_price', 'cost', 'discount', 'tokens'].includes(cell.column.id))
-    .map(cell => <div key={cell.column.id} role='group' aria-label={cell.column.id}>
-      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-    </div>)}</>
+  return (
+    <>
+      {table
+        .getRowModel()
+        .rows[0].getVisibleCells()
+        .filter((cell) =>
+          ['model_price', 'cost', 'discount', 'tokens'].includes(cell.column.id)
+        )
+        .map((cell) => (
+          <div key={cell.column.id} role='group' aria-label={cell.column.id}>
+            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+          </div>
+        ))}
+    </>
+  )
 }
 
 test.each([
-  { name: 'legacy conditional tokens', expr: 'c <= 200000 ? tier("standard", c * 46) : c > 200000 ? tier("long", c * 60) : p * 0 + c * 0', tier: 'standard', price: '$46' },
-  { name: 'video input matrix', expr: 'param("input_has_video") == true ? tier("with_video", c * 28) : tier("without_video", c * 46)', tier: 'without_video', price: '$46' },
-  { name: 'per second pricing', expr: 'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.08)) : tier("other", fixed(param("duration") * 0.16))', tier: '720p', price: '$0.08/s' },
-])('$name preserves stored amounts, discount and tokens', ({ expr, tier, price }) => {
-  render(<UsageLogsProvider><BillingCells log={{ ...baseLog, expr_b64: btoa(expr), matched_tier: tier }} /></UsageLogsProvider>)
-  expect(screen.getByRole('group', { name: 'model_price' })).toHaveTextContent(price)
-  expect(screen.getByRole('group', { name: 'cost' })).toHaveTextContent('Reserved: $4')
-  expect(screen.getByRole('group', { name: 'cost' })).toHaveTextContent('Actual Charge: $2')
-  expect(screen.getByRole('group', { name: 'cost' })).toHaveTextContent('Settlement Difference: -$2')
-  expect(screen.getByRole('group', { name: 'discount' })).toHaveTextContent('0.80x')
-  expect(screen.getByRole('group', { name: 'tokens' })).toHaveTextContent('108900')
-})
+  {
+    name: 'legacy conditional tokens',
+    expr: 'c <= 200000 ? tier("standard", c * 46) : c > 200000 ? tier("long", c * 60) : p * 0 + c * 0',
+    tier: 'standard',
+    price: '$46',
+  },
+  {
+    name: 'video input matrix',
+    expr: 'param("input_has_video") == true ? tier("with_video", c * 28) : tier("without_video", c * 46)',
+    tier: 'without_video',
+    price: '$46',
+  },
+  {
+    name: 'per second pricing',
+    expr: 'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.08)) : tier("other", fixed(param("duration") * 0.16))',
+    tier: '720p',
+    price: '$0.08/s',
+  },
+])(
+  '$name preserves stored amounts, discount and tokens',
+  ({ expr, tier, price }) => {
+    render(
+      <UsageLogsProvider>
+        <BillingCells
+          log={{ ...baseLog, expr_b64: btoa(expr), matched_tier: tier }}
+        />
+      </UsageLogsProvider>
+    )
+    expect(
+      screen.getByRole('group', { name: 'model_price' })
+    ).toHaveTextContent(price)
+    expect(screen.getByRole('group', { name: 'cost' })).toHaveTextContent(
+      'Reserved: $4'
+    )
+    expect(screen.getByRole('group', { name: 'cost' })).toHaveTextContent(
+      'Actual Charge: $2'
+    )
+    expect(screen.getByRole('group', { name: 'cost' })).toHaveTextContent(
+      'Settlement Difference: -$2'
+    )
+    expect(screen.getByRole('group', { name: 'discount' })).toHaveTextContent(
+      '0.80x'
+    )
+    expect(screen.getByRole('group', { name: 'tokens' })).toHaveTextContent(
+      '108900'
+    )
+  }
+)
 
 test('failed and refunded tasks do not show a successful charge', () => {
-  render(<UsageLogsProvider><BillingCells log={{ ...baseLog, status: 'FAILURE', actual_quota: 0, quota_delta: -2000000 }} /></UsageLogsProvider>)
+  render(
+    <UsageLogsProvider>
+      <BillingCells
+        log={{
+          ...baseLog,
+          status: 'FAILURE',
+          actual_quota: 0,
+          quota_delta: -2000000,
+        }}
+      />
+    </UsageLogsProvider>
+  )
   const cost = screen.getByRole('group', { name: 'cost' })
   expect(cost).toHaveTextContent('Reserved: $4')
   expect(cost).toHaveTextContent('Settlement Difference: -$4')
   expect(cost).not.toHaveTextContent('Actual Charge')
+})
+
+test.each([
+  {
+    name: 'Wan uses duration usage when tokens are unavailable',
+    log: {
+      type: 'wan',
+      total_tokens: 0,
+      usage_total_seconds: 6,
+      usage_output_seconds: 6,
+    },
+    expected: 'Total 6s · Output 6s',
+  },
+  {
+    name: 'MiniMax uses input and output usage when tokens are unavailable',
+    log: {
+      type: 'minimax',
+      total_tokens: 0,
+      usage_input_seconds: 3,
+      usage_output_seconds: 4,
+      usage_input_images: 4,
+      usage_input_audio_seconds: 12,
+    },
+    expected: 'Input 3s · Output 4s · 4 Images · Audio 12s',
+  },
+])('$name', ({ log, expected }) => {
+  render(
+    <UsageLogsProvider>
+      <BillingCells log={{ ...baseLog, ...log }} />
+    </UsageLogsProvider>
+  )
+  expect(screen.getByRole('group', { name: 'tokens' })).toHaveTextContent(
+    expected
+  )
 })

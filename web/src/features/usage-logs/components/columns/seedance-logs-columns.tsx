@@ -343,7 +343,13 @@ export function useSeedanceLogsColumns(
           wan: t('Wan'),
           minimax: t('MiniMax'),
         }
-        return <StatusBadge label={labels[row.original.type || ''] || '-'} size='sm' copyable={false} />
+        return (
+          <StatusBadge
+            label={labels[row.original.type || ''] || '-'}
+            size='sm'
+            copyable={false}
+          />
+        )
       },
       size: 120,
       maxSize: 140,
@@ -407,17 +413,39 @@ export function useSeedanceLogsColumns(
     },
     {
       id: 'tokens',
-      header: t('Token Count'),
+      header: t('Token Count / Usage'),
       accessorFn: (row) => row.total_tokens,
-      cell: ({ row }) => (
-        <span className='font-mono tabular-nums'>
-          {row.original.total_tokens > 0
-            ? row.original.total_tokens.toString()
-            : '-'}
-        </span>
-      ),
-      size: 100,
-      maxSize: 130,
+      cell: ({ row }) => {
+        const log = row.original
+        if (log.type === 'seedance' || log.total_tokens > 0) {
+          return (
+            <span className='font-mono tabular-nums'>
+              {log.total_tokens > 0 ? log.total_tokens.toString() : '-'}
+            </span>
+          )
+        }
+        const parts: string[] = []
+        if (log.usage_total_seconds != null)
+          parts.push(`${t('Total')} ${log.usage_total_seconds}s`)
+        if (log.usage_input_seconds != null && log.usage_input_seconds > 0)
+          parts.push(`${t('Input')} ${log.usage_input_seconds}s`)
+        if (log.usage_output_seconds != null)
+          parts.push(`${t('Output')} ${log.usage_output_seconds}s`)
+        if (log.usage_input_images != null && log.usage_input_images > 0)
+          parts.push(`${log.usage_input_images} ${t('Images')}`)
+        if (
+          log.usage_input_audio_seconds != null &&
+          log.usage_input_audio_seconds > 0
+        )
+          parts.push(`${t('Audio')} ${log.usage_input_audio_seconds}s`)
+        return parts.length > 0 ? (
+          <span className='text-xs tabular-nums'>{parts.join(' · ')}</span>
+        ) : (
+          <span className='text-muted-foreground/60'>-</span>
+        )
+      },
+      size: 170,
+      maxSize: 260,
     },
     {
       id: 'duration',
@@ -439,22 +467,6 @@ export function useSeedanceLogsColumns(
       },
       size: 100,
       maxSize: 120,
-    },
-    {
-      id: 'usage',
-      header: t('Video Usage'),
-      cell: ({ row }) => {
-        const log = row.original
-        const parts: string[] = []
-        if (log.usage_total_seconds != null) parts.push(`${t('Total')} ${log.usage_total_seconds}s`)
-        if (log.usage_input_seconds != null && log.usage_input_seconds > 0) parts.push(`${t('Input')} ${log.usage_input_seconds}s`)
-        if (log.usage_output_seconds != null) parts.push(`${t('Output')} ${log.usage_output_seconds}s`)
-        if (log.usage_input_images != null && log.usage_input_images > 0) parts.push(`${log.usage_input_images} ${t('Images')}`)
-        if (log.usage_input_audio_seconds != null && log.usage_input_audio_seconds > 0) parts.push(`${t('Audio')} ${log.usage_input_audio_seconds}s`)
-        return parts.length > 0 ? <span className='text-xs tabular-nums'>{parts.join(' · ')}</span> : <span className='text-muted-foreground/60'>-</span>
-      },
-      size: 170,
-      maxSize: 220,
     }
   )
   return columns

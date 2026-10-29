@@ -50,6 +50,7 @@ const DEFAULT_SIDEBAR_MODULES: SidebarModulesAdminConfig = {
     audit: true,
     midjourney: true,
     task: true,
+    video: true,
   },
   personal: {
     enabled: true,
@@ -108,6 +109,7 @@ const URL_TO_CONFIG_MAP: Record<string, { section: string; module: string }> = {
   '/usage-logs/statistics': { section: 'console', module: 'log' },
   '/usage-logs/drawing': { section: 'console', module: 'midjourney' },
   '/usage-logs/task': { section: 'console', module: 'task' },
+  '/usage-logs/video': { section: 'console', module: 'video' },
   '/usage-logs/audit': { section: 'console', module: 'audit' },
   '/usage-logs/material': { section: 'console', module: 'task' },
   '/wallet': { section: 'personal', module: 'topup' },
@@ -229,7 +231,9 @@ function isNavItemVisible(
   if ('items' in item && item.items) {
     // If has sub-items, show this collapsible item if at least one sub-item is visible
     return item.items.some((subItem) =>
-      isModuleEnabled(subItem.url as string, adminConfig, userConfig)
+      (subItem.configUrls ?? [subItem.url]).some((url) =>
+        isModuleEnabled(url as string, adminConfig, userConfig)
+      )
     )
   }
 
@@ -249,7 +253,9 @@ function filterNavItems(
       // If collapsible item, also filter its sub-items
       if ('items' in item && item.items) {
         const filteredSubItems = item.items.filter((subItem) =>
-          isModuleEnabled(subItem.url as string, adminConfig, userConfig)
+          (subItem.configUrls ?? [subItem.url]).some((url) =>
+            isModuleEnabled(url as string, adminConfig, userConfig)
+          )
         )
 
         return {

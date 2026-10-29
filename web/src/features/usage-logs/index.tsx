@@ -44,8 +44,8 @@ import {
 import type { LogCategory } from './types'
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
-const TASK_LOG_SECTIONS = ['drawing', 'task', 'video'] as const
-const ADMIN_TASK_LOG_SECTIONS = ['drawing', 'task', 'video', 'material'] as const
+const TASK_LOG_SECTIONS = ['drawing', 'task'] as const
+const ADMIN_TASK_LOG_SECTIONS = ['drawing', 'task', 'material'] as const
 
 const SECTION_META: Record<UsageLogsSectionId, { titleKey: string }> = {
   common: {
@@ -145,33 +145,40 @@ function UsageLogsContent() {
         <SectionPageLayout.Title>
           {t(pageMeta.titleKey)}
         </SectionPageLayout.Title>
-        {canManageScope && activeCategory !== 'statistics' && activeCategory !== 'material' && (
-          <SectionPageLayout.Actions>
-            {canManageScope && (
-              <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
-                <TabsList>
-                  <TabsTrigger value={isAgent ? 'managed' : 'all'}>
-                    {t('All')}
-                  </TabsTrigger>
-                  <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
-                </TabsList>
-              </Tabs>
-            )}
-          </SectionPageLayout.Actions>
-        )}
+        {canManageScope &&
+          activeCategory !== 'statistics' &&
+          activeCategory !== 'material' && (
+            <SectionPageLayout.Actions>
+              {canManageScope && (
+                <Tabs value={viewScope} onValueChange={handleViewScopeChange}>
+                  <TabsList>
+                    <TabsTrigger value={isAgent ? 'managed' : 'all'}>
+                      {t('All')}
+                    </TabsTrigger>
+                    <TabsTrigger value='self'>{t('Only Mine')}</TabsTrigger>
+                  </TabsList>
+                </Tabs>
+              )}
+            </SectionPageLayout.Actions>
+          )}
         <SectionPageLayout.Content>
           <div className='flex h-full min-h-0 flex-col gap-4'>
-            {visibleSections.length > 1 && activeCategory !== 'common' && activeCategory !== 'statistics' && (
-              <Tabs value={activeCategory} onValueChange={handleSectionChange}>
-                <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
-                  {visibleSections.map((section) => (
-                    <TabsTrigger key={section} value={section}>
-                      {t(SECTION_META[section].titleKey)}
-                    </TabsTrigger>
-                  ))}
-                </TabsList>
-              </Tabs>
-            )}
+            {visibleSections.length > 1 &&
+              activeCategory !== 'common' &&
+              activeCategory !== 'statistics' && (
+                <Tabs
+                  value={activeCategory}
+                  onValueChange={handleSectionChange}
+                >
+                  <TabsList className='max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto'>
+                    {visibleSections.map((section) => (
+                      <TabsTrigger key={section} value={section}>
+                        {t(SECTION_META[section].titleKey)}
+                      </TabsTrigger>
+                    ))}
+                  </TabsList>
+                </Tabs>
+              )}
             <div className='min-h-0 flex-1'>{content}</div>
           </div>
         </SectionPageLayout.Content>

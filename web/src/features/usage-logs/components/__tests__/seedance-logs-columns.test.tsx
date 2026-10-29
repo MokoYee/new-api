@@ -149,6 +149,7 @@ test('builds task-level billing columns without a separate upstream task ID colu
   assert.equal(columnIds.includes('token_name'), true)
   assert.equal(columnIds.includes('group'), false)
   assert.equal(columnIds.includes('discount'), true)
+  assert.equal(columnIds.includes('usage'), false)
   assert.equal(columnIds[0], 'submit_time')
   assert.equal(modelColumnSize, undefined)
   assert.equal(modelColumnMaxSize, undefined)
