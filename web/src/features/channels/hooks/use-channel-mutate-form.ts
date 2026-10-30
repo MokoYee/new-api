@@ -36,7 +36,7 @@ import {
   transformFormDataToUpdatePayload,
   type ChannelFormValues,
 } from '../lib'
-import type { Channel } from '../types'
+import type { Channel, ChannelUpdatePayload } from '../types'
 
 type UseChannelMutateFormParams = {
   currentRow?: Channel | null
@@ -48,6 +48,9 @@ type UseChannelMutateFormParams = {
 const SENSITIVE_UPDATE_FIELDS = [
   'type',
   'key',
+  'video_api_key',
+  'material_access_key',
+  'material_secret_key',
   'base_url',
   'openai_organization',
   'param_override',
@@ -55,7 +58,7 @@ const SENSITIVE_UPDATE_FIELDS = [
   'setting',
   'settings',
   'other',
-] satisfies (keyof Channel)[]
+] satisfies (keyof ChannelUpdatePayload)[]
 
 export function useChannelMutateForm(props: UseChannelMutateFormParams) {
   const { t } = useTranslation()
@@ -73,9 +76,6 @@ export function useChannelMutateForm(props: UseChannelMutateFormParams) {
           data,
           props.currentRow.id
         )
-        if (!data.key?.trim()) {
-          delete payload.key
-        }
         if (!canEditSensitive) {
           for (const field of SENSITIVE_UPDATE_FIELDS) {
             delete payload[field]

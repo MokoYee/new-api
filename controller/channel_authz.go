@@ -16,6 +16,13 @@ func channelHasSensitiveChanges(channel *PatchChannel, origin *model.Channel, re
 	if _, ok := requestData["key"]; ok && channel.Key != "" && channel.Key != origin.Key {
 		return true
 	}
+	if channel.Key != origin.Key {
+		for _, field := range []string{"video_api_key", "material_access_key", "material_secret_key"} {
+			if _, ok := requestData[field]; ok {
+				return true
+			}
+		}
+	}
 	if _, ok := requestData["base_url"]; ok && !equalStringPtr(channel.BaseURL, origin.BaseURL) {
 		return true
 	}
@@ -104,6 +111,9 @@ func videoMaterialSettingHasSensitiveChanges(channel *PatchChannel, origin *mode
 var channelSensitiveFields = map[string]struct{}{
 	"type":                {},
 	"key":                 {},
+	"video_api_key":       {},
+	"material_access_key": {},
+	"material_secret_key": {},
 	"base_url":            {},
 	"openai_organization": {},
 	"header_override":     {},

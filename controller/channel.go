@@ -1108,8 +1108,11 @@ func DeleteChannelBatch(c *gin.Context) {
 
 type PatchChannel struct {
 	model.Channel
-	MultiKeyMode *string `json:"multi_key_mode"`
-	KeyMode      *string `json:"key_mode"` // 多key模式下密钥覆盖或者追加
+	MultiKeyMode      *string `json:"multi_key_mode"`
+	KeyMode           *string `json:"key_mode"` // 多key模式下密钥覆盖或者追加
+	VideoAPIKey       *string `json:"video_api_key"`
+	MaterialAccessKey *string `json:"material_access_key"`
+	MaterialSecretKey *string `json:"material_secret_key"`
 }
 
 type ChannelStatusRequest struct {
@@ -1176,6 +1179,43 @@ func UpdateChannel(c *gin.Context) {
 		// 渠道列表的优先级、权重等内联编辑只提交变更字段。
 		// 继承原类型，避免把未提交的 int 零值误判为渠道类型切换。
 		channel.Type = originChannel.Type
+	}
+	_, videoKeyProvided := requestData["video_api_key"]
+	_, materialAccessKeyProvided := requestData["material_access_key"]
+	_, materialSecretKeyProvided := requestData["material_secret_key"]
+	if videoKeyProvided || materialAccessKeyProvided || materialSecretKeyProvided {
+		if channel.Type != constant.ChannelTypeBytePlusDance {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "逐项凭证仅支持 Ark Seedance 渠道"})
+			return
+		}
+		if strings.TrimSpace(channel.Key) != "" {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "不能同时提交完整渠道密钥和逐项凭证"})
+			return
+		}
+		var credentials byteplusdancepkg.Credentials
+		if originChannel.Type == constant.ChannelTypeBytePlusDance {
+			var parseErr error
+			credentials, parseErr = byteplusdancepkg.ParseCredentials(originChannel.Key)
+			if parseErr != nil {
+				c.JSON(http.StatusOK, gin.H{"success": false, "message": "现有 Ark Seedance 凭证格式错误，请完整更换渠道密钥"})
+				return
+			}
+		}
+		// 留空代表保留原项；凭证仅在服务端合并，避免把旧密钥交给浏览器。
+		if channel.VideoAPIKey != nil && strings.TrimSpace(*channel.VideoAPIKey) != "" {
+			credentials.VideoAPIKey = strings.TrimSpace(*channel.VideoAPIKey)
+		}
+		if channel.MaterialAccessKey != nil && strings.TrimSpace(*channel.MaterialAccessKey) != "" {
+			credentials.MaterialAccessKey = strings.TrimSpace(*channel.MaterialAccessKey)
+		}
+		if channel.MaterialSecretKey != nil && strings.TrimSpace(*channel.MaterialSecretKey) != "" {
+			credentials.MaterialSecretKey = strings.TrimSpace(*channel.MaterialSecretKey)
+		}
+		if credentials.VideoAPIKey == "" || credentials.MaterialAccessKey == "" || credentials.MaterialSecretKey == "" {
+			c.JSON(http.StatusOK, gin.H{"success": false, "message": "切换为 Ark Seedance 渠道时必须同时填写三项凭证"})
+			return
+		}
+		channel.Key = strings.Join([]string{credentials.VideoAPIKey, credentials.MaterialAccessKey, credentials.MaterialSecretKey}, "|")
 	}
 	if channel.Type == constant.ChannelTypeAIPing {
 		if _, provided := requestData["base_url"]; provided {

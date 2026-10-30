@@ -75,6 +75,12 @@ export const channelSchema = z.object({
 
 export type Channel = z.infer<typeof channelSchema>
 
+export type ChannelUpdatePayload = Partial<Channel> & {
+  video_api_key?: string
+  material_access_key?: string
+  material_secret_key?: string
+}
+
 // ============================================================================
 // Channel Settings Types
 // ============================================================================

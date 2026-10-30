@@ -28,7 +28,7 @@ import {
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../constants'
-import type { Channel } from '../types'
+import type { Channel, ChannelUpdatePayload } from '../types'
 import {
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   advancedCustomConfigUsesRelativeUpstreamPath,
@@ -556,31 +556,6 @@ export const channelFormSchema = z
     }
 
     if (data.type === 10023) {
-      const credentialFields = [
-        data.key?.trim(),
-        data.material_access_key?.trim(),
-        data.material_secret_key?.trim(),
-      ]
-      const providedCount = credentialFields.filter(Boolean).length
-      if (providedCount > 0 && providedCount < credentialFields.length) {
-        if (!credentialFields[0]) {
-          addRequiredIssue(ctx, 'key', 'Video API Key is required')
-        }
-        if (!credentialFields[1]) {
-          addRequiredIssue(
-            ctx,
-            'material_access_key',
-            'Material AccessKey is required'
-          )
-        }
-        if (!credentialFields[2]) {
-          addRequiredIssue(
-            ctx,
-            'material_secret_key',
-            'Material SecretKey is required'
-          )
-        }
-      }
       if (data.multi_key_mode && data.multi_key_mode !== 'single') {
         addRequiredIssue(
           ctx,
@@ -1347,12 +1322,12 @@ export function transformFormDataToCreatePayload(formData: ChannelFormValues): {
 export function transformFormDataToUpdatePayload(
   formData: ChannelFormValues,
   channelId: number
-): Partial<Channel> {
+): ChannelUpdatePayload {
   const normalizedStatusCodeMapping = normalizeStatusCodeMapping(
     formData.status_code_mapping
   )
 
-  const payload: Partial<Channel> = {
+  const payload: ChannelUpdatePayload = {
     id: channelId,
     name: formData.name,
     type: formData.type,
@@ -1381,12 +1356,14 @@ export function transformFormDataToUpdatePayload(
       payload.key = `${formData.key.trim()}|${formData.api_secret.trim()}`
     }
   } else if (formData.type === 10023) {
-    if (
-      formData.key?.trim() &&
-      formData.material_access_key?.trim() &&
-      formData.material_secret_key?.trim()
-    ) {
-      payload.key = `${formData.key.trim()}|${formData.material_access_key.trim()}|${formData.material_secret_key.trim()}`
+    if (formData.key?.trim()) {
+      payload.video_api_key = formData.key.trim()
+    }
+    if (formData.material_access_key?.trim()) {
+      payload.material_access_key = formData.material_access_key.trim()
+    }
+    if (formData.material_secret_key?.trim()) {
+      payload.material_secret_key = formData.material_secret_key.trim()
     }
   } else if (formData.key && formData.key.trim()) {
     payload.key = formData.key

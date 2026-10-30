@@ -37,7 +37,7 @@ func setupChannelUpdateTestDB(t *testing.T) {
 	require.NoError(t, err)
 	model.DB = db
 	model.LOG_DB = db
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Channel{}, &model.Ability{}, &model.Log{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Channel{}, &model.Ability{}, &model.Log{}, &model.AuditLog{}))
 
 	t.Cleanup(func() {
 		model.DB = originalDB
@@ -121,6 +121,10 @@ func insertSeedanceBearerChannelForUpdate(t *testing.T) model.Channel {
 }
 
 func performChannelUpdate(t *testing.T, body string) (bool, string) {
+	return performChannelUpdateAsRole(t, body, common.RoleAdminUser)
+}
+
+func performChannelUpdateAsRole(t *testing.T, body string, role int) (bool, string) {
 	t.Helper()
 
 	recorder := httptest.NewRecorder()
@@ -128,7 +132,7 @@ func performChannelUpdate(t *testing.T, body string) (bool, string) {
 	ctx.Request = httptest.NewRequest(http.MethodPut, "/api/channel/", bytes.NewBufferString(body))
 	ctx.Request.Header.Set("Content-Type", "application/json")
 	ctx.Set("id", 9876)
-	ctx.Set("role", common.RoleAdminUser)
+	ctx.Set("role", role)
 
 	UpdateChannel(ctx)
 
@@ -139,6 +143,88 @@ func performChannelUpdate(t *testing.T, body string) (bool, string) {
 	}
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	return response.Success, response.Message
+}
+
+func TestUpdateChannelBytePlusCredentialsAllowPartialAndBlankUpdates(t *testing.T) {
+	setupChannelUpdateTestDB(t)
+	baseURL := "https://ark.cn-beijing.volces.com/api/v3"
+	setting := `{"asset_base_url":"https://ark.cn-beijing.volcengineapi.com","asset_region":"cn-beijing","asset_project_name":"YY2026103001"}`
+	channel := model.Channel{
+		Id: 312, Type: constant.ChannelTypeBytePlusDance,
+		Key: "video-old|AK-old|SK-old", Name: "ark-seedance",
+		BaseURL: &baseURL, Setting: &setting, Group: "default", OtherSettings: "{}",
+	}
+	require.NoError(t, model.DB.Create(&channel).Error)
+
+	success, message := performChannelUpdateAsRole(t, `{"id":312,"material_secret_key":"SK-new"}`, common.RoleRootUser)
+	require.True(t, success, message)
+	stored, err := model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, "video-old|AK-old|SK-new", stored.Key)
+	var audit model.AuditLog
+	require.NoError(t, model.DB.Where("action = ?", "channel.update").Order("id DESC").First(&audit).Error)
+	auditBody, err := common.Marshal(audit)
+	require.NoError(t, err)
+	assert.NotContains(t, string(auditBody), "SK-new")
+
+	success, message = performChannelUpdateAsRole(t, `{"id":312,"video_api_key":"video-new"}`, common.RoleRootUser)
+	require.True(t, success, message)
+	success, message = performChannelUpdateAsRole(t, `{"id":312,"material_access_key":"AK-new"}`, common.RoleRootUser)
+	require.True(t, success, message)
+	stored, err = model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, "video-new|AK-new|SK-new", stored.Key)
+
+	success, message = performChannelUpdate(t, `{"id":312,"name":"renamed","video_api_key":"","material_access_key":"","material_secret_key":""}`)
+	require.True(t, success, message)
+	stored, err = model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, "renamed", stored.Name)
+	assert.Equal(t, "video-new|AK-new|SK-new", stored.Key)
+
+	success, _ = performChannelUpdate(t, `{"id":312,"material_secret_key":"unauthorized"}`)
+	assert.False(t, success)
+	stored, err = model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, "video-new|AK-new|SK-new", stored.Key)
+
+	success, _ = performChannelUpdateAsRole(t, `{"id":312,"material_secret_key":"bad|secret"}`, common.RoleRootUser)
+	assert.False(t, success)
+	success, _ = performChannelUpdateAsRole(t, `{"id":312,"key":"video|AK|SK", "material_secret_key":"other"}`, common.RoleRootUser)
+	assert.False(t, success)
+	stored, err = model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, "video-new|AK-new|SK-new", stored.Key)
+
+	success, message = performChannelUpdateAsRole(t, `{"id":312,"key":"video-full|AK-full|SK-full"}`, common.RoleRootUser)
+	require.True(t, success, message)
+	stored, err = model.GetChannelById(channel.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, "video-full|AK-full|SK-full", stored.Key)
+}
+
+func TestUpdateChannelSwitchToBytePlusRequiresCompleteCredentials(t *testing.T) {
+	setupChannelUpdateTestDB(t)
+	origin := insertTurboChannelForUpdate(t)
+	setting := `{"asset_base_url":"https://ark.cn-beijing.volcengineapi.com","asset_region":"cn-beijing","asset_project_name":"YY2026103001"}`
+	incomplete := fmt.Sprintf(`{"id":%d,"type":%d,"setting":%q,"video_api_key":"video-new"}`,
+		origin.Id, constant.ChannelTypeBytePlusDance, setting)
+	success, _ := performChannelUpdateAsRole(t, incomplete, common.RoleRootUser)
+	assert.False(t, success)
+	unchanged, err := model.GetChannelById(origin.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, origin.Type, unchanged.Type)
+	assert.Equal(t, origin.Key, unchanged.Key)
+
+	body := fmt.Sprintf(`{"id":%d,"type":%d,"base_url":"https://ark.cn-beijing.volces.com/api/v3","setting":%q,"video_api_key":"video-new","material_access_key":"AK-new","material_secret_key":"SK-new"}`,
+		origin.Id, constant.ChannelTypeBytePlusDance, setting)
+
+	success, message := performChannelUpdateAsRole(t, body, common.RoleRootUser)
+	require.True(t, success, message)
+	updated, err := model.GetChannelById(origin.Id, true)
+	require.NoError(t, err)
+	assert.Equal(t, constant.ChannelTypeBytePlusDance, updated.Type)
+	assert.Equal(t, "video-new|AK-new|SK-new", updated.Key)
 }
 
 func TestUpdateChannelTurboOperationalURLs(t *testing.T) {

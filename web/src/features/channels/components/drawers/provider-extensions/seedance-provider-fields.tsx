@@ -474,7 +474,7 @@ function MaterialBackedCredentialFields(props: SeedanceCredentialFieldsProps) {
   const form = useFormContext<ChannelFormValues>()
   const isBytePlus = props.channelType === SEEDANCE_CHANNEL_TYPES.bytePlusDance
   const keepCredentialPlaceholder = t(
-    'Leave all credential fields empty to keep the existing credential'
+    'Enter new key to update, or leave empty to keep current key'
   )
 
   return (
