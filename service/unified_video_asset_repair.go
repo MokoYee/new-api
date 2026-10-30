@@ -728,10 +728,15 @@ func waitForUnifiedVideoAssetRepair(ctx context.Context, tokenID int, publicAsse
 }
 
 func logUnifiedVideoAssetRepair(ctx context.Context, entry unifiedVideoAssetRepairLog) {
-	payload, err := common.Marshal(entry)
-	if err != nil {
-		logger.LogWarn(ctx, fmt.Sprintf("video asset repair log marshal failed: %v", err))
-		return
+	// SAE 的结构化解析以首个空格前的单词作为 event；直接输出 JSON 会导致
+	// event 为空、整段 JSON 被放进 detail，影响自愈重传日志检索和告警聚合。
+	message := fmt.Sprintf(
+		"%s request_id=%q token_id=%d source_channel_id=%d target_channel_id=%d public_asset_id=%q old_upstream_asset_id=%q new_upstream_asset_id=%q result=%q",
+		strings.TrimSpace(entry.Event), entry.RequestID, entry.TokenID, entry.SourceChannelID,
+		entry.TargetChannelID, entry.PublicAssetID, entry.OldAssetID, entry.NewAssetID, entry.Result,
+	)
+	if strings.TrimSpace(entry.Error) != "" {
+		message += fmt.Sprintf(" error=%q", entry.Error)
 	}
-	logger.LogInfo(ctx, string(payload))
+	logger.LogInfo(ctx, message)
 }

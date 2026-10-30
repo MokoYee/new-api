@@ -140,6 +140,28 @@ func TestRepairUnifiedTurboVideoAssetRecreatesPollsAndSwitchesBinding(t *testing
 	require.Empty(t, stored.RepairUpstreamAssetID)
 }
 
+func TestLogUnifiedVideoAssetRepairUsesSAEEventField(t *testing.T) {
+	logBuffer := captureVideoMaterialTestLogs(t)
+	ctx := context.WithValue(context.Background(), common.RequestIdKey, "request-repair-log-format")
+
+	logUnifiedVideoAssetRepair(ctx, unifiedVideoAssetRepairLog{
+		Event:           "video_asset_repair",
+		RequestID:       "request-repair-log-format",
+		TokenID:         242037,
+		SourceChannelID: 285,
+		TargetChannelID: 273,
+		PublicAssetID:   "asset-public",
+		OldAssetID:      "asset-old",
+		NewAssetID:      "asset-new",
+		Result:          "completed",
+	})
+
+	line := lastVideoMaterialLogLine(t, logBuffer.String(), "video_asset_repair")
+	assert.True(t, strings.HasPrefix(line, "video_asset_repair "))
+	assert.Contains(t, line, `result="completed"`)
+	assert.NotContains(t, line, `{"event":`)
+}
+
 func TestGetUnifiedVideoAssetRecreatesConfirmedMissingUpstreamAsset(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	const (
