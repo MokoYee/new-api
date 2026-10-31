@@ -222,7 +222,44 @@ func ListVideoMaterialLogs(ctx context.Context, query VideoMaterialLogQuery) ([]
 		Offset(query.Offset).
 		Limit(query.Limit).
 		Find(&rows).Error
+	if err == nil {
+		fillVideoMaterialLogUsernames(ctx, rows)
+	}
 	return rows, total, err
+}
+
+// fillVideoMaterialLogUsernames 只为历史空用户名补充显示值，保留已有审计快照；每页最多批量查一次主库。
+func fillVideoMaterialLogUsernames(ctx context.Context, entries []*VideoMaterialLog) {
+	userIDs := make(map[int]struct{})
+	for _, entry := range entries {
+		if entry != nil && strings.TrimSpace(entry.Username) == "" && entry.UserID > 0 {
+			userIDs[entry.UserID] = struct{}{}
+		}
+	}
+	if len(userIDs) == 0 || DB == nil {
+		return
+	}
+	ids := make([]int, 0, len(userIDs))
+	for id := range userIDs {
+		ids = append(ids, id)
+	}
+	var users []struct {
+		ID       int
+		Username string
+	}
+	if err := DB.WithContext(ctx).Unscoped().Model(&User{}).Select("id", "username").Where("id IN ?", ids).Find(&users).Error; err != nil {
+		common.SysError("failed to enrich video material log usernames: " + err.Error())
+		return
+	}
+	usernames := make(map[int]string, len(users))
+	for _, user := range users {
+		usernames[user.ID] = user.Username
+	}
+	for _, entry := range entries {
+		if entry != nil && strings.TrimSpace(entry.Username) == "" {
+			entry.Username = usernames[entry.UserID]
+		}
+	}
 }
 
 // GetVideoMaterialQPMStats 仅统计 CreateAsset 请求；时间窗口不受日志列表日期筛选影响。
@@ -289,6 +326,7 @@ func GetVideoMaterialLogByRequestID(ctx context.Context, requestID string) (*Vid
 	if err != nil {
 		return nil, err
 	}
+	fillVideoMaterialLogUsernames(ctx, []*VideoMaterialLog{&entry})
 	if entry.Action != "CreateAsset" || entry.TokenID <= 0 || strings.TrimSpace(entry.PublicAssetID) == "" {
 		return &entry, nil
 	}

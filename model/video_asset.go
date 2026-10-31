@@ -31,6 +31,7 @@ const (
 	VideoAssetStatusRepairUnknown    = "repair_unknown"
 	VideoAssetStatusDeleting         = "deleting"
 	VideoAssetStatusDeleted          = "deleted"
+	VideoAssetErrorPollTimeout       = "asset_poll_timeout"
 )
 
 var ErrVideoAssetNotReady = errors.New("video asset is not ready")
@@ -917,6 +918,35 @@ func FailVideoAssetRepair(tokenID int, publicAssetID, leaseOwner string, binding
 	result := DB.Model(&VideoAsset{}).
 		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, 0).
 		Updates(updates)
+	return result.RowsAffected == 1, result.Error
+}
+
+// FailVideoAssetProcessingTimeout 终止查询方已确认超时的同一轮创建或修复。
+// 只有真正完成状态转换的请求返回 true，用于避免并发 GetAsset 重复记录超时日志。
+func FailVideoAssetProcessingTimeout(asset *VideoAsset, message string) (bool, error) {
+	if asset == nil || asset.ID <= 0 || asset.TokenID <= 0 {
+		return false, gorm.ErrInvalidData
+	}
+	query := DB.Model(&VideoAsset{}).
+		Where("id = ? and token_id = ? and public_asset_id = ? and status = ? and binding_version = ? and deleted_at = ?",
+			asset.ID, asset.TokenID, asset.PublicAssetID, asset.Status, asset.BindingVersion, 0)
+	status := "failed"
+	switch asset.Status {
+	case "pending":
+		query = query.Where("created_at = ?", asset.CreatedAt)
+	case VideoAssetStatusRepairing:
+		// 同一版本也可能已经被其他节点接管；必须同时匹配修复租约和候选，不能终止新一轮修复。
+		query = query.Where("repair_lease_owner = ? and repair_lease_until = ? and repair_create_started_at = ? and repair_upstream_asset_id = ? and repair_upstream_record_id = ? and repair_target_channel_id = ? and repair_target_provider = ?",
+			asset.RepairLeaseOwner, asset.RepairLeaseUntil, asset.RepairCreateStartedAt, asset.RepairUpstreamAssetID, asset.RepairUpstreamRecordID, asset.RepairTargetChannelID, asset.RepairTargetProvider)
+		status = VideoAssetStatusRepairFailed
+	default:
+		return false, nil
+	}
+	result := query.Updates(map[string]any{
+		"status": status, "error_code": VideoAssetErrorPollTimeout, "error": message,
+		"repair_lease_owner": "", "repair_lease_until": 0, "next_poll_at": 0,
+		"updated_at": common.GetTimestamp(),
+	})
 	return result.RowsAffected == 1, result.Error
 }
 

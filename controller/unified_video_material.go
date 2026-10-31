@@ -598,6 +598,9 @@ func unifiedVideoMaterialAssetToDTO(record service.UnifiedVideoAssetRecord) dto.
 		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "The asset is unavailable. Please upload it again.")
 	case model.VideoAssetStatusRepairFailed:
 		processingError.Code = "asset_reupload_required"
+		if record.Asset.ErrorCode == model.VideoAssetErrorPollTimeout {
+			processingError.Code = model.VideoAssetErrorPollTimeout
+		}
 		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "The asset could not be restored. Please upload it again.")
 	case model.VideoAssetStatusRepairUnknown:
 		processingError.Code = "asset_reupload_required"

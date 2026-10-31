@@ -317,6 +317,320 @@ func TestGetUnifiedVideoAssetMigratesDisabledChannelBeforeQuery(t *testing.T) {
 	}
 }
 
+// TestGetUnifiedVideoAssetContinuesPausedRepair 复现创建成功、首次确认中断后，客户继续查询同一公开素材的恢复流程。
+func TestGetUnifiedVideoAssetContinuesPausedRepair(t *testing.T) {
+	for _, targetDisabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("target_disabled=%t", targetDisabled), func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			require.NoError(t, model.DB.AutoMigrate(&model.VideoMaterialLog{}, &model.User{}))
+			sqlDB, err := model.DB.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			require.NoError(t, model.DB.Create(&model.User{Id: 7, Username: "repair-user"}).Error)
+			const sourceChannelID, firstTargetID, currentDefaultID, tokenID = 5101, 5102, 5103, 5104
+			var creates, disabledCalls atomic.Int32
+			var pauseFirst atomic.Bool
+			pauseFirst.Store(true)
+			firstRequestCtx, cancelFirst := context.WithCancel(context.Background())
+			t.Cleanup(cancelFirst)
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path != "/" {
+					disabledCalls.Add(1)
+					http.Error(w, "disabled source must not be queried", http.StatusInternalServerError)
+					return
+				}
+				switch r.URL.Query().Get("Action") {
+				case "CreateAssetGroup":
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{},"Result":{"Id":"target-group"}}`)
+				case "CreateAsset":
+					_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{},"Result":{"Id":"asset-new-%d"}}`, creates.Add(1))
+				case "GetAsset":
+					var request struct {
+						ID string `json:"Id"`
+					}
+					require.NoError(t, common.DecodeJson(r.Body, &request))
+					if pauseFirst.Swap(false) {
+						// 用请求取消确定性结束首轮确认，避免测试等待生产环境的 15 秒窗口。
+						_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{},"Result":{"Id":%q,"Status":"Processing"}}`, request.ID)
+						cancelFirst()
+						return
+					}
+					_, _ = fmt.Fprintf(w, `{"ResponseMetadata":{},"Result":{"Id":%q,"GroupId":"target-group","Status":"Active","URL":"https://assets.example.com/reference.png"}}`, request.ID)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			useSeedanceBearerMaterialTestClient(t, server)
+			insertUnifiedSeedanceBearerChannel(t, sourceChannelID, server.URL, "default")
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", sourceChannelID).Updates(map[string]any{
+				"type": constant.ChannelTypeDXSeedance, "status": common.ChannelStatusManuallyDisabled,
+			}).Error)
+			insertUnifiedSeedanceBearerChannel(t, firstTargetID, server.URL, "default")
+			group := &model.VideoAssetGroup{
+				PublicGroupID: "group-paused-repair", UserID: 7, TokenID: tokenID, ChannelID: sourceChannelID,
+				Provider: model.VideoAssetProviderDXSeedance, UpstreamGroupID: "source-group",
+				Name: "reference", Status: model.VideoAssetGroupStatusActive,
+			}
+			require.NoError(t, model.InsertVideoAssetGroup(group))
+			asset := &model.VideoAsset{
+				PublicAssetID: "asset-paused-repair", UserID: 7, TokenID: tokenID, GroupID: group.ID,
+				ChannelID: sourceChannelID, Provider: group.Provider, AssetType: "Image",
+				Status: model.VideoAssetStatusCompleted, SourceURL: "https://cdn.example.com/reference.png",
+				UpstreamAssetID: "source-asset", UpstreamAssetURL: "asset://source-asset",
+				CreatedAt: time.Date(2026, time.October, 26, 2, 13, 8, 0, time.UTC).Unix(),
+			}
+			require.NoError(t, model.InsertVideoAssetForActiveGroup(group, asset))
+			sourceChannel, err := model.GetChannelById(sourceChannelID, true)
+			require.NoError(t, err)
+			_, err = registerPrimaryVideoAssetBinding(context.Background(), sourceChannel, newDXSeedanceVideoMaterialAdapter(), asset)
+			require.NoError(t, err)
+
+			first := newUnifiedVideoMaterialTestContext(t, tokenID, "default")
+			first.Set(common.RequestIdKey, "request-paused-repair")
+			first.Request = first.Request.WithContext(firstRequestCtx)
+			_, materialErr := GetUnifiedVideoAssetForUnifiedAPI(first, asset.PublicAssetID, "")
+			require.NotNil(t, materialErr)
+			assert.Equal(t, "asset_repair_in_progress", materialErr.Code)
+			assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
+			paused, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, model.VideoAssetStatusRepairing, paused.Status)
+			assert.Zero(t, paused.RepairLeaseUntil)
+			assert.Equal(t, "asset-new-1", paused.RepairUpstreamAssetID)
+			assert.Equal(t, firstTargetID, paused.RepairTargetChannelID)
+
+			// 默认渠道变化时保留可用候选；候选目标被禁用后才按当前分组重新创建。
+			insertUnifiedSeedanceBearerChannel(t, currentDefaultID, server.URL, "default")
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", currentDefaultID).Update("key", "current-upstream-key").Error)
+			wantChannelID, wantCreates := firstTargetID, int32(1)
+			if targetDisabled {
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", firstTargetID).Update("status", common.ChannelStatusManuallyDisabled).Error)
+				wantChannelID, wantCreates = currentDefaultID, 2
+			}
+			resumed := newUnifiedVideoMaterialTestContext(t, tokenID, "default")
+			resumed.Set(common.RequestIdKey, "request-resumed-repair")
+			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(resumed, asset.PublicAssetID, "")
+			require.Nil(t, materialErr)
+			require.NotNil(t, record)
+			assert.Equal(t, asset.PublicAssetID, record.Asset.PublicAssetID)
+			assert.Equal(t, asset.CreatedAt, record.Asset.CreatedAt, "重传保持公开素材的原始创建时间")
+			assert.Equal(t, wantChannelID, record.Asset.ChannelID)
+			assert.Equal(t, model.VideoAssetProviderSeedanceBearer, record.Asset.Provider)
+			assert.Equal(t, model.VideoAssetStatusCompleted, record.Asset.Status)
+			assert.Equal(t, fmt.Sprintf("asset-new-%d", wantCreates), record.Asset.UpstreamAssetID)
+			assert.Equal(t, wantChannelID, resumed.GetInt("channel_id"))
+			assert.Empty(t, record.Asset.RepairUpstreamAssetID)
+			assert.Equal(t, int64(1), record.Asset.BindingVersion)
+			assert.Zero(t, disabledCalls.Load())
+			assert.Equal(t, wantCreates, creates.Load())
+			binding, found, err := model.GetVideoAssetBinding(asset.PublicAssetID, tokenID, record.Asset.MaterialLibraryKey)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, wantChannelID, binding.TargetChannelID)
+			assert.Equal(t, record.Asset.UpstreamAssetID, binding.UpstreamAssetID)
+			assert.Equal(t, model.VideoAssetBindingStatusActive, binding.Status)
+			_, materialErr = GetUnifiedVideoAssetForUnifiedAPI(resumed, asset.PublicAssetID, "")
+			require.Nil(t, materialErr)
+			assert.Equal(t, wantCreates, creates.Load(), "恢复成功后继续查询不能重复创建")
+
+			// 日志异步落库，等待真实结果后再释放内存数据库，验证页面可显示用户名。
+			require.Eventually(t, func() bool {
+				var entries []model.VideoMaterialLog
+				if err := model.LOG_DB.Where("public_asset_id = ?", asset.PublicAssetID).Find(&entries).Error; err != nil || len(entries) != 2 {
+					return false
+				}
+				return entries[0].Username == "repair-user" && entries[1].Username == "repair-user"
+			}, time.Second, 10*time.Millisecond)
+		})
+	}
+}
+
+func TestGetUnifiedVideoAssetProtectsRepairLeaseAndUnknownCreate(t *testing.T) {
+	for _, expired := range []bool{false, true} {
+		t.Run(fmt.Sprintf("expired=%t", expired), func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			var upstreamCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				upstreamCalls.Add(1)
+				http.Error(w, "repair must not be replayed", http.StatusInternalServerError)
+			}))
+			t.Cleanup(server.Close)
+			insertUnifiedTurboChannel(t, 5111, server.URL, "default", false)
+			_, asset := insertUnifiedTurboRepairFixture(t, 5111, 5112, "https://cdn.example.com/reference.png")
+			_, claimed, err := model.ClaimVideoAssetRepair(asset.TokenID, asset.PublicAssetID, asset.ChannelID,
+				asset.Provider, asset.UpstreamAssetID, asset.BindingVersion, "previous-worker", common.GetTimestamp()+60)
+			require.NoError(t, err)
+			require.True(t, claimed)
+			marked, err := model.MarkVideoAssetRepairCreateStarted(asset.TokenID, asset.PublicAssetID, "previous-worker", asset.BindingVersion)
+			require.NoError(t, err)
+			require.True(t, marked)
+			wantCode, wantStatus := "asset_repair_in_progress", model.VideoAssetStatusRepairing
+			if expired {
+				expiredLease, err := model.ExpireVideoAssetRepairLease(asset.TokenID, asset.PublicAssetID, "previous-worker", asset.BindingVersion)
+				require.NoError(t, err)
+				require.True(t, expiredLease)
+				wantCode, wantStatus = "asset_reupload_required", model.VideoAssetStatusRepairUnknown
+			}
+			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(newUnifiedVideoMaterialTestContext(t, asset.TokenID, "default"), asset.PublicAssetID, "")
+			require.Nil(t, record)
+			require.NotNil(t, materialErr)
+			assert.Equal(t, wantCode, materialErr.Code)
+			assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
+			stored, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, wantStatus, stored.Status)
+			assert.Zero(t, upstreamCalls.Load(), "有效租约和没有候选 ID 的未知创建均不能发起上游请求")
+		})
+	}
+}
+
+func TestGetUnifiedVideoAssetProcessingTimeout(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		repairing   bool
+		age         time.Duration
+		noAssetID   bool
+		disabled    bool
+		upstream    string
+		wantStatus  string
+		wantTimeout bool
+	}{
+		{name: "initial_at_deadline", age: 30 * time.Minute, upstream: "Processing", wantStatus: "failed", wantTimeout: true},
+		{name: "initial_recent", age: 5 * time.Minute, upstream: "Processing", wantStatus: "pending"},
+		{name: "initial_already_active", age: 31 * time.Minute, upstream: "Active", wantStatus: model.VideoAssetStatusCompleted},
+		{name: "initial_without_id", age: 31 * time.Minute, noAssetID: true, wantStatus: "failed", wantTimeout: true},
+		{name: "initial_lookup_unavailable", age: 31 * time.Minute, upstream: "Unavailable", wantStatus: "failed", wantTimeout: true},
+		{name: "initial_channel_disabled", age: 31 * time.Minute, disabled: true, wantStatus: "failed", wantTimeout: true},
+		{name: "repair_at_deadline", repairing: true, age: 30 * time.Minute, upstream: "Processing", wantStatus: model.VideoAssetStatusRepairFailed, wantTimeout: true},
+		{name: "repair_already_active", repairing: true, age: 31 * time.Minute, upstream: "Active", wantStatus: model.VideoAssetStatusCompleted},
+		{name: "repair_lookup_unavailable", repairing: true, age: 31 * time.Minute, upstream: "Unavailable", wantStatus: model.VideoAssetStatusRepairFailed, wantTimeout: true},
+		{name: "repair_target_disabled", repairing: true, age: 31 * time.Minute, disabled: true, wantStatus: model.VideoAssetStatusRepairFailed, wantTimeout: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			require.NoError(t, model.DB.AutoMigrate(&model.VideoMaterialLog{}, &model.User{}))
+			sqlDB, err := model.DB.DB()
+			require.NoError(t, err)
+			sqlDB.SetMaxOpenConns(1)
+			require.NoError(t, model.DB.Create(&model.User{Id: 7, Username: "timeout-user"}).Error)
+			var upstreamCalls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				upstreamCalls.Add(1)
+				assert.Equal(t, http.MethodGet, r.Method, "超时检查不能重新创建素材")
+				if test.upstream == "Unavailable" {
+					http.Error(w, "temporarily unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				id := strings.TrimPrefix(r.URL.Path, "/api/v1/assets/")
+				_, _ = fmt.Fprintf(w, `{"id":%q,"status":%q}`, id, test.upstream)
+			}))
+			t.Cleanup(server.Close)
+			insertUnifiedTurboChannel(t, 5121, server.URL, "default", false)
+			_, asset := insertUnifiedTurboRepairFixture(t, 5121, 5122, "https://cdn.example.com/reference.png")
+			startedAt := common.GetTimestamp() - int64(test.age/time.Second)
+			if test.repairing {
+				prepareExpiredUnifiedTurboRepairCandidate(t, asset, "asset-new")
+				require.NoError(t, model.DB.Model(asset).Updates(map[string]any{
+					"created_at": startedAt - 5*24*60*60, "repair_create_started_at": startedAt,
+				}).Error)
+			} else {
+				upstreamAssetID := asset.UpstreamAssetID
+				if test.noAssetID {
+					upstreamAssetID = ""
+				}
+				require.NoError(t, model.DB.Model(asset).Updates(map[string]any{
+					"status": "pending", "created_at": startedAt, "upstream_asset_id": upstreamAssetID,
+				}).Error)
+			}
+			if test.disabled {
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", asset.ChannelID).Update("status", common.ChannelStatusManuallyDisabled).Error)
+			}
+			require.NoError(t, model.InsertVideoMaterialLog(context.Background(), &model.VideoMaterialLog{
+				RequestID: "original-create", CreatedAt: startedAt, UserID: 7, Username: "timeout-user",
+				TokenID: asset.TokenID, PublicAssetID: asset.PublicAssetID, Mode: model.VideoMaterialLogModeUnified,
+				Action: "CreateAsset", Method: "POST", Path: "/api/v3/", StatusCode: http.StatusOK,
+				Outcome: model.VideoMaterialLogOutcomeSuccess,
+			}))
+
+			ctx := newUnifiedVideoMaterialTestContext(t, asset.TokenID, "default")
+			ctx.Set(common.RequestIdKey, "request-processing-timeout")
+			ctx.Request = ctx.Request.WithContext(context.WithValue(ctx.Request.Context(), common.RequestIdKey, "request-processing-timeout"))
+			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
+			require.Nil(t, materialErr)
+			require.NotNil(t, record)
+			assert.Equal(t, test.wantStatus, record.Asset.Status)
+			if test.wantTimeout {
+				assert.Equal(t, model.VideoAssetErrorPollTimeout, record.Asset.ErrorCode)
+				assert.Contains(t, record.Asset.Error, "30 minutes")
+				callsBefore := upstreamCalls.Load()
+				_, materialErr = GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
+				require.Nil(t, materialErr)
+				assert.Equal(t, callsBefore, upstreamCalls.Load(), "超时终态的重复查询不能再次轮询或创建")
+			}
+			wantLogCount := 1
+			if test.wantTimeout || test.repairing {
+				wantLogCount++
+			}
+			var entries []model.VideoMaterialLog
+			require.Eventually(t, func() bool {
+				return model.LOG_DB.Where("public_asset_id = ?", asset.PublicAssetID).Order("created_at, request_id").Find(&entries).Error == nil && len(entries) == wantLogCount
+			}, time.Second, 10*time.Millisecond)
+			original, err := model.GetVideoMaterialLogByRequestID(context.Background(), "original-create")
+			require.NoError(t, err)
+			assert.Equal(t, model.VideoMaterialLogOutcomeSuccess, original.Outcome, "查询超时不能改写原创建日志")
+			if test.wantTimeout {
+				var timeoutLogs []model.VideoMaterialLog
+				require.NoError(t, model.LOG_DB.Where("action = ?", "AssetPollTimeout").Find(&timeoutLogs).Error)
+				require.Len(t, timeoutLogs, 1)
+				assert.Equal(t, model.VideoMaterialLogOutcomeFailure, timeoutLogs[0].Outcome)
+				assert.Equal(t, model.VideoAssetErrorPollTimeout, timeoutLogs[0].ErrorCode)
+				assert.Equal(t, "timeout-user", timeoutLogs[0].Username)
+				assert.Equal(t, asset.ChannelID, timeoutLogs[0].ChannelID)
+				assert.Contains(t, timeoutLogs[0].RequestID, "request-processing-timeout:poll-timeout:")
+			}
+		})
+	}
+}
+
+func TestVideoAssetProcessingTimeoutPreservesConcurrentState(t *testing.T) {
+	for _, change := range []string{"completed", "new_binding", "repair_taken_over", "repair_lease_renewed", "duplicate"} {
+		t.Run(change, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			_, asset := insertUnifiedTurboRepairFixture(t, 5131, 5132, "https://cdn.example.com/reference.png")
+			if change == "repair_taken_over" || change == "repair_lease_renewed" {
+				prepareExpiredUnifiedTurboRepairCandidate(t, asset, "asset-new")
+			} else {
+				require.NoError(t, model.DB.Model(asset).Update("status", "pending").Error)
+			}
+			stale, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+			require.NoError(t, err)
+			require.True(t, found)
+			switch change {
+			case "completed":
+				require.NoError(t, model.DB.Model(asset).Update("status", model.VideoAssetStatusCompleted).Error)
+			case "new_binding":
+				require.NoError(t, model.DB.Model(asset).Update("binding_version", asset.BindingVersion+1).Error)
+			case "repair_taken_over":
+				require.NoError(t, model.DB.Model(asset).Update("repair_lease_owner", "next-worker").Error)
+			case "repair_lease_renewed":
+				require.NoError(t, model.DB.Model(asset).Update("repair_lease_until", common.GetTimestamp()+60).Error)
+			case "duplicate":
+				updated, err := model.FailVideoAssetProcessingTimeout(stale, "processing timed out")
+				require.NoError(t, err)
+				require.True(t, updated)
+			}
+			updated, err := model.FailVideoAssetProcessingTimeout(stale, "processing timed out")
+			require.NoError(t, err)
+			assert.False(t, updated, "旧快照不能覆盖新状态，也不能重复取得超时日志的写入资格")
+		})
+	}
+}
+
 func TestGetUnifiedVideoAssetDoesNotRepairUnconfirmedOrUnownedAssets(t *testing.T) {
 	for _, test := range []struct {
 		name          string

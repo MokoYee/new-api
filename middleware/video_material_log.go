@@ -21,11 +21,13 @@ import (
 
 const (
 	videoMaterialLogSummaryLimit                   = 4 * 1024
+	videoMaterialAssetLogSummaryLimit              = 64 * 1024
 	videoMaterialLogWriteTimeout                   = 2 * time.Second
 	videoMaterialActionCreateGroup                 = "CreateAssetGroup"
 	videoMaterialActionUpdateGroup                 = "UpdateAssetGroup"
 	videoMaterialActionDeleteGroup                 = "DeleteAssetGroup"
 	videoMaterialActionCreateAsset                 = "CreateAsset"
+	videoMaterialActionGetAsset                    = "GetAsset"
 	videoMaterialActionRecreateAsset               = "RecreateAsset"
 	videoMaterialActionUpdateAsset                 = "UpdateAsset"
 	videoMaterialActionDeleteAsset                 = "DeleteAsset"
@@ -35,12 +37,17 @@ const (
 
 type videoMaterialLogResponseWriter struct {
 	gin.ResponseWriter
-	body bytes.Buffer
+	body         bytes.Buffer
+	summaryLimit int
 }
 
 func (w *videoMaterialLogResponseWriter) Write(data []byte) (int, error) {
-	if w.body.Len() < videoMaterialLogSummaryLimit {
-		remaining := videoMaterialLogSummaryLimit - w.body.Len()
+	limit := w.summaryLimit
+	if limit <= 0 {
+		limit = videoMaterialLogSummaryLimit
+	}
+	if w.body.Len() < limit {
+		remaining := limit - w.body.Len()
 		if len(data) > remaining {
 			_, _ = w.body.Write(data[:remaining])
 		} else {
@@ -62,7 +69,7 @@ func TurboCompatibleVideoMaterialOperationLog() gin.HandlerFunc {
 	return videoMaterialOperationLog(model.VideoMaterialLogModeTurboCompatible)
 }
 
-// videoMaterialOperationLog 记录素材写操作的检索字段和结果摘要。
+// videoMaterialOperationLog 记录素材写操作和失败详情查询的检索字段与结果摘要。
 // 该中间件必须放在令牌鉴权之后，避免把无效凭证请求写入运营日志。
 func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 	return func(c *gin.Context) {
@@ -81,6 +88,10 @@ func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 		}
 		originalWriter := c.Writer
 		responseWriter := &videoMaterialLogResponseWriter{ResponseWriter: originalWriter}
+		if action == videoMaterialActionGetAsset {
+			// 详情响应可能携带长签名 URL，避免状态字段因普通写操作的摘要上限被截断。
+			responseWriter.summaryLimit = videoMaterialAssetLogSummaryLimit
+		}
 		c.Writer = responseWriter
 		c.Next()
 		c.Writer = originalWriter
@@ -88,10 +99,22 @@ func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 		// 仅保留当前请求内的有界响应前缀，用于提取公开素材 ID 和错误摘要；不写入日志库。
 		responseBody := responseWriter.body.String()
 		publicAssetID, errorCode, errorMessage := parseVideoMaterialLogResponse(responseBody)
+		statusCode := responseWriter.Status()
+		failed := statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices
+		if action == videoMaterialActionGetAsset {
+			// 素材终态失败可以使用 HTTP 200 返回；正常 Active 和 Processing 查询均不落库。
+			failed = failed || errorCode != "" || errorMessage != ""
+			if !failed {
+				return
+			}
+		}
 		if !isVideoMaterialAssetAction(action) {
 			publicAssetID = ""
 		} else if publicAssetID == "" {
 			publicAssetID = common.GetContextKeyString(c, constant.ContextKeyVideoMaterialPendingAssetID)
+			if publicAssetID == "" && action == videoMaterialActionGetAsset && mode == model.VideoMaterialLogModeTurboCompatible {
+				publicAssetID = model.NormalizeVideoAssetID(strings.TrimPrefix(c.Request.URL.Path, "/api/v1/assets/"))
+			}
 		}
 		channelID := c.GetInt("channel_id")
 		channelName := c.GetString("channel_name")
@@ -106,9 +129,8 @@ func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 				}
 			}
 		}
-		statusCode := responseWriter.Status()
 		outcome := model.VideoMaterialLogOutcomeSuccess
-		if statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices {
+		if failed {
 			outcome = model.VideoMaterialLogOutcomeFailure
 		}
 		groupName := common.GetContextKeyString(c, constant.ContextKeyAutoGroup)
@@ -191,6 +213,7 @@ func videoMaterialLogAction(c *gin.Context, mode string) (string, bool) {
 			videoMaterialActionUpdateGroup,
 			videoMaterialActionDeleteGroup,
 			videoMaterialActionCreateAsset,
+			videoMaterialActionGetAsset,
 			videoMaterialActionUpdateAsset,
 			videoMaterialActionDeleteAsset,
 			videoMaterialActionCreateVisualValidateSession,
@@ -240,6 +263,8 @@ func turboCompatibleVideoMaterialLogAction(request *http.Request) (string, bool)
 			return "", false
 		}
 		switch request.Method {
+		case http.MethodGet:
+			return videoMaterialActionGetAsset, true
 		case http.MethodPut:
 			return videoMaterialActionUpdateAsset, true
 		case http.MethodDelete:
@@ -252,6 +277,7 @@ func turboCompatibleVideoMaterialLogAction(request *http.Request) (string, bool)
 func isVideoMaterialAssetAction(action string) bool {
 	switch action {
 	case videoMaterialActionCreateAsset,
+		videoMaterialActionGetAsset,
 		videoMaterialActionRecreateAsset,
 		videoMaterialActionUpdateAsset,
 		videoMaterialActionDeleteAsset:
@@ -266,9 +292,12 @@ type videoMaterialLogResponse struct {
 	Message string          `json:"message"`
 	ID      string          `json:"id"`
 	AssetID string          `json:"asset_id"`
+	Status  string          `json:"status"`
 	Error   json.RawMessage `json:"error"`
 	Result  struct {
-		ID string `json:"Id"`
+		ID     string                `json:"Id"`
+		Status string                `json:"Status"`
+		Error  videoMaterialLogError `json:"Error"`
 	} `json:"Result"`
 	ResponseMetadata struct {
 		Error *struct {
@@ -322,6 +351,17 @@ func parseVideoMaterialLogResponse(body string) (string, string, string) {
 	}
 	if errorMessage == "" {
 		errorMessage = strings.TrimSpace(response.Message)
+	}
+	if strings.EqualFold(strings.TrimSpace(response.Result.Status), "Failed") || strings.EqualFold(strings.TrimSpace(response.Status), "Failed") {
+		if errorCode == "" {
+			errorCode = strings.TrimSpace(response.Result.Error.Code)
+		}
+		if errorMessage == "" {
+			errorMessage = strings.TrimSpace(response.Result.Error.Message)
+		}
+		if errorCode == "" {
+			errorCode = "asset_processing_failed"
+		}
 	}
 	return publicAssetID, errorCode, errorMessage
 }

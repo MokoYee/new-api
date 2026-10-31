@@ -219,6 +219,106 @@ func TestVideoMaterialOperationLogDoesNotPersistUnifiedQueries(t *testing.T) {
 	assert.Zero(t, count)
 }
 
+func TestVideoMaterialOperationLogRecordsOnlyFailedAssetQueries(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		mode       string
+		status     int
+		body       string
+		wantError  string
+		wantRecord bool
+	}{
+		{name: "unified_not_found", mode: model.VideoMaterialLogModeUnified, status: http.StatusNotFound, body: `{"ResponseMetadata":{"Error":{"Code":"NotFound.Asset","Message":"asset not found"}}}`, wantError: "NotFound.Asset", wantRecord: true},
+		{name: "unified_repair_in_progress", mode: model.VideoMaterialLogModeUnified, status: http.StatusConflict, body: `{"ResponseMetadata":{"Error":{"Code":"asset_repair_in_progress","Message":"retry later"}}}`, wantError: "asset_repair_in_progress", wantRecord: true},
+		{name: "unified_failed_result", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","Status":"Failed","Error":{"Code":"asset_poll_timeout","Message":"processing timed out"}}}`, wantError: "asset_poll_timeout", wantRecord: true},
+		{name: "unified_failed_without_error", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","Status":"Failed"}}`, wantError: "asset_processing_failed", wantRecord: true},
+		{name: "unified_failed_with_long_url", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","URL":"https://cdn.example.com/image.png?signature=` + strings.Repeat("x", videoMaterialLogSummaryLimit) + `","Status":"Failed","Error":{"Code":"asset_processing_failed","Message":"processing failed"}}}`, wantError: "asset_processing_failed", wantRecord: true},
+		{name: "unified_active", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","Status":"Active","Error":{"Code":"","Message":""}}}`},
+		{name: "unified_processing", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","Status":"Processing"}}`},
+		{name: "private_not_found", mode: model.VideoMaterialLogModeTurboCompatible, status: http.StatusNotFound, body: `{"error":{"code":"asset_not_found","message":"asset not found"}}`, wantError: "asset_not_found", wantRecord: true},
+		{name: "private_failed_result", mode: model.VideoMaterialLogModeTurboCompatible, status: http.StatusOK, body: `{"id":"asset-requested","status":"Failed","error":{"code":"asset_processing_failed","message":"processing failed"}}`, wantError: "asset_processing_failed", wantRecord: true},
+		{name: "private_active", mode: model.VideoMaterialLogModeTurboCompatible, status: http.StatusOK, body: `{"id":"asset-requested","status":"Active"}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			gin.SetMode(gin.TestMode)
+			db := setupVideoMaterialLogMiddlewareTest(t)
+			router := gin.New()
+			router.Use(func(c *gin.Context) {
+				c.Set(common.RequestIdKey, "req-get-material")
+				c.Set("id", 101)
+				c.Set("username", "alice")
+				c.Set("token_id", 1001)
+				common.SetContextKey(c, constant.ContextKeyUnifiedVideoMaterial, true)
+				c.Next()
+			})
+			method, route, target := http.MethodPost, "/api/v3/", "/api/v3/?Action=GetAsset&Version=2024-01-01"
+			if test.mode == model.VideoMaterialLogModeTurboCompatible {
+				method, route, target = http.MethodGet, "/api/v1/assets/:id", "/api/v1/assets/asset-requested"
+			}
+			router.Handle(method, route, videoMaterialOperationLog(test.mode), func(c *gin.Context) {
+				if test.mode == model.VideoMaterialLogModeUnified {
+					// 查询服务已规范化的 ID 通过上下文传递，日志中间件不读取请求体。
+					common.SetContextKey(c, constant.ContextKeyVideoMaterialPendingAssetID, "asset-requested")
+				}
+				c.Data(test.status, "application/json", []byte(test.body))
+			})
+			body := &countingVideoMaterialBody{reader: strings.NewReader(`{"Id":"asset-requested"}`)}
+			request := httptest.NewRequest(method, target, nil)
+			request.Body = body
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			require.Equal(t, test.status, recorder.Code)
+			assert.Zero(t, body.bytesRead)
+			if !test.wantRecord {
+				var count int64
+				require.NoError(t, db.Model(&model.VideoMaterialLog{}).Count(&count).Error)
+				assert.Zero(t, count, "正常素材查询不产生操作日志")
+				return
+			}
+			require.Eventually(t, func() bool {
+				var count int64
+				return db.Model(&model.VideoMaterialLog{}).Count(&count).Error == nil && count == 1
+			}, time.Second, 10*time.Millisecond)
+			entry, err := model.GetVideoMaterialLogByRequestID(nil, "req-get-material")
+			require.NoError(t, err)
+			assert.Equal(t, videoMaterialActionGetAsset, entry.Action)
+			assert.Equal(t, model.VideoMaterialLogOutcomeFailure, entry.Outcome)
+			assert.Equal(t, "asset-requested", entry.PublicAssetID)
+			assert.Equal(t, "alice", entry.Username)
+			assert.Equal(t, test.wantError, entry.ErrorCode)
+		})
+	}
+}
+
+func TestVideoMaterialLogReadsFillMissingUsernames(t *testing.T) {
+	db := setupVideoMaterialLogMiddlewareTest(t)
+	previousDB := model.DB
+	model.DB = db
+	t.Cleanup(func() { model.DB = previousDB })
+	require.NoError(t, db.AutoMigrate(&model.User{}))
+	require.NoError(t, db.Create(&model.User{Id: 466, Username: "material-owner"}).Error)
+	for _, entry := range []*model.VideoMaterialLog{
+		{RequestID: "historical-reupload", UserID: 466, Action: "ReuploadAsset"},
+		{RequestID: "existing-snapshot", UserID: 466, Username: "old-username", Action: "ReuploadAsset"},
+	} {
+		entry.CreatedAt, entry.Mode, entry.Method, entry.Path = 100, model.VideoMaterialLogModeUnified, http.MethodPost, "/internal/unified/video-assets/reupload"
+		entry.Outcome = model.VideoMaterialLogOutcomeFailure
+		require.NoError(t, model.InsertVideoMaterialLog(nil, entry))
+	}
+	rows, total, err := model.ListVideoMaterialLogs(nil, model.VideoMaterialLogQuery{})
+	require.NoError(t, err)
+	require.EqualValues(t, 2, total)
+	byID := make(map[string]string, len(rows))
+	for _, row := range rows {
+		byID[row.RequestID] = row.Username
+	}
+	assert.Equal(t, "material-owner", byID["historical-reupload"])
+	assert.Equal(t, "old-username", byID["existing-snapshot"], "已有审计用户名不能被当前用户资料覆盖")
+	entry, err := model.GetVideoMaterialLogByRequestID(nil, "historical-reupload")
+	require.NoError(t, err)
+	assert.Equal(t, "material-owner", entry.Username)
+}
+
 func TestVideoMaterialOperationLogRecordsWritesAndSkipsQueries(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	testCases := []struct {
@@ -236,7 +336,7 @@ func TestVideoMaterialOperationLogRecordsWritesAndSkipsQueries(t *testing.T) {
 		{name: "unified delete group", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=DeleteAssetGroup", unified: true, wantAction: videoMaterialActionDeleteGroup},
 		{name: "unified create asset", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=CreateAsset", unified: true, wantAction: videoMaterialActionCreateAsset},
 		{name: "unified list assets", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=ListAssets", unified: true},
-		{name: "unified get asset", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=GetAsset", unified: true},
+		{name: "unified get asset", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=GetAsset", unified: true, wantAction: videoMaterialActionGetAsset},
 		{name: "unified update asset", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=UpdateAsset", unified: true, wantAction: videoMaterialActionUpdateAsset},
 		{name: "unified delete asset", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=DeleteAsset", unified: true, wantAction: videoMaterialActionDeleteAsset},
 		{name: "unified create visual validation", mode: model.VideoMaterialLogModeUnified, method: http.MethodPost, target: "/api/v3/?Action=CreateVisualValidateSession", unified: true, wantAction: videoMaterialActionCreateVisualValidateSession},
@@ -249,7 +349,7 @@ func TestVideoMaterialOperationLogRecordsWritesAndSkipsQueries(t *testing.T) {
 		{name: "private delete group", mode: model.VideoMaterialLogModeTurboCompatible, method: http.MethodDelete, target: "/api/v1/groups/group-1", wantAction: videoMaterialActionDeleteGroup},
 		{name: "private create asset", mode: model.VideoMaterialLogModeTurboCompatible, method: http.MethodPost, target: "/api/v1/assets", wantAction: videoMaterialActionCreateAsset},
 		{name: "private list assets", mode: model.VideoMaterialLogModeTurboCompatible, method: http.MethodGet, target: "/api/v1/assets"},
-		{name: "private get asset", mode: model.VideoMaterialLogModeTurboCompatible, method: http.MethodGet, target: "/api/v1/assets/asset-1"},
+		{name: "private get asset", mode: model.VideoMaterialLogModeTurboCompatible, method: http.MethodGet, target: "/api/v1/assets/asset-1", wantAction: videoMaterialActionGetAsset},
 		{name: "private recreate asset", mode: model.VideoMaterialLogModeTurboCompatible, method: http.MethodPost, target: "/api/v1/assets/asset-1/recreate", wantAction: videoMaterialActionRecreateAsset},
 		{name: "private update asset", mode: model.VideoMaterialLogModeTurboCompatible, method: http.MethodPut, target: "/api/v1/assets/asset-1", wantAction: videoMaterialActionUpdateAsset},
 		{name: "private delete asset", mode: model.VideoMaterialLogModeTurboCompatible, method: http.MethodDelete, target: "/api/v1/assets/asset-1", wantAction: videoMaterialActionDeleteAsset},

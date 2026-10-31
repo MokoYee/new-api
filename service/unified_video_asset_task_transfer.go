@@ -945,6 +945,15 @@ func logTaskVideoAssetTransfer(ctx context.Context, source *model.VideoAsset, ta
 }
 
 func logTaskVideoAssetTransferMaterialLog(ctx context.Context, source *model.VideoAsset, targetTokenID int, channel *model.Channel, transferErr *UnifiedVideoMaterialError) {
+	action := "ReuploadAsset"
+	if transferErr != nil && transferErr.Code == model.VideoAssetErrorPollTimeout {
+		action = "AssetPollTimeout"
+	}
+	logVideoAssetMaterialLog(ctx, source, targetTokenID, channel, action, transferErr)
+}
+
+// logVideoAssetMaterialLog 复用自动重传与查询超时的日志写入，日志故障不影响素材状态。
+func logVideoAssetMaterialLog(ctx context.Context, source *model.VideoAsset, targetTokenID int, channel *model.Channel, action string, transferErr *UnifiedVideoMaterialError) {
 	if source == nil || channel == nil || targetTokenID <= 0 {
 		return
 	}
@@ -952,7 +961,15 @@ func logTaskVideoAssetTransferMaterialLog(ctx context.Context, source *model.Vid
 	if requestID == "" {
 		requestID = common.NewRequestId()
 	}
-	requestID = truncateVideoAssetTransferLogValue(requestID+":reupload:"+model.NormalizeVideoAssetID(source.PublicAssetID), 128)
+	suffix, path := ":reupload:", "/internal/unified/video-assets/reupload"
+	if action == "AssetPollTimeout" {
+		suffix, path = ":poll-timeout:", "/api/v3/?Action=GetAsset"
+	}
+	requestID = truncateVideoAssetTransferLogValue(requestID+suffix+model.NormalizeVideoAssetID(source.PublicAssetID), 128)
+	provider := channelProviderForTransferLog(channel)
+	if provider == "" {
+		provider = source.Provider
+	}
 	entry := &model.VideoMaterialLog{
 		RequestID:     requestID,
 		CreatedAt:     time.Now().Unix(),
@@ -960,11 +977,11 @@ func logTaskVideoAssetTransferMaterialLog(ctx context.Context, source *model.Vid
 		TokenID:       targetTokenID,
 		ChannelID:     channel.Id,
 		ChannelName:   channel.Name,
-		Provider:      channelProviderForTransferLog(channel),
+		Provider:      provider,
 		Mode:          model.VideoMaterialLogModeUnified,
-		Action:        "ReuploadAsset",
+		Action:        action,
 		Method:        "POST",
-		Path:          "/internal/unified/video-assets/reupload",
+		Path:          path,
 		PublicAssetID: model.NormalizeVideoAssetID(source.PublicAssetID),
 		StatusCode:    http.StatusOK,
 		Outcome:       model.VideoMaterialLogOutcomeSuccess,
@@ -980,8 +997,14 @@ func logTaskVideoAssetTransferMaterialLog(ctx context.Context, source *model.Vid
 		entry.ErrorMessage = transferErr.Message
 	}
 	gopool.Go(func() {
-		logCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		logCtx, cancel := context.WithTimeout(context.WithValue(context.Background(), common.RequestIdKey, requestID), 2*time.Second)
 		defer cancel()
+		// 自动重传只接收普通 context，需补齐用户名，避免运营页面只能显示用户 ID。
+		if username, err := model.GetUsernameById(entry.UserID, false); err != nil {
+			logger.LogWarn(logCtx, fmt.Sprintf("load automatic video asset reupload username failed user_id=%d err=%v", entry.UserID, err))
+		} else {
+			entry.Username = username
+		}
 		if err := model.InsertVideoMaterialLog(logCtx, entry); err != nil {
 			logger.LogWarn(logCtx, fmt.Sprintf("record automatic video asset reupload log failed: %v", err))
 		}

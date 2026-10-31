@@ -1358,6 +1358,8 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		}
 		return nil, invalidUnifiedVideoMaterialRequestWithArkCode(idErr, "InvalidParameter.AssetID")
 	}
+	// 错误响应没有 Result.Id，提前保留规范化公开 ID 供失败查询日志关联，避免额外读取请求体。
+	common.SetContextKey(c, constant.ContextKeyVideoMaterialPendingAssetID, publicAssetID)
 	projectName, projectErr := normalizeUnifiedVideoMaterialProjectName(requestedProjectName)
 	if projectErr != nil {
 		return nil, invalidUnifiedVideoMaterialRequest(projectErr)
@@ -1389,8 +1391,29 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 	applyUnifiedVideoMaterialAssetRegions(c.Request.Context(), []*model.VideoAsset{asset})
 
 	status := strings.ToLower(strings.TrimSpace(asset.Status))
-	refreshAllowed := status != model.VideoAssetStatusDeleting && status != model.VideoAssetStatusRepairing && status != model.VideoAssetStatusRepairFailed && status != model.VideoAssetStatusRepairUnknown
+	if status == model.VideoAssetStatusRepairing && asset.RepairLeaseUntil <= common.GetTimestamp() {
+		// 上次查询窗口结束只释放租约，候选 ID 仍保存在主素材中；后续详情必须继续修复，不能永久返回旧快照。
+		repaired, repairErr := repairUnifiedVideoAssetForRead(c, asset, group)
+		if repairErr != nil {
+			return nil, repairErr
+		}
+		if repaired != nil {
+			return repaired, nil
+		}
+		return nil, newUnifiedVideoMaterialError("asset_channel_binding_unavailable", "The channel bound to this material resource is unavailable. Please contact the administrator.", http.StatusServiceUnavailable, nil)
+	}
+	if status == model.VideoAssetStatusRepairing && strictUpstreamNotFound {
+		// 有效租约仍由其他请求持有，返回可重试冲突，不以旧渠道的 Processing 快照冒充上游查询结果。
+		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored. Please retry the query later.", http.StatusConflict, nil)
+	}
+	refreshAllowed := status != model.VideoAssetStatusDeleting && status != model.VideoAssetStatusRepairing && status != model.VideoAssetStatusRepairFailed && status != model.VideoAssetStatusRepairUnknown &&
+		!(status == "failed" && asset.ErrorCode == model.VideoAssetErrorPollTimeout)
 	if !refreshAllowed || strings.TrimSpace(asset.UpstreamAssetID) == "" {
+		if timedOut, timeoutErr := expireUnifiedVideoAssetProcessing(c.Request.Context(), asset); timeoutErr != nil {
+			return nil, timeoutErr
+		} else if timedOut {
+			return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
+		}
 		if unifiedVideoMaterialRequestRegion(c) != "" {
 			if _, _, channelErr := loadBoundUnifiedVideoMaterialChannel(c, asset.ChannelID, asset.Provider); channelErr != nil {
 				return nil, channelErr
@@ -1406,6 +1429,11 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 	// 禁用渠道不能再发起详情查询。先用本地快照迁移到可用渠道，再查询新渠道的素材 ID；
 	// Region 由目标渠道校验，不能让已失效的旧渠道配置阻断迁移。
 	if bindingErr != nil || boundChannel == nil || boundChannel.Status != common.ChannelStatusEnabled {
+		if timedOut, timeoutErr := expireUnifiedVideoAssetProcessing(c.Request.Context(), asset); timeoutErr != nil {
+			return nil, timeoutErr
+		} else if timedOut {
+			return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
+		}
 		if repaired, repairErr := repairUnifiedVideoAssetForRead(c, asset, group); repairErr == nil && repaired != nil {
 			return repaired, nil
 		} else if repairErr != nil && strictUpstreamNotFound {
@@ -1433,6 +1461,14 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
 	}
 	binding, adapterErr := adapter.RefreshAsset(c.Request.Context(), channel, asset)
+	if adapterErr != nil || binding == nil || strings.TrimSpace(binding.Status) == "pending" {
+		// 优先采纳上游已完成或明确失败的结果；仍在处理或始终无法确认时才按累计时长结束。
+		if timedOut, timeoutErr := expireUnifiedVideoAssetProcessing(c.Request.Context(), asset); timeoutErr != nil {
+			return nil, timeoutErr
+		} else if timedOut {
+			return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
+		}
+	}
 	if adapterErr != nil && adapterErr.NotFound && !adapterErr.OutcomeUnknown {
 		if repaired, repairErr := repairUnifiedVideoAssetForRead(c, asset, group); repairErr == nil && repaired != nil {
 			return repaired, nil
@@ -1491,14 +1527,28 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 // 官方公共素材没有本地 VideoAsset 记录，不会进入该流程；只有本地绑定素材才允许重传并替换绑定。
 func repairUnifiedVideoAssetForRead(c *gin.Context, asset *model.VideoAsset, group *model.VideoAssetGroup) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
 	if c == nil || asset == nil || asset.TokenID <= 0 || strings.TrimSpace(asset.PublicAssetID) == "" ||
-		strings.TrimSpace(asset.UpstreamAssetID) == "" || asset.Status == model.VideoAssetStatusRepairing {
+		strings.TrimSpace(asset.UpstreamAssetID) == "" {
 		return nil, nil
 	}
 
 	targetChannelID := asset.ChannelID
 	targetProvider := strings.TrimSpace(asset.Provider)
-	if boundChannel, boundAdapter, bindingErr := loadVideoMaterialChannelBinding(asset.ChannelID, asset.Provider); bindingErr == nil &&
-		boundChannel.Status == common.ChannelStatusEnabled && !boundChannel.ChannelInfo.IsMultiKey && boundAdapter != nil {
+	if asset.Status == model.VideoAssetStatusRepairing && asset.RepairTargetChannelID > 0 && strings.TrimSpace(asset.RepairTargetProvider) != "" {
+		// 已创建的候选属于原修复目标；只要目标仍可用，就继续确认它，避免默认渠道变化导致重复重传。
+		targetChannelID = asset.RepairTargetChannelID
+		targetProvider = asset.RepairTargetProvider
+	}
+	boundChannel, boundAdapter, bindingErr := loadVideoMaterialChannelBinding(targetChannelID, targetProvider)
+	boundAvailable := bindingErr == nil && boundChannel != nil && boundChannel.Status == common.ChannelStatusEnabled && !boundChannel.ChannelInfo.IsMultiKey && boundAdapter != nil
+	if !boundAvailable {
+		// 候选渠道已不可查询时仍检查本轮期限，避免换渠道重置超时并无限重传。
+		if timedOut, timeoutErr := expireUnifiedVideoAssetProcessing(c.Request.Context(), asset); timeoutErr != nil {
+			return nil, timeoutErr
+		} else if timedOut {
+			return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
+		}
+	}
+	if boundAvailable {
 		targetChannelID = boundChannel.Id
 		targetProvider = boundAdapter.Provider()
 	} else if group != nil {
@@ -1525,16 +1575,19 @@ func repairUnifiedVideoAssetForRead(c *gin.Context, asset *model.VideoAsset, gro
 		targetProvider = targetAdapter.Provider()
 	}
 
+	if _, _, channelErr := loadBoundUnifiedVideoMaterialChannel(c, targetChannelID, targetProvider); channelErr != nil {
+		return nil, channelErr
+	}
 	requestID := c.GetString(common.RequestIdKey)
 	bindings := map[string]string{asset.PublicAssetID: asset.UpstreamAssetID}
 	repaired, repairErr := RepairUnifiedVideoAssets(
 		c.Request.Context(), asset.TokenID, targetChannelID, targetProvider,
 		bindings, bindings, requestID,
 	)
-	if repairErr != nil {
+	if repairErr != nil && repairErr.Code != model.VideoAssetErrorPollTimeout {
 		return nil, repairErr
 	}
-	if !repaired {
+	if !repaired && repairErr == nil {
 		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored. Please retry the query later.", http.StatusConflict, nil)
 	}
 

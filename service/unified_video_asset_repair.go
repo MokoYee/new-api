@@ -20,6 +20,7 @@ const (
 	unifiedVideoAssetRepairWaitTimeout   = 10 * time.Second
 	unifiedVideoAssetRepairPollTimeout   = 15 * time.Second
 	unifiedVideoAssetRepairPollInterval  = 300 * time.Millisecond
+	unifiedVideoAssetProcessingTimeout   = 30 * time.Minute
 	maxUnifiedVideoAssetRepairsPerTask   = 16
 	legacyTurboGroupRepairFailure        = "upstream asset repair failed"
 	legacyTurboGroupRepairRetryFailure   = "upstream asset repair failed after group recovery retry"
@@ -292,6 +293,10 @@ func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapte
 	defer func() {
 		if materialErr != nil {
 			materialErr.AutomaticReupload = true
+			if materialErr.Code == model.VideoAssetErrorPollTimeout {
+				// 超时的状态转换已经单独记录一次，不能再补一条普通重传失败日志。
+				return
+			}
 		}
 		logTaskVideoAssetTransferMaterialLog(ctx, snapshot, snapshot.TokenID, channel, materialErr)
 	}()
@@ -309,6 +314,10 @@ func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapte
 
 	binding, repairErr := resumeOrCreateUnifiedVideoAsset(ctx, channel, adapter, group, asset, leaseOwner, legacyGroupRecoveryRetry)
 	if repairErr != nil {
+		result := "failed"
+		if repairErr.Code == "asset_repair_in_progress" {
+			result = "in_progress"
+		}
 		logUnifiedVideoAssetRepair(ctx, unifiedVideoAssetRepairLog{
 			Event:           "video_asset_repair",
 			RequestID:       requestID,
@@ -317,7 +326,8 @@ func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapte
 			TargetChannelID: channel.Id,
 			PublicAssetID:   snapshot.PublicAssetID,
 			OldAssetID:      expectedUpstreamAssetID,
-			Result:          "failed",
+			NewAssetID:      model.NormalizeVideoAssetID(asset.RepairUpstreamAssetID),
+			Result:          result,
 			Error:           repairErr.Code,
 		})
 		return false, repairErr
@@ -346,6 +356,16 @@ func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapte
 			return true, nil
 		}
 		return false, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", fmt.Errorf("asset repair binding CAS was not applied"))
+	}
+
+	// 主绑定确认完成后补齐目标库快照。快照补写失败只记录告警，不让已成功恢复的素材重新失败。
+	latest, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(snapshot.TokenID, snapshot.PublicAssetID)
+	if lookupErr != nil {
+		logger.LogWarn(ctx, fmt.Sprintf("load repaired material for snapshot failed token_id=%d asset_id=%s err=%v", snapshot.TokenID, snapshot.PublicAssetID, lookupErr))
+	} else if found && latest.ChannelID == channel.Id && latest.Provider == adapter.Provider() {
+		if _, snapshotErr := registerPrimaryVideoAssetBinding(ctx, channel, adapter, latest); snapshotErr != nil {
+			logger.LogWarn(ctx, fmt.Sprintf("register repaired material snapshot failed token_id=%d asset_id=%s err=%v", snapshot.TokenID, snapshot.PublicAssetID, snapshotErr))
+		}
 	}
 
 	logUnifiedVideoAssetRepair(ctx, unifiedVideoAssetRepairLog{
@@ -500,7 +520,7 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 			}
 			// 5xx、429 或网络错误只表示本次查询窗口未确认结果；释放租约并保留候选 ID，
 			// 后续请求继续查询，严禁再次 CreateAsset。
-			return nil, pauseUnifiedVideoAssetRepair(asset, leaseOwner, adapterErr)
+			return nil, pauseUnifiedVideoAssetRepair(ctx, asset, leaseOwner, adapterErr)
 		}
 		if taskVideoAssetBindingFailed(binding) {
 			if stateErr := saveUnifiedVideoAssetRepairFailure(asset, leaseOwner, model.VideoAssetStatusRepairFailed, "upstream replacement asset is unavailable", true); stateErr != nil {
@@ -553,7 +573,7 @@ func pollUnifiedVideoAssetRepair(ctx context.Context, channel *model.Channel, ad
 				if adapterErr.NotFound && !adapterErr.OutcomeUnknown {
 					return nil, failUnifiedVideoAssetRepair(asset, leaseOwner, "upstream replacement asset was not found", adapterErr)
 				}
-				return nil, pauseUnifiedVideoAssetRepair(asset, leaseOwner, adapterErr)
+				return nil, pauseUnifiedVideoAssetRepair(ctx, asset, leaseOwner, adapterErr)
 			}
 			if refreshed != nil {
 				binding = refreshed
@@ -578,8 +598,13 @@ func pollUnifiedVideoAssetRepair(ctx context.Context, channel *model.Channel, ad
 				return nil, failUnifiedVideoAssetRepair(asset, leaseOwner, "upstream replacement asset is unavailable", nil)
 			}
 		}
+		if timedOut, timeoutErr := expireUnifiedVideoAssetProcessing(ctx, asset); timeoutErr != nil {
+			return nil, timeoutErr
+		} else if timedOut {
+			return nil, newUnifiedVideoMaterialError(model.VideoAssetErrorPollTimeout, asset.Error, http.StatusGatewayTimeout, nil)
+		}
 		if !time.Now().Before(deadline) {
-			return nil, pauseUnifiedVideoAssetRepair(asset, leaseOwner, nil)
+			return nil, pauseUnifiedVideoAssetRepair(ctx, asset, leaseOwner, nil)
 		}
 
 		if binding == nil || (strings.TrimSpace(binding.UpstreamRecordID) == "" && model.NormalizeVideoAssetID(binding.UpstreamAssetID) == "") {
@@ -595,7 +620,7 @@ func pollUnifiedVideoAssetRepair(ctx context.Context, channel *model.Channel, ad
 		candidate.Status = "pending"
 		refreshed, adapterErr := adapter.RefreshAsset(ctx, channel, &candidate)
 		if adapterErr != nil {
-			return nil, pauseUnifiedVideoAssetRepair(asset, leaseOwner, adapterErr)
+			return nil, pauseUnifiedVideoAssetRepair(ctx, asset, leaseOwner, adapterErr)
 		}
 		if refreshed != nil {
 			binding = refreshed
@@ -622,10 +647,53 @@ func pollUnifiedVideoAssetRepair(ctx context.Context, channel *model.Channel, ad
 			if !timer.Stop() {
 				<-timer.C
 			}
-			return nil, pauseUnifiedVideoAssetRepair(asset, leaseOwner, ctx.Err())
+			return nil, pauseUnifiedVideoAssetRepair(ctx, asset, leaseOwner, ctx.Err())
 		case <-timer.C:
 		}
 	}
+}
+
+// expireUnifiedVideoAssetProcessing 只在请求内判断累计处理时长，不创建后台轮询任务。
+// 首次创建与本轮修复分别计时，续查和租约接管不能重置这两个持久化时间。
+func expireUnifiedVideoAssetProcessing(ctx context.Context, asset *model.VideoAsset) (bool, *UnifiedVideoMaterialError) {
+	startedAt := asset.CreatedAt
+	if asset.Status == model.VideoAssetStatusRepairing {
+		startedAt = asset.RepairCreateStartedAt
+	} else if asset.Status != "pending" {
+		return false, nil
+	}
+	if startedAt <= 0 || common.GetTimestamp()-startedAt < int64(unifiedVideoAssetProcessingTimeout/time.Second) {
+		return false, nil
+	}
+	const message = "Asset processing timed out after 30 minutes. Please upload the asset again."
+	wasRepairing := asset.Status == model.VideoAssetStatusRepairing
+	updated, err := model.FailVideoAssetProcessingTimeout(asset, message)
+	if err != nil {
+		return false, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", err)
+	}
+	if !updated {
+		return false, nil
+	}
+	asset.Status = "failed"
+	if wasRepairing {
+		asset.Status = model.VideoAssetStatusRepairFailed
+	}
+	asset.ErrorCode, asset.Error = model.VideoAssetErrorPollTimeout, message
+	asset.RepairLeaseOwner, asset.RepairLeaseUntil = "", 0
+	asset.NextPollAt = 0
+	asset.UpdatedAt = common.GetTimestamp()
+	// 只有状态转换成功的请求新增一条超时操作日志，原创建日志保持原样。
+	channelID := asset.ChannelID
+	if wasRepairing && asset.RepairTargetChannelID > 0 {
+		channelID = asset.RepairTargetChannelID
+	}
+	channel, channelErr := model.GetChannelById(channelID, true)
+	if channelErr != nil || channel == nil {
+		channel = &model.Channel{Id: channelID}
+	}
+	logVideoAssetMaterialLog(ctx, asset, asset.TokenID, channel, "AssetPollTimeout",
+		newUnifiedVideoMaterialError(model.VideoAssetErrorPollTimeout, message, http.StatusGatewayTimeout, nil))
+	return true, nil
 }
 
 func saveUnifiedVideoAssetRepairCandidate(asset *model.VideoAsset, leaseOwner string, binding *videoMaterialAssetBinding) (bool, error) {
@@ -648,9 +716,14 @@ func saveUnifiedVideoAssetRepairCandidate(asset *model.VideoAsset, leaseOwner st
 	return true, nil
 }
 
-func pauseUnifiedVideoAssetRepair(asset *model.VideoAsset, leaseOwner string, cause error) *UnifiedVideoMaterialError {
+func pauseUnifiedVideoAssetRepair(ctx context.Context, asset *model.VideoAsset, leaseOwner string, cause error) *UnifiedVideoMaterialError {
 	if asset == nil {
 		return unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", fmt.Errorf("asset repair state is missing"))
+	}
+	if timedOut, timeoutErr := expireUnifiedVideoAssetProcessing(ctx, asset); timeoutErr != nil {
+		return timeoutErr
+	} else if timedOut {
+		return newUnifiedVideoMaterialError(model.VideoAssetErrorPollTimeout, asset.Error, http.StatusGatewayTimeout, cause)
 	}
 	expired, err := model.ExpireVideoAssetRepairLease(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion)
 	if err != nil {
