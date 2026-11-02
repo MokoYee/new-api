@@ -11,8 +11,16 @@ type VolcArkResponseMetadata struct {
 }
 
 type VolcArkResponseError struct {
-	Code    string `json:"Code"`
-	Message string `json:"Message"`
+	Code    string                    `json:"Code"`
+	Message string                    `json:"Message"`
+	Data    *VolcArkResponseErrorData `json:"Data,omitempty"`
+}
+
+// VolcArkResponseErrorData 描述官方错误模板中的资源参数，内容只使用客户端可见的资源标识。
+type VolcArkResponseErrorData struct {
+	Parameter       string `json:"__Message.parameter"`
+	ResourceContent string `json:"__Message.resourceContent"`
+	ResourceType    string `json:"__Message.resourceType"`
 }
 
 type VolcArkResponse[T any] struct {

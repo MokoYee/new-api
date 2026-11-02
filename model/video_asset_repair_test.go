@@ -1,6 +1,7 @@
 package model
 
 import (
+	"maps"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -170,6 +171,68 @@ func TestSaveVideoAssetRepairCandidateRequiresCurrentLeaseAndVersion(t *testing.
 	assert.Equal(t, "upstream-new", stored.RepairUpstreamAssetID)
 	assert.Equal(t, "asset://upstream-new", stored.RepairUpstreamAssetURL)
 	assert.Equal(t, "upstream-old", stored.UpstreamAssetID, "候选素材尚未完成时不能提前替换正式映射")
+}
+
+func TestSaveVideoAssetRepairCandidateNoopPreservesCAS(t *testing.T) {
+	for _, test := range []struct {
+		name       string
+		changes    map[string]any
+		wrongToken bool
+		writeErr   error
+		wantSaved  bool
+	}{
+		{name: "same_candidate", wantSaved: true},
+		{name: "lease_taken_over", changes: map[string]any{"repair_lease_owner": "next-worker"}},
+		{name: "binding_changed", changes: map[string]any{"binding_version": int64(4)}},
+		{name: "already_completed", changes: map[string]any{"status": VideoAssetStatusCompleted}},
+		{name: "deleted", changes: map[string]any{"deleted_at": int64(1)}},
+		{name: "creation_not_started", changes: map[string]any{"repair_create_started_at": int64(0)}},
+		{name: "other_token", wrongToken: true},
+		{name: "storage_failure", writeErr: gorm.ErrInvalidTransaction},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			resetVideoAssetRepairTestTable(t)
+			asset := insertVideoAssetRepairFixture(t)
+			updates := map[string]any{
+				"status": VideoAssetStatusRepairing, "repair_lease_owner": "worker-a",
+				"repair_lease_until": common.GetTimestamp() + 60, "repair_create_started_at": common.GetTimestamp(),
+				"repair_upstream_record_id": "record-new", "repair_upstream_asset_id": "upstream-new",
+				"repair_upstream_asset_url": "asset://upstream-new",
+			}
+			maps.Copy(updates, test.changes)
+			require.NoError(t, DB.Model(&VideoAsset{}).Where("id = ?", asset.ID).Updates(updates).Error)
+
+			// WARNING: SQLite 会报告匹配行数。显式模拟 MySQL 无实际变更时的零行返回，
+			// 不依赖执行速度或跨秒时机，确保测试覆盖线上误判以及真实 CAS 失败。
+			const callbackName = "test:repair_candidate_zero_affected_rows"
+			require.NoError(t, DB.Callback().Update().After("gorm:update").Register(callbackName, func(tx *gorm.DB) {
+				if tx.Statement.Table == "video_assets" {
+					tx.RowsAffected = 0
+					if test.writeErr != nil {
+						tx.AddError(test.writeErr)
+					}
+				}
+			}))
+			t.Cleanup(func() { require.NoError(t, DB.Callback().Update().Remove(callbackName)) })
+			tokenID := asset.TokenID
+			if test.wrongToken {
+				tokenID++
+			}
+			saved, err := SaveVideoAssetRepairCandidate(tokenID, asset.PublicAssetID, "worker-a", asset.BindingVersion,
+				" record-new ", " asset://upstream-new ", " asset://upstream-new ")
+			if test.writeErr != nil {
+				require.ErrorIs(t, err, test.writeErr)
+			} else {
+				require.NoError(t, err)
+			}
+			assert.Equal(t, test.wantSaved, saved)
+			stored := getVideoAssetRepairFixture(t, asset.ID)
+			assert.Equal(t, asset.UpstreamAssetID, stored.UpstreamAssetID, "保存候选不能提前切换主绑定")
+			assert.Equal(t, "upstream-new", stored.RepairUpstreamAssetID)
+			assert.Equal(t, updates["status"], stored.Status, "旧请求不能覆盖终态")
+			assert.Equal(t, updates["repair_lease_owner"], stored.RepairLeaseOwner, "旧请求不能覆盖新租约")
+		})
+	}
 }
 
 func TestCompleteVideoAssetRepairSwitchesBindingWithCAS(t *testing.T) {

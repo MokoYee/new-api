@@ -29,6 +29,7 @@ import { getUserAvatarFallback, getUserAvatarStyle } from '@/lib/avatar'
 import { formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
+import { getMaterialLogRequestId } from '../../lib/utils'
 import type { MaterialLog } from '../../types'
 import { MaterialLogDetailsDialog } from '../dialogs/material-log-details-dialog'
 import { useUsageLogsContext } from '../usage-logs-provider'
@@ -149,8 +150,7 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
         <DataTableColumnHeader column={column} title={t('Request ID')} />
       ),
       cell: ({ row }) => {
-        // 列表仅展示原请求 ID，完整重传标识保留在详情查询中。
-        const requestId = row.original.request_id.split(':reupload:', 1)[0]
+        const requestId = getMaterialLogRequestId(row.original)
         return requestId ? (
           <StatusBadge
             label={requestId}

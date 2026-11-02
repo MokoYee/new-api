@@ -8,12 +8,74 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestCrossChannelTaskReusesSharedMaterialLibraryBinding(t *testing.T) {
+// TestLegacyMaterialBindingUpgradePreservesState 升级库标识时不能因缓存键变化重复创建或丢失候选。
+func TestLegacyMaterialBindingUpgradePreservesState(t *testing.T) {
+	for _, status := range []string{model.VideoAssetBindingStatusActive, model.VideoAssetBindingStatusPending, model.VideoAssetBindingStatusUnknown} {
+		t.Run(status, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			var queries, writes atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/assets/legacy-candidate" {
+					writes.Add(1)
+					http.NotFound(w, r)
+					return
+				}
+				queries.Add(1)
+				_, _ = w.Write([]byte(`{"id":"legacy-candidate","status":"Active"}`))
+			}))
+			t.Cleanup(server.Close)
+			insertUnifiedTurboChannel(t, 9501, server.URL, "default", false)
+			channel, err := model.GetChannelById(9501, true)
+			require.NoError(t, err)
+			adapter := turboVideoMaterialAdapter{}
+			library, err := resolveVideoMaterialLibrary(channel, adapter)
+			require.NoError(t, err)
+			legacyKey, err := materialLibraryIdentity(adapter.Provider(), "physical", library.record.CompatibilityHash)
+			require.NoError(t, err)
+			legacyLibrary, err := model.EnsureMaterialLibrary(legacyKey, library.record.CompatibilityHash, adapter.Provider(), "cn-beijing", channel.Id)
+			require.NoError(t, err)
+			source := &model.VideoAsset{PublicAssetID: "asset-legacy-library", UserID: 7, TokenID: 9502, ChannelID: channel.Id,
+				Provider: adapter.Provider(), Status: model.VideoAssetStatusCompleted, UpstreamAssetID: "legacy-candidate",
+				UpstreamAssetURL: "asset://legacy-candidate", MaterialLibraryID: legacyLibrary.ID, MaterialLibraryKey: legacyKey}
+			require.NoError(t, model.InsertVideoAsset(source))
+			candidate := &model.VideoAssetBinding{SourceAssetID: source.PublicAssetID, TargetTokenID: source.TokenID, TargetChannelID: channel.Id,
+				Provider: adapter.Provider(), LibraryKey: legacyKey, MaterialLibraryID: legacyLibrary.ID,
+				Status: status, UpstreamAssetID: "legacy-candidate", IsPrimary: true, CreateStartedAt: common.GetTimestamp()}
+			if status == model.VideoAssetBindingStatusUnknown {
+				candidate.UpstreamAssetID = ""
+			}
+			require.NoError(t, model.InsertVideoAssetBinding(candidate))
+			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(newUnifiedVideoMaterialTestContext(t, source.TokenID, "default"), source.PublicAssetID, "")
+			if status == model.VideoAssetBindingStatusUnknown {
+				require.NotNil(t, materialErr)
+				assert.Equal(t, "asset_repair_result_unknown", materialErr.Code)
+				assert.Zero(t, queries.Load())
+			} else {
+				require.Nil(t, materialErr)
+				assert.Equal(t, "legacy-candidate", record.Asset.UpstreamAssetID)
+				assert.Equal(t, library.key, record.Asset.MaterialLibraryKey)
+				assert.EqualValues(t, 1, queries.Load())
+			}
+			assert.Zero(t, writes.Load(), "没有有效源 URL 也必须复用已上传绑定")
+			var bindings []model.VideoAssetBinding
+			require.NoError(t, model.DB.Where("source_asset_id = ?", source.PublicAssetID).Find(&bindings).Error)
+			require.Len(t, bindings, 1)
+			assert.Equal(t, candidate.ID, bindings[0].ID)
+			assert.Equal(t, candidate.CreateStartedAt, bindings[0].CreateStartedAt)
+			if status == model.VideoAssetBindingStatusUnknown {
+				assert.Equal(t, status, bindings[0].Status)
+			}
+		})
+	}
+}
+
+func TestCrossChannelTaskCreatesChannelScopedMaterialBinding(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	var createCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -45,15 +107,15 @@ func TestCrossChannelTaskReusesSharedMaterialLibraryBinding(t *testing.T) {
 	)
 
 	require.Nil(t, materialErr)
-	assert.Equal(t, map[string]string{asset.PublicAssetID: "asset://upstream-shared"}, replacements)
-	assert.Zero(t, createCalls.Load())
+	assert.Equal(t, map[string]string{asset.PublicAssetID: "asset://target-upstream"}, replacements)
+	assert.EqualValues(t, 1, createCalls.Load())
 
 	replacements, materialErr = ReuploadUnifiedVideoAssetsForTask(
 		context.Background(), 7, asset.TokenID, 92002, []*model.VideoAsset{asset}, "request-target-cache",
 	)
 	require.Nil(t, materialErr)
-	assert.Equal(t, map[string]string{asset.PublicAssetID: "asset://upstream-shared"}, replacements)
-	assert.Zero(t, createCalls.Load())
+	assert.Equal(t, map[string]string{asset.PublicAssetID: "asset://target-upstream"}, replacements)
+	assert.EqualValues(t, 1, createCalls.Load())
 	sourceChannel, err := model.GetChannelById(92001, true)
 	require.NoError(t, err)
 	targetChannel, err := model.GetChannelById(92002, true)
@@ -62,11 +124,11 @@ func TestCrossChannelTaskReusesSharedMaterialLibraryBinding(t *testing.T) {
 	require.NoError(t, err)
 	targetLibrary, err := resolveVideoMaterialLibrary(targetChannel, turboVideoMaterialAdapter{})
 	require.NoError(t, err)
-	assert.Equal(t, sourceLibrary.key, targetLibrary.key)
-	assert.Equal(t, sourceLibrary.record.ID, targetLibrary.record.ID)
+	assert.NotEqual(t, sourceLibrary.key, targetLibrary.key)
+	assert.NotEqual(t, sourceLibrary.record.ID, targetLibrary.record.ID)
 }
 
-func TestChannelsShareMaterialLibraryWhenPhysicalIdentityMatches(t *testing.T) {
+func TestChannelsKeepMaterialLibrariesIsolatedWhenPhysicalIdentityMatches(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -82,11 +144,11 @@ func TestChannelsShareMaterialLibraryWhenPhysicalIdentityMatches(t *testing.T) {
 	require.NoError(t, err)
 	secondLibrary, err := resolveVideoMaterialLibrary(second, turboVideoMaterialAdapter{})
 	require.NoError(t, err)
-	assert.Equal(t, firstLibrary.key, secondLibrary.key)
-	assert.Equal(t, firstLibrary.record.ID, secondLibrary.record.ID)
+	assert.NotEqual(t, firstLibrary.key, secondLibrary.key)
+	assert.NotEqual(t, firstLibrary.record.ID, secondLibrary.record.ID)
 	channelIDs, err := model.ListMaterialLibraryChannelIDs(firstLibrary.record.ID, firstLibrary.record.Provider, 92007)
 	require.NoError(t, err)
-	assert.ElementsMatch(t, []int{92005, 92006, 92007}, channelIDs)
+	assert.ElementsMatch(t, []int{92005, 92007}, channelIDs)
 }
 
 func TestMaterialCreateSelectionUsesLargestChannelIDForSamePriority(t *testing.T) {
@@ -205,6 +267,11 @@ func TestRepairTaskAssetBindingRecreatesSnapshotWithoutReplacingPrimary(t *testi
 		w.Header().Set("Content-Type", "application/json")
 		if r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets" {
 			createCalls.Add(1)
+			_, _ = w.Write([]byte(`{"id":"cache-repaired","status":"Active"}`))
+			return
+		}
+		// 重传完成前仍须通过详情确认目标素材，创建响应不能代替可用性校验。
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/cache-repaired" {
 			_, _ = w.Write([]byte(`{"id":"cache-repaired","status":"Active"}`))
 			return
 		}

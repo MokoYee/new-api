@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -19,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 )
@@ -28,9 +30,11 @@ func setupVideoAssetResolveTestDB(t *testing.T) {
 
 	gin.SetMode(gin.TestMode)
 	originalMemoryCacheEnabled := common.MemoryCacheEnabled
+	originalRedisEnabled := common.RedisEnabled
 	originalMainDatabaseType := common.MainDatabaseType()
 	originalLogDatabaseType := common.LogDatabaseType()
 	common.MemoryCacheEnabled = false
+	common.RedisEnabled = false
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	originalDB := model.DB
 	originalLOGDB := model.LOG_DB
@@ -43,11 +47,17 @@ func setupVideoAssetResolveTestDB(t *testing.T) {
 	t.Setenv("LOG_SQL_DSN", "")
 	require.NoError(t, model.InitDB())
 	db := model.DB
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	// 内存 SQLite 的事务并发由单连接串行化，上游请求仍按任务并发执行。
+	sqlDB.SetMaxOpenConns(1)
 	model.LOG_DB = db
 	require.NoError(t, db.AutoMigrate(
 		&model.Channel{}, &model.Ability{}, &model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{},
-		&model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetBinding{}, &model.VideoAsset{}, &model.SeedancePublicAsset{},
+		&model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetBinding{}, &model.VideoAssetCreationAttempt{}, &model.VideoAsset{}, &model.SeedancePublicAsset{},
 	))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.VideoMaterialLog{}))
+	model.LOG_DB = db
 
 	t.Cleanup(func() {
 		sqlDB, err := db.DB()
@@ -56,7 +66,10 @@ func setupVideoAssetResolveTestDB(t *testing.T) {
 		}
 	})
 	t.Cleanup(func() {
+		// 自动素材日志异步写入，恢复全局 DB 前必须等待这批写入结束。
+		require.Eventually(t, func() bool { return gopool.WorkerCount() == 0 }, 3*time.Second, 10*time.Millisecond)
 		common.MemoryCacheEnabled = originalMemoryCacheEnabled
+		common.RedisEnabled = originalRedisEnabled
 		common.SetDatabaseTypes(originalMainDatabaseType, originalLogDatabaseType)
 		model.DB = originalDB
 		model.LOG_DB = originalLOGDB
@@ -280,9 +293,9 @@ func TestOfficialVideoTaskStillRejectsTurboAssetProcessingUpstream(t *testing.T)
 	taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
 
 	require.NotNil(t, taskErr)
-	require.Equal(t, "asset_not_ready", taskErr.Code)
+	require.Equal(t, "asset_repair_in_progress", taskErr.Code)
 	require.Equal(t, http.StatusConflict, taskErr.StatusCode)
-	require.Equal(t, int32(1), refreshCalls.Load())
+	require.Positive(t, refreshCalls.Load())
 }
 
 func TestOfficialVideoTaskRejectsOwnedTurboUpstreamAssetID(t *testing.T) {
@@ -316,6 +329,10 @@ func TestOfficialVideoTaskMigratesBindingFromChannelRemovedFromCurrentRoute(t *t
 	const modelName = "seedance-video"
 	var createCalls atomic.Int32
 	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-upstream-new" {
+			_, _ = w.Write([]byte(`{"id":"asset-upstream-new","status":"Active"}`))
+			return
+		}
 		if r.Method != http.MethodPost || r.URL.Path != "/api/v1/assets" {
 			http.NotFound(w, r)
 			return
@@ -372,8 +389,8 @@ func TestOfficialVideoTaskMigratesBindingFromChannelRemovedFromCurrentRoute(t *t
 	stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, "asset-public")
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, 10, stored.ChannelID)
-	require.Equal(t, "asset-upstream-old", stored.UpstreamAssetID)
+	require.Equal(t, 11, stored.ChannelID)
+	require.Equal(t, "asset-upstream-new", stored.UpstreamAssetID)
 	var targetBinding model.VideoAssetBinding
 	require.NoError(t, model.DB.Where("source_asset_id = ? and target_token_id = ? and target_channel_id = ?", "asset-public", 8, 11).First(&targetBinding).Error)
 	require.Equal(t, "asset-upstream-new", targetBinding.UpstreamAssetID)

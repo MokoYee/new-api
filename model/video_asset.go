@@ -60,6 +60,7 @@ type VideoAsset struct {
 	UpstreamRecordID       string  `json:"upstream_record_id" gorm:"type:varchar(128);index"`
 	UpstreamAssetID        string  `json:"upstream_asset_id" gorm:"type:varchar(128);index"`
 	UpstreamAssetURL       string  `json:"upstream_asset_url" gorm:"type:text;not null"`
+	CreationAttemptID      int     `json:"-" gorm:"not null;default:0;index"`
 	BindingVersion         int64   `json:"-" gorm:"bigint;not null;default:0"`
 	LastUsedAt             int64   `json:"-" gorm:"bigint;not null;default:0;index"`
 	RepairLeaseOwner       string  `json:"-" gorm:"type:varchar(128)"`
@@ -609,34 +610,38 @@ func ListVideoAssetsByTokenAndGroup(query VideoAssetGroupAssetListQuery) ([]*Vid
 
 // VideoAssetUpdate 通过指针保留显式空字符串和零值更新语义。
 type VideoAssetUpdate struct {
-	PublicAssetID    *string
-	GroupID          *int
-	ProjectName      *string
-	DisplayName      *string
-	UpstreamRecordID *string
-	UpstreamAssetID  *string
-	UpstreamAssetURL *string
-	Status           *string
-	RawResponse      *string
-	ErrorCode        *string
-	Error            *string
-	NextPollAt       *int64
-	PollAttempts     *int
-	RequireStatus    *string
+	// CreationAttemptStatus 仅用于没有素材终态的创建结果未知场景，不改变客户可见状态。
+	CreationAttemptStatus string
+	PublicAssetID         *string
+	GroupID               *int
+	ProjectName           *string
+	DisplayName           *string
+	UpstreamRecordID      *string
+	UpstreamAssetID       *string
+	UpstreamAssetURL      *string
+	Status                *string
+	RawResponse           *string
+	ErrorCode             *string
+	Error                 *string
+	NextPollAt            *int64
+	PollAttempts          *int
+	RequireStatus         *string
 	// RequireBindingVersion 防止旧详情查询覆盖并发修复后的新绑定，即使前后状态都是 completed。
 	RequireBindingVersion *int64
 }
 
 // VideoAssetRepairBinding 是素材修复完成后准备原子替换的上游绑定。
 type VideoAssetRepairBinding struct {
-	ChannelID        int
-	Provider         string
-	UpstreamRecordID string
-	UpstreamAssetID  string
-	UpstreamAssetURL string
-	Status           string
-	RawResponse      string
-	Error            string
+	ChannelID          int
+	Provider           string
+	MaterialLibraryID  int
+	MaterialLibraryKey string
+	UpstreamRecordID   string
+	UpstreamAssetID    string
+	UpstreamAssetURL   string
+	Status             string
+	RawResponse        string
+	Error              string
 }
 
 // ClaimVideoAssetRepair 通过绑定版本和旧上游 ID原子抢占有限期修复租约。
@@ -706,13 +711,13 @@ func ClaimVideoAssetRepairToChannel(tokenID int, publicAssetID string, channelID
 	// 禁止过期接管后重复创建。异步供应商可能先返回记录 ID，稍后才生成最终素材 ID。
 	hasRepairCandidate := strings.TrimSpace(asset.RepairUpstreamRecordID) != "" || NormalizeVideoAssetID(asset.RepairUpstreamAssetID) != ""
 	if asset.RepairCreateStartedAt > 0 && !hasRepairCandidate {
-		unknownResult := expiredLeaseQuery.Updates(map[string]any{
+		unknownResult := updateVideoAssetCreationState(expiredLeaseQuery, DB.Model(&VideoAsset{}).Select("creation_attempt_id").Where("id = ?", asset.ID), map[string]any{
 			"status":             VideoAssetStatusRepairUnknown,
 			"repair_lease_owner": "",
 			"repair_lease_until": 0,
 			"error":              "upstream asset repair result is unknown",
 			"updated_at":         now,
-		})
+		}, VideoAssetCreationStatusUnknown, "", "", "", "upstream asset repair result is unknown")
 		if unknownResult.Error != nil {
 			return nil, false, unknownResult.Error
 		}
@@ -753,7 +758,12 @@ func ClaimVideoAssetRepairToChannel(tokenID int, publicAssetID string, channelID
 		updates["repair_upstream_asset_id"] = ""
 		updates["repair_upstream_asset_url"] = ""
 	}
-	claimResult = expiredLeaseQuery.Updates(updates)
+	if targetChanged {
+		claimResult = updateVideoAssetCreationState(expiredLeaseQuery, DB.Model(&VideoAsset{}).Select("creation_attempt_id").Where("id = ?", asset.ID), updates,
+			VideoAssetCreationStatusFailed, "", "", "asset_repair_target_changed", "asset repair target changed before activation")
+	} else {
+		claimResult = expiredLeaseQuery.Updates(updates)
+	}
 	if claimResult.Error != nil {
 		return nil, false, claimResult.Error
 	}
@@ -803,18 +813,33 @@ func MarkVideoAssetRepairCreateStarted(tokenID int, publicAssetID, leaseOwner st
 func SaveVideoAssetRepairCandidate(tokenID int, publicAssetID, leaseOwner string, bindingVersion int64, upstreamRecordID, upstreamAssetID, upstreamAssetURL string) (bool, error) {
 	upstreamRecordID = strings.TrimSpace(upstreamRecordID)
 	upstreamAssetID = NormalizeVideoAssetID(upstreamAssetID)
+	upstreamAssetURL = strings.TrimSpace(upstreamAssetURL)
 	if tokenID <= 0 || bindingVersion < 0 || strings.TrimSpace(leaseOwner) == "" || (upstreamRecordID == "" && upstreamAssetID == "") {
 		return false, gorm.ErrInvalidData
 	}
-	result := DB.Model(&VideoAsset{}).
-		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and repair_create_started_at > ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, 0, 0).
-		Updates(map[string]any{
-			"repair_upstream_record_id": upstreamRecordID,
-			"repair_upstream_asset_id":  upstreamAssetID,
-			"repair_upstream_asset_url": strings.TrimSpace(upstreamAssetURL),
-			"updated_at":                common.GetTimestamp(),
-		})
-	return result.RowsAffected == 1, result.Error
+	query := DB.Model(&VideoAsset{}).
+		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and repair_create_started_at > ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, 0, 0)
+	result := updateVideoAssetCreationState(query, DB.Model(&VideoAsset{}).Select("creation_attempt_id").Where("token_id = ? and public_asset_id = ?", tokenID, NormalizeVideoAssetID(publicAssetID)), map[string]any{
+		"repair_upstream_record_id": upstreamRecordID,
+		"repair_upstream_asset_id":  upstreamAssetID,
+		"repair_upstream_asset_url": upstreamAssetURL,
+		"updated_at":                common.GetTimestamp(),
+	}, VideoAssetCreationStatusPending, upstreamRecordID, upstreamAssetID, "", "")
+	if result.Error != nil || result.RowsAffected != 0 {
+		return result.RowsAffected == 1, result.Error
+	}
+	// WARNING: 接管租约后同秒续存已有候选，MySQL 可能报告零行变更。
+	// 只有原 CAS 条件仍成立且候选内容完全一致时才视为幂等成功，不能掩盖租约接管或删除。
+	var current VideoAsset
+	err := query.Select("repair_upstream_record_id", "repair_upstream_asset_id", "repair_upstream_asset_url").Take(&current).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return current.RepairUpstreamRecordID == upstreamRecordID && current.RepairUpstreamAssetID == upstreamAssetID &&
+		current.RepairUpstreamAssetURL == upstreamAssetURL, nil
 }
 
 // ExpireVideoAssetRepairLease 提前结束当前租约但保留候选绑定，供后续请求安全续查。
@@ -863,12 +888,21 @@ func CompleteVideoAssetRepair(tokenID int, publicAssetID, leaseOwner string, bin
 	if targetChannelID <= 0 || targetProvider == "" {
 		return false, gorm.ErrInvalidData
 	}
-	now := common.GetTimestamp()
-	result := DB.Model(&VideoAsset{}).
-		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and repair_upstream_asset_id = ? and repair_target_channel_id = ? and repair_target_provider = ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, leaseOwner, bindingVersion, upstreamAssetID, targetChannelID, targetProvider, 0).
-		Updates(map[string]any{
-			"channel_id":                targetChannelID,
-			"provider":                  targetProvider,
+	// 同渠道旧调用未携带库信息时沿用已登记身份，跨渠道必须由服务显式提供目标库。
+	if binding.MaterialLibraryKey == "" && targetChannelID == asset.ChannelID && targetProvider == asset.Provider {
+		binding.MaterialLibraryID, binding.MaterialLibraryKey = asset.MaterialLibraryID, asset.MaterialLibraryKey
+	}
+	completed := false
+	err = DB.Transaction(func(tx *gorm.DB) error {
+		now := common.GetTimestamp()
+		query := tx.Model(&VideoAsset{}).
+			Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and repair_upstream_asset_id = ? and repair_target_channel_id = ? and repair_target_provider = ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, leaseOwner, bindingVersion, upstreamAssetID, targetChannelID, targetProvider, 0)
+		result := updateVideoAssetCreationState(query, tx.Model(&VideoAsset{}).Select("creation_attempt_id").Where("token_id = ? and public_asset_id = ?", tokenID, NormalizeVideoAssetID(publicAssetID)), map[string]any{
+			"channel_id": targetChannelID,
+			"provider":   targetProvider,
+			// WARNING: 新上游 ID 和目标库必须同时切换，不能让修复成功的素材继续挂在旧库快照。
+			"material_library_id":       binding.MaterialLibraryID,
+			"material_library_key":      strings.TrimSpace(binding.MaterialLibraryKey),
 			"upstream_record_id":        strings.TrimSpace(binding.UpstreamRecordID),
 			"upstream_asset_id":         upstreamAssetID,
 			"upstream_asset_url":        strings.TrimSpace(binding.UpstreamAssetURL),
@@ -889,8 +923,28 @@ func CompleteVideoAssetRepair(tokenID int, publicAssetID, leaseOwner string, bin
 			"next_poll_at":              0,
 			"poll_attempts":             0,
 			"updated_at":                now,
-		})
-	return result.RowsAffected == 1, result.Error
+		}, VideoAssetCreationStatusActive, binding.UpstreamRecordID, upstreamAssetID, "", "")
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		completed = true
+		// 旧主记录修复与同库快照一起提交，防止迟到 GetAsset 再次看到旧上游 ID。
+		if binding.MaterialLibraryKey == "" || asset.MaterialLibraryKey != binding.MaterialLibraryKey {
+			return nil
+		}
+		return tx.Model(&VideoAssetBinding{}).
+			Where("source_asset_id = ? and target_token_id = ? and library_key = ? and upstream_asset_id = ? and is_primary = ? and status IN ? and binding_lease_until <= ?",
+				asset.PublicAssetID, tokenID, binding.MaterialLibraryKey, asset.UpstreamAssetID, true,
+				[]string{VideoAssetBindingStatusActive, VideoAssetBindingStatusPending}, now).
+			Updates(map[string]any{
+				"upstream_record_id": binding.UpstreamRecordID, "upstream_asset_id": upstreamAssetID,
+				"upstream_asset_url": binding.UpstreamAssetURL, "raw_response": binding.RawResponse,
+				"status": VideoAssetBindingStatusActive, "error_code": "", "error": binding.Error,
+				"creation_attempt_id": asset.CreationAttemptID, "create_started_at": 0,
+				"last_verified_at": now, "next_poll_at": 0, "binding_version": gorm.Expr("binding_version + ?", 1), "updated_at": now,
+			}).Error
+	})
+	return completed && err == nil, err
 }
 
 // FailVideoAssetRepair 释放当前修复租约；结果未知时使用 repair_unknown 阻止自动重复 POST。
@@ -915,9 +969,13 @@ func FailVideoAssetRepair(tokenID int, publicAssetID, leaseOwner string, binding
 		updates["repair_upstream_asset_id"] = ""
 		updates["repair_upstream_asset_url"] = ""
 	}
-	result := DB.Model(&VideoAsset{}).
-		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, 0).
-		Updates(updates)
+	creationStatus := VideoAssetCreationStatusFailed
+	if status == VideoAssetStatusRepairUnknown {
+		creationStatus = VideoAssetCreationStatusUnknown
+	}
+	query := DB.Model(&VideoAsset{}).
+		Where("token_id = ? and public_asset_id = ? and status = ? and repair_lease_owner = ? and binding_version = ? and deleted_at = ?", tokenID, NormalizeVideoAssetID(publicAssetID), VideoAssetStatusRepairing, strings.TrimSpace(leaseOwner), bindingVersion, 0)
+	result := updateVideoAssetCreationState(query, DB.Model(&VideoAsset{}).Select("creation_attempt_id").Where("token_id = ? and public_asset_id = ?", tokenID, NormalizeVideoAssetID(publicAssetID)), updates, creationStatus, "", "", "", message)
 	return result.RowsAffected == 1, result.Error
 }
 
@@ -942,11 +1000,11 @@ func FailVideoAssetProcessingTimeout(asset *VideoAsset, message string) (bool, e
 	default:
 		return false, nil
 	}
-	result := query.Updates(map[string]any{
+	result := updateVideoAssetCreationState(query, DB.Model(&VideoAsset{}).Select("creation_attempt_id").Where("id = ?", asset.ID), map[string]any{
 		"status": status, "error_code": VideoAssetErrorPollTimeout, "error": message,
 		"repair_lease_owner": "", "repair_lease_until": 0, "next_poll_at": 0,
 		"updated_at": common.GetTimestamp(),
-	})
+	}, VideoAssetCreationStatusTimeout, "", "", VideoAssetErrorPollTimeout, message)
 	return result.RowsAffected == 1, result.Error
 }
 
@@ -1013,7 +1071,28 @@ func UpdateVideoAssetByTokenAndPublicID(tokenID int, publicAssetID string, updat
 	if update.RequireBindingVersion != nil {
 		db = db.Where("binding_version = ?", *update.RequireBindingVersion)
 	}
-	result := db.Updates(updates)
+	var result *gorm.DB
+	creationStatus := update.CreationAttemptStatus
+	if update.Status != nil {
+		switch *update.Status {
+		case VideoAssetStatusCompleted:
+			creationStatus = VideoAssetCreationStatusActive
+		case "pending":
+			creationStatus = VideoAssetCreationStatusPending
+		case "failed":
+			creationStatus = VideoAssetCreationStatusFailed
+		}
+	}
+	if creationStatus == "" {
+		result = db.Updates(updates)
+	} else {
+		upstreamRecordID, _ := updates["upstream_record_id"].(string)
+		upstreamAssetID, _ := updates["upstream_asset_id"].(string)
+		errorCode, _ := updates["error_code"].(string)
+		message, _ := updates["error"].(string)
+		result = updateVideoAssetCreationState(db, DB.Model(&VideoAsset{}).Select("creation_attempt_id").Where("token_id = ? and public_asset_id = ?", tokenID, publicAssetID), updates,
+			creationStatus, upstreamRecordID, upstreamAssetID, errorCode, message)
+	}
 	if result.Error != nil || result.RowsAffected == 1 {
 		return result.RowsAffected == 1, result.Error
 	}
@@ -1315,45 +1394,46 @@ func HasDueVVDanceVideoAssets(now int64) bool {
 }
 
 func UpdateVVDanceVideoAssetPending(id int, upstreamRecordID string, rawResponse string, nextPollAt int64) error {
-	return DB.Model(&VideoAsset{}).
-		Where("id = ? and status = ? and deleted_at = ?", id, "pending", 0).
-		Updates(map[string]any{
-			"upstream_record_id": upstreamRecordID,
-			"raw_response":       rawResponse,
-			"next_poll_at":       nextPollAt,
-			"updated_at":         common.GetTimestamp(),
-		}).Error
+	query := DB.Model(&VideoAsset{}).
+		Where("id = ? and status = ? and deleted_at = ?", id, "pending", 0)
+	result := updateVideoAssetCreationState(query, DB.Model(&VideoAsset{}).Select("creation_attempt_id").Where("id = ?", id), map[string]any{
+		"upstream_record_id": upstreamRecordID,
+		"raw_response":       rawResponse,
+		"next_poll_at":       nextPollAt,
+		"updated_at":         common.GetTimestamp(),
+	}, VideoAssetCreationStatusPending, upstreamRecordID, "", "", "")
+	return result.Error
 }
 
 func CompleteVVDanceVideoAsset(id int, upstreamAssetID, upstreamAssetURL, rawResponse string) (bool, error) {
 	// 只允许 pending 记录进入完成态，避免迟到轮询恢复已删除或已失败的记录。
-	result := DB.Model(&VideoAsset{}).
-		Where("id = ? and status = ? and deleted_at = ?", id, "pending", 0).
-		Updates(map[string]any{
-			"status":             "completed",
-			"upstream_asset_id":  upstreamAssetID,
-			"upstream_asset_url": upstreamAssetURL,
-			"raw_response":       rawResponse,
-			"error_code":         "",
-			"error":              "",
-			"next_poll_at":       0,
-			"updated_at":         common.GetTimestamp(),
-		})
+	query := DB.Model(&VideoAsset{}).
+		Where("id = ? and status = ? and deleted_at = ?", id, "pending", 0)
+	result := updateVideoAssetCreationState(query, DB.Model(&VideoAsset{}).Select("creation_attempt_id").Where("id = ?", id), map[string]any{
+		"status":             "completed",
+		"upstream_asset_id":  upstreamAssetID,
+		"upstream_asset_url": upstreamAssetURL,
+		"raw_response":       rawResponse,
+		"error_code":         "",
+		"error":              "",
+		"next_poll_at":       0,
+		"updated_at":         common.GetTimestamp(),
+	}, VideoAssetCreationStatusActive, "", upstreamAssetID, "", "")
 	return result.RowsAffected == 1, result.Error
 }
 
 func FailVVDanceVideoAsset(id int, code, message, rawResponse string) (bool, error) {
 	// 与完成态使用相同的条件更新，保证多实例轮询只有一个状态迁移生效。
-	result := DB.Model(&VideoAsset{}).
-		Where("id = ? and status = ? and deleted_at = ?", id, "pending", 0).
-		Updates(map[string]any{
-			"status":       "failed",
-			"error_code":   strings.TrimSpace(code),
-			"error":        message,
-			"raw_response": rawResponse,
-			"next_poll_at": 0,
-			"updated_at":   common.GetTimestamp(),
-		})
+	query := DB.Model(&VideoAsset{}).
+		Where("id = ? and status = ? and deleted_at = ?", id, "pending", 0)
+	result := updateVideoAssetCreationState(query, DB.Model(&VideoAsset{}).Select("creation_attempt_id").Where("id = ?", id), map[string]any{
+		"status":       "failed",
+		"error_code":   strings.TrimSpace(code),
+		"error":        message,
+		"raw_response": rawResponse,
+		"next_poll_at": 0,
+		"updated_at":   common.GetTimestamp(),
+	}, VideoAssetCreationStatusFailed, "", "", code, message)
 	return result.RowsAffected == 1, result.Error
 }
 

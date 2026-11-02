@@ -41,7 +41,6 @@ import { MaterialLogsFilterBar } from '../material-logs-filter-bar'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
 const requestId = '202610270122080244435898268d9d68EkjODez'
-const reuploadRequestId = `${requestId}:reupload:asset-20261027012150-jyvdw`
 const clients: QueryClient[] = []
 
 function MaterialLogFixture(props: { log: MaterialLog }) {
@@ -75,7 +74,7 @@ function MaterialLogFixture(props: { log: MaterialLog }) {
   )
 }
 
-function renderMaterialLog(id = reuploadRequestId, action = 'ReuploadAsset') {
+function renderMaterialLog(id = requestId, action = 'ReuploadAsset') {
   const log: MaterialLog = {
     request_id: id,
     created_at: 1,
@@ -128,28 +127,35 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-it('shows and copies the original request ID while loading full reupload details', async () => {
-  const user = userEvent.setup()
-  const writeText = vi.spyOn(navigator.clipboard, 'writeText')
-  const get = renderMaterialLog()
+it.each([
+  { action: 'ReuploadAsset', suffix: ':reupload:asset-one' },
+  { action: 'AssetPollTimeout', suffix: ':poll-timeout:asset-one' },
+])(
+  'shows the original request ID for $action while querying the unique log',
+  async ({ action, suffix }) => {
+    const user = userEvent.setup()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+    const logId = requestId + suffix
+    const get = renderMaterialLog(logId, action)
 
-  const badge = await screen.findByText(requestId)
-  expect(screen.queryByText(reuploadRequestId)).not.toBeInTheDocument()
-  await user.click(badge)
-  expect(writeText).toHaveBeenCalledWith(requestId)
+    const badge = await screen.findByText(requestId)
+    await user.click(badge)
+    expect(writeText).toHaveBeenCalledWith(requestId)
 
-  await user.click(
-    within(screen.getByRole('row')).getByRole('button', { name: 'View' })
-  )
-  const dialog = await screen.findByRole('dialog', {
-    name: /Material Log Details/,
-  })
-  expect(await within(dialog).findByText(reuploadRequestId)).toBeVisible()
-  expect(get).toHaveBeenCalledWith(
-    `/api/video-material-log/${encodeURIComponent(reuploadRequestId)}`,
-    { skipBusinessError: true, skipErrorHandler: true }
-  )
-})
+    await user.click(
+      within(screen.getByRole('row')).getByRole('button', { name: 'View' })
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: /Material Log Details/,
+    })
+    expect(await within(dialog).findByText(requestId)).toBeVisible()
+    expect(screen.queryByText(logId)).not.toBeInTheDocument()
+    expect(get).toHaveBeenCalledWith(
+      `/api/video-material-log/${encodeURIComponent(logId)}`,
+      { skipBusinessError: true, skipErrorHandler: true }
+    )
+  }
+)
 
 it.each([
   { id: requestId, expected: requestId },

@@ -315,10 +315,19 @@ func (a aipingVideoMaterialAdapter) do(ctx context.Context, channel *model.Chann
 		if message == "" {
 			message = http.StatusText(statusCode)
 		}
+		// aiping 的真实响应会把素材不存在封装成 HTTP 500。仅详情查询的精确业务码
+		// 可以确认旧绑定失效；创建等写操作的 5xx 仍是未知结果，严禁据此重放。
+		notFound := decodeErr == nil && (action == "GetAsset" || action == "GetVisualAsset") &&
+			envelope.ResponseMetadata.Error != nil && strings.TrimSpace(code) == "NotFound.asset_id" &&
+			(response.StatusCode == http.StatusOK || response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusInternalServerError)
+		outcomeUnknown := response.StatusCode >= 500 || envelope.Code >= 500 || response.StatusCode >= 300 && response.StatusCode < 400 || decodeErr != nil
+		if notFound {
+			statusCode, outcomeUnknown = http.StatusNotFound, false
+		}
 		return nil, &videoMaterialAdapterError{
 			Cause: fmt.Errorf("upstream material request failed: %s", message), StatusCode: statusCode,
 			UpstreamCode: code, UpstreamMessage: message, ResponseBody: response.Body,
-			OutcomeUnknown: response.StatusCode >= 500 || envelope.Code >= 500 || response.StatusCode >= 300 && response.StatusCode < 400 || decodeErr != nil,
+			OutcomeUnknown: outcomeUnknown, NotFound: notFound,
 			SourceURLDownloadFailed: (action == "CreateAsset" || action == "CreateVisualAsset") &&
 				isVideoMaterialSourceURLDownloadFailed(code),
 		}

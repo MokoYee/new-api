@@ -60,7 +60,7 @@ func TestSophnetMaterialIntegration(t *testing.T) {
 				}
 			}
 			db := modelManagementDB(t, engine, dsn)
-			require.NoError(t, db.AutoMigrate(&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{}, &model.VideoAsset{}, &model.SeedancePublicAsset{}))
+			require.NoError(t, db.AutoMigrate(&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{}, &model.VideoAssetCreationAttempt{}, &model.VideoAsset{}, &model.SeedancePublicAsset{}))
 			var creates, groupCreates, deletes, createStatus atomic.Int32
 			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, sophnetTestAssetPath, r.URL.Path)
@@ -467,7 +467,7 @@ func testSophnetRepairReplayBilling(t *testing.T, rejection string, cached bool)
 	require.NoError(t, model.DB.AutoMigrate(
 		&model.User{}, &model.Token{}, &model.Task{}, &model.Log{}, &model.SeedanceTaskLog{}, &model.UserSubscription{},
 		&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
-		&model.VideoAssetBinding{}, &model.VideoAsset{}, &model.SeedancePublicAsset{}, &model.VideoAssetFallbackGroup{},
+		&model.VideoAssetBinding{}, &model.VideoAssetCreationAttempt{}, &model.VideoAsset{}, &model.SeedancePublicAsset{}, &model.VideoAssetFallbackGroup{},
 	))
 	previousBatch, previousRedis, previousLogs := common.BatchUpdateEnabled, common.RedisEnabled, common.LogConsumeEnabled
 	previousRetryTimes := common.RetryTimes

@@ -18,7 +18,7 @@ const (
 	unifiedVideoAssetRepairCreateTimeout = 45 * time.Second
 	unifiedVideoAssetRepairLookupTimeout = 45 * time.Second
 	unifiedVideoAssetRepairWaitTimeout   = 10 * time.Second
-	unifiedVideoAssetRepairPollTimeout   = 15 * time.Second
+	unifiedVideoAssetRepairPollTimeout   = 20 * time.Second
 	unifiedVideoAssetRepairPollInterval  = 300 * time.Millisecond
 	unifiedVideoAssetProcessingTimeout   = 30 * time.Minute
 	// 官方单个任务最多支持 30 个素材；平台为渠道切换和自动重传保留余量，统一上限设为 50。
@@ -56,7 +56,7 @@ func ConfirmMissingUnifiedVideoAssetBindingsForTask(ctx context.Context, targetC
 	defer cancel()
 	ctx = WithUnifiedVideoMaterialUpstreamLogging(ctx, "CheckAsset")
 	channel, err := model.GetChannelById(targetChannelID, true)
-	if err != nil || channel == nil || channel.ChannelInfo.IsMultiKey {
+	if err != nil || channel == nil || channel.Status != common.ChannelStatusEnabled || channel.ChannelInfo.IsMultiKey {
 		return nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel is currently unavailable.", http.StatusConflict, err)
 	}
 	adapter := videoMaterialAdapterForChannel(channel)
@@ -102,7 +102,7 @@ func RepairUnifiedVideoAssets(ctx context.Context, tokenID, targetChannelID int,
 		return false, invalidUnifiedVideoMaterialRequest(fmt.Errorf("invalid video asset repair request"))
 	}
 	targetChannel, err := model.GetChannelById(targetChannelID, true)
-	if err != nil || targetChannel.Status != common.ChannelStatusEnabled || targetChannel.ChannelInfo.IsMultiKey {
+	if err != nil || targetChannel == nil || targetChannel.Status != common.ChannelStatusEnabled || targetChannel.ChannelInfo.IsMultiKey {
 		return false, newUnifiedVideoMaterialError("asset_channel_unavailable", "The target asset channel is currently unavailable.", http.StatusConflict, err)
 	}
 	targetAdapter := videoMaterialAdapterForChannel(targetChannel)
@@ -334,15 +334,21 @@ func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapte
 		return false, repairErr
 	}
 
+	library, libraryErr := resolveVideoMaterialLibrary(channel, adapter)
+	if libraryErr != nil {
+		return false, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", libraryErr)
+	}
 	completed, err := model.CompleteVideoAssetRepair(snapshot.TokenID, snapshot.PublicAssetID, leaseOwner, snapshot.BindingVersion, model.VideoAssetRepairBinding{
-		ChannelID:        channel.Id,
-		Provider:         adapter.Provider(),
-		UpstreamRecordID: binding.UpstreamRecordID,
-		UpstreamAssetID:  binding.UpstreamAssetID,
-		UpstreamAssetURL: binding.UpstreamAssetURL,
-		Status:           binding.Status,
-		RawResponse:      binding.RawResponse,
-		Error:            binding.Error,
+		ChannelID:          channel.Id,
+		Provider:           adapter.Provider(),
+		MaterialLibraryID:  library.record.ID,
+		MaterialLibraryKey: library.key,
+		UpstreamRecordID:   binding.UpstreamRecordID,
+		UpstreamAssetID:    binding.UpstreamAssetID,
+		UpstreamAssetURL:   binding.UpstreamAssetURL,
+		Status:             binding.Status,
+		RawResponse:        binding.RawResponse,
+		Error:              binding.Error,
 	})
 	if err != nil {
 		return false, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", err)
@@ -364,7 +370,8 @@ func repairUnifiedVideoAsset(ctx context.Context, channel *model.Channel, adapte
 	if lookupErr != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("load repaired material for snapshot failed token_id=%d asset_id=%s err=%v", snapshot.TokenID, snapshot.PublicAssetID, lookupErr))
 	} else if found && latest.ChannelID == channel.Id && latest.Provider == adapter.Provider() {
-		if _, snapshotErr := registerPrimaryVideoAssetBinding(ctx, channel, adapter, latest); snapshotErr != nil {
+		// 存量主记录修复已通过版本 CAS，允许同步原主快照；普通惰性登记仍只插入、不覆盖。
+		if _, snapshotErr := model.EnsureActiveVideoAssetBinding(latest, latest.TokenID, latest.MaterialLibraryID, latest.MaterialLibraryKey, channel.Id, adapter.Provider(), true); snapshotErr != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("register repaired material snapshot failed token_id=%d asset_id=%s err=%v", snapshot.TokenID, snapshot.PublicAssetID, snapshotErr))
 		}
 	}
@@ -451,16 +458,29 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 			return nil, fallbackGroupErr
 		}
 		// WARNING: 组协调和兜底建组完成后才标记素材写入，避免未调用 CreateAsset 却进入结果未知状态。
-		createMarked, markErr := model.MarkVideoAssetRepairCreateStarted(asset.TokenID, asset.PublicAssetID, leaseOwner, asset.BindingVersion)
+		library, libraryErr := resolveVideoMaterialLibrary(channel, adapter)
+		if libraryErr != nil {
+			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", libraryErr)
+		}
+		creation := &model.VideoAssetCreationAttempt{
+			PublicAssetID: asset.PublicAssetID, SourceVideoAssetID: asset.ID, TargetTokenID: asset.TokenID,
+			MaterialLibraryID: library.record.ID, ChannelID: channel.Id, Provider: adapter.Provider(),
+			Operation: model.VideoAssetCreationOperationRepair, RequestID: requestIDFromContext(ctx),
+		}
+		createMarked, markErr := model.StartVideoAssetCreationAttempt(creation, leaseOwner, asset.BindingVersion)
 		if markErr != nil || !createMarked {
 			if markErr == nil {
 				markErr = fmt.Errorf("repair create stage CAS was not applied")
 			}
 			return nil, unifiedVideoMaterialStorageError("asset_repair_save_failed", "The asset restoration state could not be saved. Please try again later.", markErr)
 		}
+		asset.CreationAttemptID = creation.ID
+		asset.RepairCreateStartedAt = creation.CreateStartedAt
 		// CreateAsset 不是天然幂等操作，调用上限必须短于修复租约，避免请求仍在执行时被其他实例接管。
 		createCtx, cancelCreate := context.WithTimeout(ctx, unifiedVideoAssetRepairCreateTimeout)
-		binding, adapterErr = createVideoMaterialAssetWithRetry(createCtx, adapter, channel, assetInput)
+		binding, adapterErr = createVideoMaterialAssetWithRetry(createCtx, adapter, channel, assetInput, &videoAssetCreationRetry{attempt: creation, owner: leaseOwner, bindingVersion: asset.BindingVersion})
+		asset.CreationAttemptID = creation.ID
+		asset.RepairCreateStartedAt = creation.CreateStartedAt
 		cancelCreate()
 		if adapterErr != nil {
 			status := model.VideoAssetStatusStale
@@ -556,6 +576,9 @@ func resumeOrCreateUnifiedVideoAsset(ctx context.Context, channel *model.Channel
 }
 
 func pollUnifiedVideoAssetRepair(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, asset *model.VideoAsset, binding *videoMaterialAssetBinding, leaseOwner string) (*videoMaterialAssetBinding, *UnifiedVideoMaterialError) {
+	// 同步窗口也约束单次慢查询；窗口结束只暂停续查，候选与累计 30 分钟期限仍持久化保留。
+	ctx, cancel := context.WithTimeout(ctx, unifiedVideoAssetRepairPollTimeout)
+	defer cancel()
 	deadline := time.Now().Add(unifiedVideoAssetRepairPollTimeout)
 	// 新建素材已经在 resumeOrCreateUnifiedVideoAsset 中完成了首次确认；
 	// 只有从持久化候选恢复时，才需要在轮询入口再次执行这次确认。

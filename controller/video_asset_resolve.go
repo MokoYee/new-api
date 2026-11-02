@@ -91,22 +91,17 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	appendSeedanceTaskRequestPublicAssetIDs(c, publicAssetIDList)
 	crossTokenTransferSources := collectTaskTransferSources(rewrites)
 	requiresTaskTransfer := len(crossTokenTransferSources) > 0
-	if officialVideoTask {
-		assets := make([]*model.VideoAsset, 0, len(rewrites))
-		for _, rewrite := range rewrites {
-			if !rewrite.TaskTransferNeeded {
-				assets = append(assets, rewrite.Asset)
-			}
-		}
-		if len(assets) > 0 {
-			if refreshErr := service.RefreshPendingUnifiedVideoAssetsForTask(c.Request.Context(), assets); refreshErr != nil {
-				return service.TaskErrorWrapperLocal(refreshErr, refreshErr.Code, refreshErr.StatusCode)
-			}
-		}
-	}
 	repairBindings := make(map[string]string)
 	for _, rewrite := range rewrites {
 		status := strings.TrimSpace(rewrite.Asset.Status)
+		if officialVideoTask && service.IsUnifiedVideoMaterialProvider(rewrite.Asset.Provider) {
+			// 主记录是上一次使用的渠道状态；当前目标库是否就绪必须在选路后判断。
+			// WARNING: 不能先查询旧渠道，也不能让旧库 pending/failed 阻断新库的有效绑定。
+			switch status {
+			case model.VideoAssetStatusCompleted, model.VideoAssetBindingStatusPending, model.VideoAssetBindingStatusFailed, model.VideoAssetStatusStale:
+				continue
+			}
+		}
 		if !strings.EqualFold(status, model.VideoAssetStatusCompleted) {
 			if officialVideoTask &&
 				(strings.EqualFold(status, model.VideoAssetStatusRepairFailed) || strings.EqualFold(status, model.VideoAssetStatusRepairUnknown)) {
@@ -201,7 +196,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			return service.TaskErrorWrapperLocal(validationErr, validationErr.Code, validationErr.StatusCode)
 		}
 	}
-	taskTransferSources := collectTaskTransferSourcesForTarget(rewrites, channel.Id, provider)
+	taskTransferSources := collectTaskTransferSourcesForTarget(rewrites, channel.Id, provider, officialVideoTask)
 	requiresTaskTransfer = len(taskTransferSources) > 0
 	directAssets := make([]*model.VideoAsset, 0, len(rewrites)-len(taskTransferSources))
 	transferIDs := make(map[int]struct{}, len(taskTransferSources))
@@ -250,18 +245,21 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			return service.TaskErrorWrapperLocal(fmt.Errorf("asset repair mapping changed unexpectedly"), "asset_repair_state_changed", http.StatusConflict)
 		}
 		for _, rewrite := range refreshedRewrites {
+			_, repairedBinding := repairBindings[rewrite.Asset.PublicAssetID]
+			if !repairedBinding {
+				continue
+			}
 			status := strings.TrimSpace(rewrite.Asset.Status)
 			if !strings.EqualFold(status, model.VideoAssetStatusCompleted) {
 				return service.TaskErrorWrapperLocal(fmt.Errorf("asset %s is not completed", rewrite.Asset.PublicAssetID), "asset_not_ready", http.StatusConflict)
 			}
-			_, repairedBinding := repairBindings[rewrite.Asset.PublicAssetID]
-			if repairedBinding && (rewrite.Asset.ChannelID != channel.Id || rewrite.Asset.Provider != provider) {
+			if rewrite.Asset.ChannelID != channel.Id || rewrite.Asset.Provider != provider {
 				return service.TaskErrorWrapperLocal(fmt.Errorf("asset binding changed during repair"), "asset_repair_state_changed", http.StatusConflict)
 			}
 		}
 		payload = refreshedPayload
 		rewrites = refreshedRewrites
-		taskTransferSources = collectTaskTransferSourcesForTarget(rewrites, channel.Id, provider)
+		taskTransferSources = collectTaskTransferSourcesForTarget(rewrites, channel.Id, provider, officialVideoTask)
 		requiresTaskTransfer = len(taskTransferSources) > 0
 	}
 	transferReplacements := make(map[string]string)
@@ -284,7 +282,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		for publicAssetID, upstreamURL := range transferReplacements {
 			rewrittenTransferReplacements[publicAssetID] = upstreamURL
 			rewrittenTransferReplacements[model.VideoAssetURLPrefix+publicAssetID] = upstreamURL
-			if source := transferSourcesByID[publicAssetID]; source != nil {
+			if source := transferSourcesByID[publicAssetID]; source != nil && !officialVideoTask {
 				if oldURL := strings.TrimSpace(videoAssetUpstreamURL(source)); oldURL != "" {
 					rewrittenTransferReplacements[oldURL] = upstreamURL
 				}
@@ -492,7 +490,8 @@ func rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID int, st
 					return err
 				}
 				if found {
-					if !taskTransferNeeded {
+					// 统一任务保留公开 ID 到目标库确认后再替换，避免不同渠道的相同上游 ID 串素材。
+					if !taskTransferNeeded && (!allowSameUserTaskTransfer || !service.IsUnifiedVideoMaterialProvider(asset.Provider)) {
 						typed[key] = videoAssetUpstreamURL(asset)
 					}
 					*rewrites = append(*rewrites, videoAssetRewrite{Asset: asset, TaskTransferNeeded: taskTransferNeeded})
@@ -500,6 +499,8 @@ func rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID int, st
 				}
 				if strict {
 					if allowSameUserTaskTransfer && publicAssetIDs != nil {
+						// 官方公共素材可能没有本地映射：按选中渠道验证上游 Active 后放行，不创建私有绑定。
+						// 已登记的其它用户私有素材仍由公共素材验证器拦截，不能借此绕过所有权。
 						if assetID := model.NormalizeSeedancePublicAssetID(str); assetID != "" {
 							publicAssetIDs[assetID] = struct{}{}
 							if publicAssetParams != nil {
@@ -528,7 +529,7 @@ func rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID int, st
 					return err
 				}
 				if found {
-					if !taskTransferNeeded {
+					if !taskTransferNeeded && (!allowSameUserTaskTransfer || !service.IsUnifiedVideoMaterialProvider(asset.Provider)) {
 						typed[i] = videoAssetUpstreamURL(asset)
 					}
 					*rewrites = append(*rewrites, videoAssetRewrite{Asset: asset, TaskTransferNeeded: taskTransferNeeded})
@@ -609,14 +610,19 @@ func collectTaskTransferSources(rewrites []videoAssetRewrite) []*model.VideoAsse
 	return sources
 }
 
-func collectTaskTransferSourcesForTarget(rewrites []videoAssetRewrite, targetChannelID int, targetProvider string) []*model.VideoAsset {
+func collectTaskTransferSourcesForTarget(rewrites []videoAssetRewrite, targetChannelID int, targetProvider string, officialVideoTask bool) []*model.VideoAsset {
 	sources := make([]*model.VideoAsset, 0, len(rewrites))
 	seen := make(map[string]struct{}, len(rewrites))
 	for _, rewrite := range rewrites {
 		if rewrite.Asset == nil {
 			continue
 		}
-		if !rewrite.TaskTransferNeeded &&
+		if officialVideoTask && rewrite.Asset.Status == model.VideoAssetStatusRepairing {
+			// 已发布版本的主记录租约先由原修复流程收敛，不能启动第二套创建。
+			continue
+		}
+		resolveTargetBinding := officialVideoTask && service.IsUnifiedVideoMaterialProvider(rewrite.Asset.Provider)
+		if !resolveTargetBinding && !rewrite.TaskTransferNeeded &&
 			(rewrite.Asset.ChannelID == targetChannelID && rewrite.Asset.Provider == targetProvider) {
 			continue
 		}

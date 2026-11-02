@@ -36,6 +36,7 @@ import { formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import { getMaterialLogDetail } from '../../api'
+import { getMaterialLogRequestId } from '../../lib/utils'
 import type { MaterialLogDetail } from '../../types'
 import { useUsageLogsContext } from '../usage-logs-provider'
 
@@ -124,7 +125,11 @@ function MaterialLogDetails({ detail }: { detail: MaterialLogDetail }) {
           value={formatTimestampToDate(detail.created_at, 'seconds')}
           mono
         />
-        <DetailRow label={t('Request ID')} value={detail.request_id} mono />
+        <DetailRow
+          label={t('Request ID')}
+          value={getMaterialLogRequestId(detail)}
+          mono
+        />
         <DetailRow
           label={t('Asset ID')}
           value={detail.public_asset_id || '-'}

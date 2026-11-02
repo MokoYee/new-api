@@ -19,6 +19,7 @@ import (
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/alicebob/miniredis/v2"
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 	"github.com/go-redis/redis/v8"
 	"github.com/stretchr/testify/assert"
@@ -163,10 +164,18 @@ func TestUnifiedVideoMaterialAssetPublicURLUsesRegisteredAdapterResponse(t *test
 func setupUnifiedVideoMaterialTestDB(t *testing.T) {
 	t.Helper()
 	setupVVDanceAssetTestDB(t)
+	previousRedisEnabled := common.RedisEnabled
+	common.RedisEnabled = false
 	require.NoError(t, model.DB.AutoMigrate(
 		&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{},
-		&model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{},
+		&model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{}, &model.VideoAssetCreationAttempt{},
+		&model.User{}, &model.VideoMaterialLog{},
 	))
+	t.Cleanup(func() {
+		// 日志仍使用当前内存库，等待异步写入结束再由基础夹具恢复全局句柄。
+		require.Eventually(t, func() bool { return gopool.WorkerCount() == 0 }, 3*time.Second, 10*time.Millisecond)
+		common.RedisEnabled = previousRedisEnabled
+	})
 }
 
 func newUnifiedVideoMaterialTestContext(t *testing.T, tokenID int, group string) *gin.Context {
@@ -434,6 +443,18 @@ func TestUnifiedVideoMaterialCreateAssetIsIdempotent(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, videoMaterialIdempotencyResultConflict, conflictInfo.Result)
 	assert.Equal(t, firstRecord.Asset.PublicAssetID, conflictInfo.ExistingPublicAssetID)
+
+	// 同一个幂等键重放不会新增创建历史，主绑定快照关联同一次激活。
+	var attempts []model.VideoAssetCreationAttempt
+	require.NoError(t, model.DB.Where("public_asset_id = ?", firstRecord.Asset.PublicAssetID).Find(&attempts).Error)
+	require.Len(t, attempts, 1)
+	assert.Equal(t, model.VideoAssetCreationOperationCreate, attempts[0].Operation)
+	assert.Equal(t, model.VideoAssetCreationStatusActive, attempts[0].Status)
+	assert.Equal(t, firstRecord.Asset.CreationAttemptID, attempts[0].ID)
+	assert.Positive(t, attempts[0].CreateStartedAt)
+	assert.GreaterOrEqual(t, attempts[0].FirstActiveAt, attempts[0].CreateStartedAt)
+	assert.Equal(t, attempts[0].FirstActiveAt, attempts[0].FinishedAt)
+	assert.Positive(t, attempts[0].BindingID)
 }
 
 func TestUnifiedVideoMaterialCreatesSeedanceBearerVideoAndAudioAssets(t *testing.T) {
@@ -777,6 +798,38 @@ func TestUnifiedVideoMaterialCreateUngroupedVVDanceAsset(t *testing.T) {
 	assert.Equal(t, int32(1), deleteGroupCalls.Load(), "内部兜底组只能回收一次")
 }
 
+// WARNING: 合法业务码中的点号不能触发域名误判，错误内容仍必须拦截上游身份、地址及认证诊断。
+func TestVideoMaterialPublicErrorTextPreservesSafeBusinessCodes(t *testing.T) {
+	for _, test := range []struct {
+		name    string
+		code    string
+		message string
+		safe    bool
+	}{
+		{name: "download_failure", code: "InvalidParameter.DownloadFailed", message: "source URL download failed", safe: true},
+		{name: "missing_asset", code: "NotFound.asset_id", message: "The asset is not found.", safe: true},
+		{name: "missing_parameter", code: "MissingParameter.AssetID", message: "Id is required.", safe: true},
+		{name: "rate_limit", code: "QuotaWriteQPMExceeded", message: "Please retry later.", safe: true},
+		{name: "upstream_identity", code: "NotFound.asset_id", message: "asset-upstream-private is not found"},
+		{name: "upstream_address", code: "InvalidParameter.DownloadFailed", message: "download failed at https://internal.example.com/source"},
+		{name: "bare_host", code: "InvalidParameter.DownloadFailed", message: "internal.example.com is unavailable"},
+		{name: "host_as_code", code: "internal.example.com", message: "unavailable"},
+		{name: "identity_as_code", code: "asset-private-upstream", message: "unavailable"},
+		{name: "authentication_diagnostic", code: "SignatureDoesNotMatch", message: "Check your Secret Access Key"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			code, message := VideoMaterialPublicErrorText(test.code, test.message, "asset_create_failed", "The asset could not be created.")
+			if test.safe {
+				assert.Equal(t, test.code, code)
+				assert.Equal(t, test.message, message)
+			} else {
+				assert.Equal(t, "asset_create_failed", code)
+				assert.Equal(t, "The asset could not be created.", message)
+			}
+		})
+	}
+}
+
 func TestUnifiedVideoMaterialPropagatesTurboUpstreamError(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -886,9 +939,9 @@ func TestUnifiedVideoMaterialPropagatesVVDanceUpstreamError(t *testing.T) {
 
 	require.Nil(t, record)
 	require.NotNil(t, materialErr)
-	assert.Equal(t, "InternalError", materialErr.Code)
+	assert.Equal(t, "asset_create_failed", materialErr.Code)
 	assert.Equal(t, http.StatusBadGateway, materialErr.StatusCode)
-	assert.Equal(t, "Asset processing failed", materialErr.Message)
+	assert.Equal(t, "The asset could not be created. Check the request parameters and try again.", materialErr.Message)
 	assert.NotContains(t, materialErr.Message, "must-not-leak")
 }
 
@@ -1106,6 +1159,11 @@ func TestUnifiedTurboVideoMaterialLifecycleUsesLocalPublicIDs(t *testing.T) {
 	require.NotNil(t, newResourceErr)
 	assert.Equal(t, "asset_channel_unavailable", newResourceErr.Code, "禁用渠道不能承接新资源")
 
+	_, materialErr = GetUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, "")
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_channel_binding_unavailable", materialErr.Code, "没有可用目标渠道时不能查询已禁用渠道")
+	// 恢复渠道后继续验证同一公开素材的查询、编辑和删除契约。
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 1).Update("status", common.ChannelStatusEnabled).Error)
 	require.Nil(t, RefreshPendingUnifiedVideoAssetsForTask(context.Background(), []*model.VideoAsset{record.Asset}))
 	assert.Equal(t, model.VideoAssetStatusCompleted, record.Asset.Status)
 	refreshed, materialErr := GetUnifiedVideoAsset(ctx, record.Asset.PublicAssetID, "")

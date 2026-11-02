@@ -244,6 +244,72 @@ func TestUnifiedVideoMaterialPublicErrorContract(t *testing.T) {
 	}
 }
 
+// TestUnifiedVideoMaterialGetAssetNotFoundMatchesArkContract 对齐 2026-11-02 官方 GetAsset 实测报文。
+// 不存在和无权访问必须返回相同结构，错误内容只能引用客户端请求的平台素材 ID。
+func TestUnifiedVideoMaterialGetAssetNotFoundMatchesArkContract(t *testing.T) {
+	const publicID = "asset-client-reference"
+	for _, scope := range []string{"missing", "other_token", "other_project"} {
+		t.Run(scope, func(t *testing.T) {
+			setupVideoAssetResolveTestDB(t)
+			if scope != "missing" {
+				asset := &model.VideoAsset{
+					PublicAssetID: publicID, UserID: 7, TokenID: 8, ChannelID: 9911,
+					Provider: model.VideoAssetProviderTurboVideo, Status: model.VideoAssetStatusCompleted,
+					AssetType: "Image", ProjectName: model.VideoAssetDefaultProjectName,
+					UpstreamAssetID: "asset-upstream-private", UpstreamAssetURL: "asset://asset-upstream-private",
+				}
+				if scope == "other_token" {
+					asset.TokenID = 9
+				} else {
+					asset.ProjectName = "private-project"
+				}
+				require.NoError(t, model.InsertVideoAsset(asset))
+			}
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=GetAsset&Version=2024-01-01",
+				strings.NewReader(`{"Id":"`+publicID+`"}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Set(common.RequestIdKey, "req-public-not-found")
+			c.Set("id", 7)
+			c.Set("token_id", 8)
+
+			UnifiedVideoMaterialVolcArk(c)
+
+			require.Equal(t, http.StatusNotFound, recorder.Code)
+			assert.JSONEq(t, `{
+				"ResponseMetadata": {
+					"RequestId": "req-public-not-found", "Action": "GetAsset", "Version": "2024-01-01",
+					"Service": "ark", "Region": "cn-beijing",
+					"Error": {
+						"Code": "NotFound.asset_id",
+						"Message": "The specified asset asset-client-reference is not found.",
+						"Data": {
+							"__Message.parameter": "asset_id",
+							"__Message.resourceContent": "asset-client-reference",
+							"__Message.resourceType": "asset"
+						}
+					}
+				}
+			}`, recorder.Body.String())
+			assert.NotContains(t, recorder.Body.String(), "asset-upstream-private")
+		})
+	}
+}
+
+// TestUnifiedVideoMaterialGetAssetRepairInProgressKeepsConflict 防止协议对齐把等待修复误报为不存在。
+func TestUnifiedVideoMaterialGetAssetRepairInProgressKeepsConflict(t *testing.T) {
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	common.SetContextKey(c, constant.ContextKeyVideoMaterialPendingAssetID, "asset-client-reference")
+	writeUnifiedVideoMaterialError(c, videoMaterialActionGetAsset, service.UnifiedVideoMaterialVersion, &service.UnifiedVideoMaterialError{
+		Code: "asset_repair_in_progress", Message: "The asset is being restored. Please retry the query later.", StatusCode: http.StatusConflict,
+	})
+	require.Equal(t, http.StatusConflict, recorder.Code)
+	assert.Equal(t, "asset_repair_in_progress", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.False(t, gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Data").Exists())
+}
+
 func TestUnifiedVideoMaterialInternalErrorKeepsRequestIDSearchable(t *testing.T) {
 	logBuffer := captureUnifiedVideoMaterialTestLogs(t)
 	recorder := httptest.NewRecorder()
@@ -283,7 +349,7 @@ func TestUnifiedVideoMaterialVisualValidationLogsRedactCredentials(t *testing.T)
 	assert.Contains(t, output, `"H5Link":"https://ark.example.com/h5?byted_token=vvs-response-secret"`)
 }
 
-func TestUnifiedVideoMaterialPreservesStructuredUpstreamServerError(t *testing.T) {
+func TestUnifiedVideoMaterialSanitizesUnknownUpstreamServerError(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
 
@@ -327,8 +393,8 @@ func TestUnifiedVideoMaterialPreservesStructuredUpstreamServerError(t *testing.T
 	require.Equal(t, http.StatusBadGateway, recorder.Code)
 	assert.Equal(t, "req-structured-upstream-5xx", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String())
 	assert.Equal(t, "ap-southeast-1", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Region").String())
-	assert.Equal(t, "InternalError", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
-	assert.Equal(t, "upstream asset service unavailable", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
+	assert.Equal(t, "asset_create_failed", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+	assert.Equal(t, "The asset could not be created. Check the request parameters and try again.", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
 }
 
 func TestUnifiedVideoMaterialDeleteIsIdempotentAndReturnsEmptyResult(t *testing.T) {
@@ -945,6 +1011,7 @@ func TestUnifiedVideoMaterialGetAssetReturnsRefreshedOfficialURL(t *testing.T) {
 	c.Set("id", 7)
 	c.Set("token_id", 8)
 	c.Set(common.RequestIdKey, "request-get-asset-url")
+	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 
 	UnifiedVideoMaterialVolcArk(c)
 

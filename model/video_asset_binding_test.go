@@ -26,15 +26,20 @@ func TestVideoAssetBindingUsesScopedLeaseAndPreservesCandidate(t *testing.T) {
 	require.NoError(t, InsertVideoAssetBinding(binding))
 
 	now := time.Now().Unix()
-	claimed, ok, err := ClaimVideoAssetBinding(binding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-a", now+30)
+	claimed, ok, err := ClaimVideoAssetBinding(binding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-a", now+30, binding.BindingVersion)
 	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, VideoAssetBindingStatusCreating, claimed.Status)
+	for _, owner := range []string{"owner-b", "owner-a", "owner-a"} {
+		renewed, err := RenewVideoAssetBindingLease(binding.ID, owner, now+60)
+		require.NoError(t, err)
+		assert.Equal(t, owner == "owner-a", renewed, "只能由当前持有者续租；重复续租仍应成功")
+	}
 	started, err := MarkVideoAssetBindingCreateStarted(binding.ID, "owner-a")
 	require.NoError(t, err)
 	require.True(t, started)
 
-	secondClaim, ok, err := ClaimVideoAssetBinding(binding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-b", now+31)
+	secondClaim, ok, err := ClaimVideoAssetBinding(binding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-b", now+31, claimed.BindingVersion)
 	require.NoError(t, err)
 	assert.False(t, ok)
 	assert.Nil(t, secondClaim)
@@ -56,18 +61,33 @@ func TestVideoAssetBindingUsesScopedLeaseAndPreservesCandidate(t *testing.T) {
 
 	updated, err := UpdateVideoAssetBindingVerification(
 		loaded.ID, 103, VideoAssetProviderSeedanceBearer, "asset-target", "group-target", "asset-target",
-		"asset://asset-target", VideoAssetBindingStatusActive, `{"status":"Active"}`, "", "", 0,
+		"asset://asset-target", VideoAssetBindingStatusActive, `{"status":"Active"}`, "", "", 0, loaded.BindingVersion,
 	)
 	require.NoError(t, err)
 	require.True(t, updated)
 
-	marked, err := MarkVideoAssetBindingStale(loaded.ID, "asset-target", "NotFound", "asset missing")
+	marked, err := MarkVideoAssetBindingStale(loaded.ID, "asset-target", "NotFound", "asset missing", loaded.BindingVersion+1)
 	require.NoError(t, err)
 	require.True(t, marked)
 	stale, found, err := GetVideoAssetBinding("asset-source", 902, "library-b")
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, VideoAssetBindingStatusStale, stale.Status)
+	// WARNING: 读取可重试状态后，另一请求可能已经创建并确认失败；旧请求不能覆盖这个新终态。
+	_, ok, err = ClaimVideoAssetBinding(stale.ID, 103, VideoAssetProviderSeedanceBearer, "owner-recovery", now+60, stale.BindingVersion)
+	require.NoError(t, err)
+	require.True(t, ok)
+	failed, err := FailVideoAssetBinding(stale.ID, "owner-recovery", VideoAssetBindingStatusFailed, "InvalidParameter", "invalid source", true)
+	require.NoError(t, err)
+	require.True(t, failed)
+	_, ok, err = ClaimVideoAssetBinding(stale.ID, 103, VideoAssetProviderSeedanceBearer, "owner-stale-reader", now+60, stale.BindingVersion)
+	require.NoError(t, err)
+	assert.False(t, ok, "旧版本读取结果不能重新抢占失败终态")
+	terminal, found, err := GetVideoAssetBinding(stale.SourceAssetID, stale.TargetTokenID, stale.LibraryKey)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, VideoAssetBindingStatusFailed, terminal.Status)
+	assert.Equal(t, "InvalidParameter", terminal.ErrorCode)
 
 	unknownBinding := &VideoAssetBinding{
 		SourceAssetID:   "asset-source-unknown",
@@ -77,14 +97,17 @@ func TestVideoAssetBindingUsesScopedLeaseAndPreservesCandidate(t *testing.T) {
 		Provider:        VideoAssetProviderSeedanceBearer,
 	}
 	require.NoError(t, InsertVideoAssetBinding(unknownBinding))
-	claimed, ok, err = ClaimVideoAssetBinding(unknownBinding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-c", now+30)
+	claimed, ok, err = ClaimVideoAssetBinding(unknownBinding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-c", now+30, unknownBinding.BindingVersion)
 	require.NoError(t, err)
 	require.True(t, ok)
 	started, err = MarkVideoAssetBindingCreateStarted(unknownBinding.ID, "owner-c")
 	require.NoError(t, err)
 	require.True(t, started)
 	require.NoError(t, DB.Model(&VideoAssetBinding{}).Where("id = ?", unknownBinding.ID).Update("binding_lease_until", now-1).Error)
-	_, ok, err = ClaimVideoAssetBinding(unknownBinding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-d", now+31)
+	renewed, err := RenewVideoAssetBindingLease(unknownBinding.ID, "owner-c", now+60)
+	require.NoError(t, err)
+	assert.False(t, renewed, "过期持有者不能通过续租恢复写入权限")
+	_, ok, err = ClaimVideoAssetBinding(unknownBinding.ID, 102, VideoAssetProviderSeedanceBearer, "owner-d", now+31, claimed.BindingVersion)
 	require.NoError(t, err)
 	assert.False(t, ok)
 	unknown, found, err := GetVideoAssetBinding("asset-source-unknown", 903, "library-b")

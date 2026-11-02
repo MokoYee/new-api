@@ -18,7 +18,7 @@ var (
 	ErrMaterialLibraryConflict = errors.New("material library compatibility conflict")
 )
 
-// MaterialLibrary 是多个渠道共享的上游素材命名空间稳定边界。
+// MaterialLibrary 是单个渠道及其凭证命名空间的稳定边界。
 // IdentityHash 和 CompatibilityHash 都是无密钥明文的哈希，禁止保存凭证原文。
 type MaterialLibrary struct {
 	ID                int    `json:"-" gorm:"primaryKey"`
@@ -137,8 +137,8 @@ func normalizeMaterialLibraryRegion(region string) (string, error) {
 	return region, nil
 }
 
-// MaterialLibraryChannel 保存物理素材库可由哪些渠道访问。
-// 同一素材库可以对应多个视频渠道，例如同一套素材凭证下拆分的不同模型渠道。
+// MaterialLibraryChannel 保存素材库与渠道的审计关联。
+// 跨渠道素材必须通过独立绑定迁移，不能仅凭相同凭证复用上游素材 ID。
 type MaterialLibraryChannel struct {
 	ID                int    `json:"-" gorm:"primaryKey"`
 	MaterialLibraryID int    `json:"-" gorm:"not null;uniqueIndex:idx_material_library_channels_scope,priority:1;index"`

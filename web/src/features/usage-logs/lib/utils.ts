@@ -46,9 +46,23 @@ import type {
   GetMaterialLogsParams,
   LogsDataScope,
   GetSeedanceTaskLogsParams,
+  MaterialLog,
 } from '../types'
 
 export { buildQueryParams } from './query-params'
+
+/** 素材日志保留内部唯一键供详情定位，展示及复制统一使用原始请求 ID。 */
+export function getMaterialLogRequestId(
+  log: Pick<MaterialLog, 'request_id' | 'action'>
+): string {
+  if (log.action === 'ReuploadAsset') {
+    return log.request_id.split(':reupload:', 1)[0]
+  }
+  if (log.action === 'AssetPollTimeout') {
+    return log.request_id.split(':poll-timeout:', 1)[0]
+  }
+  return log.request_id
+}
 
 // ============================================================================
 // Type Checkers & Utilities
@@ -397,7 +411,11 @@ export async function fetchLogsByCategory(
         ? { channel_id: String(searchParams.channel) }
         : {}),
       ...(searchParams.videoType
-        ? { type: String(searchParams.videoType) as GetSeedanceTaskLogsParams['type'] }
+        ? {
+            type: String(
+              searchParams.videoType
+            ) as GetSeedanceTaskLogsParams['type'],
+          }
         : {}),
     }
     return await getSeedanceTaskLogs(params, dataScope)

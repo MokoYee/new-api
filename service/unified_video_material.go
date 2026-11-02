@@ -78,7 +78,8 @@ func (e *UnifiedVideoMaterialError) ClientStatusCode(statusCodeMapping string) i
 	if !errors.As(e.Cause, &adapterErr) {
 		return statusCode
 	}
-	errorSignature := strings.TrimSpace(e.Code + " " + e.Message)
+	// 状态码映射继续使用内部错误签名，公开响应脱敏不应改变管理员配置的匹配语义。
+	errorSignature := strings.TrimSpace(adapterErr.UpstreamCode + " " + adapterErr.UpstreamMessage)
 	return mappedStatusCode(statusCode, errorSignature, statusCodeMapping)
 }
 
@@ -123,7 +124,8 @@ func (e *UnifiedVideoMaterialError) HasStructuredUpstreamError() bool {
 	if !errors.As(e.Cause, &adapterErr) || adapterErr == nil {
 		return false
 	}
-	return strings.TrimSpace(adapterErr.UpstreamCode) != "" && strings.TrimSpace(adapterErr.UpstreamMessage) != ""
+	code, message := VideoMaterialPublicErrorText(adapterErr.UpstreamCode, adapterErr.UpstreamMessage, "", "")
+	return !adapterErr.OutcomeUnknown && code != "" && message != ""
 }
 
 type UnifiedVideoAssetRecord struct {
@@ -1177,11 +1179,28 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 	// 上游失败响应通常没有平台素材 ID；先把本地占位 ID放入请求上下文，
 	// 让旁路素材日志仍能关联到原始 source_url。该值不参与上游请求。
 	common.SetContextKey(c, constant.ContextKeyVideoMaterialPendingAssetID, asset.PublicAssetID)
-	binding, adapterErr := createVideoMaterialAssetWithRetry(c.Request.Context(), adapter, channel, assetInput)
+	creation := &model.VideoAssetCreationAttempt{
+		PublicAssetID: asset.PublicAssetID, SourceVideoAssetID: asset.ID, TargetTokenID: asset.TokenID,
+		MaterialLibraryID: selectedLibrary.record.ID, ChannelID: channel.Id, Provider: adapter.Provider(),
+		Operation: model.VideoAssetCreationOperationCreate, RequestID: requestIDFromContext(c.Request.Context()),
+	}
+	started, startErr := model.StartVideoAssetCreationAttempt(creation, "", asset.BindingVersion)
+	if startErr != nil || !started {
+		if startErr == nil {
+			startErr = fmt.Errorf("asset creation attempt CAS was not applied")
+		}
+		return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", startErr)
+	}
+	asset.CreationAttemptID = creation.ID
+	binding, adapterErr := createVideoMaterialAssetWithRetry(c.Request.Context(), adapter, channel, assetInput, &videoAssetCreationRetry{attempt: creation})
+	asset.CreationAttemptID = creation.ID
 	if adapterErr != nil {
 		hasStructuredUpstreamError := strings.TrimSpace(adapterErr.UpstreamCode) != "" || strings.TrimSpace(adapterErr.UpstreamMessage) != ""
 		if adapterErr.OutcomeUnknown {
-			stateSaved, stateErr := model.UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, model.VideoAssetUpdate{Error: common.GetPointer(adapterErr.Error())})
+			stateSaved, stateErr := model.UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, model.VideoAssetUpdate{
+				Error: common.GetPointer(adapterErr.Error()), ErrorCode: common.GetPointer(adapterErr.UpstreamCode),
+				CreationAttemptStatus: model.VideoAssetCreationStatusUnknown,
+			})
 			if stateErr != nil || !stateSaved {
 				if stateErr == nil {
 					stateErr = fmt.Errorf("asset unknown create state was not saved")
@@ -1194,8 +1213,9 @@ func createUnifiedVideoAsset(c *gin.Context, req dto.VolcArkCreateAssetRequest, 
 			return nil, unifiedVideoMaterialUpstreamError("asset_create_result_unknown", "The asset creation result is unknown. Please do not retry immediately.", adapterErr)
 		}
 		stateSaved, stateErr := model.UpdateVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID, model.VideoAssetUpdate{
-			Status: common.GetPointer("failed"),
-			Error:  common.GetPointer(adapterErr.Error()),
+			Status:    common.GetPointer("failed"),
+			Error:     common.GetPointer(adapterErr.Error()),
+			ErrorCode: common.GetPointer(adapterErr.UpstreamCode),
 		})
 		if stateErr != nil || !stateSaved {
 			if stateErr == nil {
@@ -1332,16 +1352,16 @@ func ListUnifiedVideoAssets(c *gin.Context, req dto.VolcArkListAssetsRequest) ([
 }
 
 func GetUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName string) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
-	return getUnifiedVideoAsset(c, publicAssetID, requestedProjectName, false)
+	return getUnifiedVideoAsset(c, publicAssetID, requestedProjectName, false, true)
 }
 
 // GetUnifiedVideoAssetForUnifiedAPI 按统一 Action 契约查询真实上游状态。
 // 上游明确不存在时返回 404，不以本地 stale 快照伪装为成功详情。
 func GetUnifiedVideoAssetForUnifiedAPI(c *gin.Context, publicAssetID, requestedProjectName string) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
-	return getUnifiedVideoAsset(c, publicAssetID, requestedProjectName, true)
+	return getUnifiedVideoAsset(c, publicAssetID, requestedProjectName, true, true)
 }
 
-func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName string, strictUpstreamNotFound bool) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
+func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName string, strictUpstreamNotFound, routeByPriority bool) (*UnifiedVideoAssetRecord, *UnifiedVideoMaterialError) {
 	if strings.TrimSpace(publicAssetID) == "" {
 		if !strictUpstreamNotFound {
 			return nil, invalidUnifiedVideoMaterialRequest(fmt.Errorf("Id is required"))
@@ -1391,6 +1411,9 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 	applyUnifiedVideoMaterialAssetRegions(c.Request.Context(), []*model.VideoAsset{asset})
 
 	status := strings.ToLower(strings.TrimSpace(asset.Status))
+	if routeByPriority && status != model.VideoAssetStatusRepairing && status != model.VideoAssetStatusRepairUnknown && status != model.VideoAssetStatusRepairFailed {
+		return getRoutedUnifiedVideoAsset(c, asset, group)
+	}
 	if status == model.VideoAssetStatusRepairing && asset.RepairLeaseUntil <= common.GetTimestamp() {
 		// 上次查询窗口结束只释放租约，候选 ID 仍保存在主素材中；后续详情必须继续修复，不能永久返回旧快照。
 		repaired, repairErr := repairUnifiedVideoAssetForRead(c, asset, group)
@@ -1519,6 +1542,10 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 			}
 			return nil, unifiedVideoMaterialStorageError("asset_state_save_failed", "The asset state could not be saved. Please try again later.", applyErr)
 		}
+		if _, snapshotErr := registerPrimaryVideoAssetBinding(c.Request.Context(), channel, adapter, asset); snapshotErr != nil {
+			// 已激活结果不能因为可延后的快照补写失败而重新失败。
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("register active material snapshot failed token_id=%d asset_id=%s err=%v", asset.TokenID, asset.PublicAssetID, snapshotErr))
+		}
 	}
 	return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
 }
@@ -1540,6 +1567,19 @@ func repairUnifiedVideoAssetForRead(c *gin.Context, asset *model.VideoAsset, gro
 	}
 	boundChannel, boundAdapter, bindingErr := loadVideoMaterialChannelBinding(targetChannelID, targetProvider)
 	boundAvailable := bindingErr == nil && boundChannel != nil && boundChannel.Status == common.ChannelStatusEnabled && !boundChannel.ChannelInfo.IsMultiKey && boundAdapter != nil
+	if boundAvailable {
+		// 续查存量主记录候选同样受当前分组、固定渠道和 Region 约束。
+		allowed, routeErr := selectUnifiedVideoMaterialCandidates(c, "", "")
+		boundAvailable = false
+		if routeErr == nil {
+			for _, candidate := range allowed {
+				if candidate.channel.Id == targetChannelID {
+					boundAvailable = true
+					break
+				}
+			}
+		}
+	}
 	if !boundAvailable {
 		// 候选渠道已不可查询时仍检查本轮期限，避免换渠道重置超时并无限重传。
 		if timedOut, timeoutErr := expireUnifiedVideoAssetProcessing(c.Request.Context(), asset); timeoutErr != nil {
@@ -1548,22 +1588,12 @@ func repairUnifiedVideoAssetForRead(c *gin.Context, asset *model.VideoAsset, gro
 			return &UnifiedVideoAssetRecord{Asset: asset, Group: group}, nil
 		}
 	}
-	if boundAvailable {
+	if boundAvailable && asset.Status == model.VideoAssetStatusRepairing {
 		targetChannelID = boundChannel.Id
 		targetProvider = boundAdapter.Provider()
-	} else if group != nil {
-		// 原渠道失效时沿用素材组的跨渠道换绑能力，并先确保目标渠道存在对应上游组。
-		_, targetChannel, targetAdapter, rebindErr := loadOrRebindTurboVideoCompatibleGroupChannel(c, group)
-		if rebindErr != nil {
-			if rebindErr.Code == "asset_channel_not_configured" || rebindErr.Code == "asset_channel_unavailable" {
-				return nil, nil
-			}
-			return nil, rebindErr
-		}
-		targetChannelID = targetChannel.Id
-		targetProvider = targetAdapter.Provider()
 	} else {
-		// 无组素材直接从当前可用素材渠道中选择目标渠道。
+		// 失效绑定按当前 Token 的分组和优先级重新选路，不能让旧组渠道覆盖选择。
+		// 目标组由修复租约内的 selectVideoAssetGroupMaterialBinding 协调。
 		targetChannel, targetAdapter, _, selectErr := selectUnifiedVideoMaterialChannel(c, "")
 		if selectErr != nil {
 			if selectErr.Code == "asset_channel_not_configured" || selectErr.Code == "asset_channel_unavailable" {
@@ -1617,11 +1647,11 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 	if err := validateUnifiedVideoMaterialName(name); err != nil {
 		return nil, invalidUnifiedVideoMaterialRequest(err)
 	}
-	record, assetErr := GetUnifiedVideoAssetForUnifiedAPI(c, req.ID, req.ProjectName)
+	record, assetErr := getUnifiedVideoAsset(c, req.ID, req.ProjectName, true, false)
 	if assetErr != nil && assetErr.Code == "asset_channel_binding_unavailable" {
 		// 停用渠道且没有替代渠道时，仍允许沿用本地快照管理历史素材名称。
 		// 这里只兼容绑定不可用，不吞掉上游真实错误、权限错误或修复失败。
-		record, assetErr = GetUnifiedVideoAsset(c, req.ID, req.ProjectName)
+		record, assetErr = getUnifiedVideoAsset(c, req.ID, req.ProjectName, false, false)
 	}
 	if assetErr != nil {
 		return nil, assetErr
@@ -2261,37 +2291,18 @@ func unifiedVideoMaterialStorageError(code, message string, err error) *UnifiedV
 func unifiedVideoMaterialUpstreamError(code, message string, err *videoMaterialAdapterError) *UnifiedVideoMaterialError {
 	statusCode := http.StatusBadGateway
 	if err != nil {
-		if err.StatusCode >= http.StatusBadRequest && err.StatusCode <= 599 {
-			statusCode = err.StatusCode
-		} else if err.NotFound {
+		if err.NotFound && !err.OutcomeUnknown {
 			statusCode = http.StatusNotFound
+		} else if err.StatusCode >= http.StatusBadRequest && err.StatusCode < http.StatusInternalServerError {
+			statusCode = err.StatusCode
 		}
-		if upstreamCode := strings.TrimSpace(err.UpstreamCode); upstreamCode != "" {
-			code = upstreamCode
-		}
-		if upstreamMessage := strings.TrimSpace(err.UpstreamMessage); upstreamMessage != "" {
-			message = upstreamMessage
+		if !err.OutcomeUnknown {
+			code, message = VideoMaterialPublicErrorText(err.UpstreamCode, err.UpstreamMessage, code, message)
 		}
 	}
 	return newUnifiedVideoMaterialError(code, message, statusCode, err)
 }
 
 func unifiedVideoMaterialCreateUpstreamError(err *videoMaterialAdapterError) *UnifiedVideoMaterialError {
-	code := "asset_create_failed"
-	message := "The asset could not be created. Check the request parameters and try again."
-	statusCode := http.StatusBadGateway
-	if err != nil {
-		if err.StatusCode >= http.StatusBadRequest && err.StatusCode <= 599 {
-			statusCode = err.StatusCode
-		} else if err.NotFound {
-			statusCode = http.StatusNotFound
-		}
-		if upstreamCode := strings.TrimSpace(err.UpstreamCode); upstreamCode != "" {
-			code = upstreamCode
-		}
-		if upstreamMessage := strings.TrimSpace(err.UpstreamMessage); upstreamMessage != "" {
-			message = upstreamMessage
-		}
-	}
-	return newUnifiedVideoMaterialError(code, message, statusCode, err)
+	return unifiedVideoMaterialUpstreamError("asset_create_failed", "The asset could not be created. Check the request parameters and try again.", err)
 }

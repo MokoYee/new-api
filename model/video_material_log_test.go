@@ -79,6 +79,44 @@ func TestVideoMaterialLogListAndDetailReturnResultSummary(t *testing.T) {
 	assert.Equal(t, "invalid source URL", detail.ErrorMessage)
 }
 
+// 原请求 ID 必须关联重传、超时日志，同时保留其它筛选条件并按字面量处理通配符。
+func TestVideoMaterialLogRequestIDIncludesRelatedAttemptsWithinFilters(t *testing.T) {
+	setupVideoMaterialLogModelTest(t)
+	const requestID = "req_!%base"
+	entries := []VideoMaterialLog{
+		{RequestID: requestID, Action: "CreateAsset", CreatedAt: 100, Username: "alice", ChannelID: 90},
+		{RequestID: requestID + ":reupload:asset-one", Action: "ReuploadAsset", CreatedAt: 101, Username: "alice", ChannelID: 90},
+		{RequestID: requestID + ":poll-timeout:asset-one", Action: "AssetPollTimeout", CreatedAt: 102, Username: "alice", ChannelID: 90},
+		{RequestID: requestID + ":reupload:other-channel", Action: "ReuploadAsset", CreatedAt: 103, Username: "alice", ChannelID: 91},
+		{RequestID: requestID + ":poll-timeout:other-user", Action: "AssetPollTimeout", CreatedAt: 104, Username: "bob", ChannelID: 90},
+		{RequestID: requestID + ":reupload:old", Action: "ReuploadAsset", CreatedAt: 90, Username: "alice", ChannelID: 90},
+		{RequestID: requestID + ":reupload:wrong-action", Action: "CreateAsset", CreatedAt: 105, Username: "alice", ChannelID: 90},
+		{RequestID: "reqX!tailbase:reupload:other-request", Action: "ReuploadAsset", CreatedAt: 106, Username: "alice", ChannelID: 90},
+	}
+	for i := range entries {
+		entries[i].Mode = VideoMaterialLogModeUnified
+		entries[i].Outcome = VideoMaterialLogOutcomeSuccess
+		require.NoError(t, InsertVideoMaterialLog(context.Background(), &entries[i]))
+	}
+	query := VideoMaterialLogQuery{RequestID: requestID, Username: "alice", ChannelID: 90, StartTimestamp: 100, EndTimestamp: 200, Limit: 20}
+	rows, total, err := ListVideoMaterialLogs(context.Background(), query)
+	require.NoError(t, err)
+	assert.EqualValues(t, 3, total)
+	ids := make([]string, 0, len(rows))
+	for _, row := range rows {
+		ids = append(ids, row.RequestID)
+	}
+	assert.ElementsMatch(t, []string{requestID, requestID + ":reupload:asset-one", requestID + ":poll-timeout:asset-one"}, ids)
+
+	// 完整内部请求 ID 仍能精确定位单条日志，兼容已有搜索入口。
+	query.RequestID = requestID + ":reupload:asset-one"
+	rows, total, err = ListVideoMaterialLogs(context.Background(), query)
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, total)
+	require.Len(t, rows, 1)
+	assert.Equal(t, query.RequestID, rows[0].RequestID)
+}
+
 func TestVideoMaterialQPMStatsFiltersCreateAssetAndIgnoresListDates(t *testing.T) {
 	setupVideoMaterialLogModelTest(t)
 	now := time.Now().Unix()

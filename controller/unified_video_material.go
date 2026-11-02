@@ -327,6 +327,15 @@ func writeUnifiedVideoMaterialError(c *gin.Context, action, version string, mate
 		))
 	}
 	metadata.Error = &dto.VolcArkResponseError{Code: publicCode, Message: publicMessage}
+	if action == videoMaterialActionGetAsset && publicCode == "NotFound.asset_id" {
+		// WARNING: 使用请求中已校验的平台素材 ID 构造官方错误模板，禁止透传上游 Data 或内部素材 ID。
+		if assetID := common.GetContextKeyString(c, constant.ContextKeyVideoMaterialPendingAssetID); assetID != "" {
+			metadata.Error.Message = fmt.Sprintf("The specified asset %s is not found.", assetID)
+			metadata.Error.Data = &dto.VolcArkResponseErrorData{
+				Parameter: "asset_id", ResourceContent: assetID, ResourceType: "asset",
+			}
+		}
+	}
 	writeUnifiedVideoMaterialJSON(c, action, version, statusCode, dto.VolcArkErrorResponse{ResponseMetadata: metadata})
 }
 
@@ -379,6 +388,10 @@ func unifiedVideoMaterialPublicError(action string, materialErr *service.Unified
 	}
 
 	if unifiedVideoMaterialPlatformExtension(materialErr.Code) {
+		if !materialErr.IsUpstreamError() && materialErr.InternalCause() != nil &&
+			(materialErr.Code == "asset_get_failed" || materialErr.Code == "asset_create_failed" || materialErr.Code == "asset_group_create_failed") {
+			return "InternalError", internalMessage, http.StatusInternalServerError
+		}
 		return materialErr.Code, materialErr.Message, materialErr.ClientStatusCode(statusCodeMapping)
 	}
 	if materialErr.IsUpstreamError() {
@@ -402,6 +415,8 @@ func unifiedVideoMaterialPlatformExtension(code string) bool {
 		"asset_group_not_active", "asset_group_not_empty", "asset_group_binding_changed",
 		"asset_group_delete_in_progress", "asset_group_create_result_unknown", "asset_group_delete_result_unknown",
 		"asset_repair_in_progress", "asset_delete_in_progress", "asset_not_ready",
+		"asset_reupload_required", "asset_repair_state_changed", "asset_repair_result_unknown", "asset_repair_failed", "asset_repair_check_failed",
+		"asset_get_failed", "asset_create_failed", "asset_group_create_failed", "asset_group_transfer_unsupported",
 		"asset_create_result_unknown", "asset_delete_result_unknown":
 		return true
 	default:
@@ -611,6 +626,11 @@ func unifiedVideoMaterialAssetToDTO(record service.UnifiedVideoAssetRecord) dto.
 			processingError.Code = "asset_processing_failed"
 		}
 		processingError.Message = unifiedVideoMaterialAssetErrorMessage(record.Asset, "The asset could not be processed. Please upload it again.")
+	}
+	if processingError.Code != "" {
+		processingError.Code, processingError.Message = service.VideoMaterialPublicErrorText(
+			processingError.Code, processingError.Message, "asset_processing_failed", "The asset could not be processed. Please upload it again.",
+		)
 	}
 	return dto.VolcArkAssetItem{
 		ID:          record.Asset.PublicAssetID,

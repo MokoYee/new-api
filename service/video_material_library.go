@@ -10,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"gorm.io/gorm"
 )
 
 var resolvedVideoMaterialLibraryCache sync.Map
@@ -29,7 +30,8 @@ func resolveVideoMaterialLibrary(channel *model.Channel, adapter videoMaterialAd
 	if err != nil {
 		return nil, err
 	}
-	identityKey, err := materialLibraryIdentity(adapter.Provider(), "physical", compatibilityKey)
+	// 同一凭证拆出的不同渠道仍保留独立绑定；渠道切换必须建立目标快照，不能复用旧上游 ID。
+	identityKey, err := materialLibraryIdentity(adapter.Provider(), fmt.Sprint(channel.Id), compatibilityKey)
 	if err != nil {
 		return nil, err
 	}
@@ -73,6 +75,36 @@ func ensureVideoMaterialLibraryChannel(materialLibraryID, channelID int, provide
 	return nil
 }
 
+// getVideoAssetBindingForLibrary 兼容升级前的共享库标识；仅迁移同渠道、同凭证命名空间的绑定。
+// WARNING: 迁移必须保留 pending/unknown 和租约，不能用主记录的旧 Active 覆盖它们或跨渠道复用。
+func getVideoAssetBindingForLibrary(sourceAssetID string, targetTokenID int, channel *model.Channel, adapter videoMaterialAdapter, library *resolvedVideoMaterialLibrary) (*model.VideoAssetBinding, bool, error) {
+	binding, found, err := model.GetVideoAssetBinding(sourceAssetID, targetTokenID, library.key)
+	if err != nil || found {
+		return binding, found, err
+	}
+	legacyKey, err := materialLibraryIdentity(adapter.Provider(), "physical", library.record.CompatibilityHash)
+	if err != nil {
+		return nil, false, err
+	}
+	legacy, found, err := model.GetVideoAssetBinding(sourceAssetID, targetTokenID, legacyKey)
+	if err != nil || !found {
+		return nil, false, err
+	}
+	if legacy.TargetChannelID != channel.Id || legacy.Provider != adapter.Provider() {
+		return nil, false, nil
+	}
+	migrateErr := model.MigrateVideoAssetBindingLibrary(legacy, library.record.ID, library.key)
+	binding, found, err = model.GetVideoAssetBinding(sourceAssetID, targetTokenID, library.key)
+	if err != nil || found {
+		return binding, found, err
+	}
+	if migrateErr != nil {
+		return nil, false, migrateErr
+	}
+	// 并发状态推进导致迁移 CAS 未命中时，不能把历史绑定误判成不存在并创建新素材。
+	return nil, false, model.ErrVideoAssetBindingConflict
+}
+
 func videoMaterialLibraryChannelIDs(library *resolvedVideoMaterialLibrary, current *model.Channel) ([]int, error) {
 	if library == nil || library.record == nil || current == nil {
 		return nil, fmt.Errorf("material library is invalid")
@@ -114,26 +146,67 @@ func registerPrimaryVideoAssetGroupBinding(ctx context.Context, channel *model.C
 }
 
 func registerPrimaryVideoAssetBinding(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, asset *model.VideoAsset) (*model.VideoAssetBinding, error) {
-	if asset == nil || !strings.EqualFold(strings.TrimSpace(asset.Status), model.VideoAssetStatusCompleted) ||
-		model.NormalizeVideoAssetID(asset.UpstreamAssetID) == "" {
+	if asset == nil || channel == nil || adapter == nil || asset.ChannelID != channel.Id || asset.Provider != adapter.Provider() {
+		return nil, nil
+	}
+	switch asset.Status {
+	case model.VideoAssetStatusCompleted, model.VideoAssetBindingStatusPending, model.VideoAssetBindingStatusFailed, model.VideoAssetStatusStale:
+	default:
 		return nil, nil
 	}
 	library, err := resolveVideoMaterialLibrary(channel, adapter)
 	if err != nil {
 		return nil, err
 	}
+	// 已登记的库身份不能被新凭证的惰性回填覆盖；合法修复已在完成 CAS 中原子切换目标库。
+	if asset.MaterialLibraryKey != "" && asset.MaterialLibraryKey != library.key {
+		legacyKey, keyErr := materialLibraryIdentity(adapter.Provider(), "physical", library.record.CompatibilityHash)
+		if keyErr != nil || asset.MaterialLibraryKey != legacyKey {
+			return nil, model.ErrVideoAssetBindingConflict
+		}
+	}
 	if err := model.UpdateVideoAssetMaterialLibrary(asset.ID, library.record.ID, library.key, asset.BindingVersion); err != nil {
 		return nil, err
 	}
-	binding, err := model.EnsureActiveVideoAssetBinding(
-		asset, asset.TokenID, library.record.ID, library.key, channel.Id, adapter.Provider(), true,
-	)
+	asset.MaterialLibraryID, asset.MaterialLibraryKey = library.record.ID, library.key
+	binding, err := model.EnsureVideoAssetPrimarySnapshot(asset)
 	if errors.Is(err, model.ErrVideoAssetBindingConflict) {
 		// 当前主素材已经可用；不得覆盖另一节点租约，也不因可延后的补登记阻断用户。
 		logger.LogWarn(ctx, fmt.Sprintf("video material asset snapshot deferred token_id=%d asset_id=%s channel_id=%d reason=binding_conflict", asset.TokenID, asset.PublicAssetID, channel.Id))
 		return nil, nil
 	}
 	return binding, err
+}
+
+// preservePrimaryVideoAssetBinding 在切换主绑定前保存原库记录，凭证变化时仍保留旧库身份。
+// 历史数据未登记库时只按其原渠道补齐；不访问原渠道上游，也不会将旧 ID 登记进新凭证库。
+func preservePrimaryVideoAssetBinding(ctx context.Context, asset *model.VideoAsset) error {
+	if asset == nil || asset.ID <= 0 {
+		return nil
+	}
+	switch asset.Status {
+	case model.VideoAssetStatusCompleted, model.VideoAssetBindingStatusPending, model.VideoAssetBindingStatusFailed, model.VideoAssetStatusStale:
+	default:
+		return nil
+	}
+	if asset.MaterialLibraryID > 0 && asset.MaterialLibraryKey != "" {
+		_, err := model.EnsureVideoAssetPrimarySnapshot(asset)
+		return err
+	}
+	channel, err := model.GetChannelById(asset.ChannelID, true)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// 渠道已删除的存量记录没有足够信息重建库身份；继续保留主记录，允许迁移到当前可用库。
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	adapter := videoMaterialAdapterForChannel(channel)
+	if channel == nil || channel.ChannelInfo.IsMultiKey || adapter == nil || adapter.Provider() != asset.Provider || adapter.ValidateChannel(channel) != nil {
+		return nil
+	}
+	_, err = registerPrimaryVideoAssetBinding(ctx, channel, adapter, asset)
+	return err
 }
 
 func applyUnifiedVideoMaterialGroupRegions(ctx context.Context, groups []*model.VideoAssetGroup) {

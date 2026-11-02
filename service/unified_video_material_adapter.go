@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -57,6 +58,24 @@ type videoMaterialAdapterError struct {
 	// CapacityExhausted 只允许由适配器按真实上游样本中的结构化错误分类。
 	// 未确认结构化错误码时必须保持 false，禁止按模糊文案触发素材淘汰。
 	CapacityExhausted bool
+}
+
+var videoMaterialPrivateErrorPattern = regexp.MustCompile(`(?i)(?:asset|group|task|record|req|request|upstream)-[a-z0-9][a-z0-9_-]*|https?://|asset://|request[_ .-]?id|\bchannel\b|channel[_ .-](?:id|name)|base[_ .-]?url|api[_ .-]?key|authorization|bearer\s|secret|signature|credential|access[_ .-]?key`)
+
+// 统一协议的错误分类可以带一个资源或参数后缀，通用域名脱敏不能把它误判成主机地址。
+var videoMaterialPublicDottedErrorCode = regexp.MustCompile(`^(?:InvalidParameter|MissingParameter|NotFound|ResourceNotFound)\.[A-Za-z][A-Za-z0-9_]*$`)
+
+// VideoMaterialPublicErrorText 保留安全的业务错误；含上游资源、地址或认证诊断时使用平台文案。
+// WARNING: 原始响应仅供内部诊断，不能经素材详情、任务错误或历史失败快照返回客户端。
+func VideoMaterialPublicErrorText(code, message, fallbackCode, fallbackMessage string) (string, string) {
+	code, message = strings.TrimSpace(code), strings.TrimSpace(message)
+	if code == "" || message == "" || len(code) > 128 || len(message) > 1024 ||
+		videoMaterialPrivateErrorPattern.MatchString(code+" "+message) ||
+		common.MaskSensitiveInfo(message) != message ||
+		(common.MaskSensitiveInfo(code) != code && !videoMaterialPublicDottedErrorCode.MatchString(code)) {
+		return fallbackCode, fallbackMessage
+	}
+	return code, message
 }
 
 // isVideoMaterialSourceURLDownloadFailed 只识别已确认的结构化错误码，
@@ -316,9 +335,40 @@ func registeredVideoMaterialProviders() []string {
 	return providers
 }
 
+// videoAssetCreationRetry 将已确认拒绝后的重放与创建历史关联，不改变适配器能力判断。
+type videoAssetCreationRetry struct {
+	attempt        *model.VideoAssetCreationAttempt
+	owner          string
+	bindingVersion int64
+	replayed       bool
+}
+
+func (r *videoAssetCreationRetry) restart(adapterErr *videoMaterialAdapterError) *videoMaterialAdapterError {
+	if adapterErr == nil {
+		return nil
+	}
+	// 所有明确拒绝的恢复路径共享一次重放预算，避免下载兜底和限流重试叠加。
+	if adapterErr.OutcomeUnknown || (r != nil && r.replayed) {
+		return adapterErr
+	}
+	if r == nil || r.attempt == nil {
+		return &videoMaterialAdapterError{Cause: fmt.Errorf("asset creation replay state is missing"), OutcomeUnknown: true}
+	}
+	r.attempt.ErrorCode, r.attempt.Error = adapterErr.UpstreamCode, adapterErr.Error()
+	started, err := model.StartVideoAssetCreationAttempt(r.attempt, r.owner, r.bindingVersion)
+	if err == nil && started {
+		r.replayed = true
+		return nil
+	}
+	if err == nil {
+		err = fmt.Errorf("asset creation replay CAS was not applied")
+	}
+	return &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
+}
+
 // createVideoMaterialAssetWithRetry 对适配器明确标记的瞬时创建失败重放一次。
 // 首次请求已被上游确定拒绝，因此不会在结果未知时制造重复素材。
-func createVideoMaterialAssetWithRetry(ctx context.Context, adapter videoMaterialAdapter, channel *model.Channel, input videoMaterialAssetInput) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
+func createVideoMaterialAssetWithRetry(ctx context.Context, adapter videoMaterialAdapter, channel *model.Channel, input videoMaterialAssetInput, retries ...*videoAssetCreationRetry) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {
 	binding, adapterErr := adapter.CreateAsset(ctx, channel, input)
 	if adapterErr == nil || adapterErr.OutcomeUnknown {
 		return binding, adapterErr
@@ -340,6 +390,11 @@ func createVideoMaterialAssetWithRetry(ctx context.Context, adapter videoMateria
 	}
 	if !replay {
 		return binding, adapterErr
+	}
+	if len(retries) > 0 {
+		if restartErr := retries[0].restart(adapterErr); restartErr != nil {
+			return nil, restartErr
+		}
 	}
 	return adapter.CreateAsset(withUnifiedVideoMaterialReplayLogging(ctx), channel, input)
 }

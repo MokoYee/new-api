@@ -138,6 +138,13 @@ func TestRepairUnifiedTurboVideoAssetRecreatesPollsAndSwitchesBinding(t *testing
 	require.Equal(t, int64(1), stored.BindingVersion)
 	require.Empty(t, stored.RepairLeaseOwner)
 	require.Empty(t, stored.RepairUpstreamAssetID)
+	var attempt model.VideoAssetCreationAttempt
+	require.NoError(t, model.DB.First(&attempt, stored.CreationAttemptID).Error)
+	assert.Equal(t, model.VideoAssetCreationOperationRepair, attempt.Operation)
+	assert.Equal(t, model.VideoAssetCreationStatusActive, attempt.Status)
+	assert.Equal(t, "asset-new", attempt.UpstreamAssetID)
+	assert.Positive(t, attempt.CreateStartedAt)
+	assert.GreaterOrEqual(t, attempt.FirstActiveAt, attempt.CreateStartedAt)
 }
 
 func TestLogUnifiedVideoAssetRepairUsesSAEEventField(t *testing.T) {
@@ -160,6 +167,51 @@ func TestLogUnifiedVideoAssetRepairUsesSAEEventField(t *testing.T) {
 	assert.True(t, strings.HasPrefix(line, "video_asset_repair "))
 	assert.Contains(t, line, `result="completed"`)
 	assert.NotContains(t, line, `{"event":`)
+}
+
+// TestLogVideoAssetMaterialLogsShareRequestWithoutCollisions 保证多素材重传和超时日志独立保存，
+// 同时允许用页面复制的原始请求 ID 检索整条请求链路。
+func TestLogVideoAssetMaterialLogsShareRequestWithoutCollisions(t *testing.T) {
+	for _, requestID := range []string{"request-material-logs", `request_%!\literal`} {
+		t.Run(requestID, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			require.NoError(t, model.DB.AutoMigrate(&model.VideoMaterialLog{}, &model.User{}))
+			require.NoError(t, model.DB.Create(&model.User{Id: 7, Username: "material-owner"}).Error)
+			ctx := context.WithValue(context.Background(), common.RequestIdKey, requestID)
+			channel := &model.Channel{Id: 312, Type: constant.ChannelTypeTurboVideo}
+			source := &model.VideoAsset{PublicAssetID: "asset-one", UserID: 7, TokenID: 42}
+			require.NoError(t, model.InsertVideoMaterialLog(ctx, &model.VideoMaterialLog{
+				RequestID: requestID, CreatedAt: time.Now().Unix(), Mode: model.VideoMaterialLogModeUnified,
+				Action: "GetAsset", Method: "POST", Path: "/api/v3/", Outcome: model.VideoMaterialLogOutcomeFailure,
+			}))
+			// 相邻请求包含相同前缀，但不能被原始请求 ID 的检索误匹配。
+			require.NoError(t, model.InsertVideoMaterialLog(ctx, &model.VideoMaterialLog{
+				RequestID: requestID + "-other:reupload:asset-one", CreatedAt: time.Now().Unix(), Mode: model.VideoMaterialLogModeUnified,
+				Action: "ReuploadAsset", Method: "POST", Path: "/api/v3/", Outcome: model.VideoMaterialLogOutcomeSuccess,
+			}))
+			logVideoAssetMaterialLog(ctx, source, 42, channel, "ReuploadAsset", nil)
+			other := *source
+			other.PublicAssetID = "asset-two"
+			logVideoAssetMaterialLog(ctx, &other, 42, channel, "ReuploadAsset", nil)
+			logVideoAssetMaterialLog(ctx, source, 42, channel, "AssetPollTimeout", newUnifiedVideoMaterialError(
+				model.VideoAssetErrorPollTimeout, "Asset processing timed out.", http.StatusGatewayTimeout, nil,
+			))
+			require.Eventually(t, func() bool {
+				var count int64
+				return model.LOG_DB.Model(&model.VideoMaterialLog{}).Count(&count).Error == nil && count == 5
+			}, 2*time.Second, 10*time.Millisecond)
+			entries, total, err := model.ListVideoMaterialLogs(ctx, model.VideoMaterialLogQuery{RequestID: requestID})
+			require.NoError(t, err)
+			assert.EqualValues(t, 4, total)
+			require.Len(t, entries, 4)
+			for _, entry := range entries {
+				detail, err := model.GetVideoMaterialLogByRequestID(ctx, entry.RequestID)
+				require.NoError(t, err)
+				assert.Equal(t, entry.Action, detail.Action)
+				assert.Equal(t, entry.PublicAssetID, detail.PublicAssetID)
+			}
+		})
+	}
 }
 
 func TestGetUnifiedVideoAssetRecreatesConfirmedMissingUpstreamAsset(t *testing.T) {
@@ -189,7 +241,7 @@ func TestGetUnifiedVideoAssetRecreatesConfirmedMissingUpstreamAsset(t *testing.T
 				"url":"https://cdn.example.com/reference.png",
 				"name":"reference"
 			}`, string(body))
-			_, _ = w.Write([]byte(`{"id":"asset-recreated","status":"Active"}`))
+			_, _ = w.Write([]byte(`{"id":"asset-recreated","status":"Processing"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-recreated":
 			_, _ = w.Write([]byte(`{"id":"asset-recreated","status":"Active"}`))
 		default:
@@ -224,6 +276,136 @@ func TestGetUnifiedVideoAssetRecreatesConfirmedMissingUpstreamAsset(t *testing.T
 	for _, call := range gotCalls {
 		assert.NotEqual(t, "GET /api/v1/assets", call)
 	}
+}
+
+// TestGetUnifiedVideoAssetRepairsAIPingMissingAssetByCurrentPriority 固定线上 500/NotFound 样本，
+// 验证旧渠道仍启用时也按更高优先级迁移，不依赖旧渠道的查询结果。
+func TestGetUnifiedVideoAssetRepairsAIPingMissingAssetByCurrentPriority(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		grouped  bool
+		response string
+		status   int
+	}{
+		{name: "missing_with_group", grouped: true, status: http.StatusInternalServerError,
+			response: `{"ResponseMetadata":{"Action":"GetAsset","Error":{"Code":"NotFound.asset_id","CodeN":0,"Message":"查询素材详情失败: API error: code=NotFound.asset_id, message=The specified asset asset-20261030174558-v89xr is not found."},"Region":"cn-beijing","RequestId":"upstream-request-private","Service":"ark","Version":"2024-01-01"}}`},
+		{name: "missing_without_group", status: http.StatusNotFound,
+			response: `{"ResponseMetadata":{"Error":{"Code":"NotFound.asset_id","Message":"The specified asset asset-20261030174558-v89xr is not found."}}}`},
+		{name: "active_old_channel_is_not_queried", status: http.StatusOK,
+			response: `{"ResponseMetadata":{},"Result":{"Id":"asset-20261030174558-v89xr","Status":"Active"}}`},
+		{name: "unknown_server_failure", status: http.StatusInternalServerError,
+			response: `{"ResponseMetadata":{"Error":{"Code":"InternalError","Message":"asset-20261030174558-v89xr is not found on https://private.example.com"}}}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			const sourceChannelID, targetChannelID, tokenID = 273, 312, 242037
+			var oldQueries, creates, oldCreates, targetQueries atomic.Int32
+			var targetFailed atomic.Bool
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == "/api/v1/multimodal/sd/assets" {
+					if r.URL.Query().Get("Action") != "GetAsset" {
+						oldCreates.Add(1)
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					oldQueries.Add(1)
+					w.WriteHeader(test.status)
+					_, _ = io.WriteString(w, test.response)
+					return
+				}
+				switch r.Method + " " + r.URL.Path {
+				case "POST /api/v1/groups":
+					_, _ = io.WriteString(w, `{"id":"target-group"}`)
+				case "POST /api/v1/assets":
+					creates.Add(1)
+					_, _ = io.WriteString(w, `{"id":"asset-new-target","status":"Active"}`)
+				case "GET /api/v1/assets/asset-new-target":
+					targetQueries.Add(1)
+					if targetFailed.Load() {
+						_, _ = io.WriteString(w, `{"id":"asset-new-target","status":"Failed"}`)
+					} else {
+						_, _ = io.WriteString(w, `{"id":"asset-new-target","status":"Active"}`)
+					}
+				default:
+					assert.Fail(t, "不得用旧素材 ID 查询新渠道", r.Method+" "+r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			useSeedanceBearerMaterialTestClient(t, server)
+			insertUnifiedSeedanceBearerChannel(t, sourceChannelID, server.URL, "default")
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", sourceChannelID).Updates(map[string]any{
+				"type": constant.ChannelTypeAIPing, "priority": 99,
+			}).Error)
+			insertUnifiedTurboChannel(t, targetChannelID, server.URL, "default", false)
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", targetChannelID).Update("priority", 100).Error)
+			var group *model.VideoAssetGroup
+			if test.grouped {
+				group = &model.VideoAssetGroup{
+					PublicGroupID: "group-old-aiping", UserID: 7, TokenID: tokenID, ChannelID: sourceChannelID,
+					Provider: model.VideoAssetProviderAIPing, Name: "references", Status: model.VideoAssetGroupStatusActive,
+				}
+				require.NoError(t, model.InsertVideoAssetGroup(group))
+			}
+			asset := &model.VideoAsset{
+				PublicAssetID: "asset-20261030094557-wf4ys", UserID: 7, TokenID: tokenID,
+				ChannelID: sourceChannelID, Provider: model.VideoAssetProviderAIPing, AssetType: "Image",
+				Status: model.VideoAssetStatusCompleted, SourceURL: "https://cdn.example.com/reference.png",
+				UpstreamAssetID: "asset-20261030174558-v89xr", UpstreamAssetURL: "asset://asset-20261030174558-v89xr",
+			}
+			if group != nil {
+				asset.GroupID = group.ID
+			}
+			require.NoError(t, model.InsertVideoAsset(asset))
+			ctx := newUnifiedVideoMaterialTestContext(t, tokenID, "default")
+			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
+			assert.Zero(t, oldCreates.Load())
+			assert.Zero(t, oldQueries.Load(), "查询按当前优先级选目标，不先访问旧库")
+			require.Nil(t, materialErr)
+			require.NotNil(t, record)
+			assert.Equal(t, asset.PublicAssetID, record.Asset.PublicAssetID)
+			assert.Equal(t, targetChannelID, record.Asset.ChannelID)
+			assert.Equal(t, "asset-new-target", record.Asset.UpstreamAssetID)
+			assert.EqualValues(t, 1, creates.Load())
+			var attempt model.VideoAssetCreationAttempt
+			require.NoError(t, model.DB.First(&attempt, record.Asset.CreationAttemptID).Error)
+			assert.Equal(t, model.VideoAssetCreationStatusActive, attempt.Status)
+			assert.Equal(t, targetChannelID, attempt.ChannelID)
+			assert.Positive(t, attempt.CreateStartedAt)
+			assert.GreaterOrEqual(t, attempt.FirstActiveAt, attempt.CreateStartedAt)
+			assert.Zero(t, targetQueries.Load(), "本次创建明确 Active 时直接完成")
+			targetFailed.Store(true)
+			record, materialErr = GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
+			require.Nil(t, materialErr)
+			require.NotNil(t, record)
+			assert.Equal(t, "failed", record.Asset.Status, "后续 GetAsset 必须反映上游最新状态，不能直接返回 Active 快照")
+			assert.EqualValues(t, 1, targetQueries.Load())
+			assert.EqualValues(t, 1, creates.Load(), "后续查询必须复用已激活的新绑定")
+		})
+	}
+}
+
+// TestAIPingMissingAssetClassificationDoesNotReplayWrites 验证查询业务码不能解除创建未知结果保护。
+func TestAIPingMissingAssetClassificationDoesNotReplayWrites(t *testing.T) {
+	var writes atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("Action") == "CreateAsset" {
+			writes.Add(1)
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = io.WriteString(w, `{"ResponseMetadata":{"Error":{"Code":"NotFound.asset_id","Message":"The specified asset asset-private is not found."}}}`)
+	}))
+	t.Cleanup(server.Close)
+	useSeedanceBearerMaterialTestClient(t, server)
+	channel := seedanceBearerMaterialTestChannel(server.URL)
+	channel.Type = constant.ChannelTypeAIPing
+	_, adapterErr := createVideoMaterialAssetWithRetry(context.Background(), aipingVideoMaterialAdapter{}, channel,
+		videoMaterialAssetInput{AssetType: "Image", URL: "https://cdn.example.com/reference.png"})
+	require.NotNil(t, adapterErr)
+	assert.True(t, adapterErr.OutcomeUnknown)
+	assert.False(t, adapterErr.NotFound)
+	assert.EqualValues(t, 1, writes.Load())
 }
 
 func TestGetUnifiedVideoAssetMigratesDisabledChannelBeforeQuery(t *testing.T) {
@@ -294,10 +476,13 @@ func TestGetUnifiedVideoAssetMigratesDisabledChannelBeforeQuery(t *testing.T) {
 			callsMu.Lock()
 			initialCalls := append([]string(nil), calls...)
 			callsMu.Unlock()
-			require.GreaterOrEqual(t, len(initialCalls), 2)
-			assert.Equal(t, []string{"POST /api/v1/assets", "GET /api/v1/assets/asset-new-1"}, initialCalls[len(initialCalls)-2:], "先在目标渠道创建，再查询新的素材 ID")
+			require.NotEmpty(t, initialCalls)
+			assert.Equal(t, "POST /api/v1/assets", initialCalls[len(initialCalls)-1], "本次创建明确 Active 时无需额外确认")
 			_, materialErr = GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
 			require.Nil(t, materialErr)
+			callsMu.Lock()
+			assert.Equal(t, "GET /api/v1/assets/asset-new-1", calls[len(calls)-1], "后续请求仍查询目标上游")
+			callsMu.Unlock()
 			assert.EqualValues(t, 1, createCalls.Load(), "可用绑定不能重复创建")
 
 			// 目标渠道后来清空素材时，只对已登记素材执行一次重传并重新查询。
@@ -397,10 +582,14 @@ func TestGetUnifiedVideoAssetContinuesPausedRepair(t *testing.T) {
 			paused, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
 			require.NoError(t, err)
 			require.True(t, found)
-			assert.Equal(t, model.VideoAssetStatusRepairing, paused.Status)
-			assert.Zero(t, paused.RepairLeaseUntil)
-			assert.Equal(t, "asset-new-1", paused.RepairUpstreamAssetID)
-			assert.Equal(t, firstTargetID, paused.RepairTargetChannelID)
+			assert.Equal(t, model.VideoAssetStatusCompleted, paused.Status, "候选未激活前保留原主绑定")
+			assert.Equal(t, sourceChannelID, paused.ChannelID)
+			var candidate model.VideoAssetBinding
+			require.NoError(t, model.DB.Where("source_asset_id = ? and target_channel_id = ?", asset.PublicAssetID, firstTargetID).First(&candidate).Error)
+			assert.Zero(t, candidate.BindingLeaseUntil)
+			assert.Equal(t, "asset-new-1", candidate.UpstreamAssetID)
+			assert.Equal(t, model.VideoAssetBindingStatusPending, candidate.Status)
+			assert.Positive(t, candidate.CreateStartedAt)
 
 			// 默认渠道变化时保留可用候选；候选目标被禁用后才按当前分组重新创建。
 			insertUnifiedSeedanceBearerChannel(t, currentDefaultID, server.URL, "default")
@@ -434,7 +623,10 @@ func TestGetUnifiedVideoAssetContinuesPausedRepair(t *testing.T) {
 			assert.Equal(t, model.VideoAssetBindingStatusActive, binding.Status)
 			_, materialErr = GetUnifiedVideoAssetForUnifiedAPI(resumed, asset.PublicAssetID, "")
 			require.Nil(t, materialErr)
-			assert.Equal(t, wantCreates, creates.Load(), "恢复成功后继续查询不能重复创建")
+			if !targetDisabled {
+				wantCreates++ // 候选确认完成后，下一次查询按新的最高优先级选择另一渠道。
+			}
+			assert.Equal(t, wantCreates, creates.Load())
 
 			// 日志异步落库，等待真实结果后再释放内存数据库，验证页面可显示用户名。
 			require.Eventually(t, func() bool {
@@ -591,7 +783,7 @@ func TestGetUnifiedVideoAssetProcessingTimeout(t *testing.T) {
 				assert.Equal(t, model.VideoAssetErrorPollTimeout, timeoutLogs[0].ErrorCode)
 				assert.Equal(t, "timeout-user", timeoutLogs[0].Username)
 				assert.Equal(t, asset.ChannelID, timeoutLogs[0].ChannelID)
-				assert.Contains(t, timeoutLogs[0].RequestID, "request-processing-timeout:poll-timeout:")
+				assert.Equal(t, "request-processing-timeout:poll-timeout:"+asset.PublicAssetID, timeoutLogs[0].RequestID)
 			}
 		})
 	}
@@ -662,7 +854,11 @@ func TestGetUnifiedVideoAssetDoesNotRepairUnconfirmedOrUnownedAssets(t *testing.
 			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, test.publicAssetID, "")
 			require.Nil(t, record)
 			require.NotNil(t, materialErr)
-			assert.Equal(t, test.statusCode, materialErr.StatusCode)
+			wantStatus := test.statusCode
+			if wantStatus >= http.StatusInternalServerError {
+				wantStatus = http.StatusBadGateway
+			}
+			assert.Equal(t, wantStatus, materialErr.StatusCode)
 			assert.Equal(t, test.wantQueries, queries.Load())
 			assert.Zero(t, writes.Load(), "未确认失效或没有本地归属的素材不能自动创建")
 			stored, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
@@ -1422,7 +1618,7 @@ func TestConcurrentRepairUnifiedTurboVideoAssetCreatesOnce(t *testing.T) {
 	require.Equal(t, int64(1), stored.BindingVersion)
 }
 
-func TestReuploadUnifiedVideoAssetToSeedanceBearerChannelPreservesPrimaryAndWaitsForActive(t *testing.T) {
+func TestReuploadUnifiedVideoAssetToSeedanceBearerChannelPromotesAfterActive(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	const (
 		targetChannelID = 2451
@@ -1473,9 +1669,9 @@ func TestReuploadUnifiedVideoAssetToSeedanceBearerChannelPreservesPrimaryAndWait
 	require.NoError(t, err)
 	require.True(t, found)
 	require.Equal(t, asset.PublicAssetID, stored.PublicAssetID)
-	require.Equal(t, sourceChannelID, stored.ChannelID)
+	require.Equal(t, targetChannelID, stored.ChannelID)
 	require.Equal(t, model.VideoAssetProviderSeedanceBearer, stored.Provider)
-	require.Equal(t, "seedance-old-asset", stored.UpstreamAssetID)
+	require.Equal(t, "seedance-target-asset", stored.UpstreamAssetID)
 	require.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
 	storedGroup, found, err := model.GetVideoAssetGroupByTokenAndPublicID(tokenID, group.PublicGroupID)
 	require.NoError(t, err)
@@ -1542,11 +1738,270 @@ func TestReuploadUnifiedVideoAssetAcrossSeedanceProvidersToDX(t *testing.T) {
 	stored, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
 	require.NoError(t, err)
 	require.True(t, found)
-	require.Equal(t, sourceChannelID, stored.ChannelID)
-	require.Equal(t, model.VideoAssetProviderSeedanceBearer, stored.Provider)
-	require.Equal(t, "source-asset", stored.UpstreamAssetID)
+	require.Equal(t, targetChannelID, stored.ChannelID)
+	require.Equal(t, model.VideoAssetProviderDXSeedance, stored.Provider)
+	require.Equal(t, "dx-asset", stored.UpstreamAssetID)
 	var targetBinding model.VideoAssetBinding
 	require.NoError(t, model.DB.Where("source_asset_id = ? and target_channel_id = ?", asset.PublicAssetID, targetChannelID).First(&targetBinding).Error)
 	require.Equal(t, model.VideoAssetProviderDXSeedance, targetBinding.Provider)
 	require.Equal(t, "dx-asset", targetBinding.UpstreamAssetID)
+}
+
+// TestGetUnifiedVideoAssetReusesChannelHistory 覆盖 A→B→C→A→B，任务和详情共用目标记录。
+func TestGetUnifiedVideoAssetReusesChannelHistory(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var creates, queries [3]atomic.Int32
+	for i := range 3 {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			if r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets" {
+				creates[i].Add(1)
+				_, _ = fmt.Fprintf(w, `{"id":"asset-channel-%d","status":"Active"}`, i)
+				return
+			}
+			if r.Method == http.MethodGet && r.URL.Path == fmt.Sprintf("/api/v1/assets/asset-channel-%d", i) {
+				queries[i].Add(1)
+				_, _ = fmt.Fprintf(w, `{"id":"asset-channel-%d","status":"Active"}`, i)
+				return
+			}
+			assert.Fail(t, "渠道只能接收自己的上游素材 ID", r.URL.Path)
+			http.NotFound(w, r)
+		}))
+		t.Cleanup(server.Close)
+		insertUnifiedTurboChannel(t, 6101+i, server.URL, "default", false)
+	}
+	source := &model.VideoAsset{
+		PublicAssetID: "asset-routing-history", UserID: 7, TokenID: 6104, ChannelID: 6101,
+		Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+		UpstreamAssetID: "asset-channel-0", UpstreamAssetURL: "asset://asset-channel-0", SourceURL: "https://cdn.example.com/reference.png",
+	}
+	require.NoError(t, model.InsertVideoAsset(source))
+	// 先由任务上传 B，随后 GetAsset 应直接查 B，不再请求 A 或创建第二份 B。
+	replacements, transferErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), source.UserID, source.TokenID, 6102, []*model.VideoAsset{source}, "request-route-task")
+	require.Nil(t, transferErr)
+	assert.Equal(t, "asset://asset-channel-1", replacements[source.PublicAssetID])
+	for _, target := range []int{1, 2, 0, 1} {
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id IN ?", []int{6101, 6102, 6103}).Update("priority", 99).Error)
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 6101+target).Update("priority", 100).Error)
+		before := [3]int32{queries[0].Load(), queries[1].Load(), queries[2].Load()}
+		record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(newUnifiedVideoMaterialTestContext(t, source.TokenID, "default"), source.PublicAssetID, "")
+		require.Nil(t, materialErr)
+		require.NotNil(t, record)
+		assert.Equal(t, 6101+target, record.Asset.ChannelID)
+		assert.Equal(t, fmt.Sprintf("asset-channel-%d", target), record.Asset.UpstreamAssetID)
+		assert.Equal(t, source.CreatedAt, record.Asset.CreatedAt)
+		for i := range 3 {
+			if i != target {
+				assert.Equal(t, before[i], queries[i].Load(), "不得查询非目标渠道")
+			}
+		}
+		var primary model.VideoAsset
+		require.NoError(t, model.DB.First(&primary, source.ID).Error)
+		assert.Equal(t, record.Asset.ChannelID, primary.ChannelID)
+		assert.Equal(t, record.Asset.UpstreamAssetID, primary.UpstreamAssetID)
+	}
+	var bindings []model.VideoAssetBinding
+	require.NoError(t, model.DB.Where("source_asset_id = ?", source.PublicAssetID).Order("target_channel_id").Find(&bindings).Error)
+	require.Len(t, bindings, 3)
+	for i := range 3 {
+		assert.Equal(t, fmt.Sprintf("asset-channel-%d", i), bindings[i].UpstreamAssetID)
+		assert.Equal(t, i == 1, bindings[i].IsPrimary)
+	}
+	assert.Zero(t, creates[0].Load(), "切回 A 复用初始上传")
+	assert.EqualValues(t, 1, creates[1].Load())
+	assert.EqualValues(t, 1, creates[2].Load())
+	var attempts []model.VideoAssetCreationAttempt
+	require.NoError(t, model.DB.Where("public_asset_id = ?", source.PublicAssetID).Order("channel_id").Find(&attempts).Error)
+	require.Len(t, attempts, 2)
+	for _, attempt := range attempts {
+		assert.Positive(t, attempt.BindingID)
+		assert.Equal(t, model.VideoAssetCreationStatusActive, attempt.Status)
+		assert.GreaterOrEqual(t, attempt.FirstActiveAt, attempt.CreateStartedAt)
+	}
+}
+
+// TestGetUnifiedVideoAssetBindingTimeoutIsTerminal 验证重传续查保留创建时刻，超时只影响目标库。
+func TestGetUnifiedVideoAssetBindingTimeoutIsTerminal(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.VideoMaterialLog{}, &model.User{}))
+	require.NoError(t, model.DB.Create(&model.User{Id: 7, Username: "binding-timeout-user"}).Error)
+	var queries atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method, "超时不能再次创建")
+		assert.Equal(t, "/api/v1/assets/pending-b", r.URL.Path)
+		queries.Add(1)
+		_, _ = io.WriteString(w, `{"id":"pending-b","status":"Processing"}`)
+	}))
+	t.Cleanup(server.Close)
+	insertUnifiedTurboChannel(t, 6201, server.URL, "default", false)
+	insertUnifiedTurboChannel(t, 6202, server.URL, "default", false)
+	_, source := insertUnifiedTurboRepairFixture(t, 6201, 6203, "https://cdn.example.com/reference.png")
+	require.NoError(t, preservePrimaryVideoAssetBinding(context.Background(), source))
+	channel, err := model.GetChannelById(6202, true)
+	require.NoError(t, err)
+	library, err := resolveVideoMaterialLibrary(channel, turboVideoMaterialAdapter{})
+	require.NoError(t, err)
+	binding := &model.VideoAssetBinding{SourceAssetID: source.PublicAssetID, TargetTokenID: source.TokenID, TargetChannelID: channel.Id,
+		Provider: source.Provider, LibraryKey: library.key, MaterialLibraryID: library.record.ID}
+	require.NoError(t, model.InsertVideoAssetBinding(binding))
+	claimed, ok, err := model.ClaimVideoAssetBinding(binding.ID, channel.Id, source.Provider, "first-request", common.GetTimestamp()+60, binding.BindingVersion)
+	require.NoError(t, err)
+	require.True(t, ok)
+	attempt := &model.VideoAssetCreationAttempt{PublicAssetID: source.PublicAssetID, SourceVideoAssetID: source.ID, BindingID: binding.ID,
+		TargetTokenID: source.TokenID, MaterialLibraryID: library.record.ID, ChannelID: channel.Id, Provider: source.Provider, Operation: model.VideoAssetCreationOperationTransfer}
+	ok, err = model.StartVideoAssetCreationAttempt(attempt, "first-request", 0)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = model.SaveVideoAssetBindingCandidate(binding.ID, "first-request", "", "pending-b", "asset://pending-b", "", "", "", 0)
+	require.NoError(t, err)
+	require.True(t, ok)
+	_, err = model.ReleaseVideoAssetBindingLease(binding.ID, "first-request")
+	require.NoError(t, err)
+	startedAt := common.GetTimestamp() - 31*60
+	require.NoError(t, model.DB.Model(binding).Update("create_started_at", startedAt).Error)
+	claimed, ok, err = model.ClaimVideoAssetBinding(binding.ID, channel.Id, source.Provider, "resumed-request", common.GetTimestamp()+60, claimed.BindingVersion)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, startedAt, claimed.CreateStartedAt, "租约续查必须保留本轮累计时间")
+	_, err = model.ReleaseVideoAssetBindingLease(binding.ID, "resumed-request")
+	require.NoError(t, err)
+	for range 2 {
+		ctx := newUnifiedVideoMaterialTestContext(t, source.TokenID, "default")
+		ctx.Set(common.RequestIdKey, "request-binding-timeout")
+		record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, source.PublicAssetID, "")
+		require.Nil(t, materialErr)
+		require.NotNil(t, record)
+		assert.Equal(t, model.VideoAssetBindingStatusFailed, record.Asset.Status)
+		assert.Equal(t, model.VideoAssetErrorPollTimeout, record.Asset.ErrorCode)
+	}
+	assert.EqualValues(t, 1, queries.Load(), "超时终态不再轮询或创建")
+	var primary model.VideoAsset
+	require.NoError(t, model.DB.First(&primary, source.ID).Error)
+	assert.Equal(t, 6201, primary.ChannelID, "B 失败不能替换 A 主绑定")
+	assert.Equal(t, model.VideoAssetStatusCompleted, primary.Status)
+	require.NoError(t, model.DB.First(attempt, attempt.ID).Error)
+	assert.Equal(t, model.VideoAssetCreationStatusTimeout, attempt.Status)
+	assert.Zero(t, attempt.FirstActiveAt)
+	var logs []model.VideoMaterialLog
+	require.Eventually(t, func() bool {
+		return model.LOG_DB.Where("public_asset_id = ? and action = ?", source.PublicAssetID, "AssetPollTimeout").Find(&logs).Error == nil && len(logs) == 1
+	}, time.Second, 10*time.Millisecond)
+	assert.Equal(t, channel.Id, logs[0].ChannelID)
+	assert.Equal(t, "binding-timeout-user", logs[0].Username)
+}
+
+// TestGetUnifiedVideoAssetRespectsCurrentChannelScope 缓存不能绕过禁用、分组、固定渠道及凭证库隔离。
+func TestGetUnifiedVideoAssetRespectsCurrentChannelScope(t *testing.T) {
+	for _, boundary := range []string{"disabled", "removed_from_group", "specific_channel", "credential_changed", "unknown_lower_priority"} {
+		t.Run(boundary, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			var creates, queriesA, queriesB atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /api/v1/assets/asset-old":
+					queriesA.Add(1)
+					_, _ = io.WriteString(w, `{"id":"asset-old","status":"Active"}`)
+				case "GET /api/v1/assets/asset-b-new-key":
+					queriesB.Add(1)
+					_, _ = io.WriteString(w, `{"id":"asset-b-new-key","status":"Active"}`)
+				case "POST /api/v1/assets":
+					creates.Add(1)
+					_, _ = io.WriteString(w, `{"id":"asset-b-new-key","status":"Active"}`)
+				default:
+					assert.Fail(t, "不允许查询旧凭证候选或额外上游请求", r.Method+" "+r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			insertUnifiedTurboChannel(t, 6301, server.URL, "default", false)
+			insertUnifiedTurboChannel(t, 6302, server.URL, "default", false)
+			_, source := insertUnifiedTurboRepairFixture(t, 6301, 6303, "https://cdn.example.com/reference.png")
+			require.NoError(t, model.DB.Model(source).Update("group_id", 0).Error)
+			require.NoError(t, preservePrimaryVideoAssetBinding(context.Background(), source))
+			channel, err := model.GetChannelById(6302, true)
+			require.NoError(t, err)
+			library, err := resolveVideoMaterialLibrary(channel, turboVideoMaterialAdapter{})
+			require.NoError(t, err)
+			old := &model.VideoAssetBinding{SourceAssetID: source.PublicAssetID, TargetTokenID: source.TokenID, TargetChannelID: channel.Id,
+				Provider: source.Provider, LibraryKey: library.key, MaterialLibraryID: library.record.ID,
+				Status: model.VideoAssetBindingStatusPending, UpstreamAssetID: "asset-b-old-key", CreateStartedAt: common.GetTimestamp()}
+			require.NoError(t, model.InsertVideoAssetBinding(old))
+			ctx := newUnifiedVideoMaterialTestContext(t, source.TokenID, "default")
+			switch boundary {
+			case "disabled":
+				require.NoError(t, model.DB.Model(channel).Update("status", common.ChannelStatusManuallyDisabled).Error)
+			case "removed_from_group":
+				require.NoError(t, model.DB.Model(channel).Update("group", "other").Error)
+			case "specific_channel":
+				common.SetContextKey(ctx, constant.ContextKeyTokenSpecificChannelId, 6301)
+			case "credential_changed":
+				require.NoError(t, model.DB.Model(channel).Update("key", "new-credential").Error)
+			case "unknown_lower_priority":
+				old.Status, old.UpstreamAssetID = model.VideoAssetBindingStatusUnknown, ""
+				require.NoError(t, model.DB.Model(old).Updates(map[string]any{"status": old.Status, "upstream_asset_id": ""}).Error)
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 6301).Update("priority", 100).Error)
+			}
+			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, source.PublicAssetID, "")
+			require.Nil(t, materialErr)
+			require.NotNil(t, record)
+			if boundary == "credential_changed" {
+				assert.Equal(t, 6302, record.Asset.ChannelID)
+				assert.EqualValues(t, 1, creates.Load())
+				assert.Zero(t, queriesB.Load(), "本次创建已明确 Active，无需重复查询")
+				assert.Zero(t, queriesA.Load())
+				assert.NotEqual(t, old.LibraryKey, record.Asset.MaterialLibraryKey)
+				_, materialErr = GetUnifiedVideoAssetForUnifiedAPI(ctx, source.PublicAssetID, "")
+				require.Nil(t, materialErr)
+				assert.EqualValues(t, 1, queriesB.Load(), "后续详情必须查询上游，不能只读创建快照")
+			} else {
+				assert.Equal(t, 6301, record.Asset.ChannelID)
+				assert.EqualValues(t, 1, queriesA.Load())
+				assert.Zero(t, creates.Load())
+				assert.Zero(t, queriesB.Load())
+			}
+			var preserved model.VideoAssetBinding
+			require.NoError(t, model.DB.First(&preserved, old.ID).Error)
+			assert.Equal(t, old.UpstreamAssetID, preserved.UpstreamAssetID)
+			assert.False(t, preserved.IsPrimary)
+		})
+	}
+}
+
+// TestVideoAssetPrimarySwitchRejectsLateVerification 迟到的 A 查询不能把已切换到 B 的主绑定切回去。
+func TestVideoAssetPrimarySwitchRejectsLateVerification(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	insertUnifiedTurboChannel(t, 6401, "https://a.example.com", "default", false)
+	insertUnifiedTurboChannel(t, 6402, "https://b.example.com", "default", false)
+	_, source := insertUnifiedTurboRepairFixture(t, 6401, 6403, "https://cdn.example.com/reference.png")
+	require.NoError(t, preservePrimaryVideoAssetBinding(context.Background(), source))
+	old, found, err := model.GetVideoAssetBinding(source.PublicAssetID, source.TokenID, source.MaterialLibraryKey)
+	require.NoError(t, err)
+	require.True(t, found)
+	channel, err := model.GetChannelById(6402, true)
+	require.NoError(t, err)
+	library, err := resolveVideoMaterialLibrary(channel, turboVideoMaterialAdapter{})
+	require.NoError(t, err)
+	target := &model.VideoAssetBinding{SourceAssetID: source.PublicAssetID, TargetTokenID: source.TokenID, TargetChannelID: channel.Id,
+		Provider: source.Provider, LibraryKey: library.key, MaterialLibraryID: library.record.ID,
+		Status: model.VideoAssetBindingStatusActive, UpstreamAssetID: "asset-b"}
+	require.NoError(t, model.InsertVideoAssetBinding(target))
+	ok, err := model.SyncVideoAssetPrimaryBinding(source, target)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = model.SyncVideoAssetPrimaryBinding(source, old)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	// 同一上游 ID 的较旧查询也必须受绑定版本保护，不能用 Active 覆盖新的 Failed。
+	ok, err = model.UpdateVideoAssetBindingVerification(old.ID, old.TargetChannelID, old.Provider, old.UpstreamAssetID, "", old.UpstreamAssetID, old.UpstreamAssetURL,
+		model.VideoAssetBindingStatusFailed, "", "Rejected", "failed", 0, old.BindingVersion)
+	require.NoError(t, err)
+	require.True(t, ok)
+	ok, err = model.UpdateVideoAssetBindingVerification(old.ID, old.TargetChannelID, old.Provider, old.UpstreamAssetID, "", old.UpstreamAssetID, old.UpstreamAssetURL,
+		model.VideoAssetBindingStatusActive, "", "", "", 0, old.BindingVersion)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	var primary model.VideoAsset
+	require.NoError(t, model.DB.First(&primary, source.ID).Error)
+	assert.Equal(t, target.TargetChannelID, primary.ChannelID)
+	assert.Equal(t, target.UpstreamAssetID, primary.UpstreamAssetID)
 }

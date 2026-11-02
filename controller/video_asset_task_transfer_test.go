@@ -44,6 +44,232 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+// TestVideoTaskTargetBindingIgnoresOldPrimaryState 覆盖选路后才检查就绪状态，以及相同渠道凭证变更。
+func TestVideoTaskTargetBindingIgnoresOldPrimaryState(t *testing.T) {
+	for _, tc := range []struct {
+		name, status string
+	}{
+		{"lower_priority", model.VideoAssetStatusCompleted},
+		{"disabled_pending", model.VideoAssetBindingStatusPending},
+		{"removed_failed", model.VideoAssetBindingStatusFailed},
+		{"token_group_changed", model.VideoAssetBindingStatusPending},
+		{"credentials_changed", model.VideoAssetStatusCompleted},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupVideoAssetResolveTestDB(t)
+			const modelName = "seedance-video"
+			var creates, oldQueries atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method + " " + r.URL.Path {
+				case "POST /api/v1/assets":
+					creates.Add(1)
+					_, _ = io.WriteString(w, `{"id":"new-library-asset","status":"Active"}`)
+				case "GET /api/v1/assets/new-library-asset":
+					_, _ = io.WriteString(w, `{"id":"new-library-asset","status":"Active"}`)
+				default:
+					oldQueries.Add(1)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			insertVideoAssetResolveChannel(t, 7101, "default", modelName)
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 7101).Updates(map[string]any{
+				"type": constant.ChannelTypeTurboVideo, "setting": `{"asset_base_url":"` + server.URL + `"}`,
+			}).Error)
+			source := &model.VideoAsset{
+				PublicAssetID: "asset-route-review", UserID: 7, TokenID: 8, ChannelID: 7101,
+				Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image", Status: tc.status,
+				UpstreamAssetID: "old-library-asset", UpstreamAssetURL: "asset://old-library-asset",
+				SourceURL: "https://cdn.example.com/reference.png",
+			}
+			require.NoError(t, model.InsertVideoAsset(source))
+			require.Nil(t, service.TouchUnifiedVideoAssetsForTask(context.Background(), 7101, []*model.VideoAsset{source}))
+			targetID, usingGroup := 7102, "default"
+			if tc.name == "credentials_changed" {
+				targetID = 7101
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", targetID).Update("key", "new-library-key").Error)
+			} else {
+				if tc.name == "token_group_changed" {
+					usingGroup = "new-group"
+				}
+				insertVideoAssetResolveChannel(t, targetID, usingGroup, modelName)
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", targetID).Updates(map[string]any{
+					"type": constant.ChannelTypeTurboVideo, "setting": `{"asset_base_url":"` + server.URL + `"}`, "priority": 100,
+				}).Error)
+				require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", targetID).Update("priority", 100).Error)
+			}
+			switch tc.name {
+			case "disabled_pending":
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 7101).Update("status", common.ChannelStatusManuallyDisabled).Error)
+				require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", 7101).Update("enabled", false).Error)
+			case "removed_failed":
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 7101).Update("group", "retired").Error)
+				require.NoError(t, model.DB.Where("channel_id = ?", 7101).Delete(&model.Ability{}).Error)
+			}
+			// 连续两次提交都确认目标绑定，只创建一次；旧渠道的状态不再产生本地拦截。
+			for range 2 {
+				ctx := newVideoAssetResolveContext(t, `{"model":"seedance-video","content":[{"type":"image_url","image_url":{"url":"asset://asset-route-review"}}]}`)
+				ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+				common.SetContextKey(ctx, constant.ContextKeyUsingGroup, usingGroup)
+				info := &relaycommon.RelayInfo{OriginModelName: modelName}
+				require.Nil(t, resolveVideoAssetsForTask(ctx, info))
+				assert.Equal(t, targetID, info.LockedChannel.(*model.Channel).Id)
+				assert.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://new-library-asset")
+			}
+			assert.Zero(t, oldQueries.Load())
+			assert.EqualValues(t, 1, creates.Load())
+			var bindings []model.VideoAssetBinding
+			require.NoError(t, model.DB.Where("source_asset_id = ?", source.PublicAssetID).Order("id").Find(&bindings).Error)
+			require.Len(t, bindings, 2)
+			assert.False(t, bindings[0].IsPrimary)
+			assert.True(t, bindings[1].IsPrimary)
+			assert.Equal(t, "old-library-asset", bindings[0].UpstreamAssetID)
+			stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, source.PublicAssetID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, targetID, stored.ChannelID)
+			assert.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
+		})
+	}
+}
+
+// TestVideoTaskTransferQueryFailureResumesSavedCandidate 覆盖创建成功、查询超时、本地 409 后的两种恢复入口。
+func TestVideoTaskTransferQueryFailureResumesSavedCandidate(t *testing.T) {
+	for _, resumeWith := range []string{"get_asset", "video_task"} {
+		t.Run(resumeWith, func(t *testing.T) {
+			setupVideoAssetResolveTestDB(t)
+			const modelName = "seedance-video"
+			var creates, oldQueries, candidateQueries atomic.Int32
+			var queryFails atomic.Bool
+			queryFails.Store(true)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.Method + " " + r.URL.Path {
+				case "POST /api/v1/assets":
+					creates.Add(1)
+					_, _ = io.WriteString(w, `{"id":"saved-candidate","status":"Processing"}`)
+				case "GET /api/v1/assets/saved-candidate":
+					candidateQueries.Add(1)
+					if queryFails.Load() {
+						w.WriteHeader(http.StatusGatewayTimeout)
+						_, _ = io.WriteString(w, `{"error":{"message":"upstream timeout"}}`)
+						return
+					}
+					_, _ = io.WriteString(w, `{"id":"saved-candidate","status":"Active"}`)
+				default:
+					oldQueries.Add(1)
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			for _, id := range []int{7201, 7202} {
+				insertVideoAssetResolveChannel(t, id, "default", modelName)
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", id).Updates(map[string]any{
+					"type": constant.ChannelTypeTurboVideo, "setting": `{"asset_base_url":"` + server.URL + `"}`, "priority": id,
+				}).Error)
+				require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", id).Update("priority", id).Error)
+			}
+			source := &model.VideoAsset{PublicAssetID: "asset-resume-review", UserID: 7, TokenID: 8, ChannelID: 7201,
+				Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+				UpstreamAssetID: "old-asset", UpstreamAssetURL: "asset://old-asset", SourceURL: "https://cdn.example.com/reference.png"}
+			require.NoError(t, model.InsertVideoAsset(source))
+			body := `{"model":"seedance-video","content":[{"type":"image_url","image_url":{"url":"asset://asset-resume-review"}}]}`
+			ctx := newVideoAssetResolveContext(t, body)
+			ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+			taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
+			require.NotNil(t, taskErr)
+			assert.Equal(t, http.StatusConflict, taskErr.StatusCode)
+			assert.Equal(t, "asset_repair_in_progress", taskErr.Code)
+			var candidate model.VideoAssetBinding
+			require.NoError(t, model.DB.Where("source_asset_id = ? and target_channel_id = ?", source.PublicAssetID, 7202).First(&candidate).Error)
+			assert.Equal(t, "saved-candidate", candidate.UpstreamAssetID)
+			assert.Equal(t, model.VideoAssetBindingStatusPending, candidate.Status)
+			assert.Zero(t, candidate.BindingLeaseUntil)
+			assert.Positive(t, candidate.CreateStartedAt)
+			var primary model.VideoAsset
+			require.NoError(t, model.DB.First(&primary, source.ID).Error)
+			assert.Equal(t, 7201, primary.ChannelID, "候选未激活前不能提前切主绑定")
+			queryFails.Store(false)
+			ctx = newVideoAssetResolveContext(t, body)
+			if resumeWith == "get_asset" {
+				record, materialErr := service.GetUnifiedVideoAssetForUnifiedAPI(ctx, source.PublicAssetID, "")
+				require.Nil(t, materialErr)
+				assert.Equal(t, "saved-candidate", record.Asset.UpstreamAssetID)
+			} else {
+				ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+				require.Nil(t, resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName}))
+				assert.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://saved-candidate")
+			}
+			require.NoError(t, model.DB.First(&primary, source.ID).Error)
+			assert.Equal(t, 7202, primary.ChannelID)
+			assert.Equal(t, model.VideoAssetStatusCompleted, primary.Status)
+			assert.Zero(t, oldQueries.Load())
+			assert.EqualValues(t, 1, creates.Load(), "后续请求只能续查已保存候选")
+			assert.Greater(t, candidateQueries.Load(), int32(1))
+		})
+	}
+}
+
+// TestVideoTaskKeepsPublicAndPrivateAssetMappingsDistinct 验证公共素材放行，以及跨库同名上游 ID 不串素材。
+func TestVideoTaskKeepsPublicAndPrivateAssetMappingsDistinct(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	const modelName, publicID = "seedance-video", "asset-20260903000100-official"
+	var creates, publicQueries atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var request struct {
+			ID   string `json:"Id"`
+			Name string `json:"Name"`
+		}
+		require.NoError(t, common.DecodeJson(r.Body, &request))
+		switch r.URL.Query().Get("Action") {
+		case "CreateAssetGroup":
+			_, _ = io.WriteString(w, `{"Result":{"Id":"target-group"}}`)
+		case "CreateAsset":
+			creates.Add(1)
+			_, _ = fmt.Fprintf(w, `{"Result":{"Id":%q,"Status":"Active"}}`, "target-"+request.Name)
+		case "GetAsset":
+			if request.ID == publicID {
+				publicQueries.Add(1)
+			}
+			assert.NotEqual(t, "identical-old-id", request.ID, "原渠道 ID 不得用在目标库")
+			_, _ = fmt.Fprintf(w, `{"Result":{"Id":%q,"Status":"Active"}}`, request.ID)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+	insertVideoAssetResolveChannel(t, 7303, "default", modelName)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 7303).Updates(map[string]any{
+		"type": constant.ChannelTypeVVDance, "key": "api-key|api-secret", "base_url": server.URL,
+	}).Error)
+	group := &model.VideoAssetGroup{PublicGroupID: "group-public-private-review", UserID: 7, TokenID: 8,
+		ChannelID: 7303, Provider: model.VideoAssetProviderVVDance, UpstreamGroupID: "target-group", Name: "review", Status: model.VideoAssetGroupStatusActive}
+	require.NoError(t, model.InsertVideoAssetGroup(group))
+	for i, name := range []string{"first", "second"} {
+		require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{PublicAssetID: "asset-" + name, UserID: 7, TokenID: 8,
+			GroupID: group.ID, ChannelID: 7301 + i, Provider: model.VideoAssetProviderVVDance, AssetType: "Image",
+			DisplayName: name, Status: model.VideoAssetStatusCompleted, SourceURL: "https://cdn.example.com/" + name + ".png",
+			UpstreamAssetID: "identical-old-id", UpstreamAssetURL: "asset://identical-old-id"}))
+	}
+	ctx := newVideoAssetResolveContext(t, `{"model":"seedance-video","content":[{"type":"image_url","image_url":{"url":"asset://asset-first"}},{"type":"image_url","image_url":{"url":"asset://asset-second"}},{"type":"image_url","image_url":{"url":"asset://`+publicID+`"}}]}`)
+	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+	info := &relaycommon.RelayInfo{OriginModelName: modelName}
+	require.Nil(t, resolveVideoAssetsForTask(ctx, info))
+	body := readVideoAssetResolveBody(t, ctx)
+	assert.Equal(t, "asset://target-first", gjson.Get(body, "content.0.image_url.url").String())
+	assert.Equal(t, "asset://target-second", gjson.Get(body, "content.1.image_url.url").String())
+	assert.Equal(t, "asset://"+publicID, gjson.Get(body, "content.2.image_url.url").String())
+	assert.EqualValues(t, 2, creates.Load())
+	assert.EqualValues(t, 1, publicQueries.Load())
+	assert.Equal(t, "target-first", info.TaskRelayInfo.VideoAssetRepairBindings["asset-first"])
+	assert.Equal(t, "target-second", info.TaskRelayInfo.VideoAssetRepairBindings["asset-second"])
+	var count int64
+	require.NoError(t, model.DB.Model(&model.VideoAssetBinding{}).Where("source_asset_id = ?", publicID).Count(&count).Error)
+	assert.Zero(t, count, "公共素材只验证，不创建私有素材绑定")
+}
+
 // 旧素材修复与跨渠道重传都必须将失败关联到当前任务请求，普通参数错误不标记为重传。
 func TestUnifiedVideoAssetRepairFailureLogs(t *testing.T) {
 	for _, tc := range []struct {
@@ -179,7 +405,7 @@ func TestUnifiedVideoAssetRepairFailureLogs(t *testing.T) {
 				assert.Contains(t, entry.Content, "automatic reupload failed")
 				assert.Equal(t, taskErr.Code, gjson.Get(entry.Other, "error_code").String())
 				assert.True(t, gjson.Get(entry.Other, "admin_info.automatic_reupload").Bool())
-				assert.Equal(t, tc.crossChannel, gjson.Get(entry.Other, "admin_info.source_asset_transfer").Bool())
+				assert.Equal(t, !tc.afterSubmit && !tc.candidate, gjson.Get(entry.Other, "admin_info.source_asset_transfer").Bool())
 			}
 			// 覆盖真实重传错误到最终提交出口的链路：已有日志不重复，前置校验失败需补记。
 			ctx.Set(taskSubmissionContextKey, true)
@@ -500,7 +726,7 @@ func TestTaskUsesMaterialCreatedInReboundGroup(t *testing.T) {
 					} else {
 						modelManagementDB(t, dialect.name, os.Getenv(dialect.env))
 					}
-					require.NoError(t, model.DB.AutoMigrate(&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{}, &model.VideoAsset{}))
+					require.NoError(t, model.DB.AutoMigrate(&model.MaterialLibrary{}, &model.MaterialLibraryChannel{}, &model.VideoAssetGroup{}, &model.VideoAssetGroupMaterialBinding{}, &model.VideoAssetFallbackGroup{}, &model.VideoAssetBinding{}, &model.VideoAssetCreationAttempt{}, &model.VideoAsset{}))
 					const modelName = "doubao-seedance-2-0"
 					sourceID, targetID, thirdID := 2430+index*10, 2431+index*10, 2432+index*10
 					targetHost := fmt.Sprintf("%s-%d.target-material.example.com", dialect.name, index)
@@ -658,7 +884,18 @@ func TestTaskUsesMaterialCreatedInReboundGroup(t *testing.T) {
 					for attempt := range 2 {
 						taskCtx := newVideoAssetResolveContext(t, fmt.Sprintf(`{"model":%q,"content":[{"type":"image_url","image_url":{"url":%q}}]}`, modelName, record.Asset.PublicAssetURL()))
 						taskCtx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
-						require.Nil(t, resolveVideoAssetsForTask(taskCtx, &relaycommon.RelayInfo{OriginModelName: modelName}))
+						taskErr := resolveVideoAssetsForTask(taskCtx, &relaycommon.RelayInfo{OriginModelName: modelName})
+						if attempt == 1 && (tc.leasedSnapshot || tc.unknownSnapshot) {
+							// 目标缓存已经在创建或结果未知时，主记录的旧 Active 不能绕过它直接提交。
+							require.NotNil(t, taskErr)
+							if tc.leasedSnapshot {
+								assert.Equal(t, "asset_repair_in_progress", taskErr.Code)
+							} else {
+								assert.Equal(t, "asset_repair_result_unknown", taskErr.Code)
+							}
+							continue
+						}
+						require.Nil(t, taskErr)
 						assert.Contains(t, readVideoAssetResolveBody(t, taskCtx), fmt.Sprintf("asset://target-asset-%d", assetCreates.Load()))
 						if attempt == 0 && tc.leasedSnapshot {
 							require.NoError(t, model.DB.Model(&model.VideoAssetBinding{}).Where("source_asset_id = ? and target_token_id = ? and library_key = ?", record.Asset.PublicAssetID, 8, record.Asset.MaterialLibraryKey).Updates(map[string]any{"status": model.VideoAssetBindingStatusCreating, "is_primary": false, "upstream_asset_id": "in-flight-candidate", "binding_lease_owner": "other-request", "binding_lease_until": common.GetTimestamp() + 60}).Error)
@@ -766,8 +1003,14 @@ func TestTaskUsesMaterialCreatedInReboundGroup(t *testing.T) {
 					assert.Equal(t, targetID, stored.ChannelID)
 					taskCtx := newVideoAssetResolveContext(t, fmt.Sprintf(`{"model":%q,"content":[{"type":"image_url","image_url":{"url":%q}}]}`, modelName, stored.PublicAssetURL()))
 					taskCtx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
-					require.Nil(t, resolveVideoAssetsForTask(taskCtx, &relaycommon.RelayInfo{OriginModelName: modelName}))
-					assert.Contains(t, readVideoAssetResolveBody(t, taskCtx), "asset://"+stored.UpstreamAssetID)
+					taskErr := resolveVideoAssetsForTask(taskCtx, &relaycommon.RelayInfo{OriginModelName: modelName})
+					if tc.leasedSnapshot {
+						require.NotNil(t, taskErr)
+						assert.Equal(t, "asset_repair_in_progress", taskErr.Code, "旧修复流程不能覆盖另一个请求持有的目标租约")
+					} else {
+						require.Nil(t, taskErr)
+						assert.Contains(t, readVideoAssetResolveBody(t, taskCtx), "asset://"+stored.UpstreamAssetID)
+					}
 					storedGroup, found, err := model.GetVideoAssetGroupByTokenAndID(8, group.ID)
 					require.NoError(t, err)
 					require.True(t, found)
@@ -942,7 +1185,7 @@ func TestResolveVideoAssetsForTaskTransfersCrossTokenAssetBeforeSubmission(t *te
 	assert.Equal(t, 2411, source.ChannelID)
 }
 
-func TestResolveVideoAssetsForTaskCreatesOnlyReferencedTargetBindingsWithoutReplacingPrimary(t *testing.T) {
+func TestResolveVideoAssetsForTaskCreatesOnlyReferencedTargetBindingsAndPromotesPrimary(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	const modelName = "doubao-seedance-2-0"
 	var groupCalls atomic.Int32
@@ -952,7 +1195,7 @@ func TestResolveVideoAssetsForTaskCreatesOnlyReferencedTargetBindingsWithoutRepl
 		switch {
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/assets/"):
 			assetID := strings.TrimPrefix(r.URL.Path, "/api/v1/assets/")
-			if strings.HasPrefix(assetID, "target-asset-") {
+			if strings.HasPrefix(assetID, "target-asset-") || strings.HasPrefix(assetID, "upstream-target-") {
 				_, _ = w.Write([]byte(fmt.Sprintf(`{"id":%q,"status":"Active"}`, assetID)))
 				return
 			}
@@ -1032,14 +1275,19 @@ func TestResolveVideoAssetsForTaskCreatesOnlyReferencedTargetBindingsWithoutRepl
 		stored, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(8, fmt.Sprintf("asset-old-%d", index))
 		require.NoError(t, lookupErr)
 		require.True(t, found)
-		assert.Equal(t, 2421, stored.ChannelID)
-		assert.Equal(t, fmt.Sprintf("upstream-old-%d", index), stored.UpstreamAssetID)
+		assert.Equal(t, 2420, stored.ChannelID)
+		assert.Contains(t, stored.UpstreamAssetID, "target-asset-")
 		var binding model.VideoAssetBinding
 		require.NoError(t, model.DB.Where(
 			"source_asset_id = ? and target_token_id = ? and target_channel_id = ? and status = ?",
 			fmt.Sprintf("asset-old-%d", index), 8, 2420, model.VideoAssetBindingStatusActive,
 		).First(&binding).Error)
 		assert.Contains(t, binding.UpstreamAssetID, "target-asset-")
+		assert.True(t, binding.IsPrimary)
+		var original model.VideoAssetBinding
+		require.NoError(t, model.DB.Where("source_asset_id = ? and target_token_id = ? and target_channel_id = ?", stored.PublicAssetID, 8, 2421).First(&original).Error)
+		assert.Equal(t, fmt.Sprintf("upstream-old-%d", index), original.UpstreamAssetID)
+		assert.False(t, original.IsPrimary)
 	}
 	for index := 0; index < 4; index++ {
 		assert.Contains(t, body, fmt.Sprintf(`asset://upstream-target-%d`, index))

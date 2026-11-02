@@ -359,7 +359,16 @@ func applyVideoMaterialLogQuery(db *gorm.DB, query VideoMaterialLogQuery) *gorm.
 		db = db.Where("created_at <= ?", query.EndTimestamp)
 	}
 	if requestID := strings.TrimSpace(query.RequestID); requestID != "" {
-		db = db.Where("request_id = ?", requestID)
+		// 页面复制的是原始请求 ID，检索时一并返回该请求内各素材的重传和超时日志。
+		// 对输入按字面量转义，避免请求 ID 中的 %、_ 意外扩大查询范围。
+		condition := "request_id LIKE ? ESCAPE '!'"
+		prefix := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(requestID)
+		if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+			condition = "request_id LIKE ?"
+			prefix = strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(requestID)
+		}
+		db = db.Where("request_id = ? OR (action = ? AND "+condition+") OR (action = ? AND "+condition+")",
+			requestID, "ReuploadAsset", prefix+":reupload:%", "AssetPollTimeout", prefix+":poll-timeout:%")
 	}
 	if publicAssetID := strings.TrimSpace(query.PublicAssetID); publicAssetID != "" {
 		db = db.Where("public_asset_id = ?", publicAssetID)
