@@ -21,9 +21,10 @@ const (
 	unifiedVideoAssetRepairPollTimeout   = 15 * time.Second
 	unifiedVideoAssetRepairPollInterval  = 300 * time.Millisecond
 	unifiedVideoAssetProcessingTimeout   = 30 * time.Minute
-	maxUnifiedVideoAssetRepairsPerTask   = 16
-	legacyTurboGroupRepairFailure        = "upstream asset repair failed"
-	legacyTurboGroupRepairRetryFailure   = "upstream asset repair failed after group recovery retry"
+	// 官方单个任务最多支持 30 个素材；平台为渠道切换和自动重传保留余量，统一上限设为 50。
+	maxUnifiedVideoAssetRepairsPerTask = 50
+	legacyTurboGroupRepairFailure      = "upstream asset repair failed"
+	legacyTurboGroupRepairRetryFailure = "upstream asset repair failed after group recovery retry"
 )
 
 type unifiedVideoAssetRepairLog struct {
