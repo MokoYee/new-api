@@ -89,25 +89,23 @@ func videoMaterialOperationLog(mode string) gin.HandlerFunc {
 		originalWriter := c.Writer
 		responseWriter := &videoMaterialLogResponseWriter{ResponseWriter: originalWriter}
 		if action == videoMaterialActionGetAsset {
-			// 详情响应可能携带长签名 URL，避免状态字段因普通写操作的摘要上限被截断。
+			// 详情响应可能携带长签名 URL，避免错误摘要因普通写操作的摘要上限被截断。
 			responseWriter.summaryLimit = videoMaterialAssetLogSummaryLimit
 		}
 		c.Writer = responseWriter
 		c.Next()
 		c.Writer = originalWriter
 
+		statusCode := responseWriter.Status()
+		failed := statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices
+		if action == videoMaterialActionGetAsset && !failed {
+			// HTTP 查询成功时，Failed 也是正常的素材状态；重复查询仅输出运行日志。
+			// 创建、重传和累计超时的生命周期日志由各自流程记录。
+			return
+		}
 		// 仅保留当前请求内的有界响应前缀，用于提取公开素材 ID 和错误摘要；不写入日志库。
 		responseBody := responseWriter.body.String()
 		publicAssetID, errorCode, errorMessage := parseVideoMaterialLogResponse(responseBody)
-		statusCode := responseWriter.Status()
-		failed := statusCode < http.StatusOK || statusCode >= http.StatusMultipleChoices
-		if action == videoMaterialActionGetAsset {
-			// 素材终态失败可以使用 HTTP 200 返回；正常 Active 和 Processing 查询均不落库。
-			failed = failed || errorCode != "" || errorMessage != ""
-			if !failed {
-				return
-			}
-		}
 		if !isVideoMaterialAssetAction(action) {
 			publicAssetID = ""
 		} else if publicAssetID == "" {

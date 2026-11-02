@@ -801,27 +801,43 @@ func TestUnifiedVideoMaterialCreateUngroupedVVDanceAsset(t *testing.T) {
 // WARNING: 合法业务码中的点号不能触发域名误判，错误内容仍必须拦截上游身份、地址及认证诊断。
 func TestVideoMaterialPublicErrorTextPreservesSafeBusinessCodes(t *testing.T) {
 	for _, test := range []struct {
-		name    string
-		code    string
-		message string
-		safe    bool
+		name        string
+		code        string
+		message     string
+		wantMessage string
+		safe        bool
 	}{
 		{name: "download_failure", code: "InvalidParameter.DownloadFailed", message: "source URL download failed", safe: true},
 		{name: "missing_asset", code: "NotFound.asset_id", message: "The asset is not found.", safe: true},
 		{name: "missing_parameter", code: "MissingParameter.AssetID", message: "Id is required.", safe: true},
 		{name: "rate_limit", code: "QuotaWriteQPMExceeded", message: "Please retry later.", safe: true},
-		{name: "upstream_identity", code: "NotFound.asset_id", message: "asset-upstream-private is not found"},
+		{
+			name:        "moderation_with_request_and_asset_ids",
+			code:        "InputVideoSensitiveContentDetected",
+			message:     "The request failed because the input video may contain sensitive information. Request ID: 202611022235132724FB47B885EC9D72DE asset-20261102223513-k6czl",
+			wantMessage: "The request failed because the input video may contain sensitive information. Request ID: 202611022235132724FB47B885EC9D72DE asset-20261102223513-k6czl",
+			safe:        true,
+		},
+		{name: "business_with_request_id", code: "InvalidParameter.DownloadFailed", message: "source URL download failed. RequestId: req-private.", safe: true},
+		{name: "diagnostics_without_reason", code: "InputVideoSensitiveContentDetected", message: "Request ID: req-private asset-private", safe: true},
+		{name: "upstream_asset_identity", code: "NotFound.asset_id", message: "asset-upstream-private is not found", safe: true},
 		{name: "upstream_address", code: "InvalidParameter.DownloadFailed", message: "download failed at https://internal.example.com/source"},
 		{name: "bare_host", code: "InvalidParameter.DownloadFailed", message: "internal.example.com is unavailable"},
 		{name: "host_as_code", code: "internal.example.com", message: "unavailable"},
 		{name: "identity_as_code", code: "asset-private-upstream", message: "unavailable"},
 		{name: "authentication_diagnostic", code: "SignatureDoesNotMatch", message: "Check your Secret Access Key"},
+		{name: "private_content_before_diagnostic", code: "InvalidParameter.DownloadFailed", message: "download failed at https://internal.example.com/source. Request ID: req-private"},
+		{name: "unrecognized_diagnostic_content", code: "InvalidParameter.DownloadFailed", message: "source URL download failed. Request ID: req-private Authorization: Bearer private-token"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			code, message := VideoMaterialPublicErrorText(test.code, test.message, "asset_create_failed", "The asset could not be created.")
 			if test.safe {
+				wantMessage := test.wantMessage
+				if wantMessage == "" {
+					wantMessage = test.message
+				}
 				assert.Equal(t, test.code, code)
-				assert.Equal(t, test.message, message)
+				assert.Equal(t, wantMessage, message)
 			} else {
 				assert.Equal(t, "asset_create_failed", code)
 				assert.Equal(t, "The asset could not be created.", message)

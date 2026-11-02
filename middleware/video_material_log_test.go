@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 
+	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -21,12 +22,19 @@ import (
 
 func setupVideoMaterialLogMiddlewareTest(t *testing.T) *gorm.DB {
 	t.Helper()
+	originalDB := model.DB
 	originalLogDB := model.LOG_DB
 	db, err := gorm.Open(sqlite.Open("file:"+strings.ReplaceAll(t.Name(), "/", "_")+"?mode=memory&cache=shared"), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.VideoMaterialLog{}))
+	require.NoError(t, db.AutoMigrate(&model.VideoMaterialLog{}, &model.VideoAsset{}))
+	model.DB = db
 	model.LOG_DB = db
-	t.Cleanup(func() { model.LOG_DB = originalLogDB })
+	t.Cleanup(func() {
+		// 创建日志会继续查询主库对账，完成异步工作后才能恢复全局数据库引用。
+		assert.Eventually(t, func() bool { return gopool.WorkerCount() == 0 }, 3*time.Second, 10*time.Millisecond)
+		model.DB = originalDB
+		model.LOG_DB = originalLogDB
+	})
 	return db
 }
 
@@ -219,7 +227,7 @@ func TestVideoMaterialOperationLogDoesNotPersistUnifiedQueries(t *testing.T) {
 	assert.Zero(t, count)
 }
 
-func TestVideoMaterialOperationLogRecordsOnlyFailedAssetQueries(t *testing.T) {
+func TestVideoMaterialOperationLogRecordsOnlyHTTPFailedAssetQueries(t *testing.T) {
 	for _, test := range []struct {
 		name       string
 		mode       string
@@ -229,14 +237,15 @@ func TestVideoMaterialOperationLogRecordsOnlyFailedAssetQueries(t *testing.T) {
 		wantRecord bool
 	}{
 		{name: "unified_not_found", mode: model.VideoMaterialLogModeUnified, status: http.StatusNotFound, body: `{"ResponseMetadata":{"Error":{"Code":"NotFound.Asset","Message":"asset not found"}}}`, wantError: "NotFound.Asset", wantRecord: true},
-		{name: "unified_repair_in_progress", mode: model.VideoMaterialLogModeUnified, status: http.StatusConflict, body: `{"ResponseMetadata":{"Error":{"Code":"asset_repair_in_progress","Message":"retry later"}}}`, wantError: "asset_repair_in_progress", wantRecord: true},
-		{name: "unified_failed_result", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","Status":"Failed","Error":{"Code":"asset_poll_timeout","Message":"processing timed out"}}}`, wantError: "asset_poll_timeout", wantRecord: true},
-		{name: "unified_failed_without_error", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","Status":"Failed"}}`, wantError: "asset_processing_failed", wantRecord: true},
-		{name: "unified_failed_with_long_url", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","URL":"https://cdn.example.com/image.png?signature=` + strings.Repeat("x", videoMaterialLogSummaryLimit) + `","Status":"Failed","Error":{"Code":"asset_processing_failed","Message":"processing failed"}}}`, wantError: "asset_processing_failed", wantRecord: true},
+		{name: "unified_repair_in_progress", mode: model.VideoMaterialLogModeUnified, status: http.StatusTooManyRequests, body: `{"ResponseMetadata":{"Error":{"Code":"asset_repair_in_progress","Message":"retry later"}}}`, wantError: "asset_repair_in_progress", wantRecord: true},
+		{name: "unified_failed_result", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","Status":"Failed","Error":{"Code":"asset_poll_timeout","Message":"processing timed out"}}}`},
+		{name: "unified_moderation_failed", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","Status":"Failed","Error":{"Code":"InputVideoSensitiveContentDetected","Message":"The request failed because the input video may contain sensitive information."}}}`},
+		{name: "unified_failed_without_error", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","Status":"Failed"}}`},
+		{name: "unified_failed_with_long_url", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","URL":"https://cdn.example.com/image.png?signature=` + strings.Repeat("x", videoMaterialLogSummaryLimit) + `","Status":"Failed","Error":{"Code":"asset_processing_failed","Message":"processing failed"}}}`},
 		{name: "unified_active", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","Status":"Active","Error":{"Code":"","Message":""}}}`},
 		{name: "unified_processing", mode: model.VideoMaterialLogModeUnified, status: http.StatusOK, body: `{"Result":{"Id":"asset-requested","Status":"Processing"}}`},
 		{name: "private_not_found", mode: model.VideoMaterialLogModeTurboCompatible, status: http.StatusNotFound, body: `{"error":{"code":"asset_not_found","message":"asset not found"}}`, wantError: "asset_not_found", wantRecord: true},
-		{name: "private_failed_result", mode: model.VideoMaterialLogModeTurboCompatible, status: http.StatusOK, body: `{"id":"asset-requested","status":"Failed","error":{"code":"asset_processing_failed","message":"processing failed"}}`, wantError: "asset_processing_failed", wantRecord: true},
+		{name: "private_failed_result", mode: model.VideoMaterialLogModeTurboCompatible, status: http.StatusOK, body: `{"id":"asset-requested","status":"Failed","error":{"code":"asset_processing_failed","message":"processing failed"}}`},
 		{name: "private_active", mode: model.VideoMaterialLogModeTurboCompatible, status: http.StatusOK, body: `{"id":"asset-requested","status":"Active"}`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -268,11 +277,14 @@ func TestVideoMaterialOperationLogRecordsOnlyFailedAssetQueries(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			router.ServeHTTP(recorder, request)
 			require.Equal(t, test.status, recorder.Code)
+			assert.JSONEq(t, test.body, recorder.Body.String(), "日志策略不能改变客户端响应")
 			assert.Zero(t, body.bytesRead)
 			if !test.wantRecord {
+				// 等异步工作结束再查表，避免日志尚未写入时断言造成假通过。
+				require.Eventually(t, func() bool { return gopool.WorkerCount() == 0 }, time.Second, 10*time.Millisecond)
 				var count int64
 				require.NoError(t, db.Model(&model.VideoMaterialLog{}).Count(&count).Error)
-				assert.Zero(t, count, "正常素材查询不产生操作日志")
+				assert.Zero(t, count, "HTTP 成功查询不新增素材库日志，包括 Failed 状态")
 				return
 			}
 			require.Eventually(t, func() bool {

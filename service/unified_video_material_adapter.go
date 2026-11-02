@@ -65,12 +65,19 @@ var videoMaterialPrivateErrorPattern = regexp.MustCompile(`(?i)(?:asset|group|ta
 // 统一协议的错误分类可以带一个资源或参数后缀，通用域名脱敏不能把它误判成主机地址。
 var videoMaterialPublicDottedErrorCode = regexp.MustCompile(`^(?:InvalidParameter|MissingParameter|NotFound|ResourceNotFound)\.[A-Za-z][A-Za-z0-9_]*$`)
 
-// VideoMaterialPublicErrorText 保留安全的业务错误；含上游资源、地址或认证诊断时使用平台文案。
-// WARNING: 原始响应仅供内部诊断，不能经素材详情、任务错误或历史失败快照返回客户端。
+// 请求 ID 和上游素材 ID 是客户定位失败所需的业务诊断信息，允许出现在公开错误中。
+// 仅从安全检查副本中移除它们，原始消息保持完整透传。
+var videoMaterialAllowedDiagnosticPattern = regexp.MustCompile(`(?i)\brequest[_ .-]?id\s*[:=]?\s*[a-z0-9][a-z0-9_-]*|\basset-[a-z0-9][a-z0-9_-]*\b`)
+
+// VideoMaterialPublicErrorText 保留安全的业务错误和请求诊断信息；含地址或认证诊断时使用平台文案。
+// WARNING: 原始完整上游响应仍只用于内部诊断，公开接口只返回结构化错误码和消息。
 func VideoMaterialPublicErrorText(code, message, fallbackCode, fallbackMessage string) (string, string) {
 	code, message = strings.TrimSpace(code), strings.TrimSpace(message)
-	if code == "" || message == "" || len(code) > 128 || len(message) > 1024 ||
-		videoMaterialPrivateErrorPattern.MatchString(code+" "+message) ||
+	if code == "" || message == "" || len(code) > 128 || len(message) > 1024 {
+		return fallbackCode, fallbackMessage
+	}
+	validationMessage := videoMaterialAllowedDiagnosticPattern.ReplaceAllString(message, "")
+	if videoMaterialPrivateErrorPattern.MatchString(code+" "+validationMessage) ||
 		common.MaskSensitiveInfo(message) != message ||
 		(common.MaskSensitiveInfo(code) != code && !videoMaterialPublicDottedErrorCode.MatchString(code)) {
 		return fallbackCode, fallbackMessage

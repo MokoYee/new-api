@@ -1060,12 +1060,13 @@ func TestUnifiedVideoMaterialAssetResponseMarksRepairTerminalStatesAsFailed(t *t
 }
 
 func TestUnifiedVideoMaterialAssetResponseUsesNormalizedUpstreamError(t *testing.T) {
+	const upstreamMessage = "The request failed because the input video may contain sensitive information. Request ID: 202611022235132724FB47B885EC9D72DE asset-20261102223513-k6czl"
 	item := unifiedVideoMaterialAssetToDTO(service.UnifiedVideoAssetRecord{
 		Asset: &model.VideoAsset{
 			PublicAssetID: "asset-failed",
 			Status:        "failed",
-			ErrorCode:     "asset_processing_failed",
-			Error:         "AssetProcessingFailed: Asset processing failed",
+			ErrorCode:     "InputVideoSensitiveContentDetected",
+			Error:         upstreamMessage,
 			RawResponse:   `{"upstream_asset_id":"must-not-leak"}`,
 		},
 	})
@@ -1073,8 +1074,8 @@ func TestUnifiedVideoMaterialAssetResponseUsesNormalizedUpstreamError(t *testing
 	require.NoError(t, err)
 
 	assert.Equal(t, "Failed", item.Status)
-	assert.Equal(t, "asset_processing_failed", item.Error.Code)
-	assert.Equal(t, "AssetProcessingFailed: Asset processing failed", item.Error.Message)
+	assert.Equal(t, "InputVideoSensitiveContentDetected", item.Error.Code)
+	assert.Equal(t, upstreamMessage, item.Error.Message)
 	assert.NotContains(t, string(body), "must-not-leak")
 }
 
