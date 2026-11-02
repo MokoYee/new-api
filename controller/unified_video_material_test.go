@@ -297,17 +297,29 @@ func TestUnifiedVideoMaterialGetAssetNotFoundMatchesArkContract(t *testing.T) {
 	}
 }
 
-// TestUnifiedVideoMaterialGetAssetRepairInProgressKeepsConflict 防止协议对齐把等待修复误报为不存在。
-func TestUnifiedVideoMaterialGetAssetRepairInProgressKeepsConflict(t *testing.T) {
+// 写请求尚未取得候选 ID 时返回可查询的 Processing，不能把租约竞争暴露为 409。
+func TestUnifiedVideoMaterialGetAssetRepairInProgressReturnsProcessing(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+		PublicAssetID: "asset-client-reference", UserID: 7, TokenID: 8, ChannelID: 9911,
+		Provider: model.VideoAssetProviderTurboVideo, Status: model.VideoAssetStatusRepairing,
+		AssetType: "Image", ProjectName: model.VideoAssetDefaultProjectName,
+		UpstreamAssetID: "asset-upstream-private", UpstreamAssetURL: "https://private.example.com/old.png",
+		RepairLeaseOwner: "existing-worker", RepairLeaseUntil: common.GetTimestamp() + 60,
+	}))
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	common.SetContextKey(c, constant.ContextKeyVideoMaterialPendingAssetID, "asset-client-reference")
-	writeUnifiedVideoMaterialError(c, videoMaterialActionGetAsset, service.UnifiedVideoMaterialVersion, &service.UnifiedVideoMaterialError{
-		Code: "asset_repair_in_progress", Message: "The asset is being restored. Please retry the query later.", StatusCode: http.StatusConflict,
-	})
-	require.Equal(t, http.StatusConflict, recorder.Code)
-	assert.Equal(t, "asset_repair_in_progress", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
-	assert.False(t, gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Data").Exists())
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=GetAsset&Version=2024-01-01", strings.NewReader(`{"Id":"asset-client-reference"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", 7)
+	c.Set("token_id", 8)
+	UnifiedVideoMaterialVolcArk(c)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "Processing", gjson.GetBytes(recorder.Body.Bytes(), "Result.Status").String())
+	assert.Equal(t, "asset-client-reference", gjson.GetBytes(recorder.Body.Bytes(), "Result.Id").String())
+	assert.False(t, gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error").Exists())
+	assert.NotContains(t, recorder.Body.String(), "asset-upstream-private")
+	assert.NotContains(t, recorder.Body.String(), "private.example.com")
 }
 
 func TestUnifiedVideoMaterialInternalErrorKeepsRequestIDSearchable(t *testing.T) {

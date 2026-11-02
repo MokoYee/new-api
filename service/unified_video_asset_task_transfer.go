@@ -81,6 +81,9 @@ func ReuploadUnifiedVideoAssetsForTask(ctx context.Context, userID, tokenID, tar
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	// 并发批次共用 30 秒预算，避免 50 个素材按每批重新计时拖住客户端。
+	ctx, cancel := context.WithTimeout(ctx, taskVideoAssetTransferPollTimeout)
+	defer cancel()
 	if userID <= 0 || tokenID <= 0 || targetChannelID <= 0 || len(sources) == 0 || len(sources) > maxUnifiedVideoAssetRepairsPerTask {
 		return nil, invalidUnifiedVideoMaterialRequest(fmt.Errorf("invalid task asset transfer request"))
 	}
@@ -135,7 +138,7 @@ func ReuploadUnifiedVideoAssetsForTask(ctx context.Context, userID, tokenID, tar
 			binding, _, transferErr := transferOneUnifiedVideoAssetForTask(transferContext, targetChannel, targetAdapter, source, tokenID, library, requestID)
 			if transferErr != nil {
 				resultMu.Lock()
-				if firstErr == nil {
+				if firstErr == nil || firstErr.Code == "asset_repair_in_progress" {
 					firstErr = transferErr
 				}
 				resultMu.Unlock()
@@ -145,7 +148,7 @@ func ReuploadUnifiedVideoAssetsForTask(ctx context.Context, userID, tokenID, tar
 			upstreamURL := taskVideoAssetUpstreamURL(binding)
 			if upstreamURL == "" {
 				resultMu.Lock()
-				if firstErr == nil {
+				if firstErr == nil || firstErr.Code == "asset_repair_in_progress" {
 					firstErr = newUnifiedVideoMaterialError("asset_repair_result_unknown", "The transferred asset identity is unknown. Please retry the video task later.", http.StatusBadGateway, nil)
 				}
 				resultMu.Unlock()
@@ -165,6 +168,9 @@ func ReuploadUnifiedVideoAssetsForTask(ctx context.Context, userID, tokenID, tar
 }
 
 func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Channel, adapter videoMaterialAdapter, source *model.VideoAsset, targetTokenID int, library *resolvedVideoMaterialLibrary, requestID string) (*videoMaterialAssetBinding, *model.VideoAsset, *UnifiedVideoMaterialError) {
+	// GetAsset 也会直接进入此编排；创建和就绪确认必须共享预算，不能在 POST 后重新计时。
+	ctx, cancel := context.WithTimeout(ctx, taskVideoAssetTransferPollTimeout)
+	defer cancel()
 	logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, "started", "", "")
 	transferContext, transferState := withUnifiedVideoAssetTransferState(ctx)
 	if source.ID > 0 {
@@ -189,7 +195,7 @@ func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Cha
 	}
 	if source.Status == model.VideoAssetStatusRepairing || source.Status == model.VideoAssetStatusRepairUnknown {
 		// 存量修复仍由主记录租约协调，不能同时启动第二套缓存创建。
-		return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The source asset restoration is still being confirmed. Please retry later.", http.StatusConflict, nil)
+		return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The source asset restoration is still being confirmed. Please retry later.", http.StatusTooManyRequests, nil)
 	}
 	binding, probe, transferErr := getOrCreateTaskVideoAssetBinding(transferContext, channel, adapter, source, targetTokenID, library, videoMaterialAssetInput{
 		Name:      source.DisplayName,
@@ -217,7 +223,7 @@ func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Cha
 			return nil, probe, stateErr
 		}
 		if cached.Status != model.VideoAssetBindingStatusActive || cached.UpstreamAssetID != binding.UpstreamAssetID {
-			return nil, probe, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry the video task later.", http.StatusConflict, nil)
+			return nil, probe, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry the video task later.", http.StatusTooManyRequests, nil)
 		}
 		synced, err := model.SyncVideoAssetPrimaryBinding(source, cached)
 		if err != nil {
@@ -231,7 +237,7 @@ func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Cha
 			if !found || latest.Status == model.VideoAssetStatusDeleting || latest.Status == model.VideoAssetStatusDeleted {
 				return nil, probe, unifiedVideoMaterialAssetNotFound("The asset does not exist or is not accessible.")
 			}
-			return nil, probe, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry the video task later.", http.StatusConflict, nil)
+			return nil, probe, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry the video task later.", http.StatusTooManyRequests, nil)
 		}
 	}
 	logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, "completed", binding.UpstreamAssetID, "")
@@ -246,7 +252,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 	cached, found, err := getVideoAssetBindingForLibrary(publicAssetID, targetTokenID, channel, adapter, library)
 	var bindingErr *UnifiedVideoMaterialError
 	if errors.Is(err, model.ErrVideoAssetBindingConflict) {
-		return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry later.", http.StatusConflict, nil)
+		return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry later.", http.StatusTooManyRequests, nil)
 	}
 	if err != nil {
 		return nil, nil, unifiedVideoMaterialStorageError("asset_binding_lookup_failed", "The target asset binding could not be queried. Please try again later.", err)
@@ -296,7 +302,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 	sourceURLFallbackAttempted := false
 	for {
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
-			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being confirmed. Please retry later.", http.StatusConflict, ctx.Err())
+			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being confirmed. Please retry later.", http.StatusTooManyRequests, ctx.Err())
 		}
 		if cached.Status == model.VideoAssetBindingStatusFailed && !sourceURLFallbackAttempted && !taskVideoAssetBindingCanRetryCreate(cached) {
 			return nil, nil, taskVideoAssetSourceURLFallbackExhausted()
@@ -308,13 +314,57 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 			} else if timedOut {
 				return nil, nil, newUnifiedVideoMaterialError(model.VideoAssetErrorPollTimeout, cached.Error, http.StatusGatewayTimeout, nil)
 			}
-			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The initial asset creation is still being confirmed. Please retry later.", http.StatusConflict, nil)
+			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The initial asset creation is still being confirmed. Please retry later.", http.StatusTooManyRequests, nil)
 		}
 		if cached.Status == model.VideoAssetBindingStatusDeleting {
-			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset binding is being updated. Please retry later.", http.StatusConflict, nil)
+			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset binding is being updated. Please retry later.", http.StatusTooManyRequests, nil)
 		}
 		if cached.Status == model.VideoAssetBindingStatusUnknown {
 			return nil, nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The target asset transfer result is unknown. Please retry the video task later.", http.StatusBadGateway, nil)
+		}
+		if (cached.Status == model.VideoAssetBindingStatusCreating || cached.Status == model.VideoAssetBindingStatusPending) &&
+			cached.BindingLeaseUntil > common.GetTimestamp() && model.IsVideoAssetBindingCandidate(cached) {
+			// 写租约只保护创建，不阻断候选查询；Active 只能按原候选、持有者和版本条件确认。
+			probe := taskVideoAssetBindingProbe(source, channel, adapter.Provider(), taskVideoAssetBindingFromModel(cached))
+			refreshed, adapterErr := refreshUnifiedVideoMaterialAssetWithRetry(ctx, adapter, channel, probe, false)
+			current, stateErr := reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
+			if stateErr != nil {
+				return nil, probe, stateErr
+			}
+			if current.BindingVersion != cached.BindingVersion || current.BindingLeaseOwner != cached.BindingLeaseOwner ||
+				current.UpstreamAssetID != cached.UpstreamAssetID || current.Status != cached.Status {
+				cached = current
+				continue
+			}
+			if adapterErr != nil {
+				if ctx.Err() != nil {
+					return nil, probe, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being confirmed. Please retry later.", http.StatusTooManyRequests, ctx.Err())
+				}
+				return nil, probe, taskVideoAssetTransferAdapterError(adapterErr)
+			}
+			if refreshed == nil || model.NormalizeVideoAssetID(refreshed.UpstreamAssetID) != cached.UpstreamAssetID {
+				return nil, probe, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The target asset binding result is unknown. Please retry the video task later.", http.StatusBadGateway, nil)
+			}
+			if taskVideoAssetBindingReady(refreshed) {
+				completed, completeErr := model.CompleteVideoAssetBinding(cached.ID, cached.BindingLeaseOwner,
+					refreshed.UpstreamRecordID, refreshed.UpstreamAssetID, refreshed.UpstreamAssetURL, refreshed.RawResponse,
+					refreshed.ErrorCode, refreshed.Error, cached.BindingVersion)
+				if completeErr != nil {
+					return nil, probe, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", completeErr)
+				}
+				if completed {
+					return refreshed, probe, nil
+				}
+				cached, bindingErr = reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
+				if bindingErr != nil {
+					return nil, probe, bindingErr
+				}
+				continue
+			}
+			if taskVideoAssetBindingFailed(refreshed) {
+				return nil, probe, taskVideoAssetSourceURLFallbackExhausted()
+			}
+			// Pending 保留原租约，下面共用等待间隔；超时后下次请求仍续查这个 ID。
 		}
 		if cached.Status == model.VideoAssetBindingStatusActive && model.IsVideoAssetBindingCandidate(cached) {
 			probe := taskVideoAssetBindingProbe(source, channel, adapter.Provider(), taskVideoAssetBindingFromModel(cached))
@@ -420,7 +470,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 					if _, err := model.ReleaseVideoAssetBindingLease(claimed.ID, owner); err != nil {
 						return nil, nil, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", err)
 					}
-					return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The initial asset creation is still being confirmed. Please retry later.", http.StatusConflict, nil)
+					return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The initial asset creation is still being confirmed. Please retry later.", http.StatusTooManyRequests, nil)
 				}
 			}
 
@@ -469,7 +519,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				return nil, nil, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", renewErr)
 			}
 			if !renewed {
-				return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry later.", http.StatusConflict, nil)
+				return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry later.", http.StatusTooManyRequests, nil)
 			}
 			creation := &model.VideoAssetCreationAttempt{
 				PublicAssetID: source.PublicAssetID, SourceVideoAssetID: source.ID, BindingID: claimed.ID,
@@ -555,8 +605,16 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				return nil, nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The target asset transfer result is unknown. Please retry the video task later.", http.StatusBadGateway, nil)
 			}
 			renewed, renewErr = model.RenewVideoAssetBindingLease(claimed.ID, owner, common.GetTimestamp()+int64(unifiedVideoAssetRepairLeaseDuration/time.Second))
-			if renewErr != nil || !renewed {
-				return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is still being confirmed. Please retry later.", http.StatusConflict, renewErr)
+			if renewErr != nil {
+				return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is still being confirmed. Please retry later.", http.StatusTooManyRequests, renewErr)
+			}
+			if !renewed {
+				// 候选可能已被并发查询确认；回读收敛，不能把正常完成误报成写入失败。
+				cached, bindingErr = reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
+				if bindingErr != nil {
+					return nil, nil, bindingErr
+				}
+				continue
 			}
 			if groupSyncErr := syncUnifiedVideoMaterialGroupBinding(ctx, selectedGroup, created); groupSyncErr != nil {
 				_, _ = model.ReleaseVideoAssetBindingLease(claimed.ID, owner)
@@ -594,13 +652,13 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 		}
 
 		if !time.Now().Before(deadline) {
-			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being restored. Please retry the video task later.", http.StatusConflict, nil)
+			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being restored. Please retry the video task later.", http.StatusTooManyRequests, nil)
 		}
 		timer := time.NewTimer(taskVideoAssetTransferPollInterval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being restored. Please retry the video task later.", http.StatusConflict, ctx.Err())
+			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being restored. Please retry the video task later.", http.StatusTooManyRequests, ctx.Err())
 		case <-timer.C:
 		}
 		cached, bindingErr = reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
@@ -701,7 +759,7 @@ func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channe
 		}
 		if _, err := model.EnsureLocalVideoAssetGroupMaterialBinding(group, library.record.ID, library.key, channel.Id, adapter.Provider()); err != nil {
 			if errors.Is(err, model.ErrVideoAssetGroupBindingConflict) {
-				return "", newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset group is still being restored. Please retry the video task later.", http.StatusConflict, nil)
+				return "", newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset group is still being restored. Please retry the video task later.", http.StatusTooManyRequests, nil)
 			}
 			return "", unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", err)
 		}
@@ -826,13 +884,13 @@ func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channe
 			return strings.TrimSpace(upstreamGroupID), nil
 		}
 		if !time.Now().Before(deadline) {
-			return "", newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset group is still being restored. Please retry the video task later.", http.StatusConflict, nil)
+			return "", newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset group is still being restored. Please retry the video task later.", http.StatusTooManyRequests, nil)
 		}
 		timer := time.NewTimer(taskVideoAssetTransferPollInterval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return "", newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset group is still being restored. Please retry the video task later.", http.StatusConflict, ctx.Err())
+			return "", newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset group is still being restored. Please retry the video task later.", http.StatusTooManyRequests, ctx.Err())
 		case <-timer.C:
 		}
 		binding, bindingFound, err = model.GetVideoAssetGroupMaterialBinding(group.ID, library.key)
@@ -913,12 +971,12 @@ func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Cha
 	initialCandidateCheck := !taskVideoAssetBindingReady(binding) && model.NormalizeVideoAssetID(binding.UpstreamAssetID) != ""
 	for {
 		if !initialCandidateCheck && taskVideoAssetBindingReady(binding) {
-			saved, err := model.CompleteVideoAssetBinding(cached.ID, owner, binding.UpstreamRecordID, binding.UpstreamAssetID, binding.UpstreamAssetURL, binding.RawResponse, binding.ErrorCode, binding.Error)
+			saved, err := model.CompleteVideoAssetBinding(cached.ID, owner, binding.UpstreamRecordID, binding.UpstreamAssetID, binding.UpstreamAssetURL, binding.RawResponse, binding.ErrorCode, binding.Error, cached.BindingVersion)
 			if err != nil {
 				return nil, false, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", err)
 			}
 			if !saved {
-				return nil, false, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", fmt.Errorf("target asset binding completion CAS was not applied"))
+				return nil, false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry later.", http.StatusTooManyRequests, nil)
 			}
 			binding.Status = model.VideoAssetBindingStatusActive
 			return binding, false, nil
@@ -929,7 +987,7 @@ func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Cha
 				return nil, false, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", err)
 			}
 			if !saved {
-				return nil, false, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", fmt.Errorf("target asset binding failure CAS was not applied"))
+				return nil, false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry later.", http.StatusTooManyRequests, nil)
 			}
 			if isVideoMaterialSourceURLDownloadFailed(binding.ErrorCode) {
 				return nil, true, nil
@@ -938,7 +996,7 @@ func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Cha
 		}
 		if !time.Now().Before(deadline) {
 			_, _ = model.ReleaseVideoAssetBindingLease(cached.ID, owner)
-			return nil, false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being restored. Please retry the video task later.", http.StatusConflict, nil)
+			return nil, false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being restored. Please retry the video task later.", http.StatusTooManyRequests, nil)
 		}
 
 		probe := taskVideoAssetBindingProbe(source, channel, adapter.Provider(), binding)
@@ -950,6 +1008,17 @@ func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Cha
 		} else {
 			refreshed, adapterErr = adapter.RefreshAsset(ctx, channel, probe)
 		}
+		current, stateErr := reloadVideoAssetBinding(cached.SourceAssetID, cached.TargetTokenID, cached.LibraryKey)
+		if stateErr != nil {
+			return nil, false, stateErr
+		}
+		if current.BindingVersion != cached.BindingVersion || current.BindingLeaseOwner != owner {
+			// 并发请求可确认同一候选；旧持有者收到迟到响应后只采用当前终态，不再写入。
+			if current.Status == model.VideoAssetBindingStatusActive && current.UpstreamAssetID == binding.UpstreamAssetID {
+				return taskVideoAssetBindingFromModel(current), false, nil
+			}
+			return nil, false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry later.", http.StatusTooManyRequests, nil)
+		}
 		if adapterErr != nil {
 			// 查询失败不代表已创建素材失效；保留上游 ID和候选状态，避免下一次任务重复上传。
 			if timedOut, timeoutErr := expireVideoAssetBindingProcessing(ctx, source, channel, cached, owner); timeoutErr != nil {
@@ -958,7 +1027,7 @@ func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Cha
 				return nil, false, newUnifiedVideoMaterialError(model.VideoAssetErrorPollTimeout, cached.Error, http.StatusGatewayTimeout, nil)
 			}
 			_, _ = model.ReleaseVideoAssetBindingLease(cached.ID, owner)
-			return nil, false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being confirmed. Please retry the video task later.", http.StatusConflict, adapterErr)
+			return nil, false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being confirmed. Please retry the video task later.", http.StatusTooManyRequests, adapterErr)
 		}
 		if refreshed != nil {
 			binding = mergeTaskVideoAssetBinding(cached, refreshed)
@@ -974,7 +1043,14 @@ func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Cha
 				return nil, false, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", saveErr)
 			}
 			if !saved {
-				return nil, false, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", fmt.Errorf("target asset binding candidate CAS was not applied"))
+				current, stateErr := reloadVideoAssetBinding(cached.SourceAssetID, cached.TargetTokenID, cached.LibraryKey)
+				if stateErr != nil {
+					return nil, false, stateErr
+				}
+				if current.Status == model.VideoAssetBindingStatusActive && current.UpstreamAssetID == binding.UpstreamAssetID {
+					return taskVideoAssetBindingFromModel(current), false, nil
+				}
+				return nil, false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset binding changed. Please retry later.", http.StatusTooManyRequests, nil)
 			}
 			if taskVideoAssetBindingReady(binding) || taskVideoAssetBindingFailed(binding) {
 				continue
@@ -985,7 +1061,7 @@ func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Cha
 		case <-ctx.Done():
 			timer.Stop()
 			_, _ = model.ReleaseVideoAssetBindingLease(cached.ID, owner)
-			return nil, false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being restored. Please retry the video task later.", http.StatusConflict, ctx.Err())
+			return nil, false, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being restored. Please retry the video task later.", http.StatusTooManyRequests, ctx.Err())
 		case <-timer.C:
 		}
 	}

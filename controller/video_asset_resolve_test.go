@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -22,6 +23,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -266,10 +268,14 @@ func TestOfficialVideoTaskRefreshesTurboPendingAssetsBeforeRelay(t *testing.T) {
 func TestOfficialVideoTaskStillRejectsTurboAssetProcessingUpstream(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	const modelName = "seedance-video"
+	// 第一次真实查询后结束请求预算，覆盖等待退出分支而不让测试实际等待 30 秒。
+	waitCtx, cancelWait := context.WithCancel(t.Context())
+	defer cancelWait()
 	var refreshCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		refreshCalls.Add(1)
 		_, _ = w.Write([]byte(`{"id":"upstream-pending","status":"Processing"}`))
+		cancelWait()
 	}))
 	t.Cleanup(server.Close)
 
@@ -289,12 +295,13 @@ func TestOfficialVideoTaskStillRejectsTurboAssetProcessingUpstream(t *testing.T)
 		"content":[{"type":"image_url","image_url":{"url":"asset://asset-public-pending"}}]
 	}`)
 	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+	ctx.Request = ctx.Request.WithContext(waitCtx)
 
 	taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
 
 	require.NotNil(t, taskErr)
 	require.Equal(t, "asset_repair_in_progress", taskErr.Code)
-	require.Equal(t, http.StatusConflict, taskErr.StatusCode)
+	require.Equal(t, http.StatusTooManyRequests, taskErr.StatusCode)
 	require.Positive(t, refreshCalls.Load())
 }
 
@@ -468,6 +475,112 @@ func TestOfficialVideoTaskResumesExpiredTurboAssetRepairBeforeRelay(t *testing.T
 	require.True(t, found)
 	require.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
 	require.Equal(t, "asset-new", stored.UpstreamAssetID)
+}
+
+// 有效租约内已有候选时，视频提交必须查询候选，且超时重试不能重复创建。
+func TestOfficialVideoTaskReadsLeasedLegacyRepairCandidate(t *testing.T) {
+	for _, scenario := range []string{"active", "processing_then_active", "lease_released", "wait_canceled", "candidate_changed", "query_failed"} {
+		t.Run(scenario, func(t *testing.T) {
+			setupVideoAssetResolveTestDB(t)
+			const modelName = "seedance-video"
+			waitCtx, cancelWait := context.WithCancel(t.Context())
+			defer cancelWait()
+			var queries, unexpectedCalls atomic.Int32
+			var retry atomic.Bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/assets/asset-candidate" {
+					unexpectedCalls.Add(1)
+					http.Error(w, "unexpected create or old asset lookup", http.StatusBadRequest)
+					return
+				}
+				count := queries.Add(1)
+				if scenario == "query_failed" {
+					http.Error(w, "upstream unavailable", http.StatusServiceUnavailable)
+					return
+				}
+				if scenario == "candidate_changed" {
+					// 上游查询返回前模拟另一请求替换候选，旧 Active 不得覆盖新状态。
+					err := model.DB.Model(&model.VideoAsset{}).Where("public_asset_id = ?", "asset-public-leased").Updates(map[string]any{
+						"repair_upstream_asset_id": "asset-newer", "binding_version": 1,
+					}).Error
+					assert.NoError(t, err)
+				}
+				if scenario == "lease_released" && count == 1 {
+					// 原请求结束等待并释放租约，当前请求应接管同一候选继续查询。
+					err := model.DB.Model(&model.VideoAsset{}).Where("public_asset_id = ?", "asset-public-leased").Update("repair_lease_until", 0).Error
+					assert.NoError(t, err)
+				}
+				status := "Active"
+				if (scenario == "processing_then_active" || scenario == "lease_released") && count == 1 || scenario == "wait_canceled" && !retry.Load() {
+					status = "Processing"
+				}
+				_, _ = fmt.Fprintf(w, `{"id":"asset-candidate","status":%q}`, status)
+				if scenario == "wait_canceled" && !retry.Load() {
+					// 确定性结束同步预算，避免测试实际等待 30 秒。
+					cancelWait()
+				}
+			}))
+			t.Cleanup(server.Close)
+			insertVideoAssetResolveChannel(t, 11, "default", modelName)
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 11).Updates(map[string]any{
+				"type": constant.ChannelTypeTurboVideo, "setting": `{"asset_base_url":"` + server.URL + `"}`,
+			}).Error)
+			asset := &model.VideoAsset{
+				PublicAssetID: "asset-public-leased", UserID: 7, TokenID: 8,
+				ChannelID: 11, Provider: model.VideoAssetProviderTurboVideo, Status: model.VideoAssetStatusRepairing,
+				AssetType: "Image", UpstreamAssetID: "asset-old", UpstreamAssetURL: "asset://asset-old",
+				SourceURL: "https://cdn.example.com/reference.png", RepairLeaseOwner: "original-worker",
+				RepairLeaseUntil: common.GetTimestamp() + 60, RepairCreateStartedAt: common.GetTimestamp(),
+				RepairTargetChannelID: 11, RepairTargetProvider: model.VideoAssetProviderTurboVideo,
+				RepairUpstreamAssetID: "asset-candidate", RepairUpstreamAssetURL: "asset://asset-candidate",
+			}
+			require.NoError(t, model.InsertVideoAsset(asset))
+			body := `{"model":"seedance-video","content":[{"type":"image_url","image_url":{"url":"asset://asset-public-leased"}}]}`
+			ctx := newVideoAssetResolveContext(t, body)
+			ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+			ctx.Request = ctx.Request.WithContext(waitCtx)
+			taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
+			if scenario == "wait_canceled" || scenario == "candidate_changed" || scenario == "query_failed" {
+				require.NotNil(t, taskErr)
+				wantStatus := http.StatusTooManyRequests
+				if scenario == "query_failed" {
+					wantStatus = http.StatusBadGateway
+				}
+				assert.Equal(t, wantStatus, taskErr.StatusCode)
+				stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, asset.PublicAssetID)
+				require.NoError(t, err)
+				require.True(t, found)
+				assert.Equal(t, "asset-old", stored.UpstreamAssetID)
+				assert.Equal(t, "original-worker", stored.RepairLeaseOwner)
+				assert.Equal(t, model.VideoAssetStatusRepairing, stored.Status)
+				wantCandidate := "asset-candidate"
+				if scenario == "candidate_changed" {
+					wantCandidate = "asset-newer"
+				}
+				assert.Equal(t, wantCandidate, stored.RepairUpstreamAssetID)
+				if scenario != "wait_canceled" {
+					assert.Positive(t, queries.Load())
+					assert.Zero(t, unexpectedCalls.Load())
+					return
+				}
+				// 下一次请求复用同一个候选，原写租约仍有效也可以确认激活并继续任务。
+				retry.Store(true)
+				ctx = newVideoAssetResolveContext(t, body)
+				ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+				taskErr = resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
+			}
+			require.Nil(t, taskErr)
+			assert.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://asset-candidate")
+			assert.Positive(t, queries.Load())
+			assert.Zero(t, unexpectedCalls.Load())
+			stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, asset.PublicAssetID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
+			assert.Equal(t, "asset-candidate", stored.UpstreamAssetID)
+			assert.Empty(t, stored.RepairLeaseOwner)
+		})
+	}
 }
 
 func TestResolveVideoAssetsForTaskRejectsOtherTokenVVDanceAsset(t *testing.T) {

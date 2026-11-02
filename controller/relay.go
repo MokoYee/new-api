@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1265,6 +1266,9 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 
 	// 在任何上游修复写操作前锁定请求级重试次数，避免失败路径再次创建素材。
 	taskInfo.VideoAssetRepairTried = true
+	// 上游明确拒绝后的修复也共用一次预算，不能让主绑定和目标缓存分别等待 30 秒。
+	preparationCtx, cancelPreparation := context.WithTimeout(c.Request.Context(), service.UnifiedVideoAssetPreparationTimeout)
+	defer cancelPreparation()
 	primaryMissing := make(map[string]string)
 	cachedMissing := make(map[string]string)
 	for publicAssetID, upstreamAssetID := range missingBindings {
@@ -1277,7 +1281,7 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 	repaired := false
 	if len(primaryMissing) > 0 {
 		primaryRepaired, repairErr := service.RepairUnifiedVideoAssets(
-			c.Request.Context(), c.GetInt("token_id"), taskInfo.VideoAssetRepairTargetChannel,
+			preparationCtx, c.GetInt("token_id"), taskInfo.VideoAssetRepairTargetChannel,
 			taskInfo.VideoAssetRepairTargetProvider, primaryMissing, primaryMissing,
 			c.GetString(common.RequestIdKey),
 		)
@@ -1290,7 +1294,7 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 	}
 	if len(cachedMissing) > 0 {
 		cachedRepaired, repairErr := service.RepairUnifiedVideoAssetBindingsForTask(
-			c.Request.Context(), c.GetInt("id"), c.GetInt("token_id"),
+			preparationCtx, c.GetInt("id"), c.GetInt("token_id"),
 			taskInfo.VideoAssetRepairTargetChannel, cachedMissing, c.GetString(common.RequestIdKey),
 		)
 		if repairErr != nil {
@@ -1306,7 +1310,12 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 	if err := replaceVideoAssetRequestBody(c, taskInfo.VideoAssetRepairOriginalBody); err != nil {
 		return false, service.TaskErrorWrapperLocal(err, "asset_repair_request_restore_failed", http.StatusInternalServerError)
 	}
-	if resolveErr := resolveVideoAssetsForTask(c, info); resolveErr != nil {
+	// 恢复公开请求体后的最终核验仍使用剩余预算，提交视频时恢复原请求上下文。
+	requestContext := c.Request.Context()
+	c.Request = c.Request.WithContext(preparationCtx)
+	resolveErr := resolveVideoAssetsForTask(c, info)
+	c.Request = c.Request.WithContext(requestContext)
+	if resolveErr != nil {
 		return false, resolveErr
 	}
 	taskInfo.VideoAssetRepairRetried = true
@@ -1426,7 +1435,12 @@ func recordTaskSubmissionErrorLog(c *gin.Context, taskErr *taskdto.TaskError) {
 		publicError.Message = common.MaskSensitiveInfo(publicError.Message)
 	}
 	if taskErr.StatusCode == http.StatusTooManyRequests && relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) {
-		publicError.Message = "No upstream capacity is currently available for this group. Please try again later."
+		switch taskErr.Code {
+		case "asset_repair_in_progress", "asset_not_ready", "asset_repair_state_changed", "public_asset_verification_in_progress":
+			// 与公开响应保持一致，素材等待不能被记录为渠道容量不足。
+		default:
+			publicError.Message = "No upstream capacity is currently available for this group. Please try again later."
+		}
 	}
 	var response any = &publicError
 	publicCode := publicError.Code
@@ -1530,7 +1544,13 @@ func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
 		))
 	}
 	if taskErr.StatusCode == http.StatusTooManyRequests && relayconstant.IsOfficialVideoTaskCollectionPath(path) {
-		taskErr.Message = "No upstream capacity is currently available for this group. Please try again later."
+		switch taskErr.Code {
+		case "asset_repair_in_progress", "asset_not_ready", "asset_repair_state_changed", "public_asset_verification_in_progress":
+			// 素材未就绪与上游容量不足是不同原因，保留原错误文案供客户端及使用日志定位。
+			c.Header("Retry-After", "3")
+		default:
+			taskErr.Message = "No upstream capacity is currently available for this group. Please try again later."
+		}
 	}
 	if relayconstant.IsVolcArkVideoTaskCollectionPath(path) || relayconstant.IsVolcArkVideoTaskDetailPath(path) {
 		statusCode, response := volcArkTaskErrorResponse(taskErr)

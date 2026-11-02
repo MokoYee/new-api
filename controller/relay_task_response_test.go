@@ -190,6 +190,28 @@ func TestRespondTaskErrorNormalizesProviderErrors(t *testing.T) {
 			wantMessage: "No upstream capacity is currently available for this group. Please try again later.",
 		},
 		{
+			name:        "asset preparation timeout keeps its retry reason",
+			method:      http.MethodPost,
+			path:        "/api/v3/contents/generations/tasks",
+			code:        "asset_repair_in_progress",
+			message:     "The asset is being restored. Please retry the video task later.",
+			localError:  true,
+			statusCode:  http.StatusTooManyRequests,
+			wantCode:    "asset_repair_in_progress",
+			wantMessage: "The asset is being restored. Please retry the video task later.",
+		},
+		{
+			name:        "official public asset verification keeps waiting reason",
+			method:      http.MethodPost,
+			path:        "/api/v3/contents/generations/tasks",
+			code:        "public_asset_verification_in_progress",
+			message:     "The official public asset is being verified. Please retry shortly.",
+			localError:  true,
+			statusCode:  http.StatusTooManyRequests,
+			wantCode:    "public_asset_verification_in_progress",
+			wantMessage: "The official public asset is being verified. Please retry shortly.",
+		},
+		{
 			name:        "legacy task capacity message remains unchanged",
 			method:      http.MethodPost,
 			path:        "/v1/video/generations",
@@ -237,6 +259,9 @@ func TestRespondTaskErrorNormalizesProviderErrors(t *testing.T) {
 			})
 
 			assert.Equal(t, tt.statusCode, recorder.Code)
+			if tt.code == "asset_repair_in_progress" || tt.code == "public_asset_verification_in_progress" {
+				assert.Equal(t, "3", recorder.Header().Get("Retry-After"))
+			}
 			assert.Equal(t, tt.wantCode, gjson.GetBytes(recorder.Body.Bytes(), "code").String())
 			assert.Equal(t, tt.wantMessage, gjson.GetBytes(recorder.Body.Bytes(), "message").String())
 			assert.Equal(t, "req-video-task-error", gjson.GetBytes(recorder.Body.Bytes(), "request_id").String())

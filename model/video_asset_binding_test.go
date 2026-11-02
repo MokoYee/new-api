@@ -48,9 +48,21 @@ func TestVideoAssetBindingUsesScopedLeaseAndPreservesCandidate(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, saved)
 
-	completed, err := CompleteVideoAssetBinding(binding.ID, "owner-a", "group-target", "asset-target", "asset://asset-target", `{"status":"Active"}`, "", "")
+	// 错误候选或旧版本不能确认；观察者和原持有者重复确认同一结果应幂等。
+	for _, stale := range []struct {
+		assetID string
+		version int64
+	}{{"asset-obsolete", claimed.BindingVersion}, {"asset-target", claimed.BindingVersion - 1}} {
+		completed, err := CompleteVideoAssetBinding(binding.ID, "owner-a", "", stale.assetID, "", "", "", "", stale.version)
+		require.NoError(t, err)
+		assert.False(t, completed)
+	}
+	completed, err := CompleteVideoAssetBinding(binding.ID, "owner-a", "group-target", "asset-target", "asset://asset-target", `{"status":"Active"}`, "", "", claimed.BindingVersion)
 	require.NoError(t, err)
 	require.True(t, completed)
+	completed, err = CompleteVideoAssetBinding(binding.ID, "owner-a", "group-target", "asset-target", "asset://asset-target", `{"status":"Active"}`, "", "", claimed.BindingVersion)
+	require.NoError(t, err)
+	require.True(t, completed, "原持有者迟到确认仍应成功")
 	loaded, found, err := GetVideoAssetBinding("asset-source", 902, "library-b")
 	require.NoError(t, err)
 	require.True(t, found)

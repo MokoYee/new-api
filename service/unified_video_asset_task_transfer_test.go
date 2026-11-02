@@ -97,6 +97,104 @@ func TestReuploadUnifiedVideoAssetsForTaskUsesTargetChannelWithoutMutatingSource
 
 }
 
+// TestTaskAssetTransferReadsLeasedCandidate 验证写租约不阻断候选续查，也不允许迟到响应复活旧候选。
+func TestTaskAssetTransferReadsLeasedCandidate(t *testing.T) {
+	for _, scenario := range []string{"active", "processing", "replaced", "query_failed", "canceled", "holder_completed"} {
+		t.Run(scenario, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			var cached *model.VideoAssetBinding
+			var queries, creates atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet {
+					creates.Add(1)
+					http.Error(w, "unexpected create", http.StatusBadRequest)
+					return
+				}
+				count := queries.Add(1)
+				id := strings.TrimPrefix(r.URL.Path, "/api/v1/assets/")
+				status := "Active"
+				if count == 1 {
+					switch scenario {
+					case "processing":
+						status = "Processing"
+					case "replaced":
+						require.NoError(t, model.DB.Model(cached).Updates(map[string]any{"upstream_asset_id": "new-candidate", "binding_version": cached.BindingVersion + 1}).Error)
+					case "canceled":
+						status = "Processing"
+						cancel()
+					case "holder_completed":
+						current, found, err := model.GetVideoAssetBinding(cached.SourceAssetID, cached.TargetTokenID, cached.LibraryKey)
+						require.NoError(t, err)
+						require.True(t, found)
+						ok, err := model.CompleteVideoAssetBinding(current.ID, current.BindingLeaseOwner, "", id, "asset://"+id, "", "", "", current.BindingVersion)
+						require.NoError(t, err)
+						require.True(t, ok)
+						status = "Processing" // 原轮询迟到，必须采用并发确认的 Active。
+					}
+				}
+				if scenario == "query_failed" {
+					w.WriteHeader(http.StatusForbidden)
+					_, _ = io.WriteString(w, `{"error":"access denied"}`)
+					return
+				}
+				_, _ = fmt.Fprintf(w, `{"id":%q,"status":%q}`, id, status)
+			}))
+			t.Cleanup(server.Close)
+			insertUnifiedTurboChannel(t, 2351, server.URL, "default", false)
+			channel, err := model.GetChannelById(2351, true)
+			require.NoError(t, err)
+			library, err := resolveVideoMaterialLibrary(channel, turboVideoMaterialAdapter{})
+			require.NoError(t, err)
+			source := &model.VideoAsset{PublicAssetID: "asset-leased-transfer", UserID: 7, TokenID: 2352,
+				ChannelID: 2353, Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image",
+				Status: model.VideoAssetStatusCompleted, SourceURL: "https://cdn.example.com/reference.png", UpstreamAssetID: "old-primary"}
+			cached = &model.VideoAssetBinding{SourceAssetID: source.PublicAssetID, TargetTokenID: 2354, LibraryKey: library.key,
+				MaterialLibraryID: library.record.ID, TargetChannelID: channel.Id, Provider: source.Provider}
+			require.NoError(t, model.InsertVideoAssetBinding(cached))
+			cached, ok, err := model.ClaimVideoAssetBinding(cached.ID, channel.Id, source.Provider, "other-request", common.GetTimestamp()+60, cached.BindingVersion)
+			require.NoError(t, err)
+			require.True(t, ok)
+			attempt := &model.VideoAssetCreationAttempt{PublicAssetID: source.PublicAssetID, BindingID: cached.ID,
+				TargetTokenID: cached.TargetTokenID, MaterialLibraryID: library.record.ID, ChannelID: channel.Id,
+				Provider: source.Provider, Operation: model.VideoAssetCreationOperationTransfer}
+			ok, err = model.StartVideoAssetCreationAttempt(attempt, "other-request", 0)
+			require.NoError(t, err)
+			require.True(t, ok)
+			ok, err = model.SaveVideoAssetBindingCandidate(cached.ID, "other-request", "", "candidate", "asset://candidate", "", "", "", 0)
+			require.NoError(t, err)
+			require.True(t, ok)
+			if scenario == "holder_completed" {
+				_, err = model.ReleaseVideoAssetBindingLease(cached.ID, "other-request")
+				require.NoError(t, err)
+			}
+			replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(ctx, 7, 2354, channel.Id, []*model.VideoAsset{source}, "request-leased-transfer")
+			if scenario == "query_failed" {
+				require.NotNil(t, materialErr)
+				assert.NotEqual(t, http.StatusTooManyRequests, materialErr.StatusCode, "真实查询错误不能伪装为等待")
+			} else {
+				if scenario == "canceled" {
+					require.NotNil(t, materialErr)
+					assert.Equal(t, http.StatusTooManyRequests, materialErr.StatusCode)
+					replacements, materialErr = ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2354, channel.Id, []*model.VideoAsset{source}, "request-retry-transfer")
+				}
+				require.Nil(t, materialErr)
+				expectedID := "candidate"
+				if scenario == "replaced" {
+					expectedID = "new-candidate"
+				}
+				assert.Equal(t, "asset://"+expectedID, replacements[source.PublicAssetID])
+				require.NoError(t, model.DB.First(attempt, attempt.ID).Error)
+				assert.Equal(t, model.VideoAssetCreationStatusActive, attempt.Status)
+				assert.Positive(t, attempt.FirstActiveAt)
+			}
+			assert.Positive(t, queries.Load())
+			assert.Zero(t, creates.Load(), "候选存在时只查询，不重复创建")
+		})
+	}
+}
+
 func TestReuploadUnifiedVideoAssetsForTaskUsesSourceDetailURLAfterDownloadFailure(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	var createCalls atomic.Int32

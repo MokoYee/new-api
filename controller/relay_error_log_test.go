@@ -377,7 +377,8 @@ func TestTaskSubmissionErrorsRecordUsageLogs(t *testing.T) {
 	}{
 		{"invalid asset transfer", transferErr.Code, transferErr.Message, http.StatusBadRequest, true, false},
 		{"validation", "invalid_request", "content is required", http.StatusBadRequest, true, false},
-		{"reupload pending", "asset_repair_in_progress", "asset is still processing", http.StatusConflict, true, false},
+		{"reupload pending", "asset_repair_in_progress", "asset is still processing", http.StatusTooManyRequests, true, false},
+		{"public asset pending", "public_asset_verification_in_progress", "official asset is being verified", http.StatusTooManyRequests, true, false},
 		{"persist failure", "task_persist_failed", "private database connection failed", http.StatusInternalServerError, true, false},
 		{"unmarked internal failure", "get_draft_task_failed", "private database query failed", http.StatusInternalServerError, false, false},
 		{"capacity", "get_channel_failed", "private channel capacity exhausted", http.StatusTooManyRequests, true, false},
@@ -431,7 +432,7 @@ func TestTaskSubmissionErrorsRecordUsageLogs(t *testing.T) {
 				assert.Equal(t, tt.code, gjson.Get(entry.Other, "admin_info.internal_code").String())
 				if tt.status >= http.StatusInternalServerError {
 					assert.NotContains(t, entry.Content, "private database")
-				} else if tt.status == http.StatusTooManyRequests {
+				} else if tt.name == "capacity" {
 					assert.Contains(t, entry.Content, "No upstream capacity is currently available")
 					assert.NotContains(t, entry.Content, "private channel")
 				} else {

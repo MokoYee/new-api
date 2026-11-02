@@ -509,17 +509,19 @@ func SaveVideoAssetBindingCandidate(id int, owner, upstreamRecordID, upstreamAss
 		current.BindingLeaseUntil > now && current.UpstreamAssetID == upstreamAssetID, nil
 }
 
-// CompleteVideoAssetBinding 将已确认可用的目标上游素材绑定为 active。
-func CompleteVideoAssetBinding(id int, owner, upstreamRecordID, upstreamAssetID, upstreamAssetURL, rawResponse, errorCode, errorMessage string) (bool, error) {
+// CompleteVideoAssetBinding 确认已保存候选的激活状态；查询者也必须携带读取时的版本和持有者。
+// WARNING: 不以查询成功代替版本校验，迟到 Active 不能覆盖已经重建或删除的候选。
+func CompleteVideoAssetBinding(id int, owner, upstreamRecordID, upstreamAssetID, upstreamAssetURL, rawResponse, errorCode, errorMessage string, expectedVersion int64) (bool, error) {
 	owner = strings.TrimSpace(owner)
 	upstreamAssetID = NormalizeVideoAssetID(upstreamAssetID)
-	if id <= 0 || owner == "" || upstreamAssetID == "" {
+	if id <= 0 || owner == "" || upstreamAssetID == "" || expectedVersion < 0 {
 		return false, ErrVideoAssetBindingInvalid
 	}
 	now := common.GetTimestamp()
 	query := DB.Model(&VideoAssetBinding{}).
 		Where("id = ? and status IN ? and binding_lease_owner = ?", id,
-			[]string{VideoAssetBindingStatusCreating, VideoAssetBindingStatusPending}, owner)
+			[]string{VideoAssetBindingStatusCreating, VideoAssetBindingStatusPending}, owner).
+		Where("upstream_asset_id = ? and binding_version = ?", upstreamAssetID, expectedVersion)
 	result := updateVideoAssetCreationState(query, DB.Model(&VideoAssetBinding{}).Select("creation_attempt_id").Where("id = ?", id), map[string]any{
 		"upstream_record_id":  strings.TrimSpace(upstreamRecordID),
 		"upstream_asset_id":   upstreamAssetID,
@@ -545,7 +547,7 @@ func CompleteVideoAssetBinding(id int, owner, upstreamRecordID, upstreamAssetID,
 		return false, err
 	}
 	return current.Status == VideoAssetBindingStatusActive && current.BindingLeaseOwner == "" &&
-		current.UpstreamAssetID == upstreamAssetID, nil
+		current.UpstreamAssetID == upstreamAssetID && current.BindingVersion == expectedVersion+1, nil
 }
 
 // UpdateVideoAssetBindingVerification 更新缓存的最近一次上游确认结果。

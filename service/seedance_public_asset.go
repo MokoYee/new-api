@@ -191,7 +191,7 @@ func seedancePublicAssetCacheResult(ctx context.Context, materialLibraryID int, 
 
 func waitForSeedancePublicAssetVerification(ctx context.Context, deadline time.Time) *UnifiedVideoMaterialError {
 	if time.Now().After(deadline) {
-		return newUnifiedVideoMaterialError("public_asset_verification_in_progress", "The official public asset is being verified. Please retry shortly.", http.StatusConflict, nil)
+		return newUnifiedVideoMaterialError("public_asset_verification_in_progress", "The official public asset is being verified. Please retry shortly.", http.StatusTooManyRequests, nil)
 	}
 	timer := time.NewTimer(seedancePublicAssetVerificationPoll)
 	defer timer.Stop()

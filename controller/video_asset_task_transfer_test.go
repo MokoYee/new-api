@@ -179,7 +179,7 @@ func TestVideoTaskTransferQueryFailureResumesSavedCandidate(t *testing.T) {
 			ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
 			taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
 			require.NotNil(t, taskErr)
-			assert.Equal(t, http.StatusConflict, taskErr.StatusCode)
+			assert.Equal(t, http.StatusTooManyRequests, taskErr.StatusCode)
 			assert.Equal(t, "asset_repair_in_progress", taskErr.Code)
 			var candidate model.VideoAssetBinding
 			require.NoError(t, model.DB.Where("source_asset_id = ? and target_channel_id = ?", source.PublicAssetID, 7202).First(&candidate).Error)
@@ -885,18 +885,18 @@ func TestTaskUsesMaterialCreatedInReboundGroup(t *testing.T) {
 						taskCtx := newVideoAssetResolveContext(t, fmt.Sprintf(`{"model":%q,"content":[{"type":"image_url","image_url":{"url":%q}}]}`, modelName, record.Asset.PublicAssetURL()))
 						taskCtx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
 						taskErr := resolveVideoAssetsForTask(taskCtx, &relaycommon.RelayInfo{OriginModelName: modelName})
-						if attempt == 1 && (tc.leasedSnapshot || tc.unknownSnapshot) {
-							// 目标缓存已经在创建或结果未知时，主记录的旧 Active 不能绕过它直接提交。
+						if attempt == 1 && tc.unknownSnapshot {
+							// 未知写入仍不能被主记录的旧 Active 绕过。
 							require.NotNil(t, taskErr)
-							if tc.leasedSnapshot {
-								assert.Equal(t, "asset_repair_in_progress", taskErr.Code)
-							} else {
-								assert.Equal(t, "asset_repair_result_unknown", taskErr.Code)
-							}
+							assert.Equal(t, "asset_repair_result_unknown", taskErr.Code)
 							continue
 						}
 						require.Nil(t, taskErr)
-						assert.Contains(t, readVideoAssetResolveBody(t, taskCtx), fmt.Sprintf("asset://target-asset-%d", assetCreates.Load()))
+						if attempt == 1 && tc.leasedSnapshot {
+							assert.Contains(t, readVideoAssetResolveBody(t, taskCtx), "asset://in-flight-candidate", "有效租约内也应查询候选后放行，不能使用旧主 ID")
+						} else {
+							assert.Contains(t, readVideoAssetResolveBody(t, taskCtx), fmt.Sprintf("asset://target-asset-%d", assetCreates.Load()))
+						}
 						if attempt == 0 && tc.leasedSnapshot {
 							require.NoError(t, model.DB.Model(&model.VideoAssetBinding{}).Where("source_asset_id = ? and target_token_id = ? and library_key = ?", record.Asset.PublicAssetID, 8, record.Asset.MaterialLibraryKey).Updates(map[string]any{"status": model.VideoAssetBindingStatusCreating, "is_primary": false, "upstream_asset_id": "in-flight-candidate", "binding_lease_owner": "other-request", "binding_lease_until": common.GetTimestamp() + 60}).Error)
 						}
@@ -1004,13 +1004,8 @@ func TestTaskUsesMaterialCreatedInReboundGroup(t *testing.T) {
 					taskCtx := newVideoAssetResolveContext(t, fmt.Sprintf(`{"model":%q,"content":[{"type":"image_url","image_url":{"url":%q}}]}`, modelName, stored.PublicAssetURL()))
 					taskCtx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
 					taskErr := resolveVideoAssetsForTask(taskCtx, &relaycommon.RelayInfo{OriginModelName: modelName})
-					if tc.leasedSnapshot {
-						require.NotNil(t, taskErr)
-						assert.Equal(t, "asset_repair_in_progress", taskErr.Code, "旧修复流程不能覆盖另一个请求持有的目标租约")
-					} else {
-						require.Nil(t, taskErr)
-						assert.Contains(t, readVideoAssetResolveBody(t, taskCtx), "asset://"+stored.UpstreamAssetID)
-					}
+					require.Nil(t, taskErr)
+					assert.Contains(t, readVideoAssetResolveBody(t, taskCtx), "asset://"+stored.UpstreamAssetID)
 					storedGroup, found, err := model.GetVideoAssetGroupByTokenAndID(8, group.ID)
 					require.NoError(t, err)
 					require.True(t, found)
@@ -1043,8 +1038,8 @@ func TestTaskUsesMaterialCreatedInReboundGroup(t *testing.T) {
 					if tc.leasedSnapshot {
 						var snapshot model.VideoAssetBinding
 						require.NoError(t, model.DB.Where("source_asset_id = ? and target_token_id = ? and library_key = ?", record.Asset.PublicAssetID, 8, record.Asset.MaterialLibraryKey).First(&snapshot).Error)
-						assert.Equal(t, "other-request", snapshot.BindingLeaseOwner)
-						assert.Equal(t, "in-flight-candidate", snapshot.UpstreamAssetID)
+						assert.Empty(t, snapshot.BindingLeaseOwner)
+						assert.Equal(t, stored.UpstreamAssetID, snapshot.UpstreamAssetID, "候选确认后，后续明确修复可以正常推进到新绑定")
 					}
 				})
 			}

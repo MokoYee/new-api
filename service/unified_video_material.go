@@ -1418,6 +1418,14 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		// 上次查询窗口结束只释放租约，候选 ID 仍保存在主素材中；后续详情必须继续修复，不能永久返回旧快照。
 		repaired, repairErr := repairUnifiedVideoAssetForRead(c, asset, group)
 		if repairErr != nil {
+			if strictUpstreamNotFound && repairErr.Code == "asset_repair_in_progress" {
+				var adapterErr *videoMaterialAdapterError
+				if errors.As(repairErr.Cause, &adapterErr) && !errors.Is(adapterErr.Cause, context.DeadlineExceeded) && !errors.Is(adapterErr.Cause, context.Canceled) {
+					// 上游明确查询失败仍进入 GetAsset 错误日志，不能被处理中响应掩盖。
+					return nil, unifiedVideoMaterialUpstreamError("asset_get_failed", "The asset could not be queried. Please try again later.", adapterErr)
+				}
+				return processingUnifiedVideoAssetRecord(asset, group), nil
+			}
 			return nil, repairErr
 		}
 		if repaired != nil {
@@ -1426,8 +1434,8 @@ func getUnifiedVideoAsset(c *gin.Context, publicAssetID, requestedProjectName st
 		return nil, newUnifiedVideoMaterialError("asset_channel_binding_unavailable", "The channel bound to this material resource is unavailable. Please contact the administrator.", http.StatusServiceUnavailable, nil)
 	}
 	if status == model.VideoAssetStatusRepairing && strictUpstreamNotFound {
-		// 有效租约仍由其他请求持有，返回可重试冲突，不以旧渠道的 Processing 快照冒充上游查询结果。
-		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored. Please retry the query later.", http.StatusConflict, nil)
+		// 写租约只防止重复创建，不能阻断候选的只读查询。
+		return readLeasedUnifiedVideoAsset(c, asset, group, nil)
 	}
 	refreshAllowed := status != model.VideoAssetStatusDeleting && status != model.VideoAssetStatusRepairing && status != model.VideoAssetStatusRepairFailed && status != model.VideoAssetStatusRepairUnknown &&
 		!(status == "failed" && asset.ErrorCode == model.VideoAssetErrorPollTimeout)
@@ -1618,7 +1626,7 @@ func repairUnifiedVideoAssetForRead(c *gin.Context, asset *model.VideoAsset, gro
 		return nil, repairErr
 	}
 	if !repaired && repairErr == nil {
-		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored. Please retry the query later.", http.StatusConflict, nil)
+		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored. Please retry the query later.", http.StatusTooManyRequests, nil)
 	}
 
 	refreshed, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
@@ -1657,7 +1665,7 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 		return nil, assetErr
 	}
 	if record.Asset.Status == model.VideoAssetStatusRepairing {
-		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored and cannot be updated at this time.", http.StatusConflict, nil)
+		return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored and cannot be updated at this time.", http.StatusTooManyRequests, nil)
 	}
 	supportsUpstreamUpdate, capabilityErr := canUpdateVideoMaterialAsset(videoMaterialAdapterForProvider(record.Asset.Provider), record.Asset)
 	if capabilityErr != nil {
@@ -1720,7 +1728,7 @@ func DeleteUnifiedVideoAsset(c *gin.Context, publicAssetID, projectName string) 
 	}
 	applyUnifiedVideoMaterialBindingContext(c, asset.ChannelID, asset.Provider)
 	if asset.Status == model.VideoAssetStatusRepairing {
-		return newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored and cannot be deleted at this time.", http.StatusConflict, nil)
+		return newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored and cannot be deleted at this time.", http.StatusTooManyRequests, nil)
 	}
 	if asset.Status == model.VideoAssetStatusDeleting {
 		return newUnifiedVideoMaterialError("asset_delete_in_progress", "The asset deletion result is still being confirmed.", http.StatusConflict, nil)

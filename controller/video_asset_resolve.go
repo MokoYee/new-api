@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net/http"
@@ -119,11 +120,13 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			}
 			if officialVideoTask &&
 				strings.EqualFold(status, model.VideoAssetStatusRepairing) &&
-				rewrite.Asset.RepairLeaseUntil <= common.GetTimestamp() {
+				(rewrite.Asset.TokenID == c.GetInt("token_id") || rewrite.Asset.RepairLeaseUntil <= common.GetTimestamp()) {
+				// 有效写租约仍允许查询已保存候选，不能在素材准备入口直接拒绝本次任务。
+				// 主记录修复保持当前 Token 隔离，不借此接管其它 Token 正在执行的写入。
 				repairBindings[rewrite.Asset.PublicAssetID] = rewrite.Asset.UpstreamAssetID
 				continue
 			}
-			return service.TaskErrorWrapperLocal(fmt.Errorf("asset %s is not completed", rewrite.Asset.PublicAssetID), "asset_not_ready", http.StatusConflict)
+			return service.TaskErrorWrapperLocal(fmt.Errorf("asset %s is not completed", rewrite.Asset.PublicAssetID), "asset_not_ready", http.StatusTooManyRequests)
 		}
 	}
 
@@ -219,9 +222,12 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			delete(repairBindings, source.PublicAssetID)
 		}
 	}
+	// 同一任务可能同时恢复历史主记录和其它渠道绑定，两段等待不能分别占用 30 秒。
+	preparationCtx, cancelPreparation := context.WithTimeout(c.Request.Context(), service.UnifiedVideoAssetPreparationTimeout)
+	defer cancelPreparation()
 	if len(repairBindings) > 0 {
 		repaired, repairErr := service.RepairUnifiedVideoAssets(
-			c.Request.Context(), c.GetInt("token_id"), channel.Id, provider,
+			preparationCtx, c.GetInt("token_id"), channel.Id, provider,
 			repairBindings, repairBindings, c.GetString(common.RequestIdKey),
 		)
 		if repairErr != nil {
@@ -230,7 +236,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			return taskErr
 		}
 		if !repaired {
-			return service.TaskErrorWrapperLocal(fmt.Errorf("asset repair did not complete"), "asset_repair_in_progress", http.StatusConflict)
+			return service.TaskErrorWrapperLocal(fmt.Errorf("asset repair did not complete"), "asset_repair_in_progress", http.StatusTooManyRequests)
 		}
 
 		var refreshedPayload any
@@ -242,7 +248,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
 		}
 		if len(refreshedRewrites) != len(rewrites) {
-			return service.TaskErrorWrapperLocal(fmt.Errorf("asset repair mapping changed unexpectedly"), "asset_repair_state_changed", http.StatusConflict)
+			return service.TaskErrorWrapperLocal(fmt.Errorf("asset repair mapping changed unexpectedly"), "asset_repair_state_changed", http.StatusTooManyRequests)
 		}
 		for _, rewrite := range refreshedRewrites {
 			_, repairedBinding := repairBindings[rewrite.Asset.PublicAssetID]
@@ -251,10 +257,10 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			}
 			status := strings.TrimSpace(rewrite.Asset.Status)
 			if !strings.EqualFold(status, model.VideoAssetStatusCompleted) {
-				return service.TaskErrorWrapperLocal(fmt.Errorf("asset %s is not completed", rewrite.Asset.PublicAssetID), "asset_not_ready", http.StatusConflict)
+				return service.TaskErrorWrapperLocal(fmt.Errorf("asset %s is not completed", rewrite.Asset.PublicAssetID), "asset_not_ready", http.StatusTooManyRequests)
 			}
 			if rewrite.Asset.ChannelID != channel.Id || rewrite.Asset.Provider != provider {
-				return service.TaskErrorWrapperLocal(fmt.Errorf("asset binding changed during repair"), "asset_repair_state_changed", http.StatusConflict)
+				return service.TaskErrorWrapperLocal(fmt.Errorf("asset binding changed during repair"), "asset_repair_state_changed", http.StatusTooManyRequests)
 			}
 		}
 		payload = refreshedPayload
@@ -266,7 +272,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if requiresTaskTransfer {
 		var transferErr *service.UnifiedVideoMaterialError
 		transferReplacements, transferErr = service.ReuploadUnifiedVideoAssetsForTask(
-			c.Request.Context(), c.GetInt("id"), c.GetInt("token_id"), channel.Id,
+			preparationCtx, c.GetInt("id"), c.GetInt("token_id"), channel.Id,
 			taskTransferSources, c.GetString(common.RequestIdKey),
 		)
 		if transferErr != nil {

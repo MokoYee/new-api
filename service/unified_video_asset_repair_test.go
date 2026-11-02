@@ -553,6 +553,7 @@ func TestGetUnifiedVideoAssetContinuesPausedRepair(t *testing.T) {
 				"type": constant.ChannelTypeDXSeedance, "status": common.ChannelStatusManuallyDisabled,
 			}).Error)
 			insertUnifiedSeedanceBearerChannel(t, firstTargetID, server.URL, "default")
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", firstTargetID).Update("priority", 100).Error)
 			group := &model.VideoAssetGroup{
 				PublicGroupID: "group-paused-repair", UserID: 7, TokenID: tokenID, ChannelID: sourceChannelID,
 				Provider: model.VideoAssetProviderDXSeedance, UpstreamGroupID: "source-group",
@@ -575,10 +576,10 @@ func TestGetUnifiedVideoAssetContinuesPausedRepair(t *testing.T) {
 			first := newUnifiedVideoMaterialTestContext(t, tokenID, "default")
 			first.Set(common.RequestIdKey, "request-paused-repair")
 			first.Request = first.Request.WithContext(firstRequestCtx)
-			_, materialErr := GetUnifiedVideoAssetForUnifiedAPI(first, asset.PublicAssetID, "")
-			require.NotNil(t, materialErr)
-			assert.Equal(t, "asset_repair_in_progress", materialErr.Code)
-			assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
+			processing, materialErr := GetUnifiedVideoAssetForUnifiedAPI(first, asset.PublicAssetID, "")
+			require.Nil(t, materialErr)
+			require.NotNil(t, processing)
+			assert.Equal(t, "pending", processing.Asset.Status)
 			paused, found, err := model.GetVideoAssetByTokenAndPublicID(tokenID, asset.PublicAssetID)
 			require.NoError(t, err)
 			require.True(t, found)
@@ -591,7 +592,7 @@ func TestGetUnifiedVideoAssetContinuesPausedRepair(t *testing.T) {
 			assert.Equal(t, model.VideoAssetBindingStatusPending, candidate.Status)
 			assert.Positive(t, candidate.CreateStartedAt)
 
-			// 默认渠道变化时保留可用候选；候选目标被禁用后才按当前分组重新创建。
+			// 原目标仍是最高优先级时续查原候选；禁用后按当前分组选择替代渠道。
 			insertUnifiedSeedanceBearerChannel(t, currentDefaultID, server.URL, "default")
 			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", currentDefaultID).Update("key", "current-upstream-key").Error)
 			wantChannelID, wantCreates := firstTargetID, int32(1)
@@ -623,18 +624,21 @@ func TestGetUnifiedVideoAssetContinuesPausedRepair(t *testing.T) {
 			assert.Equal(t, model.VideoAssetBindingStatusActive, binding.Status)
 			_, materialErr = GetUnifiedVideoAssetForUnifiedAPI(resumed, asset.PublicAssetID, "")
 			require.Nil(t, materialErr)
-			if !targetDisabled {
-				wantCreates++ // 候选确认完成后，下一次查询按新的最高优先级选择另一渠道。
-			}
 			assert.Equal(t, wantCreates, creates.Load())
 
 			// 日志异步落库，等待真实结果后再释放内存数据库，验证页面可显示用户名。
 			require.Eventually(t, func() bool {
 				var entries []model.VideoMaterialLog
-				if err := model.LOG_DB.Where("public_asset_id = ?", asset.PublicAssetID).Find(&entries).Error; err != nil || len(entries) != 2 {
+				// 成功 GetAsset 不新增操作日志；只有改投其它渠道才再记一条重传日志。
+				if err := model.LOG_DB.Where("public_asset_id = ?", asset.PublicAssetID).Find(&entries).Error; err != nil || len(entries) != int(wantCreates) {
 					return false
 				}
-				return entries[0].Username == "repair-user" && entries[1].Username == "repair-user"
+				for _, entry := range entries {
+					if entry.Username != "repair-user" {
+						return false
+					}
+				}
+				return true
 			}, time.Second, 10*time.Millisecond)
 		})
 	}
@@ -659,18 +663,24 @@ func TestGetUnifiedVideoAssetProtectsRepairLeaseAndUnknownCreate(t *testing.T) {
 			marked, err := model.MarkVideoAssetRepairCreateStarted(asset.TokenID, asset.PublicAssetID, "previous-worker", asset.BindingVersion)
 			require.NoError(t, err)
 			require.True(t, marked)
-			wantCode, wantStatus := "asset_repair_in_progress", model.VideoAssetStatusRepairing
+			wantStatus := model.VideoAssetStatusRepairing
 			if expired {
 				expiredLease, err := model.ExpireVideoAssetRepairLease(asset.TokenID, asset.PublicAssetID, "previous-worker", asset.BindingVersion)
 				require.NoError(t, err)
 				require.True(t, expiredLease)
-				wantCode, wantStatus = "asset_reupload_required", model.VideoAssetStatusRepairUnknown
+				wantStatus = model.VideoAssetStatusRepairUnknown
 			}
 			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(newUnifiedVideoMaterialTestContext(t, asset.TokenID, "default"), asset.PublicAssetID, "")
-			require.Nil(t, record)
-			require.NotNil(t, materialErr)
-			assert.Equal(t, wantCode, materialErr.Code)
-			assert.Equal(t, http.StatusConflict, materialErr.StatusCode)
+			if expired {
+				require.Nil(t, record)
+				require.NotNil(t, materialErr)
+				assert.Equal(t, "asset_reupload_required", materialErr.Code)
+			} else {
+				require.Nil(t, materialErr)
+				require.NotNil(t, record)
+				assert.Equal(t, "pending", record.Asset.Status)
+				assert.Empty(t, record.Asset.UpstreamAssetURL)
+			}
 			stored, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
 			require.NoError(t, err)
 			require.True(t, found)
@@ -678,6 +688,153 @@ func TestGetUnifiedVideoAssetProtectsRepairLeaseAndUnknownCreate(t *testing.T) {
 			assert.Zero(t, upstreamCalls.Load(), "有效租约和没有候选 ID 的未知创建均不能发起上游请求")
 		})
 	}
+}
+
+// 查询写租约内的候选必须访问真实上游，不能返回旧渠道快照，也不能抢占租约或重复创建。
+func TestGetUnifiedVideoAssetReadsLeasedCandidates(t *testing.T) {
+	for _, legacy := range []bool{true, false} {
+		t.Run(fmt.Sprintf("legacy=%t", legacy), func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			var queries, writes atomic.Int32
+			var active atomic.Bool
+			var queryFails atomic.Bool
+			active.Store(true)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/assets/asset-candidate" {
+					writes.Add(1)
+					http.Error(w, "unexpected upstream write or old asset query", http.StatusBadRequest)
+					return
+				}
+				queries.Add(1)
+				if queryFails.Load() {
+					http.Error(w, "upstream timeout", http.StatusGatewayTimeout)
+					return
+				}
+				status := "Processing"
+				if active.Load() {
+					status = "Active"
+				}
+				_, _ = fmt.Fprintf(w, `{"id":"asset-candidate","status":%q,"url":"https://cdn.example.com/candidate.png"}`, status)
+			}))
+			t.Cleanup(server.Close)
+			insertUnifiedTurboChannel(t, 5141, server.URL, "default", false)
+			_, source := insertUnifiedTurboRepairFixture(t, 5141, 5142, "https://cdn.example.com/original.png")
+			channel, err := model.GetChannelById(5141, true)
+			require.NoError(t, err)
+			library, err := resolveVideoMaterialLibrary(channel, turboVideoMaterialAdapter{})
+			require.NoError(t, err)
+			attempt := &model.VideoAssetCreationAttempt{PublicAssetID: source.PublicAssetID, SourceVideoAssetID: source.ID,
+				TargetTokenID: source.TokenID, ChannelID: channel.Id, Provider: source.Provider, MaterialLibraryID: library.record.ID}
+			if legacy {
+				_, claimed, err := model.ClaimVideoAssetRepair(source.TokenID, source.PublicAssetID, source.ChannelID,
+					source.Provider, source.UpstreamAssetID, source.BindingVersion, "existing-worker", common.GetTimestamp()+60)
+				require.NoError(t, err)
+				require.True(t, claimed)
+				attempt.Operation = model.VideoAssetCreationOperationRepair
+				marked, err := model.StartVideoAssetCreationAttempt(attempt, "existing-worker", source.BindingVersion)
+				require.NoError(t, err)
+				require.True(t, marked)
+				saved, err := model.SaveVideoAssetRepairCandidate(source.TokenID, source.PublicAssetID, "existing-worker", source.BindingVersion, "", "asset-candidate", "")
+				require.NoError(t, err)
+				require.True(t, saved)
+			} else {
+				candidate := &model.VideoAssetBinding{
+					SourceAssetID: source.PublicAssetID, TargetTokenID: source.TokenID, TargetChannelID: channel.Id,
+					Provider: source.Provider, MaterialLibraryID: library.record.ID, LibraryKey: library.key,
+					Status:            model.VideoAssetBindingStatusCreating,
+					BindingLeaseOwner: "existing-worker", BindingLeaseUntil: common.GetTimestamp() + 60,
+				}
+				require.NoError(t, model.InsertVideoAssetBinding(candidate))
+				attempt.Operation, attempt.BindingID = model.VideoAssetCreationOperationTransfer, candidate.ID
+				started, err := model.StartVideoAssetCreationAttempt(attempt, "existing-worker", 0)
+				require.NoError(t, err)
+				require.True(t, started)
+				saved, err := model.SaveVideoAssetBindingCandidate(candidate.ID, "existing-worker", "", "asset-candidate", "", "", "", "", 0)
+				require.NoError(t, err)
+				require.True(t, saved)
+			}
+			for _, wantActive := range []bool{true, false} {
+				active.Store(wantActive)
+				record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(newUnifiedVideoMaterialTestContext(t, source.TokenID, "default"), source.PublicAssetID, "")
+				require.Nil(t, materialErr)
+				require.NotNil(t, record)
+				assert.Equal(t, source.PublicAssetID, record.Asset.PublicAssetID)
+				assert.Equal(t, "asset-candidate", record.Asset.UpstreamAssetID)
+				if wantActive {
+					assert.Equal(t, model.VideoAssetStatusCompleted, record.Asset.Status)
+					require.NoError(t, model.DB.First(attempt, attempt.ID).Error)
+					assert.Equal(t, model.VideoAssetCreationStatusActive, attempt.Status)
+					assert.Positive(t, attempt.FirstActiveAt, "首次查询确认激活就应落库，不能等租约过期")
+				} else {
+					assert.Equal(t, "pending", record.Asset.Status, "第二次查询必须读取上游新状态，不能复用上次 Active")
+				}
+			}
+			assert.EqualValues(t, 2, queries.Load())
+			// 实际查询失败必须返回错误，不能把上游故障掩盖为 Processing。
+			queryFails.Store(true)
+			_, materialErr := GetUnifiedVideoAssetForUnifiedAPI(newUnifiedVideoMaterialTestContext(t, source.TokenID, "default"), source.PublicAssetID, "")
+			require.NotNil(t, materialErr)
+			assert.Equal(t, http.StatusBadGateway, materialErr.StatusCode)
+			queriesBeforeDisable := queries.Load()
+			assert.Zero(t, writes.Load())
+			// 禁用渠道后仍有旧租约，也不能绕过实时渠道权限继续访问旧上游。
+			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Update("status", common.ChannelStatusManuallyDisabled).Error)
+			_, materialErr = GetUnifiedVideoAssetForUnifiedAPI(newUnifiedVideoMaterialTestContext(t, source.TokenID, "default"), source.PublicAssetID, "")
+			require.NotNil(t, materialErr)
+			assert.Equal(t, http.StatusServiceUnavailable, materialErr.StatusCode)
+			assert.Equal(t, queriesBeforeDisable, queries.Load())
+			stored, found, err := model.GetVideoAssetByTokenAndPublicID(source.TokenID, source.PublicAssetID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, "asset-candidate", stored.UpstreamAssetID, "查询确认激活后应条件完成主绑定")
+			if legacy {
+				assert.Empty(t, stored.RepairLeaseOwner)
+			} else {
+				binding, found, err := model.GetVideoAssetBinding(source.PublicAssetID, source.TokenID, library.key)
+				require.NoError(t, err)
+				require.True(t, found)
+				assert.Empty(t, binding.BindingLeaseOwner)
+			}
+		})
+	}
+}
+
+// 同步窗口到期只释放租约，必须保留候选；后续任务继续确认同一上游素材。
+func TestRepairWaitDeadlineRetainsCandidate(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var queries, creates atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-candidate" {
+			queries.Add(1)
+			_, _ = io.WriteString(w, `{"id":"asset-candidate","status":"Active"}`)
+			return
+		}
+		creates.Add(1)
+		http.Error(w, "must not recreate", http.StatusBadRequest)
+	}))
+	t.Cleanup(server.Close)
+	insertUnifiedTurboChannel(t, 5151, server.URL, "default", false)
+	_, asset := insertUnifiedTurboRepairFixture(t, 5151, 5152, "https://cdn.example.com/original.png")
+	prepareExpiredUnifiedTurboRepairCandidate(t, asset, "asset-candidate")
+	expected := map[string]string{asset.PublicAssetID: asset.UpstreamAssetID}
+	// 使用已经到期的上下文触发同一个退出分支，不通过 sleep 等待生产环境的 30 秒。
+	ctx, cancel := context.WithDeadline(context.Background(), time.Unix(1, 0))
+	defer cancel()
+	_, materialErr := RepairUnifiedVideoAssets(ctx, asset.TokenID, asset.ChannelID, asset.Provider, expected, expected, "deadline-request")
+	require.NotNil(t, materialErr)
+	assert.Equal(t, "asset_repair_in_progress", materialErr.Code)
+	assert.Equal(t, http.StatusTooManyRequests, materialErr.StatusCode)
+	stored, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "asset-candidate", stored.RepairUpstreamAssetID)
+	assert.Zero(t, stored.RepairLeaseUntil)
+	assert.Equal(t, model.VideoAssetStatusRepairing, stored.Status)
+	repaired, materialErr := RepairUnifiedVideoAssets(context.Background(), asset.TokenID, asset.ChannelID, asset.Provider, expected, expected, "resume-request")
+	require.Nil(t, materialErr)
+	assert.True(t, repaired)
+	assert.EqualValues(t, 1, queries.Load())
+	assert.Zero(t, creates.Load())
 }
 
 func TestGetUnifiedVideoAssetProcessingTimeout(t *testing.T) {
@@ -1892,7 +2049,7 @@ func TestGetUnifiedVideoAssetBindingTimeoutIsTerminal(t *testing.T) {
 
 // TestGetUnifiedVideoAssetRespectsCurrentChannelScope 缓存不能绕过禁用、分组、固定渠道及凭证库隔离。
 func TestGetUnifiedVideoAssetRespectsCurrentChannelScope(t *testing.T) {
-	for _, boundary := range []string{"disabled", "removed_from_group", "specific_channel", "credential_changed", "unknown_lower_priority"} {
+	for _, boundary := range []string{"disabled", "removed_from_group", "specific_channel", "credential_changed", "unknown_lower_priority", "pending_lower_priority"} {
 		t.Run(boundary, func(t *testing.T) {
 			setupUnifiedVideoMaterialTestDB(t)
 			var creates, queriesA, queriesB atomic.Int32
@@ -1936,6 +2093,8 @@ func TestGetUnifiedVideoAssetRespectsCurrentChannelScope(t *testing.T) {
 				common.SetContextKey(ctx, constant.ContextKeyTokenSpecificChannelId, 6301)
 			case "credential_changed":
 				require.NoError(t, model.DB.Model(channel).Update("key", "new-credential").Error)
+			case "pending_lower_priority":
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 6301).Update("priority", 100).Error)
 			case "unknown_lower_priority":
 				old.Status, old.UpstreamAssetID = model.VideoAssetBindingStatusUnknown, ""
 				require.NoError(t, model.DB.Model(old).Updates(map[string]any{"status": old.Status, "upstream_asset_id": ""}).Error)
