@@ -1177,6 +1177,87 @@ test('request processing configuration does not mark the network category as con
   ).not.toHaveAccessibleName(/Configured/)
 })
 
+test('existing error mapping exposes keyword and message controls and preserves edits when saving', async () => {
+  editingChannel.status_code_mapping = JSON.stringify({
+    '502': {
+      code: 400,
+      keywords: ['context window'],
+      passthrough_body: false,
+      custom_message: 'Shorten your input.',
+    },
+  })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true, message: '' } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
+
+  const rules = within(screen.getByRole('group', { name: 'Override Rules' }))
+  expect(
+    rules.getByRole('checkbox', { name: 'Pass Through Upstream Error' })
+  ).not.toBeChecked()
+  fireEvent.change(
+    rules.getByPlaceholderText('Each line represents one keyword'),
+    { target: { value: 'context window\ninput too long' } }
+  )
+  fireEvent.change(
+    rules.getByRole('textbox', { name: 'Custom Error Message' }),
+    { target: { value: 'Reduce the input length and retry.' } }
+  )
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+
+  // WARNING：验证提交契约，防止通用键值编辑器把规则对象转换为字符串。
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  const payload = put.mock.calls[0][1] as { status_code_mapping: string }
+  expect(JSON.parse(payload.status_code_mapping)).toEqual({
+    '502': {
+      code: '400',
+      keywords: ['context window', 'input too long'],
+      passthrough_body: false,
+      custom_message: 'Reduce the input length and retry.',
+    },
+  })
+})
+
+test('enabling upstream error passthrough removes the custom message from the saved mapping', async () => {
+  editingChannel.status_code_mapping = JSON.stringify({
+    '429': {
+      code: 429,
+      keywords: ['token-plan'],
+      passthrough_body: false,
+      custom_message: 'Channel quota exhausted.',
+    },
+  })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true, message: '' } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  await user.click(screen.getByRole('tab', { name: /Request & Response/ }))
+
+  const rules = within(screen.getByRole('group', { name: 'Override Rules' }))
+  await user.click(
+    rules.getByRole('checkbox', { name: 'Pass Through Upstream Error' })
+  )
+  expect(
+    rules.queryByRole('textbox', { name: 'Custom Error Message' })
+  ).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+
+  await waitFor(() => expect(put).toHaveBeenCalledTimes(1))
+  const payload = put.mock.calls[0][1] as { status_code_mapping: string }
+  expect(JSON.parse(payload.status_code_mapping)).toEqual({
+    '429': {
+      code: '429',
+      keywords: ['token-plan'],
+      passthrough_body: true,
+    },
+  })
+})
+
 test('configuration from fields unsupported by the selected provider stays unmarked', async () => {
   editingChannel = {
     ...editingChannel,

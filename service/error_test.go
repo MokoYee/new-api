@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -135,6 +136,71 @@ func TestResetStatusCode(t *testing.T) {
 				require.Equal(t, "Token plan quota exhausted.", newAPIError.Error())
 			}
 		})
+	}
+}
+
+func TestResetStatusCodeClientErrorMessage(t *testing.T) {
+	t.Parallel()
+
+	const originalMessage = "Your token-plan quota has been exhausted."
+	const customMessage = "渠道额度已用尽，请稍后重试。"
+	testCases := []struct {
+		name            string
+		mapping         string
+		expectedCode    int
+		expectedMessage string
+	}{
+		{
+			name:            "匹配后替换客户端消息并映射状态码",
+			mapping:         `{"429":{"code":400,"keywords":["token-plan"],"passthrough_body":false,"custom_message":"渠道额度已用尽，请稍后重试。"}}`,
+			expectedCode:    http.StatusBadRequest,
+			expectedMessage: customMessage,
+		},
+		{
+			name:            "关键词不匹配时保留原始错误",
+			mapping:         `{"429":{"code":400,"keywords":["context window"],"passthrough_body":false,"custom_message":"渠道额度已用尽，请稍后重试。"}}`,
+			expectedCode:    http.StatusTooManyRequests,
+			expectedMessage: originalMessage,
+		},
+		{
+			name:            "开启透传时只映射状态码",
+			mapping:         `{"429":{"code":400,"keywords":["token-plan"],"passthrough_body":true}}`,
+			expectedCode:    http.StatusBadRequest,
+			expectedMessage: originalMessage,
+		},
+	}
+	for _, protocol := range []string{"OpenAI", "Claude"} {
+		for _, tc := range testCases {
+			t.Run(protocol+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+
+				apiErr := types.WithOpenAIError(types.OpenAIError{
+					Message: originalMessage,
+					Type:    "invalid_request_error",
+					Code:    "quota_exceeded",
+					Param:   "model",
+				}, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+				if protocol == "Claude" {
+					apiErr = types.WithClaudeError(types.ClaudeError{
+						Message: originalMessage,
+						Type:    "rate_limit_error",
+					}, http.StatusTooManyRequests, types.ErrOptionWithSkipRetry())
+				}
+				expectedOpenAI := apiErr.ToOpenAIError()
+				expectedOpenAI.Message = tc.expectedMessage
+				expectedClaude := apiErr.ToClaudeError()
+				expectedClaude.Message = tc.expectedMessage
+
+				ResetStatusCode(apiErr, tc.mapping)
+
+				// WARNING：必须检查最终协议输出，仅检查内部错误会漏掉上游原文继续暴露的回归。
+				assert.Equal(t, tc.expectedCode, apiErr.StatusCode)
+				assert.Equal(t, tc.expectedMessage, apiErr.Error())
+				assert.Equal(t, expectedOpenAI, apiErr.ToOpenAIError())
+				assert.Equal(t, expectedClaude, apiErr.ToClaudeError())
+				assert.True(t, types.IsSkipRetryError(apiErr))
+			})
+		}
 	}
 }
 

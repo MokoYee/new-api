@@ -62,7 +62,6 @@ import {
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { JsonCodeEditor } from '@/components/json-code-editor'
-import { JsonEditor } from '@/components/json-editor'
 import { LearnMore } from '@/components/learn-more'
 import { LoadingState } from '@/components/loading-state'
 import { MultiSelect } from '@/components/multi-select'
@@ -191,6 +190,7 @@ import {
 } from '../../lib/task-plugin-base-url'
 import type { Channel } from '../../types'
 import { ChannelPluginExtensions } from '../channel-plugin-extensions'
+import { StatusCodeMappingEditor } from '../channel-rules-editors'
 import { ChannelTypeLogo } from '../channel-type-badge'
 import { useChannels } from '../channels-provider'
 import { AdvancedCustomEditorDialog } from '../dialogs/advanced-custom-editor-dialog'
@@ -2479,17 +2479,10 @@ export function ChannelMutateDrawer({
               </FormDescription>
             </div>
             <FormControl>
-              <JsonEditor
+              <StatusCodeMappingEditor
                 value={field.value || ''}
                 onChange={field.onChange}
-                disabled={isSubmitting}
-                keyPlaceholder='400'
-                valuePlaceholder='500'
-                keyLabel='Original Code'
-                valueLabel='Mapped Code'
-                emptyMessage={t('No status code mappings configured.')}
-                template={{ '400': '500', '429': '503' }}
-                valueType='string'
+                disabled={sensitiveLocked || isSubmitting}
               />
             </FormControl>
             <FormMessage />

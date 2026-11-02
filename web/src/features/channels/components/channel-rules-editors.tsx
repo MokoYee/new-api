@@ -330,7 +330,6 @@ export function StatusCodeMappingEditor(props: EditorProps) {
                           )
                         }
                         disabled={props.disabled}
-                        aria-label={t('Pass Through Upstream Error')}
                       />
                       <span>{t('Pass Through Upstream Error')}</span>
                     </label>

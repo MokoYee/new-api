@@ -165,6 +165,15 @@ func ResetStatusCode(newApiErr *types.NewAPIError, statusCodeMappingStr string) 
 	newApiErr.StatusCode = statusCode
 	if matched && customMessage != "" {
 		newApiErr.Err = errors.New(customMessage)
+		// WARNING：协议转换会读取结构化上游错误，必须同步消息，避免客户端仍收到原始报错。
+		switch upstreamError := newApiErr.RelayError.(type) {
+		case types.OpenAIError:
+			upstreamError.Message = customMessage
+			newApiErr.RelayError = upstreamError
+		case types.ClaudeError:
+			upstreamError.Message = customMessage
+			newApiErr.RelayError = upstreamError
+		}
 	}
 }
 
