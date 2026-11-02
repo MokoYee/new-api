@@ -2,6 +2,7 @@ package controller
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -17,8 +18,10 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -311,8 +314,14 @@ func TestVideoTaskErrorLogsUsePublicProtocol(t *testing.T) {
 				ctx.Set(common.RequestIdKey, "platform-request-id")
 				taskErr := &taskdto.TaskError{Code: "fail_to_fetch_task", Message: tt.body, StatusCode: http.StatusBadRequest, Error: errors.New(tt.body)}
 				apiErr := types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode)
-				processChannelError(ctx, types.ChannelError{ChannelId: 101}, apiErr, nil, nil, RetryDecision{UpstreamStatusCode: http.StatusBadRequest}, false)
+				ctx.Set(taskSubmissionContextKey, true)
+				taskErr.UsageErrorLogged = processChannelError(ctx, types.ChannelError{ChannelId: 101}, apiErr, nil, nil, RetryDecision{UpstreamStatusCode: http.StatusBadRequest}, false)
+				var before int64
+				require.NoError(t, database.Model(&model.Log{}).Count(&before).Error)
 				respondTaskError(ctx, taskErr)
+				var after int64
+				require.NoError(t, database.Model(&model.Log{}).Count(&after).Error)
+				assert.Equal(t, before, after, "上游失败已记录，最终响应不能重复写使用日志")
 				assert.Equal(t, http.StatusBadRequest, recorder.Code)
 				response := gjson.ParseBytes(recorder.Body.Bytes())
 				fields := response
@@ -351,6 +360,185 @@ func TestVideoTaskErrorLogsUsePublicProtocol(t *testing.T) {
 				require.Len(t, logs, 1)
 				assert.Equal(t, stored.Content, logs[0].Content)
 			})
+		}
+	}
+}
+
+// 提交前校验、素材重传及任务持久化失败都必须可通过请求 ID 在使用日志检索。
+func TestTaskSubmissionErrorsRecordUsageLogs(t *testing.T) {
+	database := setupRelayErrorLogDB(t)
+	_, transferErr := service.ReuploadUnifiedVideoAssetsForTask(t.Context(), 7, 11, 101, nil, "request-invalid-transfer")
+	require.NotNil(t, transferErr)
+	require.Contains(t, transferErr.Message, "invalid task asset transfer request")
+	for caseIndex, tt := range []struct {
+		name, code, message string
+		status              int
+		local, disabled     bool
+	}{
+		{"invalid asset transfer", transferErr.Code, transferErr.Message, http.StatusBadRequest, true, false},
+		{"validation", "invalid_request", "content is required", http.StatusBadRequest, true, false},
+		{"reupload pending", "asset_repair_in_progress", "asset is still processing", http.StatusConflict, true, false},
+		{"persist failure", "task_persist_failed", "private database connection failed", http.StatusInternalServerError, true, false},
+		{"unmarked internal failure", "get_draft_task_failed", "private database query failed", http.StatusInternalServerError, false, false},
+		{"capacity", "get_channel_failed", "private channel capacity exhausted", http.StatusTooManyRequests, true, false},
+		{"disabled", "invalid_request", "content is required", http.StatusBadRequest, true, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			constant.ErrorLogEnabled = !tt.disabled
+			t.Cleanup(func() { constant.ErrorLogEnabled = true })
+			for pathIndex, path := range []string{relayconstant.OfficialVideoTaskPath, relayconstant.VolcArkVideoTaskPath} {
+				recorder := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(recorder)
+				ctx.Request = httptest.NewRequest(http.MethodPost, path, nil)
+				requestID := fmt.Sprintf("request-submit-error-%d-%d", caseIndex, pathIndex)
+				ctx.Set(taskSubmissionContextKey, true)
+				ctx.Set(common.RequestIdKey, requestID)
+				ctx.Set("id", 7)
+				ctx.Set("username", "log-owner")
+				ctx.Set("token_id", 11)
+				ctx.Set("token_name", "test-token")
+				ctx.Set("original_model", "seedance-test")
+				ctx.Set("group", "default")
+				ctx.Set("channel_id", 101)
+				ctx.Set("channel_name", "private-channel")
+				taskErr := &taskdto.TaskError{
+					Code: tt.code, Message: tt.message, StatusCode: tt.status, LocalError: tt.local,
+					Data: map[string]any{"internal_diagnostic": "private-data"},
+				}
+				respondTaskError(ctx, taskErr)
+				// 最终出口可被再次调用，内部标记应保证同一失败只写一次。
+				recordTaskSubmissionErrorLog(ctx, taskErr)
+				assert.Equal(t, tt.status, recorder.Code)
+				var entries []model.Log
+				require.NoError(t, database.Where("request_id = ?", requestID).Find(&entries).Error)
+				if tt.disabled {
+					assert.Empty(t, entries)
+					continue
+				}
+				require.Len(t, entries, 1)
+				entry := entries[0]
+				assert.Equal(t, model.LogTypeError, entry.Type)
+				assert.Equal(t, "log-owner", entry.Username)
+				assert.Equal(t, 7, entry.UserId)
+				assert.Equal(t, 11, entry.TokenId)
+				assert.Equal(t, 101, entry.ChannelId)
+				assert.Equal(t, "seedance-test", entry.ModelName)
+				assert.Equal(t, "test-token", entry.TokenName)
+				assert.Equal(t, "default", entry.Group)
+				assert.Zero(t, entry.Quota)
+				assert.Equal(t, int64(tt.status), gjson.Get(entry.Other, "status_code").Int())
+				assert.Equal(t, tt.local, gjson.Get(entry.Other, "admin_info.local_error").Bool())
+				assert.Equal(t, tt.code, gjson.Get(entry.Other, "admin_info.internal_code").String())
+				if tt.status >= http.StatusInternalServerError {
+					assert.NotContains(t, entry.Content, "private database")
+				} else if tt.status == http.StatusTooManyRequests {
+					assert.Contains(t, entry.Content, "No upstream capacity is currently available")
+					assert.NotContains(t, entry.Content, "private channel")
+				} else {
+					assert.Contains(t, entry.Content, tt.message)
+				}
+				response := gjson.ParseBytes(recorder.Body.Bytes())
+				if path == relayconstant.VolcArkVideoTaskPath {
+					response = response.Get("error")
+				}
+				assert.Equal(t, response.Get("code").String(), gjson.Get(entry.Other, "error_code").String())
+				assert.Contains(t, entry.Content, response.Get("message").String())
+				assert.NotContains(t, entry.Content, "private-data")
+				assert.NotContains(t, entry.Content, "private-channel")
+				assert.NotContains(t, recorder.Body.String(), "UsageErrorLogged")
+			}
+		})
+	}
+}
+
+// 真实控制器的素材前置校验提前退出也必须记录，不能依赖已进入上游提交循环。
+func TestRelayTaskPreflightFailureRecordsUsageLog(t *testing.T) {
+	database := setupRelayErrorLogDB(t)
+	policy := operation_setting.GetRetryPolicySetting()
+	previousSafety := policy.SafetyEnabled
+	policy.SafetyEnabled = true
+	t.Cleanup(func() { policy.SafetyEnabled = previousSafety })
+	for _, cancelled := range []bool{false, true} {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		body := `{"model":"seedance-test","content":[{"type":"draft_task","draft_task":{}}]}`
+		if cancelled {
+			body = `{"model":"seedance-test","content":[]}`
+		}
+		ctx.Request = httptest.NewRequest(http.MethodPost, relayconstant.OfficialVideoTaskPath, strings.NewReader(body))
+		ctx.Request.Header.Set("Content-Type", "application/json")
+		ctx.Set("id", 7)
+		ctx.Set("username", "log-owner")
+		ctx.Set("original_model", "seedance-test")
+		requestID := fmt.Sprint("request-preflight-", cancelled)
+		ctx.Set(common.RequestIdKey, requestID)
+		t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
+		if cancelled {
+			requestContext, cancel := context.WithCancel(t.Context())
+			cancel()
+			ctx.Request = ctx.Request.WithContext(requestContext)
+		}
+		RelayTask(ctx)
+
+		var entries []model.Log
+		require.NoError(t, database.Where("request_id = ?", requestID).Find(&entries).Error)
+		require.Len(t, entries, 1)
+		assert.Equal(t, model.LogTypeError, entries[0].Type)
+		if cancelled {
+			assert.Empty(t, recorder.Body.String(), "客户端断开后不发送错误响应，仍须记录提交失败")
+			assert.EqualValues(t, 499, gjson.Get(entries[0].Other, "status_code").Int())
+		} else {
+			assert.Equal(t, http.StatusBadRequest, recorder.Code)
+			assert.Contains(t, entries[0].Content, "draft_task.id is required")
+			assert.Equal(t, "invalid_request", gjson.Get(entries[0].Other, "error_code").String())
+		}
+	}
+}
+
+// 延迟记录的渠道失败在最终提交出口不能再补记一条。
+func TestTaskSubmissionErrorsDoNotDuplicatePendingChannelLogs(t *testing.T) {
+	database := setupRelayErrorLogDB(t)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodPost, relayconstant.OfficialVideoTaskPath, nil)
+	ctx.Set(taskSubmissionContextKey, true)
+	ctx.Set("id", 7)
+	ctx.Set(common.RequestIdKey, "request-pending-failure")
+	taskErr := service.TaskErrorWrapper(errors.New(`{"error":{"code":"InvalidParameter","message":"invalid duration"}}`), "fail_to_fetch_task", http.StatusBadRequest)
+	pending := &pendingChannelFailure{
+		channelError: types.ChannelError{ChannelId: 101}, taskError: taskErr,
+		err:      types.NewOpenAIError(taskErr.Error, types.ErrorCodeBadResponseStatusCode, taskErr.StatusCode),
+		decision: RetryDecision{UpstreamStatusCode: http.StatusBadRequest},
+	}
+	pending.record(ctx, nil)
+	respondTaskError(ctx, taskErr)
+	var count int64
+	require.NoError(t, database.Model(&model.Log{}).Where("request_id = ?", "request-pending-failure").Count(&count).Error)
+	assert.EqualValues(t, 1, count)
+}
+
+// 原生任务出口在写响应前同样补记本地错误；普通任务查询不受提交日志改动影响。
+func TestTaskSubmissionLoggingDoesNotIncludeQueries(t *testing.T) {
+	database := setupRelayErrorLogDB(t)
+	for _, submit := range []bool{false, true} {
+		recorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(recorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, relayconstant.OfficialVideoTaskPath+"/task-public", nil)
+		ctx.Set("id", 7)
+		ctx.Set(common.RequestIdKey, fmt.Sprint("request-native-", submit))
+		taskErr := service.TaskErrorWrapperLocal(errors.New("content is required"), "invalid_request", http.StatusBadRequest)
+		if submit {
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v2/video_generation", nil)
+			respondTaskSubmissionError(ctx, taskErr)
+		} else {
+			respondTaskError(ctx, taskErr)
+		}
+		var count int64
+		require.NoError(t, database.Model(&model.Log{}).Where("request_id = ?", ctx.GetString(common.RequestIdKey)).Count(&count).Error)
+		if submit {
+			assert.EqualValues(t, 1, count)
+		} else {
+			assert.Zero(t, count)
 		}
 	}
 }

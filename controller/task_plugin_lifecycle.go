@@ -201,7 +201,7 @@ func executeTaskSubmissionWith(
 				taskErr.StatusCode >= http.StatusBadRequest && taskErr.StatusCode < http.StatusInternalServerError {
 				apiErr.SetResponseBody(service.TruncateForErrorDetail([]byte(taskErr.Error.Error())))
 			}
-			processChannelError(c,
+			taskErr.UsageErrorLogged = processChannelError(c,
 				*types.NewChannelError(selected.Id, selected.Type, selected.Name, selected.ChannelInfo.IsMultiKey,
 					common.GetContextKeyString(c, constant.ContextKeyChannelKey), selected.GetAutoBan()),
 				apiErr,
@@ -378,6 +378,7 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 
 func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 	newTaskPluginSubmitDiagnostics(c).presentError(taskErr)
+	recordTaskSubmissionErrorLog(c, taskErr)
 	if middleware.RespondTaskPluginError(c, taskErr) {
 		return
 	}

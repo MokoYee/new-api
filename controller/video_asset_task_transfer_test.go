@@ -181,6 +181,16 @@ func TestUnifiedVideoAssetRepairFailureLogs(t *testing.T) {
 				assert.True(t, gjson.Get(entry.Other, "admin_info.automatic_reupload").Bool())
 				assert.Equal(t, tc.crossChannel, gjson.Get(entry.Other, "admin_info.source_asset_transfer").Bool())
 			}
+			// 覆盖真实重传错误到最终提交出口的链路：已有日志不重复，前置校验失败需补记。
+			ctx.Set(taskSubmissionContextKey, true)
+			respondTaskError(ctx, taskErr)
+			var finalLogCount int64
+			require.NoError(t, model.LOG_DB.Model(&model.Log{}).Where("request_id = ?", requestID).Count(&finalLogCount).Error)
+			if tc.logsDisabled {
+				assert.Zero(t, finalLogCount)
+			} else {
+				assert.EqualValues(t, 1, finalLogCount)
+			}
 			if tc.invalidURL {
 				assert.Zero(t, assetCreates.Load())
 			}

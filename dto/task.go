@@ -11,6 +11,8 @@ type TaskError struct {
 	Message   string `json:"message"`
 	Data      any    `json:"data"`
 	RequestID string `json:"request_id,omitempty"`
+	// UsageErrorLogged 仅在本次失败已调用使用日志记录后置位，防止最终提交出口重复记录。
+	UsageErrorLogged bool `json:"-"`
 	// ArkParam 仅供严格 Ark 任务错误响应使用，不进入普通任务错误 JSON。
 	ArkParam   string `json:"-"`
 	StatusCode int    `json:"-"`

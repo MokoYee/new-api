@@ -450,6 +450,7 @@ type pendingChannelFailure struct {
 	attempt      *AttemptSnapshot
 	decision     RetryDecision
 	writeLog     bool
+	taskError    *taskdto.TaskError
 }
 
 func (pending *pendingChannelFailure) stop(reason RetryStopReason) {
@@ -464,7 +465,10 @@ func (pending *pendingChannelFailure) record(c *gin.Context, info *relaycommon.R
 	if pending == nil {
 		return
 	}
-	processChannelError(c, pending.channelError, pending.err, info, pending.attempt, pending.decision, pending.writeLog)
+	logged := processChannelError(c, pending.channelError, pending.err, info, pending.attempt, pending.decision, pending.writeLog)
+	if pending.taskError != nil {
+		pending.taskError.UsageErrorLogged = logged
+	}
 }
 
 func captureAttemptSnapshot(c *gin.Context, channel *model.Channel, retryParam *service.RetryParam) *AttemptSnapshot {
@@ -574,7 +578,7 @@ func getChannel(c *gin.Context, info *relaycommon.RelayInfo, retryParam *service
 	return channel, nil
 }
 
-func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo, attempt *AttemptSnapshot, decision RetryDecision, writeConsoleLog bool) {
+func processChannelError(c *gin.Context, channelError types.ChannelError, err *types.NewAPIError, relayInfo *relaycommon.RelayInfo, attempt *AttemptSnapshot, decision RetryDecision, writeConsoleLog bool) bool {
 	var miniMaxError *taskdto.MiniMaxTaskErrorResponse
 	if c.Request != nil && c.Request.URL != nil && c.Request.URL.Path == "/v2/video_generation" {
 		if response, valid := taskdto.ParseMiniMaxTaskError(err.StatusCode, []byte(err.Error())); valid {
@@ -691,8 +695,9 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 			}
 		}
 		model.RecordErrorLog(c, userId, channelId, modelName, tokenName, content, tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
+		return true
 	}
-
+	return false
 }
 
 func captureGatewayTelemetryAttempt(c *gin.Context, attempt *AttemptSnapshot, relayErr *types.NewAPIError, decision RetryDecision) {
@@ -894,19 +899,17 @@ func RelayTaskFetch(c *gin.Context) {
 }
 
 func RelayTask(c *gin.Context) {
+	c.Set(taskSubmissionContextKey, true)
 	if taskPluginRequestUsesNativeLifecycle(c) {
 		relayTaskPluginNative(c)
 		return
 	}
 	relayInfo, err := relaycommon.GenRelayInfo(c, types.RelayFormatTask, nil, nil)
 	if err != nil {
+		taskErr := service.TaskErrorWrapperLocal(err, "gen_relay_info_failed", http.StatusInternalServerError)
+		recordTaskSubmissionErrorLog(c, taskErr)
 		if relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) {
-			respondTaskError(c, &taskdto.TaskError{
-				Code:       "gen_relay_info_failed",
-				Message:    err.Error(),
-				StatusCode: http.StatusInternalServerError,
-				Error:      err,
-			})
+			respondTaskError(c, taskErr)
 			return
 		}
 		c.JSON(http.StatusInternalServerError, &taskdto.TaskError{
@@ -1109,9 +1112,10 @@ func RelayTask(c *gin.Context) {
 					attempt:      attempt,
 					decision:     decision,
 					writeLog:     !isOfficialVideoTask || taskErr.Code != "fail_to_fetch_task",
+					taskError:    taskErr,
 				}
 			} else {
-				processChannelError(c, channelFailure, channelAPIError, relayInfo, attempt, decision, !isOfficialVideoTask || taskErr.Code != "fail_to_fetch_task")
+				taskErr.UsageErrorLogged = processChannelError(c, channelFailure, channelAPIError, relayInfo, attempt, decision, !isOfficialVideoTask || taskErr.Code != "fail_to_fetch_task")
 			}
 		}
 
@@ -1214,8 +1218,10 @@ func RelayTask(c *gin.Context) {
 
 	if taskErr != nil {
 		logSeedanceTaskRequestSnapshot(c, nil, relayInfo, taskErr)
+		taskErr = publicVideoTaskAssetError(taskErr, relayInfo)
+		// 客户端断开只影响响应发送，提交失败仍需进入使用日志。
+		recordTaskSubmissionErrorLog(c, taskErr)
 		if !(retrySafetyEnabled() && requestContextDone(c)) {
-			taskErr = publicVideoTaskAssetError(taskErr, relayInfo)
 			respondTaskError(c, taskErr)
 		}
 	}
@@ -1276,8 +1282,9 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 			c.GetString(common.RequestIdKey),
 		)
 		if repairErr != nil {
-			recordUnifiedVideoAssetReuploadFailureLog(c, info, nil, repairErr, false)
-			return false, service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
+			taskErr := service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
+			taskErr.UsageErrorLogged = recordUnifiedVideoAssetReuploadFailureLog(c, info, nil, repairErr, false)
+			return false, taskErr
 		}
 		repaired = repaired || primaryRepaired
 	}
@@ -1287,8 +1294,9 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 			taskInfo.VideoAssetRepairTargetChannel, cachedMissing, c.GetString(common.RequestIdKey),
 		)
 		if repairErr != nil {
-			recordUnifiedVideoAssetReuploadFailureLog(c, info, nil, repairErr, true)
-			return false, service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
+			taskErr := service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
+			taskErr.UsageErrorLogged = recordUnifiedVideoAssetReuploadFailureLog(c, info, nil, repairErr, true)
+			return false, taskErr
 		}
 		repaired = repaired || cachedRepaired
 	}
@@ -1400,8 +1408,71 @@ func normalizeTaskSubmitOutcome(c *gin.Context, result *relay.TaskSubmitResult, 
 	return taskErr
 }
 
-// respondTaskError writes the public Task error response.
+const taskSubmissionContextKey = "task_submission"
+
+// recordTaskSubmissionErrorLog 补记提交阶段尚未记录的失败，覆盖素材前置处理和本地内部错误。
+func recordTaskSubmissionErrorLog(c *gin.Context, taskErr *taskdto.TaskError) {
+	if !constant.ErrorLogEnabled || model.LOG_DB == nil || taskErr == nil || taskErr.UsageErrorLogged {
+		return
+	}
+	publicError := *taskErr
+	publicError.RequestID = c.GetString(common.RequestIdKey)
+	publicError.Data = nil
+	// WARNING：使用日志对普通用户可见，内部故障不得携带数据库或供应商诊断信息。
+	if taskErr.StatusCode >= http.StatusInternalServerError {
+		publicError.Code = "video_task_submit_failed"
+		publicError.Message = "The video task could not be submitted. Please try again later."
+	} else {
+		publicError.Message = common.MaskSensitiveInfo(publicError.Message)
+	}
+	if taskErr.StatusCode == http.StatusTooManyRequests && relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) {
+		publicError.Message = "No upstream capacity is currently available for this group. Please try again later."
+	}
+	var response any = &publicError
+	publicCode := publicError.Code
+	if relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path) {
+		_, arkResponse := volcArkTaskErrorResponse(&publicError)
+		publicCode = arkResponse.Error.Code
+		response = arkResponse
+	}
+	content, err := common.Marshal(response)
+	if err != nil {
+		logger.LogError(c, "encode task submission error log: "+err.Error())
+		return
+	}
+	other := model.NewLogOther()
+	other.SetPublic("request_path", c.Request.URL.Path)
+	other.SetPublic("error_type", "video_task")
+	other.SetPublic("error_code", publicCode)
+	other.SetPublic("status_code", taskErr.StatusCode)
+	other.MergeAdmin(map[string]any{
+		"internal_code": taskErr.Code,
+		"local_error":   taskErr.LocalError,
+		"channel_id":    c.GetInt("channel_id"),
+		"channel_name":  c.GetString("channel_name"),
+		"channel_type":  c.GetInt("channel_type"),
+		"use_channel":   c.GetStringSlice("use_channel"),
+	})
+	startedAt := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
+	useTimeSeconds := 0
+	if !startedAt.IsZero() {
+		useTimeSeconds = max(0, int(time.Since(startedAt).Seconds()))
+	}
+	modelName := c.GetString("original_model")
+	if info := relaycommon.GetRelayInfo(c); modelName == "" && info != nil {
+		modelName = info.OriginModelName
+	}
+	model.RecordErrorLog(c, c.GetInt("id"), c.GetInt("channel_id"), modelName,
+		c.GetString("token_name"), fmt.Sprintf("status_code=%d, %s", taskErr.StatusCode, content), c.GetInt("token_id"),
+		useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), c.GetString("group"), other)
+	taskErr.UsageErrorLogged = true
+}
+
+// respondTaskError 写入公开任务错误响应，并补记提交请求的使用错误日志。
 func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
+	if c.GetBool(taskSubmissionContextKey) {
+		recordTaskSubmissionErrorLog(c, taskErr)
+	}
 	path := c.Request.URL.Path
 	requestID := c.GetString(common.RequestIdKey)
 	taskErr.RequestID = requestID
