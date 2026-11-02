@@ -151,6 +151,10 @@ func getRoutedUnifiedVideoAsset(c *gin.Context, source *model.VideoAsset, group 
 	if stateErr != nil {
 		return nil, stateErr
 	}
+	if transferErr != nil && transferErr.Code == "asset_repair_in_progress" && !model.IsVideoAssetBindingCandidate(cached) {
+		// 视频提交超时返回 429；素材查询投影为处理中，不能把未知状态误报成终态失败。
+		return processingUnifiedVideoAssetRecord(source, group), nil
+	}
 	// 任务通道可能已完成主绑定切换，使用新版本确认结果，避免把正常竞争误报为失败。
 	source, found, err = model.GetVideoAssetByTokenAndPublicID(source.TokenID, source.PublicAssetID)
 	if err != nil {

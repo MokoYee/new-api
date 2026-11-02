@@ -177,6 +177,10 @@ func TestVideoTaskTransferQueryFailureResumesSavedCandidate(t *testing.T) {
 			body := `{"model":"seedance-video","content":[{"type":"image_url","image_url":{"url":"asset://asset-resume-review"}}]}`
 			ctx := newVideoAssetResolveContext(t, body)
 			ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+			// 只缩短本次请求预算；后续重试使用全新的请求上下文，验证保存 ID 后续查恢复。
+			requestCtx, cancel := context.WithTimeout(ctx.Request.Context(), 1500*time.Millisecond)
+			t.Cleanup(cancel)
+			ctx.Request = ctx.Request.WithContext(requestCtx)
 			taskErr := resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: modelName})
 			require.NotNil(t, taskErr)
 			assert.Equal(t, http.StatusTooManyRequests, taskErr.StatusCode)
@@ -368,6 +372,12 @@ func TestUnifiedVideoAssetRepairFailureLogs(t *testing.T) {
 			}
 			t.Cleanup(func() { common.CleanupBodyStorage(ctx) })
 			ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+			if tc.groupFailure {
+				// 用较短请求期限验证持续建组故障最终走任务 429，避免测试等待完整生产预算。
+				requestCtx, cancel := context.WithTimeout(ctx.Request.Context(), 1200*time.Millisecond)
+				t.Cleanup(cancel)
+				ctx.Request = ctx.Request.WithContext(requestCtx)
+			}
 			requestID := "request-repair-log-" + tc.name
 			ctx.Set(common.RequestIdKey, requestID)
 			info := &relaycommon.RelayInfo{OriginModelName: modelName}
@@ -391,6 +401,10 @@ func TestUnifiedVideoAssetRepairFailureLogs(t *testing.T) {
 				taskErr = resolveVideoAssetsForTask(ctx, info)
 			}
 			require.NotNil(t, taskErr)
+			if tc.groupFailure {
+				assert.Equal(t, http.StatusTooManyRequests, taskErr.StatusCode)
+				assert.Equal(t, "asset_repair_in_progress", taskErr.Code)
+			}
 			var usageLogs []*model.Log
 			require.NoError(t, model.LOG_DB.Where("request_id = ?", requestID).Find(&usageLogs).Error)
 			if tc.logsDisabled || tc.unregistered {
@@ -426,16 +440,21 @@ func TestUnifiedVideoAssetRepairFailureLogs(t *testing.T) {
 			}
 			var materialLog *model.VideoMaterialLog
 			require.Eventually(t, func() bool {
-				entry, err := model.GetVideoMaterialLogByRequestID(context.Background(), requestID+":reupload:"+asset.PublicAssetID)
-				if err != nil || entry == nil {
+				entries, _, err := model.ListVideoMaterialLogs(context.Background(), model.VideoMaterialLogQuery{RequestID: requestID, PublicAssetID: asset.PublicAssetID, Limit: 100})
+				if err != nil || len(entries) == 0 {
 					return false
 				}
-				materialLog = entry
+				materialLog = entries[0]
 				return true
 			}, 2*time.Second, 10*time.Millisecond)
 			assert.Equal(t, "ReuploadAsset", materialLog.Action)
 			assert.Equal(t, model.VideoMaterialLogOutcomeFailure, materialLog.Outcome)
-			assert.Equal(t, taskErr.Code, materialLog.ErrorCode)
+			if tc.groupFailure || tc.candidate {
+				assert.Equal(t, http.StatusServiceUnavailable, materialLog.StatusCode)
+				assert.Equal(t, "ServiceUnavailable", materialLog.ErrorCode, "素材日志记录真实上游错误，使用日志记录任务 429")
+			} else {
+				assert.Equal(t, taskErr.Code, materialLog.ErrorCode)
+			}
 			assert.Equal(t, 9902, materialLog.ChannelID)
 			if tc.candidate {
 				assert.Zero(t, assetCreates.Load(), "续查候选失败不能重复创建素材")

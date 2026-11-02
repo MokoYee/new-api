@@ -224,6 +224,27 @@ func ClaimVideoAssetGroupMaterialBinding(id, channelID, materialLibraryID int, p
 	return &binding, true, nil
 }
 
+// RecoverUnknownVideoAssetGroupMaterialBinding 重新开放无 ID 的建组机会，创建仍需抢占正常租约。
+// 版本与原更新时间同时参与 CAS，旧请求不能覆盖已创建或已被其它节点接管的组。
+func RecoverUnknownVideoAssetGroupMaterialBinding(binding *VideoAssetGroupMaterialBinding) (bool, error) {
+	if binding == nil || binding.ID <= 0 || binding.Status != VideoAssetGroupBindingStatusUnknown {
+		return false, ErrVideoAssetGroupBindingInvalid
+	}
+	if strings.TrimSpace(binding.UpstreamGroupID) != "" {
+		return false, nil
+	}
+	now := common.GetTimestamp()
+	result := DB.Model(&VideoAssetGroupMaterialBinding{}).
+		Where("id = ? and status = ? and binding_version = ? and updated_at = ? and upstream_group_id = ? and lease_until <= ?",
+			binding.ID, VideoAssetGroupBindingStatusUnknown, binding.BindingVersion, binding.UpdatedAt, "", now).
+		Updates(map[string]any{
+			"status": VideoAssetGroupBindingStatusStale, "create_started_at": 0,
+			"lease_owner": "", "lease_until": 0,
+			"binding_version": gorm.Expr("binding_version + ?", 1), "updated_at": now,
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
 func MarkVideoAssetGroupMaterialBindingCreateStarted(id int, owner string) (bool, error) {
 	owner = strings.TrimSpace(owner)
 	if id <= 0 || owner == "" {

@@ -193,12 +193,17 @@ func (a seedanceBearerVideoMaterialAdapter) ensureFallbackAssetGroup(ctx context
 			return strings.TrimSpace(fallback.UpstreamGroupID), nil
 		}
 		if fallback.Status == model.VideoAssetFallbackGroupStatusUnknown {
-			return "", &videoMaterialAdapterError{
-				Cause:           fmt.Errorf("fallback asset group creation result is unknown"),
-				StatusCode:      http.StatusBadGateway,
-				UpstreamMessage: strings.TrimSpace(fallback.Error),
-				OutcomeUnknown:  true,
+			if _, recoverErr := model.RecoverUnknownVideoAssetFallbackGroup(fallback); recoverErr != nil {
+				return "", &videoMaterialAdapterError{Cause: recoverErr}
 			}
+			fallback, found, err = model.GetVideoAssetFallbackGroup(tokenID, a.Provider(), libraryKey)
+			if err != nil || !found || fallback == nil {
+				return "", &videoMaterialAdapterError{Cause: fmt.Errorf("fallback asset group recovery lookup failed: %v", err)}
+			}
+			if fallback.Status == model.VideoAssetFallbackGroupStatusUnknown {
+				return "", &videoMaterialAdapterError{Cause: fmt.Errorf("previous fallback asset group creation is being confirmed"), StatusCode: http.StatusTooManyRequests, InProgress: true}
+			}
+			continue
 		}
 		claimedGroup, claimed, claimErr := model.ClaimVideoAssetFallbackGroupCreation(
 			fallback.ID, owner, common.GetTimestamp()+int64(seedanceBearerFallbackGroupLeaseDuration/time.Second),
@@ -236,14 +241,15 @@ func (a seedanceBearerVideoMaterialAdapter) ensureFallbackAssetGroup(ctx context
 		if !time.Now().Before(deadline) {
 			return "", &videoMaterialAdapterError{
 				Cause:      fmt.Errorf("fallback asset group is still being created"),
-				StatusCode: http.StatusConflict,
+				StatusCode: http.StatusTooManyRequests,
+				InProgress: true,
 			}
 		}
 		timer := time.NewTimer(seedanceBearerFallbackGroupPollInterval)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return "", &videoMaterialAdapterError{Cause: ctx.Err(), StatusCode: http.StatusConflict}
+			return "", &videoMaterialAdapterError{Cause: ctx.Err(), StatusCode: http.StatusTooManyRequests, InProgress: true}
 		case <-timer.C:
 		}
 		fallback, found, err = model.GetVideoAssetFallbackGroup(tokenID, a.Provider(), libraryKey)

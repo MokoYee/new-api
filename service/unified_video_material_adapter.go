@@ -49,6 +49,8 @@ type videoMaterialAdapterError struct {
 	UpstreamMessage string
 	OutcomeUnknown  bool
 	NotFound        bool
+	// InProgress 表示内部依赖仍在创建，尚未执行本次上游写入。
+	InProgress bool
 	// SourceURLDownloadFailed 仅表示上游明确拒绝并确认无法下载 CreateAsset 的源 URL。
 	// 统一层可据此查询源素材详情拿到新 URL；其它错误禁止触发重传。
 	SourceURLDownloadFailed bool
@@ -221,6 +223,10 @@ func ensureVideoMaterialFallbackAssetGroup(ctx context.Context, adapter videoMat
 	}
 	groupID, adapterErr := provider.EnsureFallbackAssetGroup(ctx, channel, tokenID)
 	if adapterErr != nil {
+		if adapterErr.InProgress {
+			// 内部兜底组仍在创建时，沿用素材准备中的状态；不伪造一次上游失败。
+			return input, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset group is still being confirmed. Please retry later.", http.StatusTooManyRequests, nil)
+		}
 		return input, unifiedVideoMaterialUpstreamError("asset_group_create_failed", "The asset group could not be created. Please try again later.", adapterErr)
 	}
 	if strings.TrimSpace(groupID) == "" {

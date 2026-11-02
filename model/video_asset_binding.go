@@ -433,6 +433,52 @@ func ClaimVideoAssetBinding(id, targetChannelID int, provider, owner string, lea
 	return &binding, true, nil
 }
 
+// RecoverUnknownVideoAssetBinding 为有限请求预算内的恢复重试重新开放状态，不直接授予创建权限。
+// 已有 ID 只恢复续查；无 ID 重新开放创建机会，仍由正常租约串行创建。
+// WARNING: 无 ID 的未知写入无法保证上游没有落库，旧尝试必须保留，不能伪装成明确失败。
+func RecoverUnknownVideoAssetBinding(binding *VideoAssetBinding) (bool, error) {
+	if binding == nil || binding.ID <= 0 || binding.BindingVersion < 0 || binding.Status != VideoAssetBindingStatusUnknown {
+		return false, ErrVideoAssetBindingInvalid
+	}
+	now := common.GetTimestamp()
+	hasCandidate := IsVideoAssetBindingCandidate(binding)
+	status := VideoAssetBindingStatusPending
+	if !hasCandidate {
+		status = VideoAssetBindingStatusStale
+	}
+	var recovered bool
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		updates := map[string]any{
+			"status": status, "binding_lease_owner": "", "binding_lease_until": 0,
+			"binding_version": gorm.Expr("binding_version + ?", 1), "updated_at": now,
+		}
+		if !hasCandidate {
+			updates["create_started_at"] = 0
+			updates["upstream_record_id"] = ""
+			updates["upstream_asset_url"] = ""
+			updates["raw_response"] = ""
+		}
+		query := tx.Model(&VideoAssetBinding{}).
+			Where("id = ? and status = ? and binding_version = ? and updated_at = ? and upstream_asset_id = ? and binding_lease_until <= ?",
+				binding.ID, VideoAssetBindingStatusUnknown, binding.BindingVersion, binding.UpdatedAt, binding.UpstreamAssetID, now)
+		result := query.Updates(updates)
+		if result.Error != nil || result.RowsAffected == 0 {
+			return result.Error
+		}
+		if hasCandidate && binding.CreationAttemptID > 0 {
+			// 仍是同一次上游创建，重新打开其生命周期，后续真实 GET 才能写入激活时间。
+			if err := tx.Model(&VideoAssetCreationAttempt{}).
+				Where("id = ? and status = ?", binding.CreationAttemptID, VideoAssetCreationStatusUnknown).
+				Updates(map[string]any{"status": VideoAssetCreationStatusPending, "finished_at": 0, "error_code": "", "error": "", "updated_at": now}).Error; err != nil {
+				return err
+			}
+		}
+		recovered = true
+		return nil
+	})
+	return recovered && err == nil, err
+}
+
 // MarkVideoAssetBindingCreateStarted 在不可安全重试的 CreateAsset 前记录阶段。
 // 节点在上游写入后崩溃时，后续节点会标记结果未知，避免重复创建素材。
 func MarkVideoAssetBindingCreateStarted(id int, owner string) (bool, error) {
@@ -665,6 +711,8 @@ func ReleaseVideoAssetBindingLease(id int, owner string) (bool, error) {
 		Where("id = ? and status IN ? and binding_lease_owner = ?", id,
 			[]string{VideoAssetBindingStatusCreating, VideoAssetBindingStatusPending}, owner).
 		Updates(map[string]any{
+			// 续查租约会临时把 pending 改成 creating，释放时须恢复候选语义，不能留下新的创建占位。
+			"status":              gorm.Expr("CASE WHEN upstream_asset_id <> '' THEN ? ELSE status END", VideoAssetBindingStatusPending),
 			"binding_lease_owner": "",
 			"binding_lease_until": 0,
 			"updated_at":          common.GetTimestamp(),

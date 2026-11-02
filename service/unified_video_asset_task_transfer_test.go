@@ -28,6 +28,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
@@ -617,7 +618,7 @@ func TestTaskAssetTransferRecoversAfterConfirmedRateLimit(t *testing.T) {
 	assert.EqualValues(t, 3, creates.Load(), "后续独立请求应允许重新创建明确被拒绝的素材")
 }
 
-// 回归保护：明确限流允许恢复，超时、未知结果及已有失败候选不能重新创建。
+// 回归保护：明确限流与无 ID 的未知结果允许恢复，处理超时和业务失败终态不能盲目重新创建。
 func TestTaskAssetTransferRetryableFailureAndTerminalStates(t *testing.T) {
 	for _, test := range []struct {
 		name      string
@@ -629,7 +630,7 @@ func TestTaskAssetTransferRetryableFailureAndTerminalStates(t *testing.T) {
 		{name: "retryable_rejection", status: model.VideoAssetBindingStatusStale, wantRetry: true},
 		{name: "legacy_rate_limit", status: model.VideoAssetBindingStatusFailed, code: "QuotaWriteQPMExceeded", wantRetry: true},
 		{name: "processing_timeout", status: model.VideoAssetBindingStatusFailed, code: model.VideoAssetErrorPollTimeout},
-		{name: "unknown_result", status: model.VideoAssetBindingStatusUnknown, code: "QuotaWriteQPMExceeded"},
+		{name: "unknown_result", status: model.VideoAssetBindingStatusUnknown, code: "QuotaWriteQPMExceeded", wantRetry: true},
 		{name: "failed_candidate", status: model.VideoAssetBindingStatusFailed, code: "QuotaWriteQPMExceeded", candidate: "failed-upstream"},
 		{name: "other_failure", status: model.VideoAssetBindingStatusFailed, code: "InvalidParameter"},
 	} {
@@ -668,9 +669,6 @@ func TestTaskAssetTransferRetryableFailureAndTerminalStates(t *testing.T) {
 				require.NotNil(t, record)
 				assert.Equal(t, model.VideoAssetStatusCompleted, record.Asset.Status)
 				assert.EqualValues(t, 1, creates.Load(), "GetAsset 同样可以恢复明确拒绝的创建")
-			} else if test.status == model.VideoAssetBindingStatusUnknown {
-				require.NotNil(t, getErr)
-				assert.Equal(t, "asset_repair_result_unknown", getErr.Code)
 			} else {
 				require.Nil(t, getErr)
 				require.NotNil(t, record)
@@ -684,6 +682,225 @@ func TestTaskAssetTransferRetryableFailureAndTerminalStates(t *testing.T) {
 				require.NotNil(t, taskErr)
 				assert.Zero(t, creates.Load(), "终态或结果未知不能因新增重试逻辑再次创建")
 			}
+		})
+	}
+}
+
+// TestTaskAssetTransferRetriesUnknownCreate 验证真实 502 的恢复、30 秒总预算及素材失败日志独立留存。
+func TestTaskAssetTransferRetriesUnknownCreate(t *testing.T) {
+	for _, scenario := range []string{"same_request", "next_request"} {
+		t.Run(scenario, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			require.NoError(t, model.DB.Create(&model.User{Id: 7, Username: "asset-owner"}).Error)
+			var creates, queries atomic.Int32
+			var unavailable atomic.Bool
+			unavailable.Store(scenario == "next_request")
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Query().Get("Action") {
+				case "CreateAssetGroup":
+					_, _ = io.WriteString(w, `{"Result":{"Id":"target-group"}}`)
+				case "CreateAsset":
+					if creates.Add(1) == 1 || unavailable.Load() {
+						w.WriteHeader(http.StatusBadGateway)
+						_, _ = io.WriteString(w, `{"ResponseMetadata":{"RequestId":"upstream-create-failed","Error":{"Code":"InternalError","Message":"Asset processing failed"}}}`)
+						return
+					}
+					_, _ = io.WriteString(w, `{"Result":{"Id":"recovered-upstream"}}`)
+				case "GetAsset":
+					queries.Add(1)
+					_, _ = io.WriteString(w, `{"Result":{"Id":"recovered-upstream","Status":"Active"}}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			insertVVDanceAssetTestChannel(t, 9661, server.URL, "default", common.ChannelStatusEnabled)
+			source := &model.VideoAsset{PublicAssetID: "asset-unknown-recovery", UserID: 7, TokenID: 9662, ChannelID: 9663,
+				Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image", Status: model.VideoAssetStatusCompleted,
+				SourceURL: "https://cdn.example.com/reference.png", UpstreamAssetID: "original-upstream"}
+			requestID := "request-unknown-" + scenario
+			ctx := context.WithValue(context.Background(), common.RequestIdKey, requestID)
+			firstCtx := ctx
+			if scenario == "next_request" {
+				// 缩短请求预算模拟依赖持续故障；生产仍共用现有 30 秒期限。
+				var cancel context.CancelFunc
+				firstCtx, cancel = context.WithTimeout(ctx, 2200*time.Millisecond)
+				t.Cleanup(cancel)
+			}
+			replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(firstCtx, 7, 9664, 9661, []*model.VideoAsset{source}, requestID)
+			failedCreates := creates.Load() - 1
+			if scenario == "next_request" {
+				require.NotNil(t, materialErr)
+				assert.Equal(t, http.StatusTooManyRequests, materialErr.StatusCode)
+				assert.Equal(t, "asset_repair_in_progress", materialErr.Code)
+				assert.True(t, materialErr.AutomaticReupload)
+				assert.Nil(t, replacements)
+				failedCreates = creates.Load()
+				assert.Greater(t, failedCreates, int32(1), "预算内应重试真实失败")
+				unavailable.Store(false)
+				ctx = context.WithValue(context.Background(), common.RequestIdKey, requestID+"-next")
+				replacements, materialErr = ReuploadUnifiedVideoAssetsForTask(ctx, 7, 9664, 9661, []*model.VideoAsset{source}, requestID+"-next")
+			}
+			require.Nil(t, materialErr)
+			assert.Equal(t, "asset://recovered-upstream", replacements[source.PublicAssetID])
+			assert.Equal(t, failedCreates+1, creates.Load(), "恢复后只多创建一个成功候选")
+			beforeReuse := creates.Load()
+			_, materialErr = ReuploadUnifiedVideoAssetsForTask(ctx, 7, 9664, 9661, []*model.VideoAsset{source}, requestID+"-reuse")
+			require.Nil(t, materialErr)
+			assert.Equal(t, beforeReuse, creates.Load(), "有上游 ID 后后续提交必须查询复用")
+			assert.Positive(t, queries.Load())
+			var attempts []model.VideoAssetCreationAttempt
+			require.NoError(t, model.DB.Where("public_asset_id = ?", source.PublicAssetID).Order("id").Find(&attempts).Error)
+			require.Len(t, attempts, int(failedCreates)+1)
+			for _, attempt := range attempts[:len(attempts)-1] {
+				assert.Equal(t, model.VideoAssetCreationStatusUnknown, attempt.Status)
+				assert.Equal(t, "InternalError", attempt.ErrorCode)
+			}
+			assert.Equal(t, model.VideoAssetCreationStatusActive, attempts[len(attempts)-1].Status)
+			require.Eventually(t, func() bool {
+				var logs []model.VideoMaterialLog
+				if err := model.LOG_DB.Where("public_asset_id = ? and status_code = ?", source.PublicAssetID, http.StatusBadGateway).Find(&logs).Error; err != nil || len(logs) != int(failedCreates) {
+					return false
+				}
+				for _, entry := range logs {
+					if entry.ErrorCode != "InternalError" || entry.ErrorMessage != "Asset processing failed" || entry.Username != "asset-owner" {
+						return false
+					}
+				}
+				return true
+			}, 2*time.Second, 10*time.Millisecond, "每次真实 502 都应保留独立素材日志，不能被重试或成功覆盖")
+		})
+	}
+}
+
+// TestTaskAssetTransferUnknownCandidateOnlyQueries 验证已保存 ID 的未知结果只续查，并阻止旧持有者回写。
+func TestTaskAssetTransferUnknownCandidateOnlyQueries(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var queries, creates atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			creates.Add(1)
+			http.NotFound(w, r)
+			return
+		}
+		queries.Add(1)
+		_, _ = io.WriteString(w, `{"id":"saved-candidate","status":"Active"}`)
+	}))
+	t.Cleanup(server.Close)
+	insertUnifiedTurboChannel(t, 9671, server.URL, "default", false)
+	channel, err := model.GetChannelById(9671, true)
+	require.NoError(t, err)
+	library, err := resolveVideoMaterialLibrary(channel, turboVideoMaterialAdapter{})
+	require.NoError(t, err)
+	source := &model.VideoAsset{PublicAssetID: "asset-known-unknown", UserID: 7, TokenID: 9672, ChannelID: 9673,
+		Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image", Status: model.VideoAssetStatusCompleted}
+	cached := &model.VideoAssetBinding{SourceAssetID: source.PublicAssetID, TargetTokenID: 9674, LibraryKey: library.key,
+		MaterialLibraryID: library.record.ID, TargetChannelID: channel.Id, Provider: source.Provider}
+	require.NoError(t, model.InsertVideoAssetBinding(cached))
+	cached, claimed, err := model.ClaimVideoAssetBinding(cached.ID, channel.Id, source.Provider, "old-owner", common.GetTimestamp()+60, cached.BindingVersion)
+	require.NoError(t, err)
+	require.True(t, claimed)
+	attempt := &model.VideoAssetCreationAttempt{PublicAssetID: source.PublicAssetID, BindingID: cached.ID, TargetTokenID: cached.TargetTokenID,
+		MaterialLibraryID: library.record.ID, ChannelID: channel.Id, Provider: source.Provider, Operation: model.VideoAssetCreationOperationTransfer}
+	started, err := model.StartVideoAssetCreationAttempt(attempt, "old-owner", 0)
+	require.NoError(t, err)
+	require.True(t, started)
+	saved, err := model.SaveVideoAssetBindingCandidate(cached.ID, "old-owner", "", "saved-candidate", "asset://saved-candidate", "", "", "", 0)
+	require.NoError(t, err)
+	require.True(t, saved)
+	failed, err := model.FailVideoAssetBinding(cached.ID, "old-owner", model.VideoAssetBindingStatusUnknown, "InternalError", "unknown result", false)
+	require.NoError(t, err)
+	require.True(t, failed)
+	stale, found, err := model.GetVideoAssetBinding(source.PublicAssetID, cached.TargetTokenID, library.key)
+	require.NoError(t, err)
+	require.True(t, found)
+	_, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, cached.TargetTokenID, channel.Id, []*model.VideoAsset{source}, "resume-known-candidate")
+	require.Nil(t, materialErr)
+	assert.Zero(t, creates.Load())
+	assert.Positive(t, queries.Load())
+	recovered, err := model.RecoverUnknownVideoAssetBinding(stale)
+	require.NoError(t, err)
+	assert.False(t, recovered, "陈旧恢复请求不能改变已经激活的绑定")
+	failed, err = model.FailVideoAssetBinding(cached.ID, "old-owner", model.VideoAssetBindingStatusUnknown, "late_error", "late failure", false)
+	require.NoError(t, err)
+	assert.False(t, failed, "旧持有者迟到响应不能覆盖激活结果")
+	var attempts []model.VideoAssetCreationAttempt
+	require.NoError(t, model.DB.Where("public_asset_id = ?", source.PublicAssetID).Find(&attempts).Error)
+	require.Len(t, attempts, 1, "续查不能生成新的创建历史")
+	assert.Equal(t, model.VideoAssetCreationStatusActive, attempts[0].Status)
+	assert.Positive(t, attempts[0].FirstActiveAt)
+	assert.Empty(t, attempts[0].ErrorCode)
+}
+
+// TestTaskAssetTransferRecoversUnknownGroups 验证普通组与内部兜底组都不会被一次未知结果永久锁死。
+func TestTaskAssetTransferRecoversUnknownGroups(t *testing.T) {
+	for _, scenario := range []string{"group_binding", "fallback_group", "expired_fallback_lease"} {
+		t.Run(scenario, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			var creates atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, "CreateAssetGroup", r.URL.Query().Get("Action"))
+				w.Header().Set("Content-Type", "application/json")
+				if creates.Add(1) == 1 {
+					w.WriteHeader(http.StatusBadGateway)
+					_, _ = io.WriteString(w, `{"ResponseMetadata":{"Error":{"Code":"InternalError","Message":"group creation failed"}}}`)
+					return
+				}
+				_, _ = io.WriteString(w, `{"Result":{"Id":"recovered-group"}}`)
+			}))
+			t.Cleanup(server.Close)
+			useSeedanceBearerMaterialTestClient(t, server)
+			insertUnifiedSeedanceBearerChannel(t, 9681, server.URL, "default")
+			channel, err := model.GetChannelById(9681, true)
+			require.NoError(t, err)
+			adapter := seedanceBearerVideoMaterialAdapter{}
+			library, err := resolveVideoMaterialLibrary(channel, adapter)
+			require.NoError(t, err)
+			if scenario == "group_binding" {
+				group := &model.VideoAssetGroup{PublicGroupID: "group-unknown-recovery", UserID: 7, TokenID: 9682,
+					ChannelID: 9683, Provider: adapter.Provider(), Name: "reference", GroupType: model.VideoAssetGroupTypeAIGC, Status: model.VideoAssetGroupStatusActive}
+				require.NoError(t, model.InsertVideoAssetGroup(group))
+				_, firstErr := ensureTaskVideoAssetGroupBinding(context.Background(), channel, adapter, group, library, "group-first")
+				require.NotNil(t, firstErr)
+				assert.Equal(t, http.StatusBadGateway, firstErr.StatusCode)
+				unknown, found, err := model.GetVideoAssetGroupMaterialBinding(group.ID, library.key)
+				require.NoError(t, err)
+				require.True(t, found)
+				require.Equal(t, model.VideoAssetGroupBindingStatusUnknown, unknown.Status)
+				groupID, nextErr := ensureTaskVideoAssetGroupBinding(context.Background(), channel, adapter, group, library, "group-next")
+				require.Nil(t, nextErr)
+				assert.Equal(t, "recovered-group", groupID)
+				recovered, err := model.RecoverUnknownVideoAssetGroupMaterialBinding(unknown)
+				require.NoError(t, err)
+				assert.False(t, recovered, "迟到恢复不能覆盖已经完成的新绑定")
+			} else {
+				if scenario == "expired_fallback_lease" {
+					fallback := &model.VideoAssetFallbackGroup{TokenID: 9682, Provider: adapter.Provider(), LibraryKey: library.key, ChannelID: channel.Id}
+					require.NoError(t, model.InsertVideoAssetFallbackGroup(fallback))
+					_, claimed, err := model.ClaimVideoAssetFallbackGroupCreation(fallback.ID, "expired-owner", common.GetTimestamp()+30)
+					require.NoError(t, err)
+					require.True(t, claimed)
+					require.NoError(t, model.DB.Model(fallback).Update("create_lease_until", common.GetTimestamp()-1).Error)
+				}
+				_, firstErr := adapter.EnsureFallbackAssetGroup(context.Background(), channel, 9682)
+				require.NotNil(t, firstErr)
+				assert.True(t, firstErr.OutcomeUnknown)
+				unknown, found, err := model.GetVideoAssetFallbackGroup(9682, adapter.Provider(), library.key)
+				require.NoError(t, err)
+				require.True(t, found)
+				require.Equal(t, model.VideoAssetFallbackGroupStatusUnknown, unknown.Status)
+				groupID, nextErr := adapter.EnsureFallbackAssetGroup(context.Background(), channel, 9682)
+				require.Nil(t, nextErr)
+				assert.Equal(t, "recovered-group", groupID)
+				recovered, err := model.RecoverUnknownVideoAssetFallbackGroup(unknown)
+				require.NoError(t, err)
+				assert.False(t, recovered)
+				failed, err := model.FailVideoAssetFallbackGroupCreation(unknown.ID, "expired-owner", model.VideoAssetFallbackGroupStatusUnknown, "late failure")
+				require.NoError(t, err)
+				assert.False(t, failed, "过期持有者不能覆盖新组")
+			}
+			assert.EqualValues(t, 2, creates.Load())
 		})
 	}
 }

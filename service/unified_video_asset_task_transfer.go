@@ -197,11 +197,38 @@ func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Cha
 		// 存量修复仍由主记录租约协调，不能同时启动第二套缓存创建。
 		return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The source asset restoration is still being confirmed. Please retry later.", http.StatusTooManyRequests, nil)
 	}
-	binding, probe, transferErr := getOrCreateTaskVideoAssetBinding(transferContext, channel, adapter, source, targetTokenID, library, videoMaterialAssetInput{
-		Name:      source.DisplayName,
-		URL:       source.SourceURL,
-		AssetType: source.AssetType,
-	}, requestID)
+	var binding *videoMaterialAssetBinding
+	var probe *model.VideoAsset
+	var transferErr *UnifiedVideoMaterialError
+	failureLogged := false
+	for {
+		binding, probe, transferErr = getOrCreateTaskVideoAssetBinding(transferContext, channel, adapter, source, targetTokenID, library, videoMaterialAssetInput{
+			Name: source.DisplayName, URL: source.SourceURL, AssetType: source.AssetType,
+		}, requestID)
+		if transferErr == nil {
+			break
+		}
+		var adapterErr *videoMaterialAdapterError
+		transientUpstream := errors.As(transferErr.Cause, &adapterErr) && (adapterErr.OutcomeUnknown || adapterErr.StatusCode >= http.StatusInternalServerError)
+		unknownResult := transferErr.Code == "asset_repair_result_unknown"
+		preparing := transferErr.Code == "asset_repair_in_progress" && transferErr.Cause == nil && unifiedVideoAssetReuploadStarted(transferState)
+		if !transientUpstream && !unknownResult && !preparing {
+			break
+		}
+		if transientUpstream || unknownResult {
+			failure := transferErr
+			if adapterErr != nil {
+				failure = taskVideoAssetTransferAdapterError(adapterErr)
+			}
+			// 真实素材失败逐次保留；视频请求最终只返回准备中，不能用 429 覆盖上游的 502 审计。
+			logTaskVideoAssetTransferMaterialLog(ctx, source, targetTokenID, channel, failure)
+			failureLogged = true
+		}
+		if waitErr := waitUnifiedVideoMaterialAssetRefresh(ctx, videoMaterialAssetRetryBaseDelay); waitErr != nil {
+			transferErr = newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is still being restored. Please retry the video task later.", http.StatusTooManyRequests, waitErr)
+			break
+		}
+	}
 	if transferErr != nil {
 		result := "failed"
 		if transferErr.Code == "asset_repair_in_progress" {
@@ -210,7 +237,9 @@ func transferOneUnifiedVideoAssetForTask(ctx context.Context, channel *model.Cha
 		logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, result, "", transferErr.Code)
 		if unifiedVideoAssetReuploadStarted(transferState) {
 			transferErr.AutomaticReupload = true
-			logTaskVideoAssetTransferMaterialLog(ctx, source, targetTokenID, channel, transferErr)
+			if !failureLogged || transferErr.Code != "asset_repair_in_progress" {
+				logTaskVideoAssetTransferMaterialLog(ctx, source, targetTokenID, channel, transferErr)
+			}
 		}
 		return nil, probe, transferErr
 	}
@@ -320,7 +349,21 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset binding is being updated. Please retry later.", http.StatusTooManyRequests, nil)
 		}
 		if cached.Status == model.VideoAssetBindingStatusUnknown {
-			return nil, nil, newUnifiedVideoMaterialError("asset_repair_result_unknown", "The target asset transfer result is unknown. Please retry the video task later.", http.StatusBadGateway, nil)
+			recovered, recoverErr := model.RecoverUnknownVideoAssetBinding(cached)
+			if recoverErr != nil {
+				return nil, nil, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", recoverErr)
+			}
+			if recovered {
+				logTaskVideoAssetTransfer(ctx, source, targetTokenID, channel, "recovered", "", "unknown_result")
+			}
+			cached, bindingErr = reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
+			if bindingErr != nil {
+				return nil, nil, bindingErr
+			}
+			if cached.Status == model.VideoAssetBindingStatusUnknown {
+				return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The previous asset creation result is being confirmed. Please retry later.", http.StatusTooManyRequests, nil)
+			}
+			continue
 		}
 		if (cached.Status == model.VideoAssetBindingStatusCreating || cached.Status == model.VideoAssetBindingStatusPending) &&
 			cached.BindingLeaseUntil > common.GetTimestamp() && model.IsVideoAssetBindingCandidate(cached) {
@@ -843,7 +886,17 @@ func ensureTaskVideoAssetGroupBinding(ctx context.Context, channel *model.Channe
 			return strings.TrimSpace(binding.UpstreamGroupID), nil
 		}
 		if binding.Status == model.VideoAssetGroupBindingStatusUnknown {
-			return "", newUnifiedVideoMaterialError("asset_group_create_result_unknown", "The target asset group creation result is unknown. Please retry the video task later.", http.StatusBadGateway, nil)
+			if _, recoverErr := model.RecoverUnknownVideoAssetGroupMaterialBinding(binding); recoverErr != nil {
+				return "", unifiedVideoMaterialStorageError("asset_group_binding_save_failed", "The asset group binding could not be saved. Please try again later.", recoverErr)
+			}
+			binding, bindingFound, err = model.GetVideoAssetGroupMaterialBinding(group.ID, library.key)
+			if err != nil || !bindingFound || binding == nil {
+				return "", unifiedVideoMaterialStorageError("asset_group_binding_lookup_failed", "The asset group binding could not be queried. Please try again later.", err)
+			}
+			if binding.Status == model.VideoAssetGroupBindingStatusUnknown {
+				return "", newUnifiedVideoMaterialError("asset_repair_in_progress", "The previous asset group creation result is being confirmed. Please retry later.", http.StatusTooManyRequests, nil)
+			}
+			continue
 		}
 		claimed, ok, claimErr := model.ClaimVideoAssetGroupMaterialBinding(
 			binding.ID, channel.Id, library.record.ID, adapter.Provider(), owner,
@@ -1180,6 +1233,10 @@ func logVideoAssetMaterialLog(ctx context.Context, source *model.VideoAsset, tar
 	// WARNING: request_id 仍是素材日志主键；同一请求可包含多个素材及操作，内部键必须保持唯一。
 	// 服务日志上下文保留原始请求 ID，页面展示时去掉内部后缀。
 	logID := requestID + suffix + model.NormalizeVideoAssetID(source.PublicAssetID)
+	if action == "ReuploadAsset" && transferErr != nil && transferErr.StatusCode >= http.StatusInternalServerError {
+		// 同一视频请求内可能多次重试；每次真实失败需要独立主键，后续成功也不能覆盖失败审计。
+		logID += ":" + strings.ToLower(common.GetRandomString(12))
+	}
 	provider := channelProviderForTransferLog(channel)
 	if provider == "" {
 		provider = source.Provider
@@ -1209,6 +1266,11 @@ func logVideoAssetMaterialLog(ctx context.Context, source *model.VideoAsset, tar
 		entry.Outcome = model.VideoMaterialLogOutcomeFailure
 		entry.ErrorCode = transferErr.Code
 		entry.ErrorMessage = transferErr.Message
+		var adapterErr *videoMaterialAdapterError
+		if errors.As(transferErr.Cause, &adapterErr) && adapterErr.StatusCode >= http.StatusInternalServerError {
+			entry.ErrorCode, entry.ErrorMessage = VideoMaterialPublicErrorText(adapterErr.UpstreamCode, adapterErr.UpstreamMessage, entry.ErrorCode, entry.ErrorMessage)
+			entry.StatusCode = adapterErr.StatusCode
+		}
 	}
 	gopool.Go(func() {
 		logCtx, cancel := context.WithTimeout(context.WithValue(context.Background(), common.RequestIdKey, requestID), 2*time.Second)

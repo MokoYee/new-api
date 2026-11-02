@@ -66,13 +66,23 @@ func InsertVideoAssetFallbackGroup(group *VideoAssetFallbackGroup) error {
 }
 
 // ClaimVideoAssetFallbackGroupCreation 抢占内部组创建租约。
-// 只有 creating/failed 且租约已过期的记录可以被接管，unknown 不允许自动重放。
+// 只有 creating/failed 且租约已过期的记录可以被接管，unknown 必须先执行显式恢复。
 func ClaimVideoAssetFallbackGroupCreation(id int, owner string, leaseUntil int64) (*VideoAssetFallbackGroup, bool, error) {
 	owner = strings.TrimSpace(owner)
 	if id <= 0 || owner == "" || leaseUntil <= common.GetTimestamp() {
 		return nil, false, ErrVideoAssetFallbackGroupInvalid
 	}
 	now := common.GetTimestamp()
+	// 过期持有者可能已完成上游写入；先记录未知状态，再由恢复流程决定是否重新创建。
+	unknown := DB.Model(&VideoAssetFallbackGroup{}).
+		Where("id = ? and status = ? and create_lease_owner <> ? and create_lease_until <= ?", id, VideoAssetFallbackGroupStatusCreating, "", now).
+		Updates(map[string]any{
+			"status": VideoAssetFallbackGroupStatusUnknown, "error": "fallback asset group creation result is unknown",
+			"create_lease_owner": "", "create_lease_until": 0, "updated_at": now,
+		})
+	if unknown.Error != nil || unknown.RowsAffected == 1 {
+		return nil, false, unknown.Error
+	}
 	result := DB.Model(&VideoAssetFallbackGroup{}).
 		Where("id = ? and status IN ? and create_lease_until <= ?", id, []string{VideoAssetFallbackGroupStatusCreating, VideoAssetFallbackGroupStatusFailed}, now).
 		Updates(map[string]any{
@@ -90,6 +100,25 @@ func ClaimVideoAssetFallbackGroupCreation(id int, owner string, leaseUntil int64
 		return nil, false, err
 	}
 	return &group, true, nil
+}
+
+// RecoverUnknownVideoAssetFallbackGroup 恢复同一 Token、同一素材库的内部组占位。
+// WARNING: 无上游 ID 时只能重新创建，不能确认前次请求是否留下了不可追踪的上游组。
+func RecoverUnknownVideoAssetFallbackGroup(group *VideoAssetFallbackGroup) (bool, error) {
+	if group == nil || group.ID <= 0 || group.Status != VideoAssetFallbackGroupStatusUnknown {
+		return false, ErrVideoAssetFallbackGroupInvalid
+	}
+	if strings.TrimSpace(group.UpstreamGroupID) != "" {
+		return false, nil
+	}
+	now := common.GetTimestamp()
+	result := DB.Model(&VideoAssetFallbackGroup{}).
+		Where("id = ? and status = ? and updated_at = ? and upstream_group_id = ? and create_lease_until <= ?",
+			group.ID, VideoAssetFallbackGroupStatusUnknown, group.UpdatedAt, "", now).
+		Updates(map[string]any{
+			"status": VideoAssetFallbackGroupStatusFailed, "create_lease_owner": "", "create_lease_until": 0, "updated_at": now,
+		})
+	return result.RowsAffected == 1, result.Error
 }
 
 // CompleteVideoAssetFallbackGroupCreation 完成内部组绑定，清理创建租约。

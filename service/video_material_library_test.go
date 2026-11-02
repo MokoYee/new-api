@@ -54,7 +54,7 @@ func TestLegacyMaterialBindingUpgradePreservesState(t *testing.T) {
 			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(newUnifiedVideoMaterialTestContext(t, source.TokenID, "default"), source.PublicAssetID, "")
 			if status == model.VideoAssetBindingStatusUnknown {
 				require.NotNil(t, materialErr)
-				assert.Equal(t, "asset_repair_result_unknown", materialErr.Code)
+				assert.Equal(t, "asset_reupload_required", materialErr.Code, "恢复未知结果后仍须校验原始 URL，缺失时明确要求重新上传")
 				assert.Zero(t, queries.Load())
 			} else {
 				require.Nil(t, materialErr)
@@ -67,9 +67,12 @@ func TestLegacyMaterialBindingUpgradePreservesState(t *testing.T) {
 			require.NoError(t, model.DB.Where("source_asset_id = ?", source.PublicAssetID).Find(&bindings).Error)
 			require.Len(t, bindings, 1)
 			assert.Equal(t, candidate.ID, bindings[0].ID)
-			assert.Equal(t, candidate.CreateStartedAt, bindings[0].CreateStartedAt)
+			if status != model.VideoAssetBindingStatusUnknown {
+				assert.Equal(t, candidate.CreateStartedAt, bindings[0].CreateStartedAt)
+			}
 			if status == model.VideoAssetBindingStatusUnknown {
-				assert.Equal(t, status, bindings[0].Status)
+				assert.Equal(t, model.VideoAssetBindingStatusFailed, bindings[0].Status)
+				assert.Equal(t, "source_url_unavailable", bindings[0].ErrorCode)
 			}
 		})
 	}
