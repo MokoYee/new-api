@@ -310,6 +310,15 @@ func writeUnifiedVideoMaterialError(c *gin.Context, action, version string, mate
 	if materialErr == nil {
 		materialErr = &service.UnifiedVideoMaterialError{Code: "internal_error", Message: "The asset request failed. Please try again later.", StatusCode: http.StatusInternalServerError}
 	}
+	if action == videoMaterialActionCreateAsset || action == videoMaterialActionGetAsset {
+		if upstream := materialErr.UpstreamResponse(); upstream != nil {
+			// 错误响应原样返回，不重建 ResponseMetadata，保留上游 Code、Message、Data 和 RequestId。
+			statusCode := materialErr.ClientStatusCode(common.GetContextKeyString(c, constant.ContextKeyChannelStatusCodeMapping))
+			c.Data(statusCode, upstream.ContentType, upstream.Body)
+			logUnifiedVideoMaterialResponse(c, action, version, statusCode, upstream.Body)
+			return
+		}
+	}
 	metadata := unifiedVideoMaterialMetadata(c, action, version)
 	publicCode, publicMessage, statusCode := unifiedVideoMaterialPublicError(
 		action,

@@ -13,6 +13,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/tidwall/gjson"
 )
 
 type videoMaterialGroupInput struct {
@@ -62,29 +63,51 @@ type videoMaterialAdapterError struct {
 	CapacityExhausted bool
 }
 
-var videoMaterialPrivateErrorPattern = regexp.MustCompile(`(?i)(?:asset|group|task|record|req|request|upstream)-[a-z0-9][a-z0-9_-]*|https?://|asset://|request[_ .-]?id|\bchannel\b|channel[_ .-](?:id|name)|base[_ .-]?url|api[_ .-]?key|authorization|bearer\s|secret|signature|credential|access[_ .-]?key`)
+// 只遮盖明确赋值的认证凭证；源 URL、资源 ID 和认证错误说明都是客户排查所需的信息。
+const videoMaterialCredentialNamePattern = `(?:api[_ .-]?key|secret(?:[_ .-]?access)?[_ .-]?key|access[_ .-]?key(?:[_ .-]?id)?|authorization|byted[_ .-]?token|access[_ .-]?token|refresh[_ .-]?token|password)`
 
-// 统一协议的错误分类可以带一个资源或参数后缀，通用域名脱敏不能把它误判成主机地址。
-var videoMaterialPublicDottedErrorCode = regexp.MustCompile(`^(?:InvalidParameter|MissingParameter|NotFound|ResourceNotFound)\.[A-Za-z][A-Za-z0-9_]*$`)
+var videoMaterialCredentialValuePattern = regexp.MustCompile(`(?i)(\b` + videoMaterialCredentialNamePattern + `["']?\s*[:=]\s*["']?)[^\s"',}\]]+`)
+var videoMaterialBearerValuePattern = regexp.MustCompile(`(?i)(\bbearer\s+)[^\s"',}\]]+`)
+var videoMaterialCredentialJSONFieldPattern = regexp.MustCompile(`(?i)("` + videoMaterialCredentialNamePattern + `"\s*:\s*)"(?:\\.|[^"\\])*"`)
+var videoMaterialJSONStringPattern = regexp.MustCompile(`"(?:\\.|[^"\\])*"`)
 
-// 请求 ID 和上游素材 ID 是客户定位失败所需的业务诊断信息，允许出现在公开错误中。
-// 仅从安全检查副本中移除它们，原始消息保持完整透传。
-var videoMaterialAllowedDiagnosticPattern = regexp.MustCompile(`(?i)\brequest[_ .-]?id\s*[:=]?\s*[a-z0-9][a-z0-9_-]*|\basset-[a-z0-9][a-z0-9_-]*\b`)
+// redactVideoMaterialCredentials 仅替换凭证值，不因诊断文本含 URL 或敏感字段名丢弃整条错误。
+func redactVideoMaterialCredentials(value string) string {
+	value = videoMaterialBearerValuePattern.ReplaceAllString(value, "${1}***")
+	return videoMaterialCredentialValuePattern.ReplaceAllString(value, "${1}***")
+}
 
-// VideoMaterialPublicErrorText 保留安全的业务错误和请求诊断信息；含地址或认证诊断时使用平台文案。
-// WARNING: 原始完整上游响应仍只用于内部诊断，公开接口只返回结构化错误码和消息。
+// redactVideoMaterialErrorResponse 只改动包含凭证的 JSON 字符串，保留其它字段、数值和原始格式。
+func redactVideoMaterialErrorResponse(body []byte) []byte {
+	if !gjson.ValidBytes(body) {
+		return []byte(redactVideoMaterialCredentials(string(body)))
+	}
+	value := videoMaterialCredentialJSONFieldPattern.ReplaceAllString(string(body), `${1}"***"`)
+	value = videoMaterialJSONStringPattern.ReplaceAllStringFunc(value, func(raw string) string {
+		var text string
+		if common.UnmarshalJsonStr(raw, &text) != nil {
+			return raw
+		}
+		redacted := redactVideoMaterialCredentials(text)
+		if redacted == text {
+			return raw
+		}
+		encoded, err := common.Marshal(redacted)
+		if err != nil {
+			// 字符串编码失败时只遮盖当前字符串，不能因此泄漏凭证。
+			return `"***"`
+		}
+		return string(encoded)
+	})
+	return []byte(value)
+}
+
+// VideoMaterialPublicErrorText 保留完整上游业务码和原因，缺少结构化字段时才使用平台兜底文案。
 func VideoMaterialPublicErrorText(code, message, fallbackCode, fallbackMessage string) (string, string) {
-	code, message = strings.TrimSpace(code), strings.TrimSpace(message)
-	if code == "" || message == "" || len(code) > 128 || len(message) > 1024 {
+	if strings.TrimSpace(code) == "" || strings.TrimSpace(message) == "" {
 		return fallbackCode, fallbackMessage
 	}
-	validationMessage := videoMaterialAllowedDiagnosticPattern.ReplaceAllString(message, "")
-	if videoMaterialPrivateErrorPattern.MatchString(code+" "+validationMessage) ||
-		common.MaskSensitiveInfo(message) != message ||
-		(common.MaskSensitiveInfo(code) != code && !videoMaterialPublicDottedErrorCode.MatchString(code)) {
-		return fallbackCode, fallbackMessage
-	}
-	return code, message
+	return redactVideoMaterialCredentials(code), redactVideoMaterialCredentials(message)
 }
 
 // isVideoMaterialSourceURLDownloadFailed 只识别已确认的结构化错误码，

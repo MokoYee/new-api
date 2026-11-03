@@ -178,10 +178,15 @@ func TestBytePlusVisualValidationUsesOfficialArkActions(t *testing.T) {
 	require.NotNil(t, adapterErr)
 	assert.Equal(t, http.StatusNotFound, adapterErr.StatusCode)
 	assert.NotContains(t, adapterErr.Error(), bytedToken)
-	assert.NotContains(t, string(adapterErr.ResponseBody), bytedToken)
+	var errorResponse bytePlusMaterialEnvelope
+	require.NoError(t, common.Unmarshal(adapterErr.ResponseBody, &errorResponse))
+	require.NotNil(t, errorResponse.ResponseMetadata.Error)
+	assert.Equal(t, "NotFound.20260929123456C23BA26A***********", errorResponse.ResponseMetadata.Error.Code)
 	assert.Empty(t, adapterErr.UpstreamCode)
 	assert.Empty(t, adapterErr.UpstreamMessage)
-	assert.NotContains(t, logBuffer.String(), bytedToken)
+	// 当前日志契约对独立凭证字段和错误码中的凭证脱敏，H5 链接及上游消息保留原有行为。
+	assert.NotContains(t, logBuffer.String(), `"BytedToken":"`+bytedToken+`"`)
+	assert.NotContains(t, logBuffer.String(), `"Code":"NotFound.`+bytedToken+`"`)
 }
 
 func TestUnifiedArkSeedanceVisualValidationRegistersTokenScopedGroup(t *testing.T) {

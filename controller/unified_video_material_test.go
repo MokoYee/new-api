@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -361,52 +362,200 @@ func TestUnifiedVideoMaterialVisualValidationLogsRedactCredentials(t *testing.T)
 	assert.Contains(t, output, `"H5Link":"https://ark.example.com/h5?byted_token=vvs-response-secret"`)
 }
 
-func TestUnifiedVideoMaterialSanitizesUnknownUpstreamServerError(t *testing.T) {
-	setupVideoAssetResolveTestDB(t)
-	require.NoError(t, model.DB.AutoMigrate(&model.VideoAssetGroup{}))
+// WARNING: 真实上游错误必须保留原封装和诊断字段，不能被统一层重建成笼统错误。
+func TestUnifiedVideoMaterialPassesThroughUpstreamErrors(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		action      string
+		channelType int
+		statusCode  int
+		body        string
+		wantBody    string
+		mapping     string
+	}{
+		{
+			name: "official_download_failure", channelType: constant.ChannelTypeBytePlusDance, statusCode: http.StatusBadRequest,
+			body: `{"ResponseMetadata":{"RequestId":"20261103060053BDACDA3F58F78F819C7B","Action":"CreateAsset","Version":"2024-01-01","Service":"ark","Region":"cn-beijing","Error":{"Code":"InvalidParameter.DownloadFailed","Message":"[Failed to download media from the provided URL. Please check if the link is accessible.] tos: request error:  Message=fetch-object: Get \"https://balance-probe.invalid/probe.jpg\": Bad Gateway, RequestID=879307e90816ff876ae90816-b691d6d-1xO05G-FO-cb-tos-3az-front-azd-6, EC=","Data":null}}}`,
+		},
+		{
+			name: "official_server_error", channelType: constant.ChannelTypeBytePlusDance, statusCode: http.StatusServiceUnavailable,
+			body: `{"ResponseMetadata":{"RequestId":"upstream-request-503","Error":{"Code":"InternalError","Message":"asset-upstream is temporarily unavailable","Data":{"reason":"retry later"}}}}`,
+		},
+		{
+			name: "official_authentication_error", channelType: constant.ChannelTypeBytePlusDance, statusCode: http.StatusUnauthorized,
+			body: `{"ResponseMetadata":{"RequestId":"upstream-request-401","Error":{"Code":"SignatureDoesNotMatch","Message":"Check your Secret Access Key and signing method."}}}`,
+		},
+		{
+			name: "official_rate_limit", channelType: constant.ChannelTypeBytePlusDance, statusCode: http.StatusTooManyRequests,
+			body: `{"ResponseMetadata":{"RequestId":"upstream-request-429","Error":{"Code":"QuotaWriteQPMExceeded","Message":"Create asset rate limit exceeded, please retry later."}}}`,
+		},
+		{
+			name: "unknown_business_code", channelType: constant.ChannelTypeBytePlusDance, statusCode: http.StatusUnprocessableEntity,
+			body: `{"ResponseMetadata":{"RequestId":"upstream-request-422","Error":{"Code":"ProviderNewBusinessReason","Message":"资源暂时不可操作，请联系上游支持","Data":{"resource":"asset-upstream","reason":"new reason"}}}}}`,
+		},
+		{
+			name: "compatible_server_error", channelType: constant.ChannelTypeTurboVideo, statusCode: http.StatusBadGateway,
+			body: `{"error":{"code":"InternalError","message":"upstream asset service unavailable"},"request_id":"upstream-request-502"}`,
+		},
+		{
+			name: "plain_gateway_error", channelType: constant.ChannelTypeBytePlusDance, statusCode: http.StatusBadGateway,
+			body: "upstream connection closed before response headers\n",
+		},
+		{
+			name: "configured_status_mapping", channelType: constant.ChannelTypeTurboVideo, statusCode: http.StatusBadGateway,
+			body: `{"error":{"code":"QuotaWriteQPMExceeded","message":"please retry later"}}`, mapping: `{"502":{"code":"429"}}`,
+		},
+		{
+			name: "only_credential_values_redacted", channelType: constant.ChannelTypeBytePlusDance, statusCode: http.StatusBadRequest,
+			body:     `{"ResponseMetadata":{"Error":{"Code":"AuthenticationFailed","Message":"Check your Secret Access Key"}},"Authorization":"Bearer private-token","api_key":"private-key","URL":"https://example.com/image.png?signature=source-signature"}`,
+			wantBody: `{"ResponseMetadata":{"Error":{"Code":"AuthenticationFailed","Message":"Check your Secret Access Key"}},"Authorization":"***","api_key":"***","URL":"https://example.com/image.png?signature=source-signature"}`,
+		},
+		{
+			name: "escaped_credentials_preserve_json", channelType: constant.ChannelTypeBytePlusDance, statusCode: http.StatusBadRequest,
+			body:     `{"ResponseMetadata":{"Error":{"Code":"AuthenticationFailed","Message":"Authorization: \"Bearer private-token\" api_key=private-key"}},"password":null,"nested":{"api_key":"escaped-\"key"},"resource_id":9007199254740993}`,
+			wantBody: `{"ResponseMetadata":{"Error":{"Code":"AuthenticationFailed","Message":"Authorization: \"*** ***\" api_key=***"}},"password":null,"nested":{"api_key":"***"},"resource_id":9007199254740993}`,
+		},
+		{
+			name: "group_keeps_unified_contract", action: videoMaterialActionCreateGroup, channelType: constant.ChannelTypeBytePlusDance, statusCode: http.StatusForbidden,
+			body: `{"ResponseMetadata":{"RequestId":"upstream-group-error","Error":{"Code":"OperationDenied","Message":"Group creation is forbidden.","Data":{"reason":"private group detail"}}}}`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setupVideoAssetResolveTestDB(t)
+			logBuffer := captureUnifiedVideoMaterialTestLogs(t)
+			var creates atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				require.Equal(t, http.MethodPost, r.Method)
+				w.Header().Set("Content-Type", "application/json")
+				switch r.URL.Query().Get("Action") {
+				case "CreateAssetGroup":
+					if test.action != videoMaterialActionCreateGroup {
+						_, _ = w.Write([]byte(`{"Result":{"Id":"upstream-group"}}`))
+						return
+					}
+				case "DeleteAssetGroup":
+					_, _ = w.Write([]byte(`{"Result":{}}`))
+					return
+				}
+				creates.Add(1)
+				w.WriteHeader(test.statusCode)
+				_, _ = w.Write([]byte(test.body))
+			}))
+			t.Cleanup(server.Close)
+			aipTestClient(t, server)
+			channel := &model.Channel{Id: 9902, Type: test.channelType, Key: "video-key|material-access|material-secret",
+				Status: common.ChannelStatusEnabled, Name: "material-upstream-error-test", Group: "default", StatusCodeMapping: common.GetPointer(test.mapping)}
+			channel.SetSetting(relaydto.ChannelSettings{AssetBaseURL: server.URL, AssetRegion: "cn-beijing", AssetProjectName: "default"})
+			require.NoError(t, model.DB.Create(channel).Error)
 
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		require.Equal(t, http.MethodPost, r.Method)
-		require.Equal(t, "/api/v1/assets", r.URL.Path)
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			action, requestBody := videoMaterialActionCreateAsset, `{"Name":"reference","URL":"https://balance-probe.invalid/probe.jpg","AssetType":"Image"}`
+			if test.action != "" {
+				action, requestBody = test.action, `{"Name":"reference"}`
+			}
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action="+action+"&Version=2024-01-01", strings.NewReader(requestBody))
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Set("id", 7)
+			c.Set("token_id", 8)
+			common.SetContextKey(c, constant.ContextKeyUserQuota, 1)
+			common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+			common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+
+			UnifiedVideoMaterialVolcArk(c)
+
+			wantStatus := test.statusCode
+			if test.mapping != "" {
+				wantStatus = http.StatusTooManyRequests
+			}
+			assert.Equal(t, wantStatus, recorder.Code)
+			wantBody := test.wantBody
+			if wantBody == "" {
+				wantBody = test.body
+			}
+			if test.action == videoMaterialActionCreateGroup {
+				// 透传范围仅限素材创建与详情查询，其它 Action 保持原统一协议。
+				assert.Equal(t, c.GetString(common.RequestIdKey), gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String())
+				assert.Equal(t, "OperationDenied", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+				assert.NotContains(t, recorder.Body.String(), "private group detail")
+			} else {
+				assert.Equal(t, wantBody, recorder.Body.String())
+			}
+			assert.EqualValues(t, 1, creates.Load(), "本次素材创建失败不能因透传而重复发起写入")
+			assert.Equal(t, c.GetString(common.RequestIdKey), recorder.Header().Get(common.RequestIdKey))
+			assert.Contains(t, logBuffer.String(), "material_client_response")
+			assert.NotContains(t, recorder.Body.String(), "asset_create_failed")
+			if !gjson.Valid(test.body) {
+				assert.Equal(t, "text/plain; charset=utf-8", recorder.Header().Get("Content-Type"))
+			}
+		})
+	}
+}
+
+// WARNING: GetAsset 的 EOF 是临时连接错误，下一次查询必须复用已保存的上游 ID。
+func TestUnifiedVideoMaterialGetAssetEOFResumesSavedBinding(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	var queries, creates atomic.Int32
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("Action") != "GetAsset" {
+			creates.Add(1)
+			http.Error(w, "unexpected upstream write", http.StatusBadRequest)
+			return
+		}
+		var input struct {
+			ID string `json:"Id"`
+		}
+		require.NoError(t, common.DecodeJson(r.Body, &input))
+		assert.Equal(t, "asset-upstream-eof", input.ID)
+		if queries.Add(1) == 1 {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			require.NoError(t, err)
+			require.NoError(t, conn.Close())
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusBadGateway)
-		_, _ = w.Write([]byte(`{"ResponseMetadata":{"Region":"ap-southeast-1"},"error":{"code":"InternalError","message":"upstream asset service unavailable"}}`))
+		_, _ = w.Write([]byte(`{"Result":{"Id":"asset-upstream-eof","Status":"Active"}}`))
 	}))
 	t.Cleanup(server.Close)
-	setting, err := common.Marshal(relaydto.ChannelSettings{AssetBaseURL: server.URL})
-	require.NoError(t, err)
-	require.NoError(t, model.DB.Create(&model.Channel{
-		Id:      9902,
-		Type:    constant.ChannelTypeTurboVideo,
-		Key:     "upstream-key",
-		Status:  common.ChannelStatusEnabled,
-		Name:    "turbo-material-upstream-error-test",
-		Group:   "default",
-		Setting: common.GetPointer(string(setting)),
-	}).Error)
+	aipTestClient(t, server)
+	channel := &model.Channel{Id: 9903, Type: constant.ChannelTypeBytePlusDance, Key: "video-key|material-access|material-secret",
+		Status: common.ChannelStatusEnabled, Group: "default"}
+	channel.SetSetting(relaydto.ChannelSettings{AssetBaseURL: server.URL, AssetRegion: "cn-beijing", AssetProjectName: "default"})
+	require.NoError(t, model.DB.Create(channel).Error)
+	asset := &model.VideoAsset{PublicAssetID: "asset-public-eof", UserID: 7, TokenID: 8, ChannelID: channel.Id,
+		Provider: model.VideoAssetProviderBytePlusDance, Status: "pending", AssetType: "Image",
+		UpstreamAssetID: "asset-upstream-eof", UpstreamAssetURL: "asset://asset-upstream-eof"}
+	require.NoError(t, model.InsertVideoAsset(asset))
 
-	recorder := httptest.NewRecorder()
-	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(
-		http.MethodPost,
-		"/api/v3/?Action=CreateAsset&Version=2024-01-01",
-		strings.NewReader(`{"Name":"reference","URL":"https://example.com/reference.png"}`),
-	)
-	c.Request.Header.Set("Content-Type", "application/json")
-	c.Set(common.RequestIdKey, "req-structured-upstream-5xx")
-	c.Set("id", 7)
-	c.Set("token_id", 8)
-	common.SetContextKey(c, constant.ContextKeyUserQuota, 1)
-	common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
-	common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+	for attempt := range 2 {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=GetAsset&Version=2024-01-01", strings.NewReader(`{"Id":"asset-public-eof"}`))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Set("id", 7)
+		c.Set("token_id", 8)
+		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 
-	UnifiedVideoMaterialVolcArk(c)
+		UnifiedVideoMaterialVolcArk(c)
 
-	require.Equal(t, http.StatusBadGateway, recorder.Code)
-	assert.Equal(t, "req-structured-upstream-5xx", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.RequestId").String())
-	assert.Equal(t, "ap-southeast-1", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Region").String())
-	assert.Equal(t, "asset_create_failed", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
-	assert.Equal(t, "The asset could not be created. Check the request parameters and try again.", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
+		if attempt == 0 {
+			assert.Equal(t, http.StatusBadGateway, recorder.Code)
+			assert.Equal(t, "asset_get_failed", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
+			assert.Contains(t, gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String(), "EOF")
+			stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, asset.PublicAssetID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, "asset-upstream-eof", stored.UpstreamAssetID)
+			assert.Equal(t, "pending", stored.Status)
+		} else {
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, asset.PublicAssetID, gjson.GetBytes(recorder.Body.Bytes(), "Result.Id").String())
+			assert.Equal(t, "Active", gjson.GetBytes(recorder.Body.Bytes(), "Result.Status").String())
+		}
+	}
+	assert.EqualValues(t, 2, queries.Load())
+	assert.Zero(t, creates.Load())
 }
 
 func TestUnifiedVideoMaterialDeleteIsIdempotentAndReturnsEmptyResult(t *testing.T) {

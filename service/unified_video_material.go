@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -23,6 +24,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 	"gorm.io/gorm"
 )
 
@@ -56,6 +58,8 @@ type UnifiedVideoMaterialError struct {
 	AutomaticReupload bool
 	arkCode           string
 	arkParam          string
+	// 仅直接上游失败保留原报文；等待素材等平台状态错误不能借 Cause 透传并覆盖 429。
+	upstreamResponseBody []byte
 }
 
 func (e *UnifiedVideoMaterialError) Error() string {
@@ -125,7 +129,21 @@ func (e *UnifiedVideoMaterialError) HasStructuredUpstreamError() bool {
 		return false
 	}
 	code, message := VideoMaterialPublicErrorText(adapterErr.UpstreamCode, adapterErr.UpstreamMessage, "", "")
-	return !adapterErr.OutcomeUnknown && code != "" && message != ""
+	return code != "" && message != ""
+}
+
+// UpstreamResponse 返回真实上游失败报文，保留错误详情和上游请求 ID。
+// WARNING: 调用方仍使用平台请求 ID 响应头关联日志；真人认证接口不能使用原报文透传。
+func (e *UnifiedVideoMaterialError) UpstreamResponse() *VideoMaterialProxyResponse {
+	if e == nil || len(e.upstreamResponseBody) == 0 {
+		return nil
+	}
+	body := redactVideoMaterialErrorResponse(e.upstreamResponseBody)
+	contentType := "text/plain; charset=utf-8"
+	if gjson.ValidBytes(body) {
+		contentType = videoMaterialDefaultMediaType
+	}
+	return &VideoMaterialProxyResponse{StatusCode: e.StatusCode, ContentType: contentType, Body: body}
 }
 
 type UnifiedVideoAssetRecord struct {
@@ -2301,14 +2319,23 @@ func unifiedVideoMaterialUpstreamError(code, message string, err *videoMaterialA
 	if err != nil {
 		if err.NotFound && !err.OutcomeUnknown {
 			statusCode = http.StatusNotFound
-		} else if err.StatusCode >= http.StatusBadRequest && err.StatusCode < http.StatusInternalServerError {
+		} else if err.StatusCode >= http.StatusBadRequest && err.StatusCode <= 599 {
 			statusCode = err.StatusCode
 		}
-		if !err.OutcomeUnknown {
-			code, message = VideoMaterialPublicErrorText(err.UpstreamCode, err.UpstreamMessage, code, message)
+		// 写入结果是否确定只控制恢复策略，不应遮盖已收到的真实 5xx 错误。
+		code, message = VideoMaterialPublicErrorText(err.UpstreamCode, err.UpstreamMessage, code, message)
+		var requestErr *url.Error
+		if err.StatusCode == 0 && err.OutcomeUnknown && err.Cause != nil &&
+			(errors.As(err.Cause, &requestErr) || errors.Is(err.Cause, io.EOF) || errors.Is(err.Cause, io.ErrUnexpectedEOF)) {
+			// 没有上游响应可透传时，保留连接失败原因，不能伪装成上游业务拒绝。
+			message = redactVideoMaterialCredentials(err.Cause.Error())
 		}
 	}
-	return newUnifiedVideoMaterialError(code, message, statusCode, err)
+	materialErr := newUnifiedVideoMaterialError(code, message, statusCode, err)
+	if err != nil && err.StatusCode >= http.StatusBadRequest {
+		materialErr.upstreamResponseBody = append([]byte(nil), err.ResponseBody...)
+	}
+	return materialErr
 }
 
 func unifiedVideoMaterialCreateUpstreamError(err *videoMaterialAdapterError) *UnifiedVideoMaterialError {
