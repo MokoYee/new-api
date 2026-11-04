@@ -1231,7 +1231,7 @@ func logVideoAssetMaterialLog(ctx context.Context, source *model.VideoAsset, tar
 		suffix, path = ":poll-timeout:", "/api/v3/?Action=GetAsset"
 	}
 	// WARNING: request_id 仍是素材日志主键；同一请求可包含多个素材及操作，内部键必须保持唯一。
-	// 服务日志上下文保留原始请求 ID，页面展示时去掉内部后缀。
+	// 服务日志上下文保留原始请求 ID，管理接口将内部唯一键作为 log_id 单独返回。
 	logID := requestID + suffix + model.NormalizeVideoAssetID(source.PublicAssetID)
 	if action == "ReuploadAsset" && transferErr != nil && transferErr.StatusCode >= http.StatusInternalServerError {
 		// 同一视频请求内可能多次重试；每次真实失败需要独立主键，后续成功也不能覆盖失败审计。

@@ -17,6 +17,25 @@ import (
 
 const videoMaterialLogQueryTimeout = 3 * time.Second
 
+// videoMaterialLogResponse 将链路请求 ID 与日志唯一标识分开，避免内部重传后缀出现在请求 ID 中。
+type videoMaterialLogResponse struct {
+	*model.VideoMaterialLog
+	RequestID string `json:"request_id"`
+	LogID     string `json:"log_id"`
+}
+
+func newVideoMaterialLogResponse(entry *model.VideoMaterialLog) videoMaterialLogResponse {
+	requestID := entry.RequestID
+	switch entry.Action {
+	case "ReuploadAsset":
+		requestID, _, _ = strings.Cut(requestID, ":reupload:")
+	case "AssetPollTimeout":
+		requestID, _, _ = strings.Cut(requestID, ":poll-timeout:")
+	}
+	// WARNING: 同一请求可能有多个素材和多次失败，详情定位必须继续使用独立的日志主键。
+	return videoMaterialLogResponse{VideoMaterialLog: entry, RequestID: requestID, LogID: entry.RequestID}
+}
+
 func GetVideoMaterialLogs(c *gin.Context) {
 	pageInfo := common.GetPageQuery(c)
 	query, err := parseVideoMaterialLogQuery(c)
@@ -34,7 +53,11 @@ func GetVideoMaterialLogs(c *gin.Context) {
 		return
 	}
 	pageInfo.SetTotal(int(total))
-	pageInfo.SetItems(items)
+	responses := make([]videoMaterialLogResponse, 0, len(items))
+	for _, item := range items {
+		responses = append(responses, newVideoMaterialLogResponse(item))
+	}
+	pageInfo.SetItems(responses)
 	common.ApiSuccess(c, pageInfo)
 }
 
@@ -71,7 +94,7 @@ func GetVideoMaterialLog(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	common.ApiSuccess(c, entry)
+	common.ApiSuccess(c, newVideoMaterialLogResponse(entry))
 }
 
 func parseVideoMaterialLogQuery(c *gin.Context) (model.VideoMaterialLogQuery, error) {

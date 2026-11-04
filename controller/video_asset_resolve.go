@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -345,22 +346,32 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 // recordUnifiedVideoAssetReuploadFailureLog 将自动修复或跨渠道重传失败关联到当前任务请求。
 // 素材编排错误按本地错误返回，不经过通用渠道错误日志，因此在调用处补记。
 func recordUnifiedVideoAssetReuploadFailureLog(c *gin.Context, info *relaycommon.RelayInfo, channel *model.Channel, materialErr *service.UnifiedVideoMaterialError, sourceAssetTransfer bool) bool {
-	if !constant.ErrorLogEnabled || c == nil || c.Request == nil || info == nil || materialErr == nil || !materialErr.AutomaticReupload {
+	if !constant.ErrorLogEnabled || model.LOG_DB == nil || c == nil || c.Request == nil || info == nil || materialErr == nil || !materialErr.AutomaticReupload {
 		return false
 	}
 	if channel == nil {
 		channel = &model.Channel{Id: info.ChannelId, Name: common.GetContextKeyString(c, constant.ContextKeyChannelName)}
 	}
+	taskErr := service.TaskErrorWrapperLocal(materialErr, materialErr.Code, materialErr.StatusCode)
+	taskErr = publicVideoTaskAssetError(taskErr, info)
+	content, publicCode, err := taskSubmissionErrorLogContent(c, taskErr)
+	if err != nil {
+		logger.LogError(c, "encode video asset reupload usage error log: "+err.Error())
+		return false
+	}
 	other := model.NewLogOther()
 	other.SetPublic("request_path", c.Request.URL.Path)
 	other.SetPublic("error_type", "video_asset_reupload")
-	other.SetPublic("error_code", materialErr.Code)
+	other.SetPublic("error_code", publicCode)
 	other.SetPublic("status_code", materialErr.StatusCode)
+	// 使用日志正文对应客户端最终响应；原重传原因只供管理员关联素材日志排查。
+	other.SetAdmin("internal_code", materialErr.Code)
+	other.SetAdmin("reupload_error_message", common.MaskSensitiveInfo(materialErr.Message))
+	other.SetAdmin("local_error", true)
 	other.SetAdmin("automatic_reupload", true)
 	other.SetAdmin("source_asset_transfer", sourceAssetTransfer)
 	other.SetAdmin("channel_id", channel.Id)
 	other.SetAdmin("channel_name", channel.Name)
-	content := fmt.Sprintf("video asset automatic reupload failed: %s", common.MaskSensitiveInfo(materialErr.Message))
 	startedAt := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
 	if startedAt.IsZero() {
 		startedAt = time.Now()

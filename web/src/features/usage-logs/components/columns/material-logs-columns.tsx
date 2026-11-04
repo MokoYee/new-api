@@ -227,7 +227,8 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
       cell: function DetailsCell({ row }) {
         const [open, setOpen] = useState(false)
         const log = row.original
-        const requestId = log.request_id
+        // 同一主请求可对应多条重传日志，详情必须使用独立标识。
+        const logId = log.log_id || log.request_id
         const failed = log.outcome === 'failure'
         const errorMessage = log.error_message || log.error_code || t('Failed')
         return (
@@ -237,7 +238,7 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
                 type='button'
                 className='group flex max-w-[200px] items-center gap-1 text-left text-xs'
                 onClick={() => setOpen(true)}
-                disabled={!requestId}
+                disabled={!logId}
                 title={t('Click to view full error message')}
               >
                 <span className='truncate leading-snug text-red-600 group-hover:underline dark:text-red-400'>
@@ -251,15 +252,15 @@ export function useMaterialLogsColumns(): ColumnDef<MaterialLog>[] {
                 size='sm'
                 className='h-7 gap-1.5 px-2 text-xs'
                 onClick={() => setOpen(true)}
-                disabled={!requestId}
+                disabled={!logId}
               >
                 <Eye className='size-3.5' />
                 {t('View')}
               </Button>
             )}
-            {requestId && (
+            {logId && (
               <MaterialLogDetailsDialog
-                requestId={requestId}
+                requestId={logId}
                 open={open}
                 onOpenChange={setOpen}
               />

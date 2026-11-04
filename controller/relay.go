@@ -1419,11 +1419,8 @@ func normalizeTaskSubmitOutcome(c *gin.Context, result *relay.TaskSubmitResult, 
 
 const taskSubmissionContextKey = "task_submission"
 
-// recordTaskSubmissionErrorLog 补记提交阶段尚未记录的失败，覆盖素材前置处理和本地内部错误。
-func recordTaskSubmissionErrorLog(c *gin.Context, taskErr *taskdto.TaskError) {
-	if !constant.ErrorLogEnabled || model.LOG_DB == nil || taskErr == nil || taskErr.UsageErrorLogged {
-		return
-	}
+// taskSubmissionErrorLogContent 统一普通提交与素材重传的错误摘要，保持状态码和公开响应格式一致。
+func taskSubmissionErrorLogContent(c *gin.Context, taskErr *taskdto.TaskError) (content, publicCode string, err error) {
 	publicError := *taskErr
 	publicError.RequestID = c.GetString(common.RequestIdKey)
 	publicError.Data = nil
@@ -1443,13 +1440,25 @@ func recordTaskSubmissionErrorLog(c *gin.Context, taskErr *taskdto.TaskError) {
 		}
 	}
 	var response any = &publicError
-	publicCode := publicError.Code
+	publicCode = publicError.Code
 	if relayconstant.IsVolcArkVideoTaskCollectionPath(c.Request.URL.Path) {
 		_, arkResponse := volcArkTaskErrorResponse(&publicError)
 		publicCode = arkResponse.Error.Code
 		response = arkResponse
 	}
-	content, err := common.Marshal(response)
+	encoded, err := common.Marshal(response)
+	if err != nil {
+		return "", "", err
+	}
+	return fmt.Sprintf("status_code=%d, %s", taskErr.StatusCode, encoded), publicCode, nil
+}
+
+// recordTaskSubmissionErrorLog 补记提交阶段尚未记录的失败，覆盖素材前置处理和本地内部错误。
+func recordTaskSubmissionErrorLog(c *gin.Context, taskErr *taskdto.TaskError) {
+	if !constant.ErrorLogEnabled || model.LOG_DB == nil || taskErr == nil || taskErr.UsageErrorLogged {
+		return
+	}
+	content, publicCode, err := taskSubmissionErrorLogContent(c, taskErr)
 	if err != nil {
 		logger.LogError(c, "encode task submission error log: "+err.Error())
 		return
@@ -1477,7 +1486,7 @@ func recordTaskSubmissionErrorLog(c *gin.Context, taskErr *taskdto.TaskError) {
 		modelName = info.OriginModelName
 	}
 	model.RecordErrorLog(c, c.GetInt("id"), c.GetInt("channel_id"), modelName,
-		c.GetString("token_name"), fmt.Sprintf("status_code=%d, %s", taskErr.StatusCode, content), c.GetInt("token_id"),
+		c.GetString("token_name"), content, c.GetInt("token_id"),
 		useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), c.GetString("group"), other)
 	taskErr.UsageErrorLogged = true
 }

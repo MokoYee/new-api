@@ -452,6 +452,71 @@ func TestTaskSubmissionErrorsRecordUsageLogs(t *testing.T) {
 	}
 }
 
+// 素材重传的专用记录分支也必须使用标准状态码和公开响应，保证任务错误可统一统计。
+func TestVideoAssetReuploadUsageLogsMatchTaskResponse(t *testing.T) {
+	database := setupRelayErrorLogDB(t)
+	for _, tt := range []struct {
+		name, code, message string
+		status              int
+	}{
+		{"create rate limited", "QuotaWriteQPMExceeded", "Create asset rate limit exceeded, please retry later.", http.StatusTooManyRequests},
+		{"asset waiting", "asset_repair_in_progress", "The asset is still being restored. Please retry the video task later.", http.StatusTooManyRequests},
+		{"asset rejected", "InvalidParameter", "source media unavailable", http.StatusBadRequest},
+		{"storage failed", "asset_binding_state_save_failed", "private database write failed", http.StatusInternalServerError},
+	} {
+		for _, path := range []string{relayconstant.OfficialVideoTaskPath, relayconstant.VolcArkVideoTaskPath} {
+			t.Run(tt.name+path, func(t *testing.T) {
+				recorder := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(recorder)
+				ctx.Request = httptest.NewRequest(http.MethodPost, path, nil)
+				requestID := t.Name()
+				ctx.Set(common.RequestIdKey, requestID)
+				ctx.Set(taskSubmissionContextKey, true)
+				ctx.Set("id", 7)
+				ctx.Set("username", "log-owner")
+				ctx.Set("token_id", 11)
+				ctx.Set("token_name", "test-token")
+				ctx.Set("group", "default")
+				info := &relaycommon.RelayInfo{OriginModelName: "seedance-test"}
+				materialErr := &service.UnifiedVideoMaterialError{
+					Code: tt.code, Message: tt.message, StatusCode: tt.status, AutomaticReupload: true,
+				}
+				taskErr := service.TaskErrorWrapperLocal(materialErr, materialErr.Code, materialErr.StatusCode)
+				taskErr.UsageErrorLogged = recordUnifiedVideoAssetReuploadFailureLog(ctx, info,
+					&model.Channel{Id: 101, Name: "target-channel"}, materialErr, true)
+				require.True(t, taskErr.UsageErrorLogged)
+
+				// 专用分支已记录时，最终响应出口仍只能保留一条同格式的使用错误日志。
+				respondTaskError(ctx, taskErr)
+				recordTaskSubmissionErrorLog(ctx, taskErr)
+				var entries []model.Log
+				require.NoError(t, database.Where("request_id = ?", requestID).Find(&entries).Error)
+				require.Len(t, entries, 1)
+				entry := entries[0]
+				prefix, body, found := strings.Cut(entry.Content, ", ")
+				require.True(t, found, "重传失败必须使用 status_code=xxx, JSON 的标准格式")
+				assert.Equal(t, fmt.Sprintf("status_code=%d", tt.status), prefix)
+				assert.Equal(t, tt.status, recorder.Code)
+				assert.JSONEq(t, recorder.Body.String(), body)
+				assert.Equal(t, 101, entry.ChannelId)
+				assert.Equal(t, "seedance-test", entry.ModelName)
+				assert.Equal(t, model.LogTypeError, entry.Type)
+				assert.Zero(t, entry.Quota)
+				assert.Equal(t, "video_asset_reupload", gjson.Get(entry.Other, "error_type").String())
+				assert.EqualValues(t, tt.status, gjson.Get(entry.Other, "status_code").Int())
+				assert.Equal(t, tt.code, gjson.Get(entry.Other, "admin_info.internal_code").String())
+				assert.Equal(t, tt.message, gjson.Get(entry.Other, "admin_info.reupload_error_message").String())
+				if tt.status == http.StatusTooManyRequests && tt.code == "QuotaWriteQPMExceeded" {
+					assert.Contains(t, body, "No upstream capacity is currently available")
+				}
+				if tt.status >= http.StatusInternalServerError {
+					assert.NotContains(t, body, "private database")
+				}
+			})
+		}
+	}
+}
+
 // 真实控制器的素材前置校验提前退出也必须记录，不能依赖已进入上游提交循环。
 func TestRelayTaskPreflightFailureRecordsUsageLog(t *testing.T) {
 	database := setupRelayErrorLogDB(t)

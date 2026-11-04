@@ -97,6 +97,55 @@ func TestGetVideoMaterialLogsRejectsInvalidFilters(t *testing.T) {
 	}
 }
 
+func TestVideoMaterialLogsExposeMainRequestIDAndKeepDistinctDetails(t *testing.T) {
+	setupVideoMaterialLogControllerTest(t)
+	gin.SetMode(gin.TestMode)
+	const requestID = "202611040753258010021578268d9d6U5hDdec8"
+	entries := []*model.VideoMaterialLog{
+		{RequestID: requestID, Action: "CreateAsset"},
+		{RequestID: requestID + ":reupload:asset-one", Action: "ReuploadAsset"},
+		{RequestID: requestID + ":reupload:asset-one:djrrkgwlohb5", Action: "ReuploadAsset", ErrorCode: "InternalError"},
+		{RequestID: requestID + ":reupload:asset-two:another-retry", Action: "ReuploadAsset", ErrorCode: "ServiceUnavailable"},
+		{RequestID: requestID + ":poll-timeout:asset-one", Action: "AssetPollTimeout"},
+	}
+	for _, entry := range entries {
+		entry.CreatedAt = 100
+		entry.Username = "alice"
+		entry.Mode = model.VideoMaterialLogModeUnified
+		entry.Outcome = model.VideoMaterialLogOutcomeSuccess
+		require.NoError(t, model.InsertVideoMaterialLog(context.Background(), entry))
+	}
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodGet, "/api/video-material-log/?request_id="+requestID, nil)
+	GetVideoMaterialLogs(c)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	items := gjson.Get(recorder.Body.String(), "data.items").Array()
+	require.Len(t, items, len(entries))
+	logIDs := make([]string, 0, len(items))
+	for _, item := range items {
+		assert.Equal(t, requestID, item.Get("request_id").String())
+		logIDs = append(logIDs, item.Get("log_id").String())
+	}
+	for _, entry := range entries {
+		assert.Contains(t, logIDs, entry.RequestID)
+
+		// 同一主请求下的每次重传仍能精确查看，不能误读其它素材或其它重试的详情。
+		recorder = httptest.NewRecorder()
+		c, _ = gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodGet, "/api/video-material-log/"+entry.RequestID, nil)
+		c.Params = gin.Params{{Key: "request_id", Value: entry.RequestID}}
+		GetVideoMaterialLog(c)
+		require.Equal(t, http.StatusOK, recorder.Code)
+		detail := gjson.Get(recorder.Body.String(), "data")
+		assert.Equal(t, requestID, detail.Get("request_id").String())
+		assert.Equal(t, entry.RequestID, detail.Get("log_id").String())
+		assert.Equal(t, entry.Action, detail.Get("action").String())
+		assert.Equal(t, entry.ErrorCode, detail.Get("error_code").String())
+	}
+}
+
 func TestGetVideoMaterialLogReturnsNotFound(t *testing.T) {
 	setupVideoMaterialLogControllerTest(t)
 	gin.SetMode(gin.TestMode)

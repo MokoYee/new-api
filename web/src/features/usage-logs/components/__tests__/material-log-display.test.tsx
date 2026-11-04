@@ -74,8 +74,13 @@ function MaterialLogFixture(props: { log: MaterialLog }) {
   )
 }
 
-function renderMaterialLog(id = requestId, action = 'ReuploadAsset') {
+function renderMaterialLog(
+  id = requestId,
+  action = 'ReuploadAsset',
+  logId?: string
+) {
   const log: MaterialLog = {
+    ...(logId ? { log_id: logId } : {}),
     request_id: id,
     created_at: 1,
     user_id: 1,
@@ -128,15 +133,28 @@ afterEach(() => {
 })
 
 it.each([
-  { action: 'ReuploadAsset', suffix: ':reupload:asset-one' },
-  { action: 'AssetPollTimeout', suffix: ':poll-timeout:asset-one' },
+  { action: 'ReuploadAsset', suffix: ':reupload:asset-one', separateId: false },
+  {
+    action: 'ReuploadAsset',
+    suffix: ':reupload:asset-one:djrrkgwlohb5',
+    separateId: true,
+  },
+  {
+    action: 'AssetPollTimeout',
+    suffix: ':poll-timeout:asset-one',
+    separateId: true,
+  },
 ])(
   'shows the original request ID for $action while querying the unique log',
-  async ({ action, suffix }) => {
+  async ({ action, suffix, separateId }) => {
     const user = userEvent.setup()
     const writeText = vi.spyOn(navigator.clipboard, 'writeText')
     const logId = requestId + suffix
-    const get = renderMaterialLog(logId, action)
+    const get = renderMaterialLog(
+      separateId ? requestId : logId,
+      action,
+      separateId ? logId : undefined
+    )
 
     const badge = await screen.findByText(requestId)
     await user.click(badge)

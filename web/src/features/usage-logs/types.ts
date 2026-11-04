@@ -509,6 +509,8 @@ export type MaterialLogOutcome = 'success' | 'failure'
 
 export interface MaterialLog {
   request_id: string
+  /** 日志详情的唯一标识；旧版本接口未提供时回退到 request_id。 */
+  log_id?: string
   created_at: number
   user_id: number
   username?: string
