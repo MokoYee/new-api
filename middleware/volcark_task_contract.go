@@ -2,11 +2,13 @@ package middleware
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
@@ -59,7 +61,17 @@ func (writer *taskContractResponseWriter) Flush() {
 	writer.WriteHeaderNow()
 }
 
-// VolcArkTaskContract 保证路由上任意中间件和控制器错误都遵循火山方舟错误信封。
+const taskGatewayErrorContextKey = "task_gateway_error"
+
+// RespondTaskGatewayError 让业务控制器内的本站定价、额度检查与文本接口使用同一平台错误协议。
+func RespondTaskGatewayError(c *gin.Context, taskErr *dto.TaskError) {
+	c.Set(taskGatewayErrorContextKey, true)
+	message := common.MessageWithRequestId(taskErr.Message, c.GetString(common.RequestIdKey))
+	apiErr := types.NewErrorWithStatusCode(errors.New(message), types.ErrorCode(taskErr.Code), taskErr.StatusCode)
+	c.JSON(taskErr.StatusCode, gin.H{"error": apiErr.ToOpenAIError()})
+}
+
+// VolcArkTaskContract 转换业务错误；系统前置中间件须先执行，控制器内的平台检查显式绕过转换。
 func VolcArkTaskContract() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		originalWriter := c.Writer
@@ -72,7 +84,7 @@ func VolcArkTaskContract() gin.HandlerFunc {
 
 		statusCode := capture.Status()
 		body := capture.body.Bytes()
-		if statusCode >= http.StatusBadRequest && !isStrictVolcArkTaskError(statusCode, body) {
+		if statusCode >= http.StatusBadRequest && !c.GetBool(taskGatewayErrorContextKey) && !isStrictVolcArkTaskError(statusCode, body) {
 			body = normalizeVolcArkTaskMiddlewareError(statusCode, body)
 		}
 		originalWriter.Header().Del("Content-Length")

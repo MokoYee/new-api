@@ -85,6 +85,7 @@ func TestRelayTaskSubmitMapsBeforeValidateWhenOriginSet(t *testing.T) {
 	_, taskErr := RelayTaskSubmit(c, info)
 	require.NotNil(t, taskErr)
 	assert.Equal(t, "model_price_error", taskErr.Code)
+	assert.True(t, taskErr.IsGatewayError(), "真实定价失败须保留可信的平台来源标记")
 	assert.Equal(t, "alias-model", info.OriginModelName)
 	assert.Equal(t, "declared-model", info.UpstreamModelName)
 	assert.True(t, info.IsModelMapped)
@@ -489,6 +490,7 @@ func TestTaskRetryReservesBeforeUpstream(t *testing.T) {
 				require.NotNil(t, taskErr)
 				assert.Equal(t, tc.wantError, taskErr.Code)
 				assert.True(t, taskErr.LocalError)
+				assert.True(t, taskErr.IsGatewayError(), "补扣失败及额度溢出须走系统错误出口")
 				assert.Nil(t, result)
 				assert.Zero(t, requests.Load())
 			} else {

@@ -13,11 +13,18 @@ type TaskError struct {
 	RequestID string `json:"request_id,omitempty"`
 	// UsageErrorLogged 仅在本次失败已调用使用日志记录后置位，防止最终提交出口重复记录。
 	UsageErrorLogged bool `json:"-"`
+	// GatewayError 仅由本站定价、预扣入口设置，不能根据上游返回的同名错误码推断。
+	GatewayError bool `json:"-"`
 	// ArkParam 仅供严格 Ark 任务错误响应使用，不进入普通任务错误 JSON。
 	ArkParam   string `json:"-"`
 	StatusCode int    `json:"-"`
 	LocalError bool   `json:"-"`
 	Error      error  `json:"-"`
+}
+
+// IsGatewayError 根据可信来源标记识别平台前置错误，避免上游同名错误码绕过业务协议及日志。
+func (e *TaskError) IsGatewayError() bool {
+	return e != nil && e.GatewayError
 }
 
 type TaskData interface {

@@ -61,9 +61,10 @@ func SetVideoRouter(router *gin.Engine) {
 	volcArkVideoRouter := router.Group("/ark/api/v3")
 	volcArkVideoRouter.Use(middleware.RouteTag("relay"))
 	volcArkVideoRouter.Use(middleware.VideoProxyLog("task"))
-	volcArkVideoRouter.Use(middleware.VolcArkTaskContract())
 	volcArkVideoRouter.Use(middleware.SystemPerformanceCheck())
 	volcArkVideoRouter.Use(middleware.TokenAuth(), middleware.Distribute())
+	// 系统鉴权、分组和选路错误优先返回平台协议，只有通过前置检查才进入 Ark 业务协议。
+	volcArkVideoRouter.Use(middleware.VolcArkTaskContract())
 	{
 		volcArkVideoRouter.POST("/contents/generations/tasks", controller.RelayTask)
 		volcArkVideoRouter.GET("/contents/generations/tasks/:task_id", controller.RelayTaskFetch)
@@ -72,9 +73,9 @@ func SetVideoRouter(router *gin.Engine) {
 	volcArkVideoDeleteRouter := router.Group("/ark/api/v3")
 	volcArkVideoDeleteRouter.Use(middleware.RouteTag("relay"))
 	volcArkVideoDeleteRouter.Use(middleware.VideoProxyLog("task"))
-	volcArkVideoDeleteRouter.Use(middleware.VolcArkTaskContract())
 	volcArkVideoDeleteRouter.Use(middleware.SystemPerformanceCheck())
 	volcArkVideoDeleteRouter.Use(middleware.TokenAuth())
+	volcArkVideoDeleteRouter.Use(middleware.VolcArkTaskContract())
 	{
 		volcArkVideoDeleteRouter.DELETE("/contents/generations/tasks/:task_id", controller.DeleteVolcArkVideoTask)
 	}

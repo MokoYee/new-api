@@ -7,10 +7,75 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
+	appI18n "github.com/QuantumNous/new-api/i18n"
+	"github.com/QuantumNous/new-api/middleware"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
+
+// 使用实际注册路由验证平台前置错误优先，避免只在测试中调整中间件顺序。
+func TestVideoTaskPreflightErrorsMatchTextRoutes(t *testing.T) {
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	t.Cleanup(func() { model.DB, model.LOG_DB = previousDB, previousLogDB })
+	setupRelayRouterTestDB(t)
+	require.NoError(t, appI18n.Init())
+	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Log{}))
+	user := model.User{Username: "gateway-user", Group: "default", Status: common.UserStatusEnabled, Role: common.RoleCommonUser}
+	require.NoError(t, model.DB.Create(&user).Error)
+	engine := gin.New()
+	engine.Use(middleware.RequestId())
+	SetRelayRouter(engine)
+	SetVideoRouter(engine)
+	previousMemoryCache := common.MemoryCacheEnabled
+	previousErrorLogEnabled := constant.ErrorLogEnabled
+	common.MemoryCacheEnabled = false
+	constant.ErrorLogEnabled = true
+	t.Cleanup(func() {
+		common.MemoryCacheEnabled = previousMemoryCache
+		constant.ErrorLogEnabled = previousErrorLogEnabled
+	})
+	tokens := []model.Token{
+		{UserId: user.Id, Key: "gatewaydefaultkey", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true, Group: "default"},
+		{UserId: user.Id, Key: "gatewayforbiddenkey", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true, Group: "unavailable-group"},
+	}
+	require.NoError(t, model.DB.Create(&tokens).Error)
+	for _, tt := range []struct {
+		name, key, message, code string
+		status                   int
+	}{
+		{"model unavailable", tokens[0].Key, "default", "model_not_found", http.StatusServiceUnavailable},
+		{"group forbidden", tokens[1].Key, "unavailable-group", "", http.StatusForbidden},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var textMessage string
+			for _, path := range []string{"/v1/chat/completions", "/api/v3/contents/generations/tasks", "/ark/api/v3/contents/generations/tasks"} {
+				response := performSecurityJSONRequest(engine, tt.key, http.MethodPost, path,
+					`{"model":"doubao-seedance-2-0-mini","content":[{"type":"text","text":"test"}]}`)
+				require.Equal(t, tt.status, response.Code, response.Body.String())
+				errorBody := gjson.ParseBytes(response.Body.Bytes()).Get("error")
+				message := errorBody.Get("message").String()
+				assert.Equal(t, tt.code, errorBody.Get("code").String())
+				assert.Contains(t, message, tt.message)
+				assert.NotContains(t, message, "SQL logic error", "夹具必须命中真实无渠道分支")
+				assert.NotEmpty(t, response.Header().Get(common.RequestIdKey))
+				assert.Contains(t, message, response.Header().Get(common.RequestIdKey))
+				message, _, _ = strings.Cut(message, " (request id:")
+				if textMessage == "" {
+					textMessage = message
+				} else {
+					assert.Equal(t, textMessage, message, "配置原因须与文本接口一致")
+				}
+			}
+		})
+	}
+	var count int64
+	require.NoError(t, model.LOG_DB.Model(&model.Log{}).Count(&count).Error)
+	assert.Zero(t, count, "系统前置拒绝沿用文本接口策略，不写使用错误日志")
+}
 
 func TestOfficialVideoTaskFetchRouteIsRegistered(t *testing.T) {
 	gin.SetMode(gin.TestMode)

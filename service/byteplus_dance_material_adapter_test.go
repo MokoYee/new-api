@@ -155,23 +155,20 @@ func TestBytePlusVisualValidationUsesOfficialArkActions(t *testing.T) {
 	ctx := WithUnifiedVideoMaterialUpstreamLogging(context.Background(), "VisualValidation")
 
 	session, adapterErr := adapter.CreateVisualValidationSession(ctx, channel, videoMaterialVisualValidationInput{
-		CallbackURL: "https://www.example.com/callback", ProjectName: "production",
+		CallbackURL: "https://www.example.com/callback", ProjectName: "default",
 	})
 	require.Nil(t, adapterErr)
 	require.NotNil(t, session)
 	assert.Equal(t, bytedToken, session.BytedToken)
 	assert.Equal(t, "https://www.example.com/callback", session.CallbackURL)
 
-	groupID, adapterErr := adapter.GetVisualValidationResult(ctx, channel, bytedToken, "production")
+	groupID, adapterErr := adapter.GetVisualValidationResult(ctx, channel, bytedToken, "")
 	require.Nil(t, adapterErr)
 	assert.Empty(t, groupID)
-	groupID, adapterErr = adapter.GetVisualValidationResult(ctx, channel, bytedToken, "production")
+	groupID, adapterErr = adapter.GetVisualValidationResult(ctx, channel, bytedToken, "client-project")
 	require.Nil(t, adapterErr)
 	assert.Equal(t, "group-upstream-liveness", groupID)
 
-	_, adapterErr = adapter.GetVisualValidationResult(ctx, channel, bytedToken, "other-project")
-	require.NotNil(t, adapterErr)
-	assert.Equal(t, http.StatusBadRequest, adapterErr.StatusCode)
 	assert.EqualValues(t, 2, resultCalls.Load())
 
 	_, adapterErr = adapter.GetVisualValidationResult(ctx, channel, bytedToken, "production")

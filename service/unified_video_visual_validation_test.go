@@ -32,11 +32,95 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// Ark 客户端项目只用于本站隔离；创建和查询上游使用渠道项目，且不能跨 Token 或项目读取会话。
+func TestUnifiedVideoVisualValidationUsesArkChannelProject(t *testing.T) {
+	for _, clientProject := range []string{"", "default", "client-project"} {
+		t.Run("project="+clientProject, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			require.NoError(t, model.DB.AutoMigrate(&model.VideoVisualValidationSession{}, &model.VisualValidationWhitelistUser{}))
+			var createCalls, resultCalls atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request struct {
+					ProjectName string `json:"ProjectName"`
+					BytedToken  string `json:"BytedToken"`
+				}
+				require.NoError(t, common.DecodeJson(r.Body, &request))
+				assert.Equal(t, "YY2026103001", request.ProjectName)
+				switch r.URL.Query().Get("Action") {
+				case "CreateVisualValidateSession":
+					createCalls.Add(1)
+					writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"BytedToken":"vvs-project-session","H5Link":"https://ark.example.com/h5?pl=project-signature"}}`)
+				case "GetVisualValidateResult":
+					resultCalls.Add(1)
+					assert.Equal(t, "vvs-project-session", request.BytedToken)
+					writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"ResponseMetadata":{},"Result":{"GroupId":"upstream-liveness-group"}}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			useSeedanceBearerMaterialTestClient(t, server)
+			channel := &model.Channel{
+				Id: 312, Type: constant.ChannelTypeBytePlusDance, Name: "visual-project-channel", Key: "video-key|material-access|material-secret",
+				Status: common.ChannelStatusEnabled, Group: "default", BaseURL: common.GetPointer(server.URL),
+			}
+			channel.SetSetting(relaydto.ChannelSettings{AssetBaseURL: server.URL, AssetRegion: "cn-beijing", AssetProjectName: "YY2026103001"})
+			require.NoError(t, model.DB.Create(channel).Error)
+			created, materialErr := CreateUnifiedVideoVisualValidationSession(newUnifiedVideoMaterialTestContext(t, 820394, "default"), dto.VolcArkCreateVisualValidateSessionRequest{
+				CallbackURL: "https://example.com/verification/callback", ProjectName: clientProject,
+			})
+			require.Nil(t, materialErr)
+			require.NotNil(t, created)
+			assert.Equal(t, "vvs-project-session", created.BytedToken)
+			assert.Equal(t, "https://example.com/verification/callback", created.CallbackURL)
+			session, found, err := model.GetVideoVisualValidationSession(820394, created.BytedToken)
+			require.NoError(t, err)
+			require.True(t, found)
+			publicProject := clientProject
+			if publicProject == "" {
+				publicProject = "default"
+			}
+			assert.Equal(t, publicProject, session.ProjectName)
+			for _, forbidden := range []struct {
+				tokenID int
+				project string
+			}{{820395, clientProject}, {820394, "other-client-project"}} {
+				result, denied := GetUnifiedVideoVisualValidationResult(newUnifiedVideoMaterialTestContext(t, forbidden.tokenID, "default"), dto.VolcArkGetVisualValidateResultRequest{
+					BytedToken: created.BytedToken, ProjectName: forbidden.project,
+				})
+				assert.Nil(t, result)
+				require.NotNil(t, denied)
+				assert.Equal(t, http.StatusNotFound, denied.StatusCode)
+			}
+			assert.Zero(t, resultCalls.Load(), "越权请求不能查询上游")
+			request := dto.VolcArkGetVisualValidateResultRequest{BytedToken: created.BytedToken, ProjectName: clientProject}
+			result, materialErr := GetUnifiedVideoVisualValidationResult(newUnifiedVideoMaterialTestContext(t, 820394, "default"), request)
+			require.Nil(t, materialErr)
+			require.NotNil(t, result)
+			assert.NotEqual(t, "upstream-liveness-group", result.GroupID)
+			group, found, err := model.GetVideoAssetGroupByTokenAndPublicID(820394, result.GroupID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Equal(t, publicProject, group.ProjectName)
+			assert.Equal(t, channel.Id, group.ChannelID)
+			assert.Equal(t, "upstream-liveness-group", group.UpstreamGroupID)
+			replayed, materialErr := GetUnifiedVideoVisualValidationResult(newUnifiedVideoMaterialTestContext(t, 820394, "default"), request)
+			require.Nil(t, materialErr)
+			require.NotNil(t, replayed)
+			assert.Equal(t, result.GroupID, replayed.GroupID)
+			assert.EqualValues(t, 1, createCalls.Load())
+			assert.EqualValues(t, 1, resultCalls.Load())
+		})
+	}
+}
 
 func TestResolveVisualValidationTargetURLDecryptsPLAndPreservesAllParameters(t *testing.T) {
 	key, err := base64.StdEncoding.DecodeString(visualValidationKYCKeyBase64)

@@ -287,7 +287,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 	preconfiguredRatios := info.PriceData.OtherRatios()
 	priceData, err := taskPriceDataPerCall(c, info, adaptor, modelName)
 	if err != nil {
-		return nil, service.TaskErrorWrapper(err, "model_price_error", http.StatusBadRequest)
+		return nil, service.TaskErrorWrapperGateway(err, string(kittypes.ErrorCodeModelPriceError), http.StatusBadRequest)
 	}
 	info.PriceData = priceData
 
@@ -328,10 +328,10 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (*TaskSubmitRe
 		}
 	} else if info.Billing != nil && !info.PriceData.FreeModel {
 		if info.QuotaClamp != nil {
-			return nil, service.TaskErrorWrapperLocal(info.QuotaClamp, string(kittypes.ErrorCodeModelPriceError), http.StatusBadRequest)
+			return nil, service.TaskErrorWrapperGateway(info.QuotaClamp, string(kittypes.ErrorCodeModelPriceError), http.StatusBadRequest)
 		}
 		if reserveErr := info.Billing.Reserve(info.PriceData.Quota); reserveErr != nil {
-			return nil, service.TaskErrorWrapperLocal(errors.New("insufficient quota for adjusted task cost"), string(kittypes.ErrorCodeInsufficientUserQuota), http.StatusForbidden)
+			return nil, service.TaskErrorWrapperGateway(errors.New("insufficient quota for adjusted task cost"), string(kittypes.ErrorCodeInsufficientUserQuota), http.StatusForbidden)
 		}
 	}
 

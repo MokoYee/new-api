@@ -377,6 +377,14 @@ func TaskErrorWrapperLocal(err error, code string, statusCode int) *taskdto.Task
 	return openaiErr
 }
 
+// TaskErrorWrapperGateway 标记本站定价、预扣错误，阻止业务协议转换、渠道重试和使用错误日志。
+// WARNING: 仅用于平台前置检查，上游业务报错和素材重传失败不得调用。
+func TaskErrorWrapperGateway(err error, code string, statusCode int) *taskdto.TaskError {
+	taskErr := TaskErrorWrapperLocal(err, code, statusCode)
+	taskErr.GatewayError = true
+	return taskErr
+}
+
 func TaskErrorWrapper(err error, code string, statusCode int) *taskdto.TaskError {
 	text := err.Error()
 	lowerText := strings.ToLower(text)
@@ -405,12 +413,7 @@ func TaskErrorFromAPIError(apiErr *types.NewAPIError) *taskdto.TaskError {
 	if apiErr == nil {
 		return nil
 	}
-	return &taskdto.TaskError{
-		Code:       string(apiErr.GetErrorCode()),
-		Message:    apiErr.Err.Error(),
-		StatusCode: apiErr.StatusCode,
-		Error:      apiErr.Err,
-	}
+	return TaskErrorWrapperGateway(apiErr.Err, string(apiErr.GetErrorCode()), apiErr.StatusCode)
 }
 
 // parseGeneralErrorResponse accepts the regular JSON error shape and the SSE

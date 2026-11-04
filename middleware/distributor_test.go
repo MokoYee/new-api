@@ -147,14 +147,19 @@ func TestOfficialVideoFetchModelLimitDoesNotRevealTaskOwnership(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, recorder.Code, "当前 Token 的任务仍必须执行模型权限校验")
 }
 
-func TestDistributeReturnsVolcArkModelNotFoundWithoutMaskingChannelOutage(t *testing.T) {
+func TestDistributePreservesGatewayModelErrorsBeforeVolcArkContract(t *testing.T) {
 	require.NoError(t, appI18n.Init())
 	originalDB := model.DB
 	originalMemoryCacheEnabled := common.MemoryCacheEnabled
 	originalMainDatabaseType := common.MainDatabaseType()
-	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
-	require.NoError(t, err)
+	originalLogDatabaseType := common.LogDatabaseType()
+	originalMaster, originalSQLitePath := common.IsMasterNode, common.SQLitePath
+	// 经启动入口初始化保留列名，仅使用内存 SQLite，不执行完整迁移。
+	common.IsMasterNode, common.SQLitePath = false, ":memory:"
+	t.Setenv("SQL_DSN", "local")
+	t.Setenv("LOG_SQL_DSN", "")
+	require.NoError(t, model.InitDB())
+	db := model.DB
 	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Ability{}))
 	model.DB = db
 	common.MemoryCacheEnabled = false
@@ -162,7 +167,8 @@ func TestDistributeReturnsVolcArkModelNotFoundWithoutMaskingChannelOutage(t *tes
 	t.Cleanup(func() {
 		model.DB = originalDB
 		common.MemoryCacheEnabled = originalMemoryCacheEnabled
-		common.SetMainDatabaseType(originalMainDatabaseType)
+		common.SetDatabaseTypes(originalMainDatabaseType, originalLogDatabaseType)
+		common.IsMasterNode, common.SQLitePath = originalMaster, originalSQLitePath
 		sqlDB, dbErr := db.DB()
 		if dbErr == nil {
 			_ = sqlDB.Close()
@@ -171,47 +177,45 @@ func TestDistributeReturnsVolcArkModelNotFoundWithoutMaskingChannelOutage(t *tes
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
-	router.Use(VolcArkTaskContract())
-	router.POST(relayconstant.VolcArkVideoTaskPath, func(c *gin.Context) {
+	router.Use(func(c *gin.Context) {
 		c.Set(common.RequestIdKey, "request-ark-invalid-model")
 		common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
 		common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
 		c.Next()
-	}, Distribute(), func(c *gin.Context) {
+	})
+	router.POST(relayconstant.VolcArkVideoTaskPath, Distribute(), VolcArkTaskContract(), func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+	router.POST("/v1/chat/completions", Distribute(), func(c *gin.Context) {
 		c.Status(http.StatusNoContent)
 	})
 
-	invalidRequest := httptest.NewRequest(http.MethodPost, relayconstant.VolcArkVideoTaskPath, strings.NewReader(`{"model":"doubao-seedance-model-does-not-exist"}`))
-	invalidRequest.Header.Set("Content-Type", "application/json")
-	invalidRecorder := httptest.NewRecorder()
-	router.ServeHTTP(invalidRecorder, invalidRequest)
-	require.Equal(t, http.StatusBadRequest, invalidRecorder.Code)
-	require.JSONEq(t, `{
-		"error":{
-			"code":"InvalidEndpointOrModel.NotFound",
-			"message":"The model or endpoint doubao-seedance-model-does-not-exist does not exist or you do not have access to it. (request id: request-ark-invalid-model)",
-			"param":"",
-			"type":"BadRequest"
-		}
-	}`, invalidRecorder.Body.String())
-
 	priority := int64(0)
-	require.NoError(t, db.Create(&model.Ability{
-		Group: "default", Model: "doubao-seedance-model-does-not-exist", ChannelId: 7001,
-		Enabled: false, Priority: &priority,
-	}).Error)
-	unavailableRequest := httptest.NewRequest(http.MethodPost, relayconstant.VolcArkVideoTaskPath, strings.NewReader(`{"model":"doubao-seedance-model-does-not-exist"}`))
-	unavailableRequest.Header.Set("Content-Type", "application/json")
-	unavailableRecorder := httptest.NewRecorder()
-	router.ServeHTTP(unavailableRecorder, unavailableRequest)
-	require.Equal(t, http.StatusServiceUnavailable, unavailableRecorder.Code)
-	require.JSONEq(t, `{
-		"error":{
-			"code":"InternalServiceError",
-			"message":"The service encountered an internal error.",
-			"type":"InternalServerError"
+	for _, disabledChannel := range []bool{false, true} {
+		if disabledChannel {
+			require.NoError(t, db.Create(&model.Ability{
+				Group: "default", Model: "doubao-seedance-model-does-not-exist", ChannelId: 7001,
+				Enabled: false, Priority: &priority,
+			}).Error)
 		}
-	}`, unavailableRecorder.Body.String())
+		var textResponse string
+		for _, path := range []string{"/v1/chat/completions", relayconstant.VolcArkVideoTaskPath} {
+			request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"model":"doubao-seedance-model-does-not-exist"}`))
+			request.Header.Set("Content-Type", "application/json")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+			assert.Contains(t, recorder.Body.String(), `"code":"model_not_found"`)
+			assert.Contains(t, recorder.Body.String(), "doubao-seedance-model-does-not-exist")
+			assert.Contains(t, recorder.Body.String(), "default")
+			assert.Contains(t, recorder.Body.String(), "request-ark-invalid-model")
+			if textResponse == "" {
+				textResponse = recorder.Body.String()
+			} else {
+				assert.JSONEq(t, textResponse, recorder.Body.String(), "视频系统前置错误须与文本接口一致")
+			}
+		}
+	}
 }
 
 func TestSharedEndpointRebindsToSelectedType61Plugin(t *testing.T) {

@@ -1455,7 +1455,7 @@ func taskSubmissionErrorLogContent(c *gin.Context, taskErr *taskdto.TaskError) (
 
 // recordTaskSubmissionErrorLog 补记提交阶段尚未记录的失败，覆盖素材前置处理和本地内部错误。
 func recordTaskSubmissionErrorLog(c *gin.Context, taskErr *taskdto.TaskError) {
-	if !constant.ErrorLogEnabled || model.LOG_DB == nil || taskErr == nil || taskErr.UsageErrorLogged {
+	if !constant.ErrorLogEnabled || model.LOG_DB == nil || taskErr == nil || taskErr.UsageErrorLogged || taskErr.IsGatewayError() {
 		return
 	}
 	content, publicCode, err := taskSubmissionErrorLogContent(c, taskErr)
@@ -1493,6 +1493,12 @@ func recordTaskSubmissionErrorLog(c *gin.Context, taskErr *taskdto.TaskError) {
 
 // respondTaskError 写入公开任务错误响应，并补记提交请求的使用错误日志。
 func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
+	if taskErr.IsGatewayError() && relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) {
+		logger.LogError(c, fmt.Sprintf("task_gateway_error status_code=%d error_code=%q reason=%s", taskErr.StatusCode, taskErr.Code,
+			logger.FormatPayloadForLog(common.LocalLogPreview(taskErr.Message))))
+		middleware.RespondTaskGatewayError(c, taskErr)
+		return
+	}
 	if c.GetBool(taskSubmissionContextKey) {
 		recordTaskSubmissionErrorLog(c, taskErr)
 	}

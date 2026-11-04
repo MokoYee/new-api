@@ -291,6 +291,13 @@ func TestVideoTaskErrorLogsUsePublicProtocol(t *testing.T) {
 				message: "The input image may contain real person. (request id: upstream-private-id)",
 			},
 			{
+				// 上游业务报文中的同名 code 不代表本站定价检查失败。
+				name:    "upstream gateway code remains a business error",
+				body:    `{"error":{"code":"model_price_error","message":"provider pricing rejected"}}`,
+				code:    "model_price_error",
+				message: "provider pricing rejected",
+			},
+			{
 				name:    "unstructured message keeps upstream request id",
 				body:    "The request was rejected. Request id: upstream-original-id",
 				code:    "fail_to_fetch_task",
@@ -364,6 +371,63 @@ func TestVideoTaskErrorLogsUsePublicProtocol(t *testing.T) {
 	}
 }
 
+// 平台定价、预扣错误须保留具体原因，不触发渠道重试或写入使用错误日志。
+func TestVideoTaskGatewayErrorsPreservePlatformContract(t *testing.T) {
+	database := setupRelayErrorLogDB(t)
+	for _, tt := range []struct {
+		code, message string
+		status        int
+	}{
+		{"model_price_error", "Model seedance-test price is not configured", http.StatusBadRequest},
+		{"insufficient_user_quota", "Insufficient user quota", http.StatusForbidden},
+		{"pre_consume_token_quota_failed", "Token quota is insufficient", http.StatusForbidden},
+	} {
+		for _, path := range []string{relayconstant.OfficialVideoTaskPath, relayconstant.VolcArkVideoTaskPath} {
+			t.Run(tt.code+path, func(t *testing.T) {
+				engine := gin.New()
+				engine.Use(middleware.RequestId())
+				if path == relayconstant.VolcArkVideoTaskPath {
+					engine.Use(middleware.VolcArkTaskContract())
+				}
+				engine.POST(path, func(c *gin.Context) {
+					c.Set(taskSubmissionContextKey, true)
+					c.Set("id", 7)
+					c.Set("username", "log-owner")
+					info := &relaycommon.RelayInfo{
+						OriginModelName: "seedance-test", UsingGroup: "default",
+						TaskRelayInfo: &relaycommon.TaskRelayInfo{LockedChannel: &model.Channel{Id: 101, Type: constant.ChannelTypeSeedanceBearer}},
+					}
+					attempts := 0
+					_, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *taskdto.TaskError) {
+						attempts++
+						if tt.code == "model_price_error" {
+							return nil, service.TaskErrorWrapperGateway(errors.New(tt.message), tt.code, tt.status)
+						}
+						return nil, service.TaskErrorFromAPIError(types.NewErrorWithStatusCode(errors.New(tt.message), types.ErrorCode(tt.code), tt.status))
+					})
+					require.NotNil(t, taskErr)
+					assert.Equal(t, 1, attempts)
+					assert.True(t, taskErr.LocalError)
+					assert.False(t, decideTaskRetry(c, nil, taskErr, 3).WillRetry)
+					respondTaskError(c, taskErr)
+					recordTaskSubmissionErrorLog(c, taskErr)
+				})
+				recorder := httptest.NewRecorder()
+				engine.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, path, nil))
+				require.Equal(t, tt.status, recorder.Code)
+				response := gjson.ParseBytes(recorder.Body.Bytes())
+				assert.Equal(t, tt.code, response.Get("error.code").String())
+				assert.Equal(t, common.MessageWithRequestId(tt.message, recorder.Header().Get(common.RequestIdKey)), response.Get("error.message").String())
+				assert.False(t, response.Get("code").Exists())
+				assert.False(t, response.Get("error.type").Exists(), "不应转换成 Ark 业务错误类型")
+				var count int64
+				require.NoError(t, database.Model(&model.Log{}).Count(&count).Error)
+				assert.Zero(t, count, "与文本接口一致，系统定价及额度前置失败不记录使用日志")
+			})
+		}
+	}
+}
+
 // 提交前校验、素材重传及任务持久化失败都必须可通过请求 ID 在使用日志检索。
 func TestTaskSubmissionErrorsRecordUsageLogs(t *testing.T) {
 	database := setupRelayErrorLogDB(t)
@@ -377,6 +441,7 @@ func TestTaskSubmissionErrorsRecordUsageLogs(t *testing.T) {
 	}{
 		{"invalid asset transfer", transferErr.Code, transferErr.Message, http.StatusBadRequest, true, false},
 		{"validation", "invalid_request", "content is required", http.StatusBadRequest, true, false},
+		{"local business uses gateway-like code", "model_price_error", "provider pricing rejected", http.StatusBadRequest, true, false},
 		{"reupload pending", "asset_repair_in_progress", "asset is still processing", http.StatusTooManyRequests, true, false},
 		{"public asset pending", "public_asset_verification_in_progress", "official asset is being verified", http.StatusTooManyRequests, true, false},
 		{"persist failure", "task_persist_failed", "private database connection failed", http.StatusInternalServerError, true, false},

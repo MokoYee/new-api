@@ -158,26 +158,21 @@ func (bytePlusDanceVideoMaterialAdapter) MaterialRegion(channel *model.Channel) 
 	return bytePlusMaterialRegion(channel)
 }
 
-func (a bytePlusDanceVideoMaterialAdapter) ValidateVisualValidation(channel *model.Channel, projectName string) error {
-	if err := a.ValidateChannel(channel); err != nil {
-		return err
-	}
-	configuredProject, err := bytePlusMaterialProjectName(channel)
-	if err != nil {
-		return err
-	}
-	if configuredProject != strings.TrimSpace(projectName) {
-		return fmt.Errorf("ProjectName does not match the configured material project")
-	}
-	return nil
+func (a bytePlusDanceVideoMaterialAdapter) ValidateVisualValidation(channel *model.Channel, _ string) error {
+	// 客户端项目只用于本站隔离，签名请求必须使用渠道配置的上游项目。
+	return a.ValidateChannel(channel)
 }
 
 func (a bytePlusDanceVideoMaterialAdapter) CreateVisualValidationSession(ctx context.Context, channel *model.Channel, input videoMaterialVisualValidationInput) (*videoMaterialVisualValidationSession, *videoMaterialAdapterError) {
 	if err := a.ValidateVisualValidation(channel, input.ProjectName); err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusBadRequest}
 	}
+	projectName, err := bytePlusMaterialProjectName(channel)
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusBadRequest}
+	}
 	body, err := common.Marshal(bytePlusCreateVisualValidationRequest{
-		CallbackURL: input.CallbackURL, ProjectName: input.ProjectName,
+		CallbackURL: input.CallbackURL, ProjectName: projectName,
 	})
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err}
@@ -203,6 +198,10 @@ func (a bytePlusDanceVideoMaterialAdapter) CreateVisualValidationSession(ctx con
 
 func (a bytePlusDanceVideoMaterialAdapter) GetVisualValidationResult(ctx context.Context, channel *model.Channel, bytedToken, projectName string) (string, *videoMaterialAdapterError) {
 	if err := a.ValidateVisualValidation(channel, projectName); err != nil {
+		return "", &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusBadRequest}
+	}
+	projectName, err := bytePlusMaterialProjectName(channel)
+	if err != nil {
 		return "", &videoMaterialAdapterError{Cause: err, StatusCode: http.StatusBadRequest}
 	}
 	body, err := common.Marshal(bytePlusGetVisualValidationRequest{
