@@ -196,6 +196,123 @@ func TestTaskAssetTransferReadsLeasedCandidate(t *testing.T) {
 	}
 }
 
+// TestTaskAssetTransferReconcilesConcurrentBindings 验证上游确认期间的并发换绑不会误拒绝已就绪素材。
+func TestTaskAssetTransferReconcilesConcurrentBindings(t *testing.T) {
+	for _, scenario := range []string{"primary_converged", "primary_changed", "candidate_changed", "request_deadline", "deleted"} {
+		t.Run(scenario, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			var source *model.VideoAsset
+			var target, alternate *model.VideoAssetBinding
+			var queries, writes atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/api/v1/assets/") {
+					writes.Add(1)
+					http.Error(w, "unexpected material write", http.StatusBadRequest)
+					return
+				}
+				if queries.Add(1) == 1 {
+					// 在上游查询尚未返回时推进状态，模拟其它 GetAsset 或视频请求先完成绑定。
+					switch scenario {
+					case "primary_converged", "primary_changed", "request_deadline":
+						binding := target
+						if scenario != "primary_converged" {
+							binding = alternate
+						}
+						ok, err := model.SyncVideoAssetPrimaryBinding(source, binding)
+						require.NoError(t, err)
+						require.True(t, ok)
+					case "candidate_changed":
+						require.NoError(t, model.DB.Model(target).Updates(map[string]any{
+							"upstream_asset_id": "asset-replacement", "upstream_asset_url": "asset://asset-replacement",
+							"binding_version": target.BindingVersion + 1,
+						}).Error)
+					case "deleted":
+						require.NoError(t, model.DB.Model(source).Updates(map[string]any{
+							"status": model.VideoAssetStatusDeleting, "binding_version": source.BindingVersion + 1,
+						}).Error)
+					}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = fmt.Fprintf(w, `{"id":%q,"status":"Active"}`, strings.TrimPrefix(r.URL.Path, "/api/v1/assets/"))
+			}))
+			t.Cleanup(server.Close)
+			insertUnifiedTurboChannel(t, 2361, "https://source.example.com", "default", false)
+			insertUnifiedTurboChannel(t, 2362, server.URL, "default", false)
+			insertUnifiedTurboChannel(t, 2363, "https://alternate.example.com", "default", false)
+			_, source = insertUnifiedTurboRepairFixture(t, 2361, 2364, "https://cdn.example.com/reference.png")
+			require.NoError(t, preservePrimaryVideoAssetBinding(context.Background(), source))
+			for _, channelID := range []int{2362, 2363} {
+				channel, err := model.GetChannelById(channelID, true)
+				require.NoError(t, err)
+				library, err := resolveVideoMaterialLibrary(channel, turboVideoMaterialAdapter{})
+				require.NoError(t, err)
+				binding := &model.VideoAssetBinding{
+					SourceAssetID: source.PublicAssetID, TargetTokenID: source.TokenID,
+					TargetChannelID: channelID, Provider: source.Provider,
+					MaterialLibraryID: library.record.ID, LibraryKey: library.key,
+					Status: model.VideoAssetBindingStatusActive, UpstreamAssetID: "asset-target",
+					UpstreamAssetURL: "asset://asset-target",
+				}
+				if channelID == 2363 {
+					binding.UpstreamAssetID, binding.UpstreamAssetURL = "asset-alternate", "asset://asset-alternate"
+					alternate = binding
+				} else {
+					target = binding
+				}
+				require.NoError(t, model.InsertVideoAssetBinding(binding))
+			}
+
+			ctx := context.Background()
+			if scenario == "request_deadline" {
+				// 调用方预算短于重新确认间隔，必须沿用此截止时间，保留绑定供下一请求续查。
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithTimeout(ctx, 200*time.Millisecond)
+				defer cancel()
+			}
+			replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(ctx, source.UserID, source.TokenID,
+				target.TargetChannelID, []*model.VideoAsset{source}, "request-concurrent-binding")
+			stored, found, err := model.GetVideoAssetByTokenAndPublicID(source.TokenID, source.PublicAssetID)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.Zero(t, writes.Load(), "已有上游 ID 时只能继续查询，不得重复创建素材")
+			if scenario == "deleted" {
+				require.NotNil(t, materialErr)
+				assert.Equal(t, http.StatusNotFound, materialErr.StatusCode)
+				assert.Equal(t, model.VideoAssetStatusDeleting, stored.Status, "迟到的 Active 不能恢复已删除素材")
+				return
+			}
+			if scenario == "request_deadline" {
+				require.NotNil(t, materialErr)
+				assert.Equal(t, http.StatusTooManyRequests, materialErr.StatusCode)
+				assert.ErrorIs(t, materialErr.Cause, context.DeadlineExceeded)
+				assert.EqualValues(t, 1, queries.Load(), "截止后不能重新开始一轮等待")
+				replacements, materialErr = ReuploadUnifiedVideoAssetsForTask(context.Background(), source.UserID, source.TokenID,
+					target.TargetChannelID, []*model.VideoAsset{source}, "request-after-deadline")
+				stored, found, err = model.GetVideoAssetByTokenAndPublicID(source.TokenID, source.PublicAssetID)
+				require.NoError(t, err)
+				require.True(t, found)
+				assert.Zero(t, writes.Load(), "超时重试必须续查已保存的素材 ID")
+			}
+			require.Nil(t, materialErr)
+			expectedID := "asset-target"
+			expectedQueries := int32(1)
+			if scenario == "candidate_changed" {
+				expectedID, expectedQueries = "asset-replacement", 2
+			} else if scenario == "primary_changed" || scenario == "request_deadline" {
+				expectedQueries = 2
+			}
+			assert.Equal(t, map[string]string{source.PublicAssetID: "asset://" + expectedID}, replacements)
+			assert.Equal(t, expectedQueries, queries.Load(), "相同绑定直接收敛，真实换绑必须重新确认上游")
+			assert.Equal(t, target.TargetChannelID, stored.ChannelID)
+			assert.Equal(t, expectedID, stored.UpstreamAssetID)
+			assert.Equal(t, model.VideoAssetStatusCompleted, stored.Status)
+			var bindings []model.VideoAssetBinding
+			require.NoError(t, model.DB.Where("source_asset_id = ?", source.PublicAssetID).Find(&bindings).Error)
+			assert.Len(t, bindings, 3, "并发收敛不能删除其它渠道的历史绑定")
+		})
+	}
+}
+
 func TestReuploadUnifiedVideoAssetsForTaskUsesSourceDetailURLAfterDownloadFailure(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	var createCalls atomic.Int32
