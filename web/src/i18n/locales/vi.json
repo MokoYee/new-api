@@ -5510,6 +5510,8 @@
     "Settings updated successfully": "Cài đặt đã được cập nhật thành công",
     "Settled": "Đã quyết toán",
     "Settlement Difference": "Chênh lệch quyết toán",
+    "Settlement Refund": "Hoàn tiền khi quyết toán",
+    "Settlement Surcharge": "Thu thêm khi quyết toán",
     "Setup expired. Scan the new QR code and save the new backup codes.": "Thiết lập đã hết hạn. Quét mã QR mới và lưu các mã dự phòng mới.",
     "Setup guide": "Hướng dẫn thiết lập",
     "Setup guide complete": "Đã hoàn tất hướng dẫn thiết lập",

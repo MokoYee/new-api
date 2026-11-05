@@ -21,7 +21,7 @@ import {
   useReactTable,
   flexRender,
 } from '@tanstack/react-table'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import { expect, test } from 'vitest'
 
 import type { SeedanceTaskLog } from '../../types'
@@ -111,7 +111,7 @@ test.each([
       'Actual Charge: $2'
     )
     expect(screen.getByRole('group', { name: 'cost' })).toHaveTextContent(
-      'Settlement Difference: -$2'
+      'Settlement Refund: -$2'
     )
     expect(screen.getByRole('group', { name: 'discount' })).toHaveTextContent(
       '0.80x'
@@ -121,6 +121,42 @@ test.each([
     )
   }
 )
+
+test.each([
+  {
+    name: 'refund',
+    actual: 1000000,
+    delta: -1000000,
+    lines: ['Reserved: $4', 'Settlement Refund: -$2', 'Actual Charge: $2'],
+  },
+  {
+    name: 'surcharge',
+    actual: 3000000,
+    delta: 1000000,
+    lines: ['Reserved: $4', 'Settlement Surcharge: +$2', 'Actual Charge: $6'],
+  },
+  {
+    name: 'no adjustment',
+    actual: 2000000,
+    delta: 0,
+    lines: ['Reserved: $4', 'Settlement Difference: $0', 'Actual Charge: $4'],
+  },
+])('$name places the settlement adjustment before the final charge', (item) => {
+  render(
+    <UsageLogsProvider>
+      <BillingCells
+        log={{ ...baseLog, actual_quota: item.actual, quota_delta: item.delta }}
+      />
+    </UsageLogsProvider>
+  )
+  const cost = screen.getByRole('group', { name: 'cost' })
+  const lines = within(cost).getAllByText(
+    /^(Reserved|Settlement Refund|Settlement Surcharge|Settlement Difference|Actual Charge):/
+  )
+  expect(lines.map((line) => line.textContent)).toEqual(item.lines)
+  expect(lines[2]).toHaveClass('font-semibold', 'text-sm')
+  expect(lines[1]).not.toHaveClass('font-semibold')
+})
 
 test('failed and refunded tasks do not show a successful charge', () => {
   render(
@@ -137,7 +173,7 @@ test('failed and refunded tasks do not show a successful charge', () => {
   )
   const cost = screen.getByRole('group', { name: 'cost' })
   expect(cost).toHaveTextContent('Reserved: $4')
-  expect(cost).toHaveTextContent('Settlement Difference: -$4')
+  expect(cost).toHaveTextContent('Settlement Refund: -$4')
   expect(cost).not.toHaveTextContent('Actual Charge')
 })
 

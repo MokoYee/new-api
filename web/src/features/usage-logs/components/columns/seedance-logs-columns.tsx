@@ -127,28 +127,32 @@ function CostCell({ log }: { log: SeedanceTaskLog }) {
   const delta = log.quota_delta || 0
   const showActualCharge =
     log.status !== TASK_STATUS.FAILURE || log.actual_quota !== 0
-  const deltaLabel = t('Settlement Difference')
-  const deltaClass =
-    delta > 0
-      ? 'text-amber-600 dark:text-amber-400'
-      : 'text-emerald-600 dark:text-emerald-400'
+  let deltaLabel = t('Settlement Difference')
+  let deltaClass = 'text-muted-foreground'
   let deltaSign = ''
-  if (delta > 0) deltaSign = '+'
-  if (delta < 0) deltaSign = '-'
+  if (delta > 0) {
+    deltaLabel = t('Settlement Surcharge')
+    deltaClass = 'text-amber-600 dark:text-amber-400'
+    deltaSign = '+'
+  } else if (delta < 0) {
+    deltaLabel = t('Settlement Refund')
+    deltaClass = 'text-emerald-600 dark:text-emerald-400'
+    deltaSign = '-'
+  }
   return (
     <div className='flex min-w-[150px] flex-col gap-0.5 text-xs leading-tight'>
       <span className='text-muted-foreground'>
         {t('Reserved')}: {pre}
       </span>
-      {showActualCharge ? (
-        <span className='font-semibold'>
-          {t('Actual Charge')}: {actual}
-        </span>
-      ) : null}
-      <span className={deltaClass}>
+      <span className={`text-[11px] ${deltaClass}`}>
         {deltaLabel}: {deltaSign}
         {formatLogQuota(Math.abs(delta))}
       </span>
+      {showActualCharge ? (
+        <span className='text-foreground text-sm font-semibold'>
+          {t('Actual Charge')}: {actual}
+        </span>
+      ) : null}
     </div>
   )
 }
@@ -425,19 +429,24 @@ export function useSeedanceLogsColumns(
           )
         }
         const parts: string[] = []
-        if (log.usage_total_seconds != null)
+        if (log.usage_total_seconds != null) {
           parts.push(`${t('Total')} ${log.usage_total_seconds}s`)
-        if (log.usage_input_seconds != null && log.usage_input_seconds > 0)
+        }
+        if (log.usage_input_seconds != null && log.usage_input_seconds > 0) {
           parts.push(`${t('Input')} ${log.usage_input_seconds}s`)
-        if (log.usage_output_seconds != null)
+        }
+        if (log.usage_output_seconds != null) {
           parts.push(`${t('Output')} ${log.usage_output_seconds}s`)
-        if (log.usage_input_images != null && log.usage_input_images > 0)
+        }
+        if (log.usage_input_images != null && log.usage_input_images > 0) {
           parts.push(`${log.usage_input_images} ${t('Images')}`)
+        }
         if (
           log.usage_input_audio_seconds != null &&
           log.usage_input_audio_seconds > 0
-        )
+        ) {
           parts.push(`${t('Audio')} ${log.usage_input_audio_seconds}s`)
+        }
         return parts.length > 0 ? (
           <span className='text-xs tabular-nums'>{parts.join(' · ')}</span>
         ) : (

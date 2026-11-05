@@ -5510,6 +5510,8 @@
     "Settings updated successfully": "Paramètres mis à jour avec succès",
     "Settled": "Réglé",
     "Settlement Difference": "Différence de règlement",
+    "Settlement Refund": "Remboursement de règlement",
+    "Settlement Surcharge": "Supplément de règlement",
     "Setup expired. Scan the new QR code and save the new backup codes.": "La configuration a expiré. Scannez le nouveau code QR et conservez les nouveaux codes de secours.",
     "Setup guide": "Guide de configuration",
     "Setup guide complete": "Guide de configuration terminé",

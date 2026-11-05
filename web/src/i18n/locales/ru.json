@@ -5510,6 +5510,8 @@
     "Settings updated successfully": "Настройки успешно обновлены",
     "Settled": "Рассчитано",
     "Settlement Difference": "Разница при расчёте",
+    "Settlement Refund": "Возврат при расчёте",
+    "Settlement Surcharge": "Доплата при расчёте",
     "Setup expired. Scan the new QR code and save the new backup codes.": "Срок настройки истёк. Отсканируйте новый QR-код и сохраните новые резервные коды.",
     "Setup guide": "Руководство по настройке",
     "Setup guide complete": "Руководство по настройке завершено",

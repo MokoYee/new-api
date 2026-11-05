@@ -5510,6 +5510,8 @@
     "Settings updated successfully": "設定が正常に更新されました",
     "Settled": "精算済み",
     "Settlement Difference": "精算差額",
+    "Settlement Refund": "精算返金",
+    "Settlement Surcharge": "精算追加請求",
     "Setup expired. Scan the new QR code and save the new backup codes.": "設定の有効期限が切れました。新しいQRコードを読み取り、新しいバックアップコードを保存してください。",
     "Setup guide": "セットアップガイド",
     "Setup guide complete": "セットアップガイド完了",
