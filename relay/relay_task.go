@@ -429,6 +429,11 @@ func taskPriceDataPerCall(c *gin.Context, info *relaycommon.RelayInfo, adaptor c
 	if _, legacy := adaptor.(*legacyTaskAdaptorBridge); legacy {
 		return helper.ModelPriceHelperPerCall(c, info)
 	}
+	// 内置统一视频适配器通过 PrepareBillingRequest 复用平台的视频计费上下文，
+	// 不应被当成 JS 插件去解析 usage facts；价格和冻结快照仍由共享计费层负责。
+	if _, standardVideo := adaptor.(channel.TaskBillingRequestPreparer); standardVideo {
+		return helper.ModelPriceHelperPerCall(c, info)
+	}
 	pluginKey := c.GetString("task_plugin_key")
 	pinnedValue, _ := c.Get(jsplugin.ContextKeyPinnedPlugin)
 	pinned, _ := pinnedValue.(jsplugin.PinnedPlugin)

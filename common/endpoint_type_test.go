@@ -21,6 +21,7 @@ func TestGetEndpointTypesByChannelTypeSeedanceChannels(t *testing.T) {
 		{name: "doubao video", channelType: constant.ChannelTypeDoubaoVideo},
 		{name: "turbo video", channelType: constant.ChannelTypeTurboVideo},
 		{name: "vvdance", channelType: constant.ChannelTypeVVDance},
+		{name: "ecloud dance", channelType: constant.ChannelTypeECloudDance},
 		{name: "byteplus dance", channelType: constant.ChannelTypeBytePlusDance},
 		{name: "seedanceBearer seedance", channelType: constant.ChannelTypeSeedanceBearer},
 	}

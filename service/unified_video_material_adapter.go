@@ -295,6 +295,7 @@ type videoMaterialAdapterRegistration struct {
 var videoMaterialAdapterRegistry = []videoMaterialAdapterRegistration{
 	{ChannelType: constant.ChannelTypeTurboVideo, Factory: func() videoMaterialAdapter { return turboVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeVVDance, Factory: func() videoMaterialAdapter { return vvdanceVideoMaterialAdapter{} }},
+	{ChannelType: constant.ChannelTypeECloudDance, Factory: func() videoMaterialAdapter { return ecloudDanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeBytePlusDance, Factory: func() videoMaterialAdapter { return bytePlusDanceVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeSeedanceBearer, Factory: func() videoMaterialAdapter { return seedanceBearerVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeAIPing, Factory: func() videoMaterialAdapter { return aipingVideoMaterialAdapter{} }},

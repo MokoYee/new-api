@@ -8,6 +8,7 @@ import (
 
 	"github.com/QuantumNous/new-api/constant"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
+	taskeclouddance "github.com/QuantumNous/new-api/relay/channel/task/eclouddance"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -32,6 +33,15 @@ func TestGetTaskAdaptorKeepsBuiltInPlatformsOnLegacyGoAdaptors(t *testing.T) {
 		_, isLegacy := GetTaskAdaptor(platform).(*legacyTaskAdaptorBridge)
 		assert.True(t, isLegacy, "platform %s should keep its legacy Go adaptor", platform)
 	}
+}
+
+func TestGetTaskAdaptorUsesNativeECloudUnifiedAdaptor(t *testing.T) {
+	platform := constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeECloudDance))
+	adaptor := GetTaskAdaptor(platform)
+
+	require.IsType(t, &taskeclouddance.TaskAdaptor{}, adaptor)
+	_, isLegacy := adaptor.(*legacyTaskAdaptorBridge)
+	assert.False(t, isLegacy)
 }
 
 func TestGetTaskAdaptorUsesPlatformAsThirdPartyPluginKey(t *testing.T) {

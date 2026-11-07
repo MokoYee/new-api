@@ -41,6 +41,7 @@ import (
 	taskbyteplusdance "github.com/QuantumNous/new-api/relay/channel/task/byteplusdance"
 	taskdoubao "github.com/QuantumNous/new-api/relay/channel/task/doubao"
 	taskdxseedance "github.com/QuantumNous/new-api/relay/channel/task/dxseedance"
+	taskeclouddance "github.com/QuantumNous/new-api/relay/channel/task/eclouddance"
 	taskGemini "github.com/QuantumNous/new-api/relay/channel/task/gemini"
 	taskgenericvideo "github.com/QuantumNous/new-api/relay/channel/task/genericvideo"
 	"github.com/QuantumNous/new-api/relay/channel/task/hailuo"
@@ -259,6 +260,9 @@ func TaskPlatformUnavailableError(platform constant.TaskPlatform) (string, strin
 func GetTaskAdaptor(platform constant.TaskPlatform) channel.TaskAdaptor {
 	if platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeTripo)) {
 		return &tripo.TaskAdaptor{}
+	}
+	if platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeECloudDance)) {
+		return &taskeclouddance.TaskAdaptor{}
 	}
 	if legacy := GetLegacyTaskAdaptor(platform); legacy != nil {
 		return newLegacyTaskAdaptorBridge(legacy)

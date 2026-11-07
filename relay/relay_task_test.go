@@ -288,6 +288,36 @@ func TestTaskPriceDataPerCallKeepsLegacyVideoExpression(t *testing.T) {
 	assert.Equal(t, expression, info.TieredBillingSnapshot.ExprString)
 }
 
+func TestTaskPriceDataPerCallUsesSharedVideoBillingForNativeECloud(t *testing.T) {
+	saveBillingConfig(t)
+	const modelName = "ecloud-video-tiered"
+	const expression = `param("resolution") == "1080p" ? tier("1080p", c * 4.7) : tier("base", c * 2)`
+	modes, err := common.Marshal(map[string]string{modelName: billing_setting.BillingModeTieredExpr})
+	require.NoError(t, err)
+	expressions, err := common.Marshal(map[string]string{modelName: expression})
+	require.NoError(t, err)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode":    string(modes),
+		"billing_setting.billing_expr":    string(expressions),
+		"group_ratio_setting.group_ratio": `{"default":1}`,
+	}))
+
+	c, info := newTaskSubmitContext(t, modelName, "")
+	info.OriginModelName = modelName
+	info.UserGroup = "default"
+	info.UsingGroup = "default"
+	info.ChannelMeta = &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeECloudDance}
+	info.BillingRequestInput = &billingexpr.RequestInput{Body: []byte(`{"resolution":"1080p"}`)}
+
+	priceData, err := taskPriceDataPerCall(c, info, GetTaskAdaptor(constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeECloudDance))), modelName)
+	require.NoError(t, err)
+	assert.Equal(t, 587500, priceData.Quota)
+	assert.Equal(t, 587500, priceData.QuotaToPreConsume)
+	require.NotNil(t, info.TieredBillingSnapshot)
+	assert.False(t, info.TieredBillingSnapshot.TaskUsageBilling)
+	assert.Equal(t, expression, info.TieredBillingSnapshot.ExprString)
+}
+
 func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 	const baseExpr = `tier("base", u("seconds") * 2)`
 	const alphaExpr = `tier("alpha", u("seconds") * 3)`

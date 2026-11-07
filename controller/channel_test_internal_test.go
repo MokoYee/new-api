@@ -354,10 +354,46 @@ func TestValidateChannelRejectsOversizedSingleGroup(t *testing.T) {
 	require.ErrorContains(t, validateChannel(channel, false), "单个渠道分组名称不能超过")
 }
 
-func TestValidateChannelRejectsRetiredECloudDance(t *testing.T) {
-	channel := &model.Channel{Type: constant.ChannelTypeECloudDance}
+func TestValidateECloudDanceChannel(t *testing.T) {
+	baseURL := "https://ecloud.example.com/api/v3"
+	valid := &model.Channel{
+		Type:    constant.ChannelTypeECloudDance,
+		BaseURL: &baseURL,
+		Key:     "video-key|material-access|material-secret",
+		Group:   "default",
+	}
+	valid.SetSetting(dto.ChannelSettings{
+		AssetBaseURL: "https://material.example.com",
+		AssetPoolID:  "CIDC-CORE-00",
+	})
+	require.NoError(t, validateChannel(valid, true))
 
-	require.ErrorContains(t, validateChannel(channel, true), "ECloudDance 渠道已下线")
+	insecureBaseURL := "http://ecloud.example.com/api/v3"
+	invalidBaseURL := *valid
+	invalidBaseURL.BaseURL = &insecureBaseURL
+	require.ErrorContains(t, validateChannel(&invalidBaseURL, true), "视频 API 地址格式错误")
+
+	invalidMaterialURL := *valid
+	invalidMaterialURL.SetSetting(dto.ChannelSettings{
+		AssetBaseURL: "https://material.example.com/api",
+		AssetPoolID:  "CIDC-CORE-00",
+	})
+	require.ErrorContains(t, validateChannel(&invalidMaterialURL, true), "素材库地址格式错误")
+
+	invalidPoolID := *valid
+	invalidPoolID.SetSetting(dto.ChannelSettings{
+		AssetBaseURL: "https://material.example.com",
+		AssetPoolID:  "CIDC CORE",
+	})
+	require.ErrorContains(t, validateChannel(&invalidPoolID, true), "素材 Pool ID 格式错误")
+
+	invalidCredentials := *valid
+	invalidCredentials.Key = "video-key|material-access"
+	require.ErrorContains(t, validateChannel(&invalidCredentials, true), "凭证格式错误")
+
+	multiKey := *valid
+	multiKey.ChannelInfo.IsMultiKey = true
+	require.ErrorContains(t, validateChannel(&multiKey, true), "不支持多密钥")
 }
 
 func TestValidateVVDanceChannel(t *testing.T) {

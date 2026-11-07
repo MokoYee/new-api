@@ -39,6 +39,7 @@ func requiresTieredVideoTaskBilling(c *gin.Context, info *relaycommon.RelayInfo)
 	}
 	return info.ChannelType == constant.ChannelTypeTurboVideo ||
 		info.ChannelType == constant.ChannelTypeVVDance ||
+		info.ChannelType == constant.ChannelTypeECloudDance ||
 		info.ChannelType == constant.ChannelTypeBytePlusDance ||
 		info.ChannelType == constant.ChannelTypeSeedanceBearer || info.ChannelType == constant.ChannelTypeAIPing ||
 		info.ChannelType == constant.ChannelTypeDXSeedance || info.ChannelType == constant.ChannelTypeSophnet

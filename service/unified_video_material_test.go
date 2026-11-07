@@ -132,6 +132,15 @@ func TestUnifiedVideoMaterialAssetPublicURLUsesRegisteredAdapterResponse(t *test
 			expected: "https://assets.example.com/vvdance.png?signature=two",
 		},
 		{
+			name: "ecloud response",
+			asset: &model.VideoAsset{
+				PublicAssetID: "asset-public-ecloud", Provider: model.VideoAssetProviderECloudDance,
+				UpstreamAssetURL: "asset://upstream-ecloud",
+				RawResponse:      `{"state":"OK","body":{"assetId":"upstream-ecloud","assetUrl":"https://assets.example.com/ecloud.png?signature=three","status":"ACTIVE"}}`,
+			},
+			expected: "https://assets.example.com/ecloud.png?signature=three",
+		},
+		{
 			name: "byteplus response",
 			asset: &model.VideoAsset{
 				PublicAssetID: "asset-public-byteplus", Provider: model.VideoAssetProviderBytePlusDance,
