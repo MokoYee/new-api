@@ -308,6 +308,24 @@ func TestVVDanceArkMaterialNotFoundIsStructured(t *testing.T) {
 	assert.Equal(t, "Asset not found", adapterErr.UpstreamMessage)
 }
 
+func TestVVDanceArkGetAsset502NotFoundAssetIDIsConfirmedMissing(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		writeVVDanceMaterialResponse(t, w, http.StatusBadGateway, `{"ResponseMetadata":{"RequestId":"req-asset-missing","Error":{"Code":"NotFound.asset_id","Message":"The specified asset asset-missing is not found."}}}`)
+	}))
+	defer server.Close()
+
+	binding, adapterErr := (vvdanceVideoMaterialAdapter{}).RefreshAsset(context.Background(), vvdanceMaterialTestChannel(server.URL), &model.VideoAsset{
+		UpstreamAssetID: "asset-missing",
+	})
+
+	require.Nil(t, binding)
+	require.NotNil(t, adapterErr)
+	assert.True(t, adapterErr.NotFound)
+	assert.False(t, adapterErr.OutcomeUnknown)
+	assert.Equal(t, http.StatusNotFound, adapterErr.StatusCode)
+	assert.Equal(t, "NotFound.asset_id", adapterErr.UpstreamCode)
+}
+
 func TestVVDanceArkCapacityCleanupDeletesOldestActiveAssetAndReplaysOnce(t *testing.T) {
 	setupVVDanceAssetTestDB(t)
 	var createCalls atomic.Int32

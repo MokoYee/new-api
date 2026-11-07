@@ -521,14 +521,22 @@ func (c *vvdanceMaterialClient) do(ctx context.Context, action string, body []by
 			statusCode = http.StatusBadGateway
 		}
 		code, message := vvdanceMaterialError(envelope, response.Body)
+		notFound := vvdanceMaterialNotFound(action, response.StatusCode, code)
+		outcomeUnknown := response.StatusCode >= http.StatusInternalServerError || (response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest)
+		if notFound && strings.EqualFold(strings.TrimSpace(action), "GetAsset") && strings.EqualFold(strings.TrimSpace(code), "NotFound.asset_id") {
+			// Ark 的 GetAsset 对已删除素材可能返回 HTTP 502，但业务码已明确说明素材不存在；
+			// 这里必须按确定性缺失处理，才能让统一层淘汰旧绑定并触发重传。
+			statusCode = http.StatusNotFound
+			outcomeUnknown = false
+		}
 		return nil, &videoMaterialAdapterError{
 			Cause:           fmt.Errorf("upstream material request failed: %s", vvdanceFirstNonEmpty(message, code, http.StatusText(statusCode))),
 			StatusCode:      statusCode,
 			ResponseBody:    append([]byte(nil), response.Body...),
 			UpstreamCode:    code,
 			UpstreamMessage: message,
-			OutcomeUnknown:  response.StatusCode >= http.StatusInternalServerError || (response.StatusCode >= http.StatusMultipleChoices && response.StatusCode < http.StatusBadRequest),
-			NotFound:        vvdanceMaterialNotFound(response.StatusCode, code),
+			OutcomeUnknown:  outcomeUnknown,
+			NotFound:        notFound,
 			SourceURLDownloadFailed: action == "CreateAsset" &&
 				isVideoMaterialSourceURLDownloadFailed(code),
 			CapacityExhausted: action == "CreateAsset" && vvdanceMaterialCapacityExhausted(response.StatusCode, code, message),
@@ -656,12 +664,15 @@ func vvdanceMaterialError(envelope vvdanceMaterialEnvelope, body []byte) (string
 	return "", strings.TrimSpace(videoMaterialResponseError(body))
 }
 
-func vvdanceMaterialNotFound(statusCode int, code string) bool {
+func vvdanceMaterialNotFound(action string, statusCode int, code string) bool {
 	if statusCode == http.StatusNotFound {
 		return true
 	}
 	code = strings.ToUpper(strings.TrimSpace(code))
-	return code == "LOCAL_ASSET_NOT_FOUND" || code == "LOCAL_ASSET_GROUP_NOT_FOUND"
+	if code == "LOCAL_ASSET_NOT_FOUND" || code == "LOCAL_ASSET_GROUP_NOT_FOUND" {
+		return true
+	}
+	return strings.EqualFold(strings.TrimSpace(action), "GetAsset") && code == "NOTFOUND.ASSET_ID"
 }
 
 func vvdanceMaterialCapacityExhausted(statusCode int, code, message string) bool {
