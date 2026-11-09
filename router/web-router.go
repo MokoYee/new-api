@@ -7,6 +7,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/controller"
+	"github.com/QuantumNous/new-api/internal/ssoprovider"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/gin-contrib/gzip"
 	"github.com/gin-contrib/static"
@@ -43,13 +44,14 @@ func webNoRouteHandler(assets WebAssets) gin.HandlerFunc {
 			c.Status(http.StatusNotFound)
 			return
 		}
-		if strings.HasPrefix(path, "/v1") || strings.HasPrefix(path, "/api") || strings.HasPrefix(path, "/assets") {
+		if strings.HasPrefix(path, "/v1") || strings.HasPrefix(path, "/api") || strings.HasPrefix(path, "/assets") || (strings.HasPrefix(path, "/oauth2") && path != "/oauth2/consent") {
 			// API/relay 404 响应不能被浏览器或代理缓存，避免后续同路径请求继续复用错误响应。
 			c.Header("Cache-Control", "no-store")
 			controller.RelayNotFound(c)
 			return
 		}
 		c.Header("Cache-Control", "no-cache")
+		ssoprovider.ConsentHeaders(c)
 		c.Data(http.StatusOK, "text/html; charset=utf-8", assets.IndexPage)
 	}
 }

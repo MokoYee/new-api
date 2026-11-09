@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type TFunction } from 'i18next'
+import type { TFunction } from 'i18next'
 import {
   Box,
   CreditCard,
@@ -58,7 +58,13 @@ function getSystemSettingsNavGroups(t: TFunction): NavGroup[] {
         {
           title: t('Authentication'),
           icon: Shield,
-          items: getAuthSectionNavItems(t),
+          items: [
+            ...getAuthSectionNavItems(t),
+            {
+              title: t('OAuth application management'),
+              url: '/system-settings/oauth-apps',
+            },
+          ],
         },
         {
           title: t('Billing & Payment'),

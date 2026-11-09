@@ -33,15 +33,21 @@ import type { LogOtherData } from '../types'
 
 export { normalizeTierLabel }
 
-export function getReasoningEffortVariant(effort: string | undefined): StatusBadgeProps['variant'] {
+export function getReasoningEffortVariant(
+  effort: string | undefined
+): StatusBadgeProps['variant'] {
   switch (effort?.trim().toLowerCase()) {
     case 'max':
     case 'xhigh':
-    case 'high': return 'orange'
-    case 'medium': return 'yellow'
+    case 'high':
+      return 'orange'
+    case 'medium':
+      return 'yellow'
     case 'low':
-    case 'minimal': return 'green'
-    default: return 'grey'
+    case 'minimal':
+      return 'green'
+    default:
+      return 'grey'
   }
 }
 
@@ -677,6 +683,7 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'user.2fa_disable': 'Force-disabled two-factor authentication for the user',
   'user.passkey_register': 'Registered a passkey',
   'user.passkey_delete': 'Deleted a passkey',
+  'user.oauth_authorize': 'Authorized application {{client_name}}',
   'user.ark_credential_rotate':
     'Regenerated Ark AK/SK for API key {{token_id}}',
   'user.topup_complete': 'Completed top-up order for the user',

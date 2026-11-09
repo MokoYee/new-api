@@ -17,9 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { describe, test } from 'vitest'
 
 import type { TFunction } from 'i18next'
+import { describe, test } from 'vitest'
 
 import { getManageAuditDetailsContent, renderAuditContent } from '../format'
 
@@ -153,5 +153,20 @@ describe('credential rotation audit content', () => {
     )
 
     assert.equal(content, 'Regenerated Ark AK/SK for API key 42')
+  })
+})
+
+describe('application authorization audit content', () => {
+  test('shows the authorized application from structured account security metadata', () => {
+    const content = renderAuditContent(
+      {
+        op: {
+          action: 'user.oauth_authorize',
+          params: { client_id: 'sso_test', client_name: 'Test application' },
+        },
+      },
+      translate
+    )
+    assert.equal(content, 'Authorized application Test application')
   })
 })
