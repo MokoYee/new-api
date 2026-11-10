@@ -127,3 +127,68 @@ func TestVideoAssetBindingUsesScopedLeaseAndPreservesCandidate(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, VideoAssetBindingStatusUnknown, unknown.Status)
 }
+
+func TestPrepareFailedVideoAssetBindingRetryPreservesUpstreamResponse(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&VideoAssetBinding{}))
+	require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&VideoAssetBinding{}).Error)
+	t.Cleanup(func() {
+		_ = DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&VideoAssetBinding{}).Error
+	})
+
+	binding := &VideoAssetBinding{
+		SourceAssetID: "asset-recoverable-failure", TargetTokenID: 9905, LibraryKey: "library-retry",
+		TargetChannelID: 9906, Provider: VideoAssetProviderSeedanceBearer,
+		Status: VideoAssetBindingStatusFailed, UpstreamRecordID: "old-record", UpstreamAssetID: "old-asset",
+		UpstreamAssetURL: "asset://old-asset", ErrorCode: "asset_processing_failed", Error: "asset processing failed",
+		RawResponse: `{"Result":{"Id":"old-asset","Status":"Failed"}}`,
+	}
+	require.NoError(t, InsertVideoAssetBinding(binding))
+
+	reopened, err := PrepareFailedVideoAssetBindingRetry(binding)
+	require.NoError(t, err)
+	require.True(t, reopened)
+	loaded, found, err := GetVideoAssetBinding(binding.SourceAssetID, binding.TargetTokenID, binding.LibraryKey)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, VideoAssetBindingStatusStale, loaded.Status)
+	assert.Empty(t, loaded.UpstreamAssetID)
+	assert.Empty(t, loaded.UpstreamRecordID)
+	assert.Equal(t, binding.RawResponse, loaded.RawResponse)
+	reopened, err = PrepareFailedVideoAssetBindingRetry(binding)
+	require.NoError(t, err)
+	assert.False(t, reopened, "旧版本不能重复清理已进入恢复流程的绑定")
+}
+
+// 缓存复用只能更新使用时间，不能延长验证有效期或绕过正在进行的换绑。
+func TestTouchVideoAssetBindingPreservesVerificationAndChecksVersion(t *testing.T) {
+	require.NoError(t, DB.AutoMigrate(&VideoAssetBinding{}))
+	require.NoError(t, DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&VideoAssetBinding{}).Error)
+	t.Cleanup(func() {
+		_ = DB.Session(&gorm.Session{AllowGlobalUpdate: true}).Delete(&VideoAssetBinding{}).Error
+	})
+	now := time.Now().Unix()
+	binding := &VideoAssetBinding{
+		SourceAssetID: "asset-touch-binding", TargetTokenID: 9915, LibraryKey: "library-touch",
+		TargetChannelID: 9916, Provider: VideoAssetProviderSeedanceBearer,
+		Status: VideoAssetBindingStatusActive, UpstreamAssetID: "verified-asset",
+		BindingVersion: 3, LastVerifiedAt: now - 3600, LastUsedAt: now - 3600,
+	}
+	require.NoError(t, InsertVideoAssetBinding(binding))
+	for range 2 {
+		touched, err := TouchVideoAssetBinding(binding.ID, binding.BindingVersion)
+		require.NoError(t, err)
+		require.True(t, touched, "同一秒内重复复用同一绑定应成功")
+	}
+	loaded, found, err := GetVideoAssetBinding(binding.SourceAssetID, binding.TargetTokenID, binding.LibraryKey)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.GreaterOrEqual(t, loaded.LastUsedAt, now)
+	assert.Equal(t, binding.LastVerifiedAt, loaded.LastVerifiedAt)
+	touched, err := TouchVideoAssetBinding(binding.ID, binding.BindingVersion-1)
+	require.NoError(t, err)
+	assert.False(t, touched, "陈旧版本不能继续复用")
+	require.NoError(t, DB.Model(binding).Update("binding_lease_until", now+60).Error)
+	touched, err = TouchVideoAssetBinding(binding.ID, binding.BindingVersion)
+	require.NoError(t, err)
+	assert.False(t, touched, "持有写租约时不能直接使用缓存")
+}

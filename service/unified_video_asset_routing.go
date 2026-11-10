@@ -133,7 +133,9 @@ func getRoutedUnifiedVideoAsset(c *gin.Context, source *model.VideoAsset, group 
 			return processingUnifiedVideoAssetRecord(source, group), nil
 		}
 	}
-	if found && cached.Status == model.VideoAssetBindingStatusFailed && !taskVideoAssetBindingCanRetryCreate(cached) {
+	if found && cached.Status == model.VideoAssetBindingStatusFailed &&
+		!taskVideoAssetBindingCanRetryCreate(cached) &&
+		!isRecoverableVideoMaterialProcessingFailure(cached.ErrorCode, cached.Error) {
 		return routedVideoAssetRecord(source, group, channel, cached)
 	}
 	// 仅目标库没有绑定或已明确失效时创建。并发查询与视频任务共同争抢同一绑定租约。

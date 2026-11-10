@@ -665,6 +665,48 @@ func MarkVideoAssetBindingStale(id int, expectedAssetID, errorCode, errorMessage
 	return result.RowsAffected == 1, result.Error
 }
 
+// PrepareFailedVideoAssetBindingRetry 将没有明确失败原因的历史失败绑定重新开放为可创建状态。
+// 只清理旧上游候选，不清理 RawResponse，便于保留上一次上游失败报文供审计；错误字段会在下一次抢租约时清空。
+func PrepareFailedVideoAssetBindingRetry(binding *VideoAssetBinding) (bool, error) {
+	if binding == nil || binding.ID <= 0 || binding.BindingVersion < 0 {
+		return false, ErrVideoAssetBindingInvalid
+	}
+	now := common.GetTimestamp()
+	result := DB.Model(&VideoAssetBinding{}).
+		Where("id = ? and status = ? and binding_version = ? and binding_lease_until <= ?",
+			binding.ID, VideoAssetBindingStatusFailed, binding.BindingVersion, now).
+		Updates(map[string]any{
+			"upstream_record_id": "", "upstream_asset_id": "", "upstream_asset_url": "",
+			"create_started_at": 0, "status": VideoAssetBindingStatusStale,
+			"binding_lease_owner": "", "binding_lease_until": 0, "next_poll_at": 0,
+			"binding_version": gorm.Expr("binding_version + ?", 1), "updated_at": now,
+		})
+	return result.RowsAffected == 1, result.Error
+}
+
+// TouchVideoAssetBinding 更新缓存绑定的最近使用时间，避免复用新鲜快照时被容量回收误判为空闲。
+// 通过版本和状态 CAS 防止并发重传已经淘汰绑定后，旧请求仍提交旧上游 ID。
+func TouchVideoAssetBinding(id int, expectedVersion int64) (bool, error) {
+	if id <= 0 || expectedVersion < 0 {
+		return false, ErrVideoAssetBindingInvalid
+	}
+	now := common.GetTimestamp()
+	result := DB.Model(&VideoAssetBinding{}).
+		Where("id = ? and status = ? and binding_version = ? and binding_lease_until <= ?",
+			id, VideoAssetBindingStatusActive, expectedVersion, now).
+		Updates(map[string]any{"last_used_at": now, "updated_at": now})
+	if result.Error != nil || result.RowsAffected == 1 {
+		return result.RowsAffected == 1, result.Error
+	}
+	// MySQL 同一秒内重复写入可能返回零行，但只要版本和状态仍一致就可以安全复用。
+	var current VideoAssetBinding
+	if err := DB.Where("id = ?", id).First(&current).Error; err != nil {
+		return false, err
+	}
+	return current.Status == VideoAssetBindingStatusActive && current.BindingVersion == expectedVersion &&
+		current.BindingLeaseUntil <= now, nil
+}
+
 // FailVideoAssetBinding 记录确认失败或结果未知；stale 表示明确拒绝后允许后续请求重新创建。
 // unknown 保留已拿到的上游 ID，创建历史中的失败结果不会随重试资格改变。
 func FailVideoAssetBinding(id int, owner, status, errorCode, errorMessage string, clearCandidate bool) (bool, error) {

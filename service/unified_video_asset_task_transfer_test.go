@@ -448,6 +448,10 @@ func TestReuploadUnifiedVideoAssetsForTaskRecreatesMissingCachedBinding(t *testi
 	first, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2308, 2305, []*model.VideoAsset{source}, "request-cache-create")
 	require.Nil(t, materialErr)
 	assert.Equal(t, map[string]string{"asset-source-repair-cache": "asset://target-asset-1"}, first)
+	// 使缓存进入过期窗口，验证过期绑定仍会查询上游并在明确 404 后重传。
+	require.NoError(t, model.DB.Model(&model.VideoAssetBinding{}).
+		Where("source_asset_id = ? and target_token_id = ?", source.PublicAssetID, 2308).
+		Update("last_verified_at", common.GetTimestamp()-int64(videoMaterialAssetBindingFreshness/time.Second)-1).Error)
 
 	second, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 2308, 2305, []*model.VideoAsset{source}, "request-cache-repair")
 	require.Nil(t, materialErr)
@@ -749,6 +753,7 @@ func TestTaskAssetTransferRetryableFailureAndTerminalStates(t *testing.T) {
 		{name: "processing_timeout", status: model.VideoAssetBindingStatusFailed, code: model.VideoAssetErrorPollTimeout},
 		{name: "unknown_result", status: model.VideoAssetBindingStatusUnknown, code: "QuotaWriteQPMExceeded", wantRetry: true},
 		{name: "failed_candidate", status: model.VideoAssetBindingStatusFailed, code: "QuotaWriteQPMExceeded", candidate: "failed-upstream"},
+		{name: "unexplained_processing_failure", status: model.VideoAssetBindingStatusFailed, code: "asset_processing_failed", wantRetry: true},
 		{name: "other_failure", status: model.VideoAssetBindingStatusFailed, code: "InvalidParameter"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1073,6 +1078,143 @@ func TestTaskAssetTransferLegacyLibrarySourceURLFallback(t *testing.T) {
 				assert.Equal(t, before, queries.Load(), "凭证变更或渠道禁用后不能查询旧素材 ID")
 			}
 			assert.Equal(t, "https://cdn.example.com/expired.png", source.SourceURL, "兜底不能改写用户原始 URL")
+		})
+	}
+}
+
+// 回归保护：近期已确认 Active 的绑定直接复用，过期或时钟异常的验证记录仍查询上游。
+func TestTaskAssetTransferReusesFreshActiveBinding(t *testing.T) {
+	for _, test := range []struct {
+		name        string
+		sameToken   bool
+		age         time.Duration
+		wantQueries int32
+	}{
+		{name: "cross_token_fresh", age: time.Hour},
+		{name: "same_token_fresh", sameToken: true, age: time.Hour},
+		{name: "expired", age: 13 * time.Hour, wantQueries: 1},
+		{name: "future_verification", age: -time.Hour, wantQueries: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			var queries, creates atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodGet || r.URL.Path != "/api/v1/assets/fresh-upstream" {
+					creates.Add(1)
+					http.Error(w, "unexpected upstream write", http.StatusBadRequest)
+					return
+				}
+				queries.Add(1)
+				_, _ = io.WriteString(w, `{"id":"fresh-upstream","status":"Active"}`)
+			}))
+			t.Cleanup(server.Close)
+			insertUnifiedTurboChannel(t, 9901, server.URL, "default", false)
+			channel, err := model.GetChannelById(9901, true)
+			require.NoError(t, err)
+			library, err := resolveVideoMaterialLibrary(channel, turboVideoMaterialAdapter{})
+			require.NoError(t, err)
+			now := common.GetTimestamp()
+			source := &model.VideoAsset{PublicAssetID: "asset-fresh-binding", UserID: 7, TokenID: 9902,
+				ChannelID: 9903, Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image",
+				Status: model.VideoAssetStatusCompleted, SourceURL: "https://cdn.example.com/reference.png"}
+			if test.sameToken {
+				source.TokenID, source.ChannelID = 9904, channel.Id
+				source.MaterialLibraryID, source.MaterialLibraryKey = library.record.ID, library.key
+				source.UpstreamAssetID, source.UpstreamAssetURL = "fresh-upstream", "asset://fresh-upstream"
+				require.NoError(t, model.InsertVideoAsset(source))
+			}
+			binding := &model.VideoAssetBinding{SourceAssetID: source.PublicAssetID, TargetTokenID: 9904,
+				LibraryKey: library.key, MaterialLibraryID: library.record.ID, TargetChannelID: channel.Id,
+				Provider: source.Provider, Status: model.VideoAssetBindingStatusActive, UpstreamAssetID: "fresh-upstream",
+				UpstreamAssetURL: "asset://fresh-upstream", LastVerifiedAt: now - int64(test.age/time.Second), LastUsedAt: now - 3600}
+			require.NoError(t, model.InsertVideoAssetBinding(binding))
+
+			replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 9904, channel.Id,
+				[]*model.VideoAsset{source}, "request-fresh-binding")
+
+			require.Nil(t, materialErr)
+			assert.Equal(t, map[string]string{source.PublicAssetID: "asset://fresh-upstream"}, replacements)
+			assert.Equal(t, test.wantQueries, queries.Load())
+			assert.Zero(t, creates.Load())
+			stored, found, err := model.GetVideoAssetBinding(source.PublicAssetID, 9904, library.key)
+			require.NoError(t, err)
+			require.True(t, found)
+			assert.GreaterOrEqual(t, stored.LastUsedAt, now)
+			if test.wantQueries == 0 {
+				assert.Equal(t, binding.LastVerifiedAt, stored.LastVerifiedAt, "缓存命中不能延长上游确认的有效期")
+			}
+		})
+	}
+}
+
+// 回归保护：历史 Failed 但无明确原因的绑定可基于原始 URL 重建一次，不再永久阻断任务。
+func TestTaskAssetTransferRecoversUnexplainedProcessingFailure(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		initialState string
+		createFails  bool
+	}{
+		{name: "historical_failed", initialState: model.VideoAssetBindingStatusFailed},
+		{name: "pending_candidate", initialState: model.VideoAssetBindingStatusPending},
+		{name: "active_candidate", initialState: model.VideoAssetBindingStatusActive},
+		{name: "failed_retry_stops", initialState: model.VideoAssetBindingStatusFailed, createFails: true},
+		{name: "pending_retry_stops", initialState: model.VideoAssetBindingStatusPending, createFails: true},
+		{name: "active_retry_stops", initialState: model.VideoAssetBindingStatusActive, createFails: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			var creates atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/failed-candidate" {
+					_, _ = io.WriteString(w, `{"id":"failed-candidate","status":"Failed"}`)
+					return
+				}
+				if r.Method != http.MethodPost || r.URL.Path != "/api/v1/assets" {
+					http.NotFound(w, r)
+					return
+				}
+				creates.Add(1)
+				status := "Active"
+				if test.createFails {
+					status = "Failed"
+				}
+				_, _ = fmt.Fprintf(w, `{"id":"recovered-processing-failure","status":%q}`, status)
+			}))
+			t.Cleanup(server.Close)
+			insertUnifiedTurboChannel(t, 9911, server.URL, "default", false)
+			channel, err := model.GetChannelById(9911, true)
+			require.NoError(t, err)
+			library, err := resolveVideoMaterialLibrary(channel, turboVideoMaterialAdapter{})
+			require.NoError(t, err)
+			source := &model.VideoAsset{PublicAssetID: "asset-processing-failure", UserID: 7, TokenID: 9912,
+				ChannelID: 9913, Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image",
+				Status: model.VideoAssetStatusCompleted, SourceURL: "https://cdn.example.com/reference.png"}
+			binding := &model.VideoAssetBinding{SourceAssetID: source.PublicAssetID, TargetTokenID: 9914,
+				LibraryKey: library.key, MaterialLibraryID: library.record.ID, TargetChannelID: channel.Id,
+				Provider: source.Provider, Status: test.initialState,
+				ErrorCode: "asset_processing_failed", Error: "asset processing failed"}
+			if test.initialState != model.VideoAssetBindingStatusFailed {
+				binding.UpstreamAssetID, binding.UpstreamAssetURL = "failed-candidate", "asset://failed-candidate"
+				binding.ErrorCode, binding.Error = "", ""
+			}
+			require.NoError(t, model.InsertVideoAssetBinding(binding))
+
+			replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 9914, channel.Id,
+				[]*model.VideoAsset{source}, "request-processing-failure")
+
+			assert.EqualValues(t, 1, creates.Load(), "旧候选明确失败后最多重新创建一次")
+			stored, found, err := model.GetVideoAssetBinding(source.PublicAssetID, 9914, library.key)
+			require.NoError(t, err)
+			require.True(t, found)
+			if test.createFails {
+				require.NotNil(t, materialErr)
+				assert.Empty(t, replacements)
+				assert.Equal(t, model.VideoAssetBindingStatusStale, stored.Status)
+				return
+			}
+			require.Nil(t, materialErr)
+			assert.Equal(t, map[string]string{source.PublicAssetID: "asset://recovered-processing-failure"}, replacements)
+			assert.Equal(t, model.VideoAssetBindingStatusActive, stored.Status)
 		})
 	}
 }

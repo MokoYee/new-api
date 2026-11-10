@@ -774,7 +774,8 @@ func TestGetUnifiedVideoAssetReadsLeasedCandidates(t *testing.T) {
 			queryFails.Store(true)
 			_, materialErr := GetUnifiedVideoAssetForUnifiedAPI(newUnifiedVideoMaterialTestContext(t, source.TokenID, "default"), source.PublicAssetID, "")
 			require.NotNil(t, materialErr)
-			assert.Equal(t, http.StatusBadGateway, materialErr.StatusCode)
+			// 素材查询保留上游真实状态码，模拟的 504 不能再按旧封装断言为 502。
+			assert.Equal(t, http.StatusGatewayTimeout, materialErr.StatusCode)
 			queriesBeforeDisable := queries.Load()
 			assert.Zero(t, writes.Load())
 			// 禁用渠道后仍有旧租约，也不能绕过实时渠道权限继续访问旧上游。
@@ -1011,11 +1012,8 @@ func TestGetUnifiedVideoAssetDoesNotRepairUnconfirmedOrUnownedAssets(t *testing.
 			record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, test.publicAssetID, "")
 			require.Nil(t, record)
 			require.NotNil(t, materialErr)
-			wantStatus := test.statusCode
-			if wantStatus >= http.StatusInternalServerError {
-				wantStatus = http.StatusBadGateway
-			}
-			assert.Equal(t, wantStatus, materialErr.StatusCode)
+			// 已收到上游响应时保留原状态码，权限校验与禁止盲目重传的约束仍保持不变。
+			assert.Equal(t, test.statusCode, materialErr.StatusCode)
 			assert.Equal(t, test.wantQueries, queries.Load())
 			assert.Zero(t, writes.Load(), "未确认失效或没有本地归属的素材不能自动创建")
 			stored, found, err := model.GetVideoAssetByTokenAndPublicID(asset.TokenID, asset.PublicAssetID)
