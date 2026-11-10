@@ -366,6 +366,7 @@ func TestApplicationManagementUsesRevisionAndDoesNotRevealStoredSecret(t *testin
 		}
 	}
 	require.NoError(t, common.Unmarshal(created.Body.Bytes(), &payload))
+	assert.True(t, strings.HasPrefix(payload.Data.Client.ID, "oauth_"))
 	assert.Len(t, payload.Data.Secret, 43)
 	replay := request("POST", "/api/sso/admin/clients", body, key)
 	require.Equal(t, 200, replay.Code)

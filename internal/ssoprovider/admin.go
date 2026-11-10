@@ -132,13 +132,18 @@ func (p *Provider) createClient(c *gin.Context) {
 		p.internalError(c, err)
 		return
 	}
+	clientID, err := randomSecret()
+	if err != nil {
+		p.internalError(c, err)
+		return
+	}
 	redirects, err := common.Marshal(input.RedirectURIs)
 	if err != nil {
 		p.internalError(c, err)
 		return
 	}
 	now := time.Now().Unix()
-	client := Client{ID: "sso_" + uuid.NewString(), Name: input.Name, Description: input.Description, Homepage: input.Homepage,
+	client := Client{ID: "oauth_" + clientID, Name: input.Name, Description: input.Description, Homepage: input.Homepage,
 		AllowPersonalToken: input.AllowPersonalToken, LogoURL: input.LogoURL, RedirectURIs: string(redirects), SecretHash: digest(secret), Enabled: input.Enabled, Revision: 1,
 		CreatedBy: c.GetInt("id"), CreateKey: key, CreatedAt: now, UpdatedAt: now}
 	err = p.db().Transaction(func(tx *gorm.DB) error {
