@@ -179,12 +179,15 @@ func isMathSymbol(r rune) bool {
 	// 数学运算符和符号
 	// 基本数学符号：∑ ∫ ∂ √ ∞ ≤ ≥ ≠ ≈ ± × ÷
 	// 上下标数字：² ³ ¹ ⁴ ⁵ ⁶ ⁷ ⁸ ⁹ ⁰
-	// 希腊字母等也常用于数学
-	mathSymbols := "∑∫∂√∞≤≥≠≈±×÷∈∉∋∌⊂⊃⊆⊇∪∩∧∨¬∀∃∄∅∆∇∝∟∠∡∢°′″‴⁺⁻⁼⁽⁾ⁿ₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎²³¹⁴⁵⁶⁷⁸⁹⁰"
-	for _, m := range mathSymbols {
-		if r == m {
-			return true
-		}
+	// 使用 rune switch，避免为每个字符扫描整个符号字符串。
+	switch r {
+	case '∑', '∫', '∂', '√', '∞', '≤', '≥', '≠', '≈', '±', '×', '÷',
+		'∈', '∉', '∋', '∌', '⊂', '⊃', '⊆', '⊇', '∪', '∩', '∧', '∨',
+		'¬', '∀', '∃', '∄', '∅', '∆', '∇', '∝', '∟', '∠', '∡', '∢',
+		'°', '′', '″', '‴', '⁺', '⁻', '⁼', '⁽', '⁾', 'ⁿ',
+		'₀', '₁', '₂', '₃', '₄', '₅', '₆', '₇', '₈', '₉', '₊', '₋', '₌', '₍', '₎',
+		'²', '³', '¹', '⁴', '⁵', '⁶', '⁷', '⁸', '⁹', '⁰':
+		return true
 	}
 	// Mathematical Operators (U+2200–U+22FF)
 	if r >= 0x2200 && r <= 0x22FF {
@@ -203,14 +206,12 @@ func isMathSymbol(r rune) bool {
 
 // 辅助：判断是否为URL分隔符（tokenizer对这些优化较好）
 func isURLDelim(r rune) bool {
-	// URL中常见的分隔符，tokenizer通常优化处理
-	urlDelims := "/:?&=;#%"
-	for _, d := range urlDelims {
-		if r == d {
-			return true
-		}
+	switch r {
+	case '/', ':', '?', '&', '=', ';', '#', '%':
+		return true
+	default:
+		return false
 	}
-	return false
 }
 
 func EstimateTokenByModel(model, text string) int {
