@@ -24,6 +24,7 @@ const (
 	VideoAssetProviderAIPing         = "aiping"
 	VideoAssetProviderDXSeedance     = "dx_seedance"
 	VideoAssetProviderSophnet        = "sophnet"
+	VideoAssetProviderMLSVNEX        = "mlsvnex"
 	VideoAssetStatusCompleted        = "completed"
 	VideoAssetStatusStale            = "stale"
 	VideoAssetStatusRepairing        = "repairing"

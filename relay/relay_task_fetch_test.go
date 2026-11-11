@@ -37,7 +37,7 @@ func TestUnifiedVideoPollingCancellationStopsUpstream(t *testing.T) {
 		constant.ChannelTypeDoubaoVideo, constant.ChannelTypeVolcEngine,
 		constant.ChannelTypeTurboVideo, constant.ChannelTypeVVDance,
 		constant.ChannelTypeBytePlusDance, constant.ChannelTypeSeedanceBearer,
-		constant.ChannelTypeAIPing, constant.ChannelTypeDXSeedance, constant.ChannelTypeSophnet,
+		constant.ChannelTypeAIPing, constant.ChannelTypeDXSeedance, constant.ChannelTypeSophnet, constant.ChannelTypeMLSVNEX,
 	} {
 		t.Run(constant.GetChannelTypeName(channelType), func(t *testing.T) {
 			for _, stage := range []struct {
@@ -70,10 +70,14 @@ func TestUnifiedVideoPollingCancellationStopsUpstream(t *testing.T) {
 						server.Close()
 					})
 					client.Transport = server.Client().Transport
+					baseURL := server.URL
+					if channelType == constant.ChannelTypeMLSVNEX {
+						baseURL += "/ai/api/seedance2FromBot:1.1"
+					}
 					adaptor := GetTaskPollingAdaptor(constant.TaskPlatform(strconv.Itoa(channelType)))
 					require.NotNil(t, adaptor)
 					adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
-						ChannelType: channelType, ChannelBaseUrl: server.URL, ApiKey: "sk-test",
+						ChannelType: channelType, ChannelBaseUrl: baseURL, ApiKey: "sk-test",
 					}})
 					contextAdaptor, ok := adaptor.(service.ContextTaskPollingAdaptor)
 					require.True(t, ok, "统一协议轮询必须支持上下文取消")
@@ -82,7 +86,7 @@ func TestUnifiedVideoPollingCancellationStopsUpstream(t *testing.T) {
 					done := make(chan error, 1)
 					responseReady := make(chan struct{})
 					go func() {
-						resp, err := contextAdaptor.FetchTaskWithContext(ctx, server.URL, "sk-test", &model.Task{
+						resp, err := contextAdaptor.FetchTaskWithContext(ctx, baseURL, "sk-test", &model.Task{
 							PrivateData: model.TaskPrivateData{UpstreamTaskID: "upstream-task"},
 						}, "")
 						close(responseReady)

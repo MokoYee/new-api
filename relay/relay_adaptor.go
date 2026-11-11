@@ -48,6 +48,7 @@ import (
 	taskjimeng "github.com/QuantumNous/new-api/relay/channel/task/jimeng"
 	jspluginadaptor "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	"github.com/QuantumNous/new-api/relay/channel/task/kling"
+	taskmlsvnex "github.com/QuantumNous/new-api/relay/channel/task/mlsvnex"
 	taskseedancebearer "github.com/QuantumNous/new-api/relay/channel/task/seedancebearer"
 	tasksophnet "github.com/QuantumNous/new-api/relay/channel/task/sophnet"
 	tasksora "github.com/QuantumNous/new-api/relay/channel/task/sora"
@@ -263,6 +264,9 @@ func GetTaskAdaptor(platform constant.TaskPlatform) channel.TaskAdaptor {
 	}
 	if platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeECloudDance)) {
 		return &taskeclouddance.TaskAdaptor{}
+	}
+	if platform == constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeMLSVNEX)) {
+		return &taskmlsvnex.TaskAdaptor{}
 	}
 	if legacy := GetLegacyTaskAdaptor(platform); legacy != nil {
 		return newLegacyTaskAdaptorBridge(legacy)

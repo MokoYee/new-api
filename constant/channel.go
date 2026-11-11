@@ -70,6 +70,7 @@ const (
 	ChannelTypeAIPing         = 10026
 	ChannelTypeDXSeedance     = 10027
 	ChannelTypeSophnet        = 10028
+	ChannelTypeMLSVNEX        = 10029
 
 	// 独立模型协议适配器保留段，避免与官方渠道和 10001+ 统一视频渠道冲突。
 	ChannelTypeVolcSeedAudio = 1003
@@ -142,6 +143,7 @@ var ChannelBaseURLs = map[int]string{
 	ChannelTypeAIPing:         "",
 	ChannelTypeDXSeedance:     "",
 	ChannelTypeSophnet:        "",
+	ChannelTypeMLSVNEX:        "",
 
 	ChannelTypeVolcSeedAudio: "https://openspeech.bytedance.com",
 	ChannelTypeTripo:         "https://openapi.tripo3d.com",
@@ -221,6 +223,7 @@ var ChannelTypeNames = map[int]string{
 	ChannelTypeAIPing:         "AI-Ping",
 	ChannelTypeDXSeedance:     "DX Seedance",
 	ChannelTypeSophnet:        "Sophnet Seedance",
+	ChannelTypeMLSVNEX:        "MLSLabs Seedance",
 
 	ChannelTypeVolcSeedAudio: "Volcengine Seed Audio",
 	ChannelTypeTripo:         "Tripo",

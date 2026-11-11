@@ -301,6 +301,7 @@ var videoMaterialAdapterRegistry = []videoMaterialAdapterRegistration{
 	{ChannelType: constant.ChannelTypeAIPing, Factory: func() videoMaterialAdapter { return aipingVideoMaterialAdapter{} }},
 	{ChannelType: constant.ChannelTypeDXSeedance, Factory: newDXSeedanceVideoMaterialAdapter},
 	{ChannelType: constant.ChannelTypeSophnet, Factory: newSophnetVideoMaterialAdapter},
+	{ChannelType: constant.ChannelTypeMLSVNEX, Factory: func() videoMaterialAdapter { return mlsvnexVideoMaterialAdapter{} }},
 }
 
 // IsUnifiedVideoMaterialProvider 判断素材记录是否属于已注册的统一素材适配器。

@@ -495,6 +495,7 @@ export const channelFormSchema = z
         10026,
         10027,
         10028,
+        10029,
       ].includes(data.type) &&
       !normalizeBaseUrl(data.base_url)
     ) {
@@ -669,7 +670,8 @@ export const channelFormSchema = z
       data.type === 10025 ||
       data.type === 10026 ||
       data.type === 10027 ||
-      data.type === 10028
+      data.type === 10028 ||
+      data.type === 10029
     ) {
       if (data.multi_key_mode && data.multi_key_mode !== 'single') {
         addRequiredIssue(
@@ -688,7 +690,11 @@ export const channelFormSchema = z
         )
       }
       const assetRegion = data.asset_region?.trim() || ''
-      if (assetRegion && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(assetRegion)) {
+      if (
+        data.type !== 10029 &&
+        assetRegion &&
+        !/^[a-z0-9][a-z0-9-]{0,62}$/.test(assetRegion)
+      ) {
         addRequiredIssue(
           ctx,
           'asset_region',
@@ -703,7 +709,7 @@ export const channelFormSchema = z
         )
       }
       if (
-        (data.type === 10025 || data.type === 10027 || data.type === 10028) &&
+        [10025, 10027, 10028].includes(data.type) &&
         !isOptionalHTTPSBaseURL(data.asset_base_url)
       ) {
         addRequiredIssue(
@@ -714,7 +720,7 @@ export const channelFormSchema = z
       }
       const projectName = data.asset_project_name?.trim() || ''
       if (
-        (data.type === 10025 || data.type === 10027 || data.type === 10028) &&
+        [10025, 10027, 10028].includes(data.type) &&
         projectName &&
         ([...projectName].length > 255 || /[\r\n]/.test(projectName))
       ) {
@@ -1059,10 +1065,9 @@ export function transformChannelToFormDefaults(
     key_mode: 'append', // Default to append mode for editing multi-key channels
     // Channel extra settings
     ...extraSettings,
-    asset_project_name:
-      channel.type === 10025 || channel.type === 10027 || channel.type === 10028
-        ? extraSettings.asset_project_name || 'default'
-        : extraSettings.asset_project_name,
+    asset_project_name: [10025, 10027, 10028].includes(channel.type)
+      ? extraSettings.asset_project_name || 'default'
+      : extraSettings.asset_project_name,
     // Type-specific settings
     is_enterprise_account: isEnterpriseAccount,
     vertex_key_type: vertexKeyType,

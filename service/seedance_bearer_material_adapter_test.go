@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,13 +11,188 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	materialdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	seedancebearerpkg "github.com/QuantumNous/new-api/pkg/seedancebearer"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 	"gorm.io/gorm"
 )
+
+// 两代马栏山服务使用同一适配器，私有路径不影响公开素材生命周期和隔离规则。
+func TestMLSVNEXMaterialLifecycle(t *testing.T) {
+	for _, version := range []struct {
+		name, basePath, createGroup, updateGroup, deleteGroup, createAsset, getAsset, updateAsset, deleteAsset string
+	}{
+		{"2.0", "/ai/api/seedance2FromBot:1.1", "/lcreateAssetGroup", "", "/ldeleteAssetGroup", "/createAsset", "/getAsset", "/updateAsset", "/deleteAsset"},
+		{"2.5", "/ai/api/seedance-2-5FromBot:1.1", "/assetGroupCreate", "/assetGroupUpdate", "/assetGroupDelete", "/assetCreate", "/assetGet", "/assetUpdate", "/assetDelete"},
+	} {
+		t.Run(version.name, func(t *testing.T) {
+			var polls atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPost, r.Method)
+				assert.Equal(t, "Bearer sk-seedance-test", r.Header.Get("Authorization"))
+				assert.Empty(t, r.URL.RawQuery, "私有路径不携带统一 Action 参数")
+				body, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				assert.False(t, gjson.GetBytes(body, "ProjectName").Exists())
+				switch r.URL.Path {
+				case version.basePath + version.createGroup:
+					assert.JSONEq(t, `{"Name":"product","GroupType":"AIGC"}`, string(body))
+					writeSeedanceBearerMaterialResponse(t, w, 200, `{"ResponseMetadata":{},"Result":{"Id":"group-private"}}`)
+				case version.basePath + version.createAsset:
+					assert.JSONEq(t, `{"GroupId":"group-private","Name":"first","AssetType":"Image","URL":"https://source.example.com/first.png"}`, string(body))
+					writeSeedanceBearerMaterialResponse(t, w, 200, `{"ResponseMetadata":{},"Result":{"Id":"asset-private"}}`)
+				case version.basePath + version.getAsset:
+					assert.JSONEq(t, `{"Id":"asset-private"}`, string(body))
+					status := "Processing"
+					if polls.Add(1) > 1 {
+						status = "Active"
+					}
+					writeSeedanceBearerMaterialResponse(t, w, 200, fmt.Sprintf(`{"ResponseMetadata":{},"Result":{"Id":"asset-private","GroupId":"group-private","Status":%q,"URL":"https://assets.example.com/first.png?signature=keep"}}`, status))
+				case version.basePath + version.updateAsset:
+					assert.JSONEq(t, `{"Id":"asset-private","Name":"first-v2"}`, string(body))
+					writeSeedanceBearerMaterialResponse(t, w, 200, `{"ResponseMetadata":{},"Result":{"Id":"asset-private"}}`)
+				case version.basePath + version.updateGroup:
+					assert.JSONEq(t, `{"Id":"group-private","Name":"product-v2"}`, string(body))
+					writeSeedanceBearerMaterialResponse(t, w, 200, `{"ResponseMetadata":{},"Result":{}}`)
+				case version.basePath + version.deleteAsset, version.basePath + version.deleteGroup:
+					assert.NotEmpty(t, gjson.GetBytes(body, "Id").String())
+					writeSeedanceBearerMaterialResponse(t, w, 200, `{"ResponseMetadata":{},"Result":{}}`)
+				default:
+					t.Errorf("unexpected path: %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer server.Close()
+			useSeedanceBearerMaterialTestClient(t, server)
+			channel := seedanceBearerMaterialTestChannel(server.URL + version.basePath)
+			channel.Type = constant.ChannelTypeMLSVNEX
+			adapter := videoMaterialAdapterForChannel(channel)
+			require.NotNil(t, adapter)
+			assert.Equal(t, model.VideoAssetProviderMLSVNEX, adapter.Provider())
+			assert.True(t, IsUnifiedVideoMaterialProvider(adapter.Provider()))
+			_, supportsValidation := adapter.(videoMaterialVisualValidator)
+			assert.False(t, supportsValidation, "不能自动继承未提供的真人认证协议")
+			identityBefore, err := adapter.MaterialLibraryIdentity(channel)
+			require.NoError(t, err)
+			// 视频与素材共用服务地址，不使用其它渠道留下的素材设置。
+			setting := `{"asset_base_url":"http://unused.example.com","asset_region":"unused_region","asset_project_name":"unused\nproject"}`
+			channel.Setting = &setting
+			require.NoError(t, channel.ValidateSettings())
+			require.NoError(t, adapter.ValidateChannel(channel))
+			identityAfter, err := adapter.MaterialLibraryIdentity(channel)
+			require.NoError(t, err)
+			assert.Equal(t, identityBefore, identityAfter)
+			assert.Equal(t, UnifiedVideoMaterialDefaultRegion, unifiedVideoMaterialChannelRegion(channel, adapter))
+			groupID, adapterErr := adapter.CreateGroup(context.Background(), channel, videoMaterialGroupInput{Name: "product"})
+			require.Nil(t, adapterErr)
+			assert.Equal(t, "group-private", groupID)
+			binding, adapterErr := adapter.CreateAsset(context.Background(), channel, videoMaterialAssetInput{UpstreamGroupID: groupID, Name: "first", URL: "https://source.example.com/first.png", AssetType: "Image"})
+			require.Nil(t, adapterErr)
+			assert.Equal(t, "pending", binding.Status)
+			asset := &model.VideoAsset{PublicAssetID: "asset-public", Provider: adapter.Provider(), UpstreamAssetID: binding.UpstreamAssetID}
+			for _, status := range []string{"pending", model.VideoAssetStatusCompleted} {
+				binding, adapterErr = adapter.RefreshAsset(context.Background(), channel, asset)
+				require.Nil(t, adapterErr)
+				assert.Equal(t, status, binding.Status)
+			}
+			asset.RawResponse = binding.RawResponse
+			assert.Equal(t, "https://assets.example.com/first.png?signature=keep", UnifiedVideoMaterialAssetPublicURL(asset))
+			require.Nil(t, adapter.(videoMaterialGroupUpdater).UpdateGroup(context.Background(), channel, groupID, videoMaterialGroupInput{Name: "product-v2"}))
+			require.Nil(t, adapter.(videoMaterialAssetUpdater).UpdateAsset(context.Background(), channel, "asset-private", "first-v2"))
+			require.Nil(t, adapter.DeleteAsset(context.Background(), channel, asset))
+			require.Nil(t, adapter.DeleteGroup(context.Background(), channel, groupID))
+			identity, err := adapter.MaterialLibraryIdentity(channel)
+			require.NoError(t, err)
+			assert.NotContains(t, identity, channel.Key)
+			channel.Key = "sk-different"
+			changed, err := adapter.MaterialLibraryIdentity(channel)
+			require.NoError(t, err)
+			assert.NotEqual(t, identity, changed)
+			channel.Key = "sk-seedance-test"
+			channel.Id++
+			changed, err = adapter.MaterialLibraryIdentity(channel)
+			require.NoError(t, err)
+			assert.NotEqual(t, identity, changed)
+		})
+	}
+}
+
+func TestMLSVNEXMaterialUnknownOutcomeDoesNotEnableReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		status  int
+		body    string
+		unknown bool
+	}{
+		{"残缺成功", 200, `{}`, true},
+		{"缺少ID", 200, `{"Result":{}}`, true},
+		{"服务异常", 503, `{"error":{"code":"InternalServiceError","message":"temporarily unavailable"}}`, true},
+		{"明确拒绝", 400, `{"error":{"code":"InvalidParameter","message":"invalid source URL"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				writeSeedanceBearerMaterialResponse(t, w, tc.status, tc.body)
+			}))
+			defer server.Close()
+			useSeedanceBearerMaterialTestClient(t, server)
+			channel := seedanceBearerMaterialTestChannel(server.URL + "/ai/api/seedance2FromBot:1.1")
+			channel.Type = constant.ChannelTypeMLSVNEX
+			_, adapterErr := (mlsvnexVideoMaterialAdapter{}).CreateGroup(context.Background(), channel, videoMaterialGroupInput{Name: "product"})
+			require.NotNil(t, adapterErr)
+			assert.Equal(t, tc.unknown, adapterErr.OutcomeUnknown)
+			assert.False(t, adapterErr.RetryableCreate)
+			assert.False(t, adapterErr.CapacityExhausted)
+			assert.False(t, adapterErr.NotFound)
+			assert.EqualValues(t, 1, requests.Load())
+		})
+	}
+}
+
+// 验证统一入口获取隐藏兜底组时会回调实际适配器，而不是使用 Bearer 的 Action 地址。
+func TestMLSVNEXUnifiedUngroupedAssetsReusePrivateFallbackGroup(t *testing.T) {
+	setupUnifiedVideoMaterialTestDB(t)
+	var groups, assets atomic.Int32
+	const basePath = "/ai/api/seedance-2-5FromBot:1.1"
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, err := io.ReadAll(r.Body)
+		require.NoError(t, err)
+		switch r.URL.Path {
+		case basePath + "/assetGroupCreate":
+			groups.Add(1)
+			assert.JSONEq(t, `{"Name":"material","GroupType":"AIGC"}`, string(body))
+			writeSeedanceBearerMaterialResponse(t, w, 200, `{"ResponseMetadata":{},"Result":{"Id":"group-fallback"}}`)
+		case basePath + "/assetCreate":
+			assert.Equal(t, "group-fallback", gjson.GetBytes(body, "GroupId").String())
+			writeSeedanceBearerMaterialResponse(t, w, 200, fmt.Sprintf(`{"ResponseMetadata":{},"Result":{"Id":"asset-private-%d"}}`, assets.Add(1)))
+		default:
+			t.Errorf("unexpected path: %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	useSeedanceBearerMaterialTestClient(t, server)
+	channel := seedanceBearerMaterialTestChannel(server.URL + basePath)
+	channel.Id, channel.Type, channel.Status, channel.Group = 829, constant.ChannelTypeMLSVNEX, common.ChannelStatusEnabled, "default"
+	require.NoError(t, model.DB.Create(channel).Error)
+	for range 2 {
+		ctx := newUnifiedVideoMaterialTestContext(t, 829, "default")
+		record, materialErr := CreateUnifiedVideoAsset(ctx, materialdto.VolcArkCreateAssetRequest{Name: "reference", URL: "https://source.example.com/first.png", AssetType: "Image"})
+		require.Nil(t, materialErr)
+		require.NotNil(t, record)
+		assert.Equal(t, model.VideoAssetProviderMLSVNEX, record.Asset.Provider)
+		assert.Zero(t, record.Asset.GroupID)
+		assert.NotEqual(t, record.Asset.UpstreamAssetID, record.Asset.PublicAssetID)
+		assert.Equal(t, "asset://"+record.Asset.PublicAssetID, UnifiedVideoMaterialAssetPublicURL(record.Asset))
+	}
+	assert.EqualValues(t, 1, groups.Load())
+	assert.EqualValues(t, 2, assets.Load())
+}
 
 func seedanceBearerMaterialTestChannel(baseURL string) *model.Channel {
 	channel := &model.Channel{

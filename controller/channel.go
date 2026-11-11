@@ -19,6 +19,7 @@ import (
 	byteplusdancepkg "github.com/QuantumNous/new-api/pkg/byteplusdance"
 	eclouddancepkg "github.com/QuantumNous/new-api/pkg/eclouddance"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	mlsvnexpkg "github.com/QuantumNous/new-api/pkg/mlsvnex"
 	seedancebearerpkg "github.com/QuantumNous/new-api/pkg/seedancebearer"
 	vvdancepkg "github.com/QuantumNous/new-api/pkg/vvdance"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
@@ -552,7 +553,7 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 			return fmt.Errorf("Ark Seedance 不支持多密钥模式")
 		}
 	}
-	if channel.Type == constant.ChannelTypeSeedanceBearer || channel.Type == constant.ChannelTypeDXSeedance || channel.Type == constant.ChannelTypeSophnet {
+	if channel.Type == constant.ChannelTypeSeedanceBearer || channel.Type == constant.ChannelTypeDXSeedance || channel.Type == constant.ChannelTypeSophnet || channel.Type == constant.ChannelTypeMLSVNEX {
 		providerName := "Seedance Bearer"
 		if channel.Type != constant.ChannelTypeSeedanceBearer {
 			providerName = constant.GetChannelTypeName(channel.Type)
@@ -563,16 +564,18 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 		if _, err := seedancebearerpkg.NormalizeHTTPSBaseURL(*channel.BaseURL); err != nil {
 			return fmt.Errorf("%s 接入地址格式错误：%s", providerName, err.Error())
 		}
-		if assetBaseURL := strings.TrimSpace(channel.GetSetting().AssetBaseURL); assetBaseURL != "" {
-			if _, err := seedancebearerpkg.NormalizeHTTPSBaseURL(assetBaseURL); err != nil {
-				return fmt.Errorf("%s 素材库地址格式错误：%s", providerName, err.Error())
+		if channel.Type != constant.ChannelTypeMLSVNEX {
+			if assetBaseURL := strings.TrimSpace(channel.GetSetting().AssetBaseURL); assetBaseURL != "" {
+				if _, err := seedancebearerpkg.NormalizeHTTPSBaseURL(assetBaseURL); err != nil {
+					return fmt.Errorf("%s 素材库地址格式错误：%s", providerName, err.Error())
+				}
 			}
-		}
-		if _, err := seedancebearerpkg.NormalizeRegion(channel.GetSetting().AssetRegion); err != nil {
-			return fmt.Errorf("%s 素材 Region 格式错误：%s", providerName, err.Error())
-		}
-		if _, err := seedancebearerpkg.NormalizeProjectName(channel.GetSetting().AssetProjectName); err != nil {
-			return fmt.Errorf("%s 素材 ProjectName 格式错误：%s", providerName, err.Error())
+			if _, err := seedancebearerpkg.NormalizeRegion(channel.GetSetting().AssetRegion); err != nil {
+				return fmt.Errorf("%s 素材 Region 格式错误：%s", providerName, err.Error())
+			}
+			if _, err := seedancebearerpkg.NormalizeProjectName(channel.GetSetting().AssetProjectName); err != nil {
+				return fmt.Errorf("%s 素材 ProjectName 格式错误：%s", providerName, err.Error())
+			}
 		}
 		if isAdd || strings.TrimSpace(channel.Key) != "" {
 			if _, err := seedancebearerpkg.NormalizeAPIKey(channel.Key); err != nil {
@@ -581,6 +584,11 @@ func validateChannel(channel *model.Channel, isAdd bool) error {
 		}
 		if channel.ChannelInfo.IsMultiKey {
 			return fmt.Errorf("%s 不支持多密钥模式", providerName)
+		}
+		if channel.Type == constant.ChannelTypeMLSVNEX {
+			if _, err := mlsvnexpkg.ResolveProfile(channel.GetBaseURL()); err != nil {
+				return err
+			}
 		}
 	}
 	if channel.Type == constant.ChannelTypeAIPing {
@@ -814,7 +822,8 @@ func AddChannel(c *gin.Context) {
 		addChannelRequest.Channel.Type == constant.ChannelTypeSeedanceBearer ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeAIPing ||
 		addChannelRequest.Channel.Type == constant.ChannelTypeDXSeedance ||
-		addChannelRequest.Channel.Type == constant.ChannelTypeSophnet) && addChannelRequest.Mode != "single" {
+		addChannelRequest.Channel.Type == constant.ChannelTypeSophnet ||
+		addChannelRequest.Channel.Type == constant.ChannelTypeMLSVNEX) && addChannelRequest.Mode != "single" {
 		c.JSON(http.StatusOK, gin.H{
 			"success": false,
 			"message": constant.GetChannelTypeName(addChannelRequest.Channel.Type) + " 只支持单凭证创建模式",
@@ -1284,7 +1293,7 @@ func UpdateChannel(c *gin.Context) {
 			return
 		}
 	}
-	if channel.Type == constant.ChannelTypeSeedanceBearer || channel.Type == constant.ChannelTypeDXSeedance || channel.Type == constant.ChannelTypeSophnet {
+	if channel.Type == constant.ChannelTypeSeedanceBearer || channel.Type == constant.ChannelTypeDXSeedance || channel.Type == constant.ChannelTypeSophnet || channel.Type == constant.ChannelTypeMLSVNEX {
 		if _, baseURLProvided := requestData["base_url"]; baseURLProvided {
 			if channel.BaseURL == nil || strings.TrimSpace(*channel.BaseURL) == "" {
 				c.JSON(http.StatusOK, gin.H{"success": false, "message": constant.GetChannelTypeName(channel.Type) + " 接入地址不能为空"})
@@ -1294,12 +1303,18 @@ func UpdateChannel(c *gin.Context) {
 				c.JSON(http.StatusOK, gin.H{"success": false, "message": constant.GetChannelTypeName(channel.Type) + " 接入地址格式错误：" + err.Error()})
 				return
 			}
+			if channel.Type == constant.ChannelTypeMLSVNEX {
+				if _, err := mlsvnexpkg.ResolveProfile(channel.GetBaseURL()); err != nil {
+					common.ApiError(c, err)
+					return
+				}
+			}
 		}
 	}
 	if _, settingProvided := requestData["setting"]; settingProvided &&
 		(channel.Type == constant.ChannelTypeTurboVideo || channel.Type == constant.ChannelTypeECloudDance ||
 			channel.Type == constant.ChannelTypeBytePlusDance || channel.Type == constant.ChannelTypeSeedanceBearer ||
-			channel.Type == constant.ChannelTypeDXSeedance || channel.Type == constant.ChannelTypeSophnet) && !typeProvided {
+			channel.Type == constant.ChannelTypeDXSeedance || channel.Type == constant.ChannelTypeSophnet || channel.Type == constant.ChannelTypeMLSVNEX) && !typeProvided {
 		// 普通管理员只提交 setting 时，首次通用校验尚未继承渠道类型，
 		// 这里按实际渠道补做素材配置校验，防止局部更新绕过地址格式和必填约束。
 		if err := channel.ValidateSettings(); err != nil {
@@ -1358,7 +1373,7 @@ func UpdateChannel(c *gin.Context) {
 	if (originChannel.Type == constant.ChannelTypeVVDance || originChannel.Type == constant.ChannelTypeECloudDance ||
 		originChannel.Type == constant.ChannelTypeBytePlusDance ||
 		originChannel.Type == constant.ChannelTypeSeedanceBearer || originChannel.Type == constant.ChannelTypeAIPing ||
-		originChannel.Type == constant.ChannelTypeDXSeedance || originChannel.Type == constant.ChannelTypeSophnet) &&
+		originChannel.Type == constant.ChannelTypeDXSeedance || originChannel.Type == constant.ChannelTypeSophnet || originChannel.Type == constant.ChannelTypeMLSVNEX) &&
 		typeProvided &&
 		channel.Type != originChannel.Type &&
 		strings.TrimSpace(channel.Key) == "" {
@@ -1435,7 +1450,7 @@ func UpdateChannel(c *gin.Context) {
 		}
 	}
 	if channel.Type == constant.ChannelTypeSeedanceBearer || channel.Type == constant.ChannelTypeAIPing ||
-		channel.Type == constant.ChannelTypeDXSeedance || channel.Type == constant.ChannelTypeSophnet {
+		channel.Type == constant.ChannelTypeDXSeedance || channel.Type == constant.ChannelTypeSophnet || channel.Type == constant.ChannelTypeMLSVNEX {
 		hasKeyMode := channel.KeyMode != nil && strings.TrimSpace(*channel.KeyMode) != ""
 		hasMultiKeyMode := channel.MultiKeyMode != nil && strings.TrimSpace(*channel.MultiKeyMode) != "" && *channel.MultiKeyMode != "single"
 		if channel.ChannelInfo.IsMultiKey || hasKeyMode || hasMultiKeyMode {

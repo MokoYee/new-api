@@ -1689,6 +1689,42 @@ test.each([
   }
 )
 
+test('MLSLabs shares the video address with materials and saves no separate material configuration', async () => {
+  editingChannel.type = 10029
+  editingChannel.base_url =
+    'https://video.example.com/ai/api/seedance-2-5FromBot:1.1'
+  editingChannel.setting = JSON.stringify({
+    asset_base_url: 'http://unused.example.com',
+    asset_region: 'unused_region',
+    asset_project_name: 'unused\nproject',
+  })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  expect(screen.getByLabelText('Video API Base URL *')).toHaveValue(
+    editingChannel.base_url
+  )
+  expect(
+    screen.getByText('Base URL for video and material requests.')
+  ).toBeVisible()
+  expect(screen.queryByLabelText('Material Base URL')).not.toBeInTheDocument()
+  expect(
+    screen.queryByLabelText('Unified Material Region')
+  ).not.toBeInTheDocument()
+  expect(screen.queryByLabelText(/ProjectName/)).not.toBeInTheDocument()
+
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const payload = put.mock.calls[0]?.[1] as { setting: string }
+  const setting = JSON.parse(payload.setting)
+  expect(setting).not.toHaveProperty('asset_base_url')
+  expect(setting).not.toHaveProperty('asset_region')
+  expect(setting).not.toHaveProperty('asset_project_name')
+})
+
 test('a routing operator can change TurboVideo material URLs without changing protected settings', async () => {
   useAuthStore.getState().auth.setUser({
     id: 10,

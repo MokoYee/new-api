@@ -214,7 +214,7 @@ func (a seedanceBearerVideoMaterialAdapter) ensureFallbackAssetGroup(ctx context
 			if claimedGroup == nil {
 				return "", &videoMaterialAdapterError{Cause: fmt.Errorf("fallback asset group lease is missing"), OutcomeUnknown: true}
 			}
-			upstreamGroupID, adapterErr := a.CreateGroup(ctx, channel, videoMaterialGroupInput{
+			upstreamGroupID, adapterErr := adapter.CreateGroup(ctx, channel, videoMaterialGroupInput{
 				Name:      seedanceBearerFallbackAssetGroupName,
 				GroupType: model.VideoAssetGroupTypeAIGC,
 			})

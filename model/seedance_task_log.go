@@ -110,6 +110,7 @@ var seedanceTaskPlatforms = []constant.TaskPlatform{
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeAIPing)),
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeDXSeedance)),
 	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeSophnet)),
+	constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeMLSVNEX)),
 }
 
 func IsSeedanceTaskPlatform(platform constant.TaskPlatform) bool {

@@ -363,6 +363,7 @@ function ECloudDanceEndpointFields(props: { sensitiveLocked: boolean }) {
 function SeedanceBearerEndpointFields(props: {
   sensitiveLocked: boolean
   sharedEndpoint?: boolean
+  hideMaterialRegion?: boolean
 }) {
   const { t } = useTranslation()
   const form = useFormContext<ChannelFormValues>()
@@ -417,28 +418,30 @@ function SeedanceBearerEndpointFields(props: {
           )}
         />
       )}
-      <FormField
-        control={form.control}
-        name='asset_region'
-        render={({ field }) => (
-          <FormItem>
-            <FormLabel>{t('Unified Material Region')}</FormLabel>
-            <FormControl>
-              <Input
-                placeholder='cn-beijing'
-                disabled={props.sharedEndpoint && props.sensitiveLocked}
-                {...field}
-              />
-            </FormControl>
-            <FormDescription>
-              {t(
-                'Optional. Used for unified material routing and material request signing. Defaults to cn-beijing.'
-              )}
-            </FormDescription>
-            <FormMessage />
-          </FormItem>
-        )}
-      />
+      {!props.hideMaterialRegion && (
+        <FormField
+          control={form.control}
+          name='asset_region'
+          render={({ field }) => (
+            <FormItem>
+              <FormLabel>{t('Unified Material Region')}</FormLabel>
+              <FormControl>
+                <Input
+                  placeholder='cn-beijing'
+                  disabled={props.sharedEndpoint && props.sensitiveLocked}
+                  {...field}
+                />
+              </FormControl>
+              <FormDescription>
+                {t(
+                  'Optional. Used for unified material routing and material request signing. Defaults to cn-beijing.'
+                )}
+              </FormDescription>
+              <FormMessage />
+            </FormItem>
+          )}
+        />
+      )}
     </>
   )
 }
@@ -650,11 +653,17 @@ function MaterialBackedCredentialFields(props: SeedanceCredentialFieldsProps) {
 }
 
 export function SeedanceEndpointFields(props: SeedanceEndpointFieldsProps) {
-  if (props.channelType === SEEDANCE_CHANNEL_TYPES.aiPing) {
+  if (
+    props.channelType === SEEDANCE_CHANNEL_TYPES.aiPing ||
+    props.channelType === SEEDANCE_CHANNEL_TYPES.mlsvnex
+  ) {
     return (
       <SeedanceBearerEndpointFields
         sensitiveLocked={props.sensitiveLocked}
         sharedEndpoint
+        hideMaterialRegion={
+          props.channelType === SEEDANCE_CHANNEL_TYPES.mlsvnex
+        }
       />
     )
   }

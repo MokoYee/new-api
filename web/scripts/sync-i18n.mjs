@@ -54,6 +54,7 @@ const BRAND_AND_LITERAL_KEYS = new Set([
   'Discord',
   'DoubaoVideo',
   'DX Seedance',
+  'MLSLabs Seedance',
   'FastGPT',
   'Gemini',
   'Gemini Image 4K',
