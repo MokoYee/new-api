@@ -116,6 +116,7 @@ export function getChannelTypeIcon(type: number): string {
     10027: 'Doubao', // DX Seedance
     10028: 'Doubao', // Sophnet
     10029: 'Doubao', // MLSVNEX
+    10030: 'Doubao', // Lumlum
 
     // Tools & Platforms
     37: 'Dify', // Dify

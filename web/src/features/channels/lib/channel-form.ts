@@ -496,6 +496,7 @@ export const channelFormSchema = z
         10027,
         10028,
         10029,
+        10030,
       ].includes(data.type) &&
       !normalizeBaseUrl(data.base_url)
     ) {
@@ -671,7 +672,8 @@ export const channelFormSchema = z
       data.type === 10026 ||
       data.type === 10027 ||
       data.type === 10028 ||
-      data.type === 10029
+      data.type === 10029 ||
+      data.type === 10030
     ) {
       if (data.multi_key_mode && data.multi_key_mode !== 'single') {
         addRequiredIssue(
@@ -692,6 +694,7 @@ export const channelFormSchema = z
       const assetRegion = data.asset_region?.trim() || ''
       if (
         data.type !== 10029 &&
+        data.type !== 10030 &&
         assetRegion &&
         !/^[a-z0-9][a-z0-9-]{0,62}$/.test(assetRegion)
       ) {

@@ -48,6 +48,35 @@ function seedanceBearerForm() {
 }
 
 describe('Seedance channel', () => {
+  test('configures Lumlum video tasks without material settings', () => {
+    const type = SEEDANCE_CHANNEL_TYPES.lumlum
+    expect(CHANNEL_TYPE_OPTIONS).toContainEqual({
+      value: type,
+      label: 'Lumlum Seedance',
+    })
+    const form = {
+      ...seedanceBearerForm(),
+      type,
+      base_url: 'https://video.example.com/api/open-platform/v1',
+      asset_base_url: 'http://unused.example.com',
+      asset_region: 'unused_region',
+      asset_project_name: 'unused\nproject',
+    }
+    expect(channelFormSchema.safeParse(form).success).toBe(true)
+    const setting = JSON.parse(buildSettingJSON(form))
+    expect(setting).not.toHaveProperty('asset_base_url')
+    expect(setting).not.toHaveProperty('asset_region')
+    expect(setting).not.toHaveProperty('asset_project_name')
+    for (const invalid of [
+      { ...form, base_url: '' },
+      { ...form, base_url: 'http://video.example.com' },
+      { ...form, key: 'one|two' },
+      { ...form, multi_key_mode: 'batch' },
+    ]) {
+      expect(channelFormSchema.safeParse(invalid).success).toBe(false)
+    }
+  })
+
   test('configures MLSLabs with a full service URL and model mapping', () => {
     const type = SEEDANCE_CHANNEL_TYPES.mlsvnex
     expect(CHANNEL_TYPE_OPTIONS).toContainEqual({

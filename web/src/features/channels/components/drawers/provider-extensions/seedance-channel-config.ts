@@ -26,6 +26,7 @@ export const SEEDANCE_CHANNEL_TYPES = {
   dxSeedance: 10027,
   sophnet: 10028,
   mlsvnex: 10029,
+  lumlum: 10030,
 } as const
 
 type SeedanceChannelEditorConfig = {
@@ -47,6 +48,20 @@ const SEEDANCE_CHANNEL_EDITOR_CONFIGS: Record<
   number,
   SeedanceChannelEditorConfig
 > = {
+  [SEEDANCE_CHANNEL_TYPES.lumlum]: {
+    supportsMultiKeyAddMode: false,
+    usesCompositeCredential: false,
+    requiresApiSecret: false,
+    requiresMaterialCredential: false,
+    requiresAssetBaseUrl: false,
+    requiresAssetRegion: false,
+    requiresAssetProjectName: false,
+    requiresAssetPoolId: false,
+    usesCustomEndpointFields: true,
+    usesCustomCredentialFields: false,
+    keepsAssetFieldsEditableWhenSensitiveLocked: false,
+    hidesAddMode: true,
+  },
   [SEEDANCE_CHANNEL_TYPES.aiPing]: {
     supportsMultiKeyAddMode: false,
     usesCompositeCredential: false,

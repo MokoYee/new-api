@@ -364,6 +364,7 @@ function SeedanceBearerEndpointFields(props: {
   sensitiveLocked: boolean
   sharedEndpoint?: boolean
   hideMaterialRegion?: boolean
+  videoOnly?: boolean
 }) {
   const { t } = useTranslation()
   const form = useFormContext<ChannelFormValues>()
@@ -383,18 +384,20 @@ function SeedanceBearerEndpointFields(props: {
                 {...field}
               />
             </FormControl>
-            <FormDescription>
-              {props.sharedEndpoint
-                ? t('Base URL for video and material requests.')
-                : t(
-                    'Base URL for Seedance video tasks. Materials use this URL when Material Base URL is empty.'
-                  )}
-            </FormDescription>
+            {!props.videoOnly && (
+              <FormDescription>
+                {props.sharedEndpoint
+                  ? t('Base URL for video and material requests.')
+                  : t(
+                      'Base URL for Seedance video tasks. Materials use this URL when Material Base URL is empty.'
+                    )}
+              </FormDescription>
+            )}
             <FormMessage />
           </FormItem>
         )}
       />
-      {!props.sharedEndpoint && (
+      {!props.sharedEndpoint && !props.videoOnly && (
         <FormField
           control={form.control}
           name='asset_base_url'
@@ -418,7 +421,7 @@ function SeedanceBearerEndpointFields(props: {
           )}
         />
       )}
-      {!props.hideMaterialRegion && (
+      {!props.hideMaterialRegion && !props.videoOnly && (
         <FormField
           control={form.control}
           name='asset_region'
@@ -653,6 +656,14 @@ function MaterialBackedCredentialFields(props: SeedanceCredentialFieldsProps) {
 }
 
 export function SeedanceEndpointFields(props: SeedanceEndpointFieldsProps) {
+  if (props.channelType === SEEDANCE_CHANNEL_TYPES.lumlum) {
+    return (
+      <SeedanceBearerEndpointFields
+        sensitiveLocked={props.sensitiveLocked}
+        videoOnly
+      />
+    )
+  }
   if (
     props.channelType === SEEDANCE_CHANNEL_TYPES.aiPing ||
     props.channelType === SEEDANCE_CHANNEL_TYPES.mlsvnex

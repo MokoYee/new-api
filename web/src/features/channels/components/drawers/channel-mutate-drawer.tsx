@@ -1087,6 +1087,8 @@ export function ChannelMutateDrawer({
 
   // Validate base_url - warn if it ends with /v1
   useEffect(() => {
+    // Lumlum 的完整接入前缀包含 /v1，必须原样保留。
+    if (currentType === SEEDANCE_CHANNEL_TYPES.lumlum) return
     if (!currentBaseUrl || !currentBaseUrl.endsWith('/v1')) return
 
     // Show warning toast
@@ -1101,7 +1103,7 @@ export function ChannelMutateDrawer({
 
     return () => clearTimeout(timer)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentBaseUrl])
+  }, [currentBaseUrl, currentType])
 
   // Handle key deduplication
   const handleDeduplicateKeys = () => {

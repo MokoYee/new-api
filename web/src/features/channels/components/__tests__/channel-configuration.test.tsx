@@ -1689,6 +1689,33 @@ test.each([
   }
 )
 
+test('Lumlum saves its full video prefix and hides all material fields', async () => {
+  editingChannel.type = 10030
+  editingChannel.base_url = 'https://video.example.com/api/open-platform/v1'
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true } })
+  const user = userEvent.setup()
+  render(<ConfigurationHarness currentRow={editingChannel} />)
+  await screen.findByDisplayValue('Existing channel')
+  expect(screen.getByLabelText('Video API Base URL *')).toHaveValue(
+    editingChannel.base_url
+  )
+  expect(screen.queryByLabelText(/Material Base URL/)).not.toBeInTheDocument()
+  expect(
+    screen.queryByLabelText('Unified Material Region')
+  ).not.toBeInTheDocument()
+  expect(screen.queryByLabelText(/ProjectName/)).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Update Channel' }))
+  await waitFor(() => expect(put).toHaveBeenCalled())
+  const payload = put.mock.calls[0]?.[1] as {
+    base_url: string
+    setting: string
+  }
+  expect(payload.base_url).toBe(editingChannel.base_url)
+  expect(JSON.parse(payload.setting)).not.toHaveProperty('asset_base_url')
+})
+
 test('MLSLabs shares the video address with materials and saves no separate material configuration', async () => {
   editingChannel.type = 10029
   editingChannel.base_url =

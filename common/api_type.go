@@ -90,9 +90,8 @@ func ChannelType2APIType(channelType int) (int, bool) {
 			channelType == constant.ChannelTypeTripo {
 			return -1, false
 		}
-		// ECloudDance is served by the Seedance task relay and must never fall
-		// back to the OpenAI adaptor.
-		if channelType == constant.ChannelTypeECloudDance {
+		// 独立视频渠道只经任务层处理，不能回落到文本 OpenAI 适配器。
+		if channelType == constant.ChannelTypeECloudDance || channelType == constant.ChannelTypeLumlum {
 			return -1, false
 		}
 		return constant.APITypeOpenAI, false
