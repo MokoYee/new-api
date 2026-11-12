@@ -76,7 +76,7 @@ func TestUpdateUserPreservesOptionalCustomFieldsWhenOmitted(t *testing.T) {
 		VideoMaterialRPM:      17,
 		PasswordResetRequired: true,
 	}
-	user.SetSetting(dto.UserSetting{AnalyticsScope: analyticsScopeAll, ModelSquareAccess: true, Language: "zh"})
+	user.SetSetting(dto.UserSetting{AnalyticsScope: analyticsScopeAll, ModelSquareAccess: true, VideoMaterialDisabled: true, Language: "zh"})
 	require.NoError(t, db.Create(&user).Error)
 
 	recorder, response := performUserUpdate(t, map[string]interface{}{
@@ -96,7 +96,68 @@ func TestUpdateUserPreservesOptionalCustomFieldsWhenOmitted(t *testing.T) {
 	assert.Equal(t, 17, stored.VideoMaterialRPM)
 	assert.Equal(t, analyticsScopeAll, stored.GetSetting().AnalyticsScope)
 	assert.True(t, stored.GetSetting().ModelSquareAccess)
+	assert.True(t, stored.GetSetting().VideoMaterialDisabled)
 	assert.Equal(t, "zh", stored.GetSetting().Language)
+}
+
+func TestUpdateUserPersistsVideoMaterialRestriction(t *testing.T) {
+	db := setupUserUpdateControllerTestDB(t)
+	user := model.User{
+		Username: "material-user", Password: "hashed-password", DisplayName: "Material User",
+		Role: common.RoleCommonUser, Status: common.UserStatusEnabled, Group: "default",
+	}
+	user.SetSetting(dto.UserSetting{Language: "zh", ModelSquareAccess: true})
+	require.NoError(t, db.Create(&user).Error)
+	assert.False(t, user.GetSetting().VideoMaterialDisabled)
+
+	for _, disabled := range []bool{true, false} {
+		recorder, response := performUserUpdate(t, map[string]any{
+			"id": user.Id, "username": user.Username, "display_name": user.DisplayName,
+			"role": user.Role, "group": user.Group, "video_material_disabled": disabled,
+		})
+		require.Equal(t, http.StatusOK, recorder.Code)
+		require.Equal(t, true, response["success"])
+		var stored model.User
+		require.NoError(t, db.First(&stored, user.Id).Error)
+		assert.Equal(t, disabled, stored.GetSetting().VideoMaterialDisabled)
+		assert.True(t, stored.GetSetting().ModelSquareAccess)
+		assert.Equal(t, "zh", stored.GetSetting().Language)
+
+		readRecorder := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(readRecorder)
+		ctx.Request = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/user/%d", user.Id), nil)
+		ctx.Params = gin.Params{{Key: "id", Value: fmt.Sprint(user.Id)}}
+		ctx.Set("role", common.RoleAdminUser)
+		GetUser(ctx)
+		var readResponse struct {
+			Success bool       `json:"success"`
+			Data    model.User `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(readRecorder.Body.Bytes(), &readResponse))
+		require.True(t, readResponse.Success)
+		assert.Equal(t, disabled, readResponse.Data.VideoMaterialDisabled)
+	}
+}
+
+func TestUserPreferencesCannotOverrideCurrentVideoMaterialRestriction(t *testing.T) {
+	db := setupUserUpdateControllerTestDB(t)
+	user := model.User{Username: "stale-settings-user", Role: common.RoleCommonUser, Status: common.UserStatusEnabled}
+	require.NoError(t, db.Create(&user).Error)
+	staleSettings := user.GetSetting()
+	user.SetSetting(dto.UserSetting{VideoMaterialDisabled: true})
+	require.NoError(t, db.Model(&user).Update("setting", user.Setting).Error)
+	staleSettings.Language = "en"
+
+	require.NoError(t, model.UpdateUserSetting(user.Id, staleSettings))
+	var stored model.User
+	require.NoError(t, db.First(&stored, user.Id).Error)
+	assert.True(t, stored.GetSetting().VideoMaterialDisabled)
+	assert.Equal(t, "en", stored.GetSetting().Language)
+	// 权限设置损坏时不能通过保存偏好将限制重置为默认放行。
+	require.NoError(t, db.Model(&user).Update("setting", `{`).Error)
+	require.Error(t, model.UpdateUserSetting(user.Id, staleSettings))
+	require.NoError(t, db.First(&stored, user.Id).Error)
+	assert.Equal(t, `{`, stored.Setting)
 }
 
 func TestUpdateUserPersistsModelSquareAccess(t *testing.T) {
@@ -137,14 +198,14 @@ func TestUpdateUserSettingPreservesManagedPermissions(t *testing.T) {
 			db := setupUserUpdateControllerTestDB(t)
 			user := model.User{Username: "settings-user", Role: common.RoleCommonUser, Status: common.UserStatusEnabled}
 			user.SetSetting(dto.UserSetting{
-				ModelSquareAccess: granted, AnalyticsScope: analyticsScopeAll,
+				ModelSquareAccess: granted, AnalyticsScope: analyticsScopeAll, VideoMaterialDisabled: granted,
 				SidebarModules: `{"console":true}`, BillingPreference: "wallet_only", Language: "zh",
 			})
 			require.NoError(t, db.Create(&user).Error)
 			// 自助接口不得接受伪造的管理员授权，也不能清除已授予的权限。
 			body, err := common.Marshal(map[string]any{
 				"notify_type": dto.NotifyTypeEmail, "quota_warning_threshold": 1,
-				"model_square_access": !granted, "analytics_scope": "",
+				"model_square_access": !granted, "analytics_scope": "", "video_material_disabled": !granted,
 			})
 			require.NoError(t, err)
 			recorder := httptest.NewRecorder()
@@ -162,6 +223,7 @@ func TestUpdateUserSettingPreservesManagedPermissions(t *testing.T) {
 			require.NoError(t, db.First(&stored, user.Id).Error)
 			settings := stored.GetSetting()
 			assert.Equal(t, granted, settings.ModelSquareAccess)
+			assert.Equal(t, granted, settings.VideoMaterialDisabled)
 			assert.Equal(t, analyticsScopeAll, settings.AnalyticsScope)
 			assert.Equal(t, `{"console":true}`, settings.SidebarModules)
 			assert.Equal(t, "wallet_only", settings.BillingPreference)

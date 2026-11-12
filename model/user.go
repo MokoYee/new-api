@@ -114,6 +114,7 @@ type User struct {
 	Setting               string                     `json:"setting" gorm:"type:text;column:setting"`
 	AnalyticsScope        string                     `json:"analytics_scope,omitempty" gorm:"-:all"`
 	ModelSquareAccess     bool                       `json:"model_square_access" gorm:"-:all"`
+	VideoMaterialDisabled bool                       `json:"video_material_disabled,omitempty" gorm:"-:all"`
 	Remark                string                     `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
 	PasswordResetRequired bool                       `json:"password_reset_required" gorm:"default:false;column:password_reset_required"`
 	StripeCustomer        string                     `json:"stripe_customer" gorm:"type:varchar(64);column:stripe_customer;index"`
@@ -210,15 +211,49 @@ func UpdateUserSetting(userId int, setting dto.UserSetting) error {
 	if userId == 0 {
 		return errors.New("id 为空！")
 	}
-	settingBytes, err := common.Marshal(setting)
-	if err != nil {
-		return err
-	}
-	settingValue := string(settingBytes)
-	if err = DB.Model(&User{}).Where("id = ?", userId).Update("setting", settingValue).Error; err != nil {
+	var settingValue string
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		var current User
+		if err := lockForUpdate(tx).Select("id", "setting").Where("id = ?", userId).First(&current).Error; err != nil {
+			return err
+		}
+		// 用户偏好写入不能解除管理员限制，也不能用过期快照覆盖刚生效的限制。
+		var currentSetting dto.UserSetting
+		if current.Setting != "" {
+			if err := common.UnmarshalJsonStr(current.Setting, &currentSetting); err != nil {
+				return err
+			}
+		}
+		setting.VideoMaterialDisabled = currentSetting.VideoMaterialDisabled
+		settingBytes, err := common.Marshal(setting)
+		if err != nil {
+			return err
+		}
+		settingValue = string(settingBytes)
+		return tx.Model(&User{}).Where("id = ?", userId).Update("setting", settingValue).Error
+	}); err != nil {
 		return err
 	}
 	return updateUserSettingCache(userId, settingValue)
+}
+
+// GetUserVideoMaterialDisabled 实时读取素材库限制，权限数据缺失或损坏时返回错误。
+// 素材接口不使用鉴权缓存，确保管理员禁用后所有节点立即执行限制。
+func GetUserVideoMaterialDisabled(userId int) (bool, error) {
+	if userId <= 0 {
+		return false, errors.New("invalid user id")
+	}
+	var user User
+	if err := DB.Select("setting").First(&user, userId).Error; err != nil {
+		return false, err
+	}
+	var setting dto.UserSetting
+	if user.Setting != "" {
+		if err := common.UnmarshalJsonStr(user.Setting, &setting); err != nil {
+			return false, err
+		}
+	}
+	return setting.VideoMaterialDisabled, nil
 }
 
 // userBindColumns 允许通过 UpdateUserBindColumn 更新的第三方账号绑定列白名单。

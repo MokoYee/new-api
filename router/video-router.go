@@ -85,6 +85,7 @@ func SetVideoRouter(router *gin.Engine) {
 	turboVideoMaterialRouter.Use(middleware.SystemPerformanceCheck())
 	turboVideoMaterialRouter.Use(middleware.VideoMaterialAuthDispatch())
 	turboVideoMaterialRouter.Use(middleware.UnifiedVideoMaterialOperationLog())
+	turboVideoMaterialRouter.Use(middleware.VideoMaterialAccess())
 	{
 		turboVideoMaterialRouter.POST("", controller.ProxyVideoMaterialVolcArk)
 		turboVideoMaterialRouter.POST("/", controller.ProxyVideoMaterialVolcArk)
@@ -94,6 +95,7 @@ func SetVideoRouter(router *gin.Engine) {
 	videoAssetRouter.Use(middleware.RouteTag("relay"))
 	videoAssetRouter.Use(middleware.VideoProxyLog("asset"))
 	videoAssetRouter.Use(middleware.TokenAuth())
+	videoAssetRouter.Use(middleware.VideoMaterialAccess())
 	{
 		videoAssetRouter.POST("", controller.CreateVideoAsset)
 		videoAssetRouter.GET("/:asset_id", controller.GetVideoAsset)
@@ -103,6 +105,7 @@ func SetVideoRouter(router *gin.Engine) {
 	videoMaterialRouter.Use(middleware.RouteTag("relay"))
 	videoMaterialRouter.Use(middleware.SystemPerformanceCheck())
 	videoMaterialRouter.Use(middleware.TokenAuth(), middleware.TurboCompatibleVideoMaterialOperationLog())
+	videoMaterialRouter.Use(middleware.VideoMaterialAccess())
 	{
 		videoMaterialRouter.POST("/groups", controller.RetiredTurboVideoMaterialEndpoint)
 		videoMaterialRouter.GET("/groups", controller.RetiredTurboVideoMaterialEndpoint)

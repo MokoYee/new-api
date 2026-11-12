@@ -74,6 +74,7 @@ type updateUserRequest struct {
 	ModelSquareAccess     *bool                      `json:"model_square_access"`
 	PasswordResetRequired *bool                      `json:"password_reset_required"`
 	VideoMaterialRPM      *int                       `json:"video_material_rpm"`
+	VideoMaterialDisabled *bool                      `json:"video_material_disabled"`
 	AdminPermissions      map[string]map[string]bool `json:"admin_permissions"`
 }
 
@@ -636,8 +637,9 @@ func GetUser(c *gin.Context) {
 		common.ApiErrorI18n(c, i18n.MsgUserNoPermissionSameLevel)
 		return
 	}
+	userSetting := user.GetSetting()
+	user.VideoMaterialDisabled = userSetting.VideoMaterialDisabled
 	if user.Role == common.RoleCommonUser {
-		userSetting := user.GetSetting()
 		user.AnalyticsScope = userSetting.AnalyticsScope
 		user.ModelSquareAccess = userSetting.ModelSquareAccess
 	}
@@ -927,11 +929,11 @@ func UpdateUser(c *gin.Context) {
 		if err := updatedUser.EditWithTx(tx, updatePassword); err != nil {
 			return err
 		}
-		updates := make(map[string]interface{}, 3)
+		updates := make(map[string]any, 3)
 		if req.PasswordResetRequired != nil {
 			updates["password_reset_required"] = *req.PasswordResetRequired
 		}
-		if req.AnalyticsScope != nil || req.ModelSquareAccess != nil {
+		if req.AnalyticsScope != nil || req.ModelSquareAccess != nil || req.VideoMaterialDisabled != nil {
 			userSetting := updatedUser.GetSetting()
 			if req.AnalyticsScope != nil {
 				if originUser.Role == common.RoleCommonUser && *req.AnalyticsScope == analyticsScopeAll {
@@ -942,6 +944,9 @@ func UpdateUser(c *gin.Context) {
 			}
 			if req.ModelSquareAccess != nil {
 				userSetting.ModelSquareAccess = originUser.Role == common.RoleCommonUser && *req.ModelSquareAccess
+			}
+			if req.VideoMaterialDisabled != nil {
+				userSetting.VideoMaterialDisabled = *req.VideoMaterialDisabled
 			}
 			settingBytes, err := common.Marshal(userSetting)
 			if err != nil {
@@ -987,6 +992,9 @@ func UpdateUser(c *gin.Context) {
 	}
 	if req.VideoMaterialRPM != nil {
 		auditDetails["video_material_rpm"] = *req.VideoMaterialRPM
+	}
+	if req.VideoMaterialDisabled != nil {
+		auditDetails["video_material_disabled"] = *req.VideoMaterialDisabled
 	}
 	if req.AnalyticsScope != nil {
 		auditDetails["analytics_scope"] = *req.AnalyticsScope
@@ -1791,10 +1799,11 @@ func UpdateUserSetting(c *gin.Context) {
 		RecordIpLog:                      req.RecordIpLog,
 		Language:                         existingSettings.Language,
 		// 个人通知设置不能重置管理员授权或其他独立设置。
-		ModelSquareAccess: existingSettings.ModelSquareAccess,
-		AnalyticsScope:    existingSettings.AnalyticsScope,
-		SidebarModules:    existingSettings.SidebarModules,
-		BillingPreference: existingSettings.BillingPreference,
+		ModelSquareAccess:     existingSettings.ModelSquareAccess,
+		VideoMaterialDisabled: existingSettings.VideoMaterialDisabled,
+		AnalyticsScope:        existingSettings.AnalyticsScope,
+		SidebarModules:        existingSettings.SidebarModules,
+		BillingPreference:     existingSettings.BillingPreference,
 	}
 
 	// 如果是webhook类型,添加webhook相关设置

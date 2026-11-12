@@ -186,7 +186,7 @@ test.each([
       usage_total_seconds: 6,
       usage_output_seconds: 6,
     },
-    expected: 'Total 6s · Output 6s',
+    expected: ['Total 6s', 'Output 6s'],
   },
   {
     name: 'MiniMax uses input and output usage when tokens are unavailable',
@@ -198,7 +198,25 @@ test.each([
       usage_input_images: 4,
       usage_input_audio_seconds: 12,
     },
-    expected: 'Input 3s · Output 4s · 4 Images · Audio 12s',
+    expected: ['Input 3s', 'Output 4s', '4 Images', 'Audio 12s'],
+  },
+  {
+    name: 'zero total and output usage remain visible without empty input metrics',
+    log: {
+      type: 'wan',
+      total_tokens: 0,
+      usage_total_seconds: 0,
+      usage_output_seconds: 0,
+      usage_input_seconds: 0,
+      usage_input_images: 0,
+      usage_input_audio_seconds: 0,
+    },
+    expected: ['Total 0s', 'Output 0s'],
+  },
+  {
+    name: 'a single usage metric is displayed without separators',
+    log: { type: 'minimax', total_tokens: 0, usage_output_seconds: 4 },
+    expected: ['Output 4s'],
   },
 ])('$name', ({ log, expected }) => {
   render(
@@ -206,7 +224,34 @@ test.each([
       <BillingCells log={{ ...baseLog, ...log }} />
     </UsageLogsProvider>
   )
-  expect(screen.getByRole('group', { name: 'tokens' })).toHaveTextContent(
-    expected
+  const usage = screen.getByRole('group', { name: 'tokens' })
+  const lines = within(usage).getAllByText(
+    /^(Total|Input|Output|Audio) \d+s$|^\d+ Images$/
   )
+  expect(lines.map((line) => line.textContent)).toEqual(expected)
+  expect(lines[0].parentElement).toHaveClass('flex', 'flex-col')
+  expect(usage).not.toHaveTextContent('·')
 })
+
+test.each([
+  { type: 'wan', total_tokens: 0, expected: '-' },
+  {
+    type: 'minimax',
+    total_tokens: 42,
+    usage_output_seconds: 4,
+    expected: '42',
+  },
+  { type: 'seedance', total_tokens: 0, usage_output_seconds: 4, expected: '-' },
+])(
+  'preserves the token and empty usage display for $type ($total_tokens tokens)',
+  ({ expected, ...log }) => {
+    render(
+      <UsageLogsProvider>
+        <BillingCells log={{ ...baseLog, ...log }} />
+      </UsageLogsProvider>
+    )
+    expect(screen.getByRole('group', { name: 'tokens' })).toHaveTextContent(
+      expected
+    )
+  }
+)

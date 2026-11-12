@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/vvdance"
+	kitdto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -95,6 +97,81 @@ func arkMaterialErrorCode(t *testing.T, recorder *httptest.ResponseRecorder) str
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	require.NotNil(t, response.ResponseMetadata.Error)
 	return response.ResponseMetadata.Error.Code
+}
+
+func TestVideoMaterialAccessRestrictsAllUserCredentials(t *testing.T) {
+	user, token, credential := setupArkMaterialAuthTestDB(t)
+	token.Key = "materialaccessfirstkey"
+	require.NoError(t, model.DB.Model(token).Update("key", token.Key).Error)
+	secondToken := *token
+	secondToken.Id = 0
+	secondToken.Key = "materialaccesssecondkey"
+	require.NoError(t, model.DB.Create(&secondToken).Error)
+	router := gin.New()
+	router.Use(BodyStorageCleanup())
+	router.POST("/api/v3/", VideoMaterialAuthDispatch(), VideoMaterialAccess(), func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	for _, disabled := range []bool{false, true, false} {
+		user.SetSetting(kitdto.UserSetting{VideoMaterialDisabled: disabled})
+		require.NoError(t, model.DB.Model(user).Update("setting", user.Setting).Error)
+		for _, authentication := range []string{token.Key, secondToken.Key, "hmac"} {
+			for _, action := range []string{"CreateAssetGroup", "GetAssetGroup", "CreateAsset", "GetAsset", "ListAssets", "CreateVisualValidateSession"} {
+				body := []byte(`{}`)
+				request := httptest.NewRequest(http.MethodPost, "https://gateway.example/api/v3/?Action="+action+"&Version=2024-01-01", strings.NewReader(string(body)))
+				if authentication == "hmac" {
+					signArkMaterialTestRequest(t, request, body, credential.AccessKey, credential.SecretKey, time.Now().UTC())
+				} else {
+					request.Header.Set("Authorization", "Bearer sk-"+authentication)
+				}
+				recorder := httptest.NewRecorder()
+				router.ServeHTTP(recorder, request)
+				if disabled {
+					require.Equal(t, http.StatusForbidden, recorder.Code, recorder.Body.String())
+					assert.Equal(t, "AccessDenied", arkMaterialErrorCode(t, recorder))
+				} else {
+					assert.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
+				}
+			}
+		}
+	}
+}
+
+func TestVideoMaterialAccessFailsClosedOnUnavailablePermission(t *testing.T) {
+	user, _, _ := setupArkMaterialAuthTestDB(t)
+	for _, test := range []struct {
+		name    string
+		userID  int
+		setting string
+	}{
+		{name: "missing authentication", userID: 0},
+		{name: "missing user", userID: user.Id + 1},
+		{name: "invalid setting", userID: user.Id, setting: `{`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			require.NoError(t, model.DB.Model(user).Update("setting", test.setting).Error)
+			router := gin.New()
+			router.GET("/v1/video/assets/example", func(c *gin.Context) { c.Set("id", test.userID) }, VideoMaterialAccess(), func(c *gin.Context) {
+				t.Fatal("permission lookup failure must not reach material handling")
+			})
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/v1/video/assets/example", nil))
+			assert.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+			assert.JSONEq(t, `{"error":{"code":"InternalError","type":"api_error","message":"Material library access could not be checked. Please try again later."}}`, recorder.Body.String())
+		})
+	}
+	// 数据库异常也必须拒绝访问，不能以默认设置放行。
+	require.NoError(t, model.DB.Callback().Query().Before("gorm:query").Register("test_material_permission_failure", func(tx *gorm.DB) {
+		tx.AddError(errors.New("permission database unavailable"))
+	}))
+	t.Cleanup(func() { _ = model.DB.Callback().Query().Remove("test_material_permission_failure") })
+	router := gin.New()
+	router.POST("/api/v3/", func(c *gin.Context) { c.Set("id", user.Id) }, VideoMaterialAccess())
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/api/v3/?Action=CreateAsset", strings.NewReader(`{}`)))
+	assert.Equal(t, http.StatusServiceUnavailable, recorder.Code)
+	assert.Equal(t, "InternalError", arkMaterialErrorCode(t, recorder))
 }
 
 func TestVerifyArkMaterialSignatureMatchesOfficialReferenceVector(t *testing.T) {

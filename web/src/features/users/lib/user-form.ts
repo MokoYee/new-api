@@ -48,6 +48,7 @@ export const userFormSchema = z.object({
   analytics_scope: z.boolean().optional(),
   model_square_access: z.boolean().optional(),
   password_reset_required: z.boolean().optional(),
+  video_material_disabled: z.boolean().optional(),
   video_material_rpm: z
     .number()
     .int(VIDEO_MATERIAL_RPM_VALIDATION_MESSAGE)
@@ -86,6 +87,7 @@ export const USER_FORM_DEFAULT_VALUES: UserFormValues = {
   model_square_access: false,
   password_reset_required: true,
   video_material_rpm: 0,
+  video_material_disabled: false,
   // Filled against the backend catalog at render time; see UsersMutateDrawer.
   admin_permissions: {},
 }
@@ -138,6 +140,7 @@ export function transformFormDataToPayload(
     payload.analytics_scope = data.analytics_scope ? 'all' : ''
     payload.model_square_access = data.model_square_access ?? false
     payload.video_material_rpm = data.video_material_rpm ?? 0
+    payload.video_material_disabled = data.video_material_disabled ?? false
     payload.id = userId
   }
 
@@ -162,6 +165,7 @@ export function transformUserToFormDefaults(user: User): UserFormValues {
     model_square_access: user.model_square_access ?? false,
     password_reset_required: user.password_reset_required ?? false,
     video_material_rpm: user.video_material_rpm ?? 0,
+    video_material_disabled: user.video_material_disabled ?? false,
     admin_permissions: user.admin_permissions ?? {},
   }
 }

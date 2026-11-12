@@ -65,6 +65,7 @@ export const userSchema = z.object({
   model_square_access: z.boolean().optional(),
   password_reset_required: z.boolean().optional(),
   video_material_rpm: z.number().optional(),
+  video_material_disabled: z.boolean().optional(),
   admin_permissions: z
     .record(z.string(), z.record(z.string(), z.boolean()))
     .optional(),
@@ -136,6 +137,7 @@ export interface UserFormData {
   model_square_access?: boolean // Only used when updating user
   password_reset_required?: boolean
   video_material_rpm?: number
+  video_material_disabled?: boolean
   admin_permissions?: AdminPermissionMatrix
 }
 

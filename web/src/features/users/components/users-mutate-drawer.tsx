@@ -218,6 +218,10 @@ export function UsersMutateDrawer({
         currentRow?.id,
         permissionCatalog
       )
+      // 只提交主动修改的限制，避免旧表单覆盖其他管理员刚生效的设置。
+      if (!form.getFieldState('video_material_disabled').isDirty) {
+        delete payload.video_material_disabled
+      }
       const result = isUpdate
         ? await updateUser(payload as typeof payload & { id: number })
         : await createUser(payload)
@@ -544,6 +548,38 @@ export function UsersMutateDrawer({
                               'Admin notes (only visible to admins)'
                             )}
                             rows={3}
+                          />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                </SideDrawerSection>
+              )}
+
+              {isUpdate && (
+                <SideDrawerSection>
+                  <h3 className='text-sm font-medium'>
+                    {t('Material Library')}
+                  </h3>
+                  <FormField
+                    control={form.control}
+                    name='video_material_disabled'
+                    render={({ field }) => (
+                      <FormItem className='flex flex-row items-center justify-between gap-3 rounded-lg border p-3'>
+                        <div className='min-w-0 space-y-1'>
+                          <FormLabel>{t('Disable material library')}</FormLabel>
+                          <FormDescription>
+                            {t(
+                              'Block all material library APIs for this user. Video generation remains available.'
+                            )}
+                          </FormDescription>
+                        </div>
+                        <FormControl>
+                          <Switch
+                            className='shrink-0'
+                            checked={field.value ?? false}
+                            onCheckedChange={field.onChange}
                           />
                         </FormControl>
                         <FormMessage />

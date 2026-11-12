@@ -448,7 +448,11 @@ export function useSeedanceLogsColumns(
           parts.push(`${t('Audio')} ${log.usage_input_audio_seconds}s`)
         }
         return parts.length > 0 ? (
-          <span className='text-xs tabular-nums'>{parts.join(' · ')}</span>
+          <div className='flex flex-col items-start gap-0.5 text-xs tabular-nums'>
+            {parts.map((part) => (
+              <span key={part}>{part}</span>
+            ))}
+          </div>
         ) : (
           <span className='text-muted-foreground/60'>-</span>
         )

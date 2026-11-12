@@ -58,6 +58,7 @@ describe('user material upload rate limit form', () => {
     const updatePayload = transformFormDataToPayload(values, 42)
 
     expect(createPayload.video_material_rpm).toBeUndefined()
+    expect(createPayload.video_material_disabled).toBeUndefined()
     expect(updatePayload.video_material_rpm).toBe(30)
   })
 
@@ -75,5 +76,28 @@ describe('user material upload rate limit form', () => {
     })
 
     expect(values.video_material_rpm).toBe(0)
+    expect(values.video_material_disabled).toBe(false)
   })
+
+  test.each([false, true])(
+    'preserves material library restriction %s in updates',
+    (disabled) => {
+      const values = transformUserToFormDefaults({
+        id: 42,
+        username: 'material-user',
+        display_name: 'Material User',
+        quota: 0,
+        used_quota: 0,
+        request_count: 0,
+        group: 'default',
+        status: 1,
+        role: 1,
+        video_material_disabled: disabled,
+      })
+      expect(values.video_material_disabled).toBe(disabled)
+      expect(
+        transformFormDataToPayload(values, 42).video_material_disabled
+      ).toBe(disabled)
+    }
+  )
 })

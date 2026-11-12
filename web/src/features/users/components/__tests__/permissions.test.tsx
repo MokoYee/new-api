@@ -112,6 +112,69 @@ afterEach(() => {
 })
 
 it.each([undefined, true])(
+  'saves the independent material library restriction (previous=%s)',
+  async (disabled) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    renderPermissions(10, undefined, {
+      ...target,
+      role: 1,
+      video_material_disabled: disabled,
+    })
+    await screen.findByDisplayValue('Managed admin')
+    expect(
+      screen.getByRole('heading', { name: 'Material Library' })
+    ).toBeVisible()
+    const toggle = screen.getByRole('switch', {
+      name: 'Disable material library',
+    })
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-checked', String(!!disabled))
+    )
+    await userEvent.click(toggle)
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/user/',
+        expect.objectContaining({
+          id: 2,
+          video_material_disabled: !disabled,
+        })
+      )
+    )
+  }
+)
+
+it.each([false, true])(
+  'editing user details leaves an unchanged material restriction untouched (disabled=%s)',
+  async (disabled) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    renderPermissions(10, undefined, {
+      ...target,
+      role: 1,
+      video_material_disabled: disabled,
+    })
+    const displayName = await screen.findByDisplayValue('Managed admin')
+    await userEvent.clear(displayName)
+    await userEvent.type(displayName, 'Updated user')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/user/',
+        expect.objectContaining({
+          id: 2,
+          display_name: 'Updated user',
+        })
+      )
+    )
+    expect(put.mock.calls[0][1]).not.toHaveProperty('video_material_disabled')
+  }
+)
+
+it.each([undefined, true])(
   'root can save an audit grant or revocation from the existing editor (previous=%s)',
   async (allowed) => {
     const put = vi
