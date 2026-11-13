@@ -1,6 +1,7 @@
 package channel
 
 import (
+	"context"
 	"io"
 	"net/http"
 
@@ -129,6 +130,12 @@ type TaskBillingRequestPreparer interface {
 // 静态 GetModelList 仍用于展示已知模型；该接口只避免未来同协议模型被渠道测试误送到同步端点。
 type TaskModelMatcher interface {
 	MatchesTaskModel(model string) bool
+}
+
+// VideoAssetURLResolver 允许任务适配器将已授权的平台素材转换为媒体 URL。
+// 统一层负责所有权校验和渠道锁定；适配器只决定查询及回退策略，不创建目标素材绑定。
+type VideoAssetURLResolver interface {
+	ResolveVideoAssetURL(ctx context.Context, asset *model.VideoAsset) (string, error)
 }
 
 // VideoAssetErrorClassifier 是统一视频素材自愈使用的可选能力。

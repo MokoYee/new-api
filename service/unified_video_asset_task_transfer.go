@@ -826,6 +826,19 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 // refreshTaskVideoAssetSourceURL 从源素材原绑定渠道读取最新详情中的可下载 URL。
 // 该查询只用于一次兜底重传，不回写源素材的 source_url、状态或上游快照。
 func refreshTaskVideoAssetSourceURL(ctx context.Context, source *model.VideoAsset) (string, error) {
+	refreshedURL, err := RefreshUnifiedVideoAssetURL(ctx, source)
+	if err != nil {
+		return "", err
+	}
+	if strings.TrimSpace(refreshedURL) == strings.TrimSpace(source.SourceURL) {
+		return "", fmt.Errorf("source asset detail URL has not changed")
+	}
+	return refreshedURL, nil
+}
+
+// RefreshUnifiedVideoAssetURL 只读查询已授权素材的原渠道详情，不重传或更新素材映射。
+// 调用方必须先校验素材访问权限；缺少可下载 URL 时由任务适配器决定是否使用源地址。
+func RefreshUnifiedVideoAssetURL(ctx context.Context, source *model.VideoAsset) (string, error) {
 	if source == nil || source.ChannelID <= 0 || strings.TrimSpace(source.Provider) == "" ||
 		model.NormalizeVideoAssetID(source.UpstreamAssetID) == "" {
 		return "", fmt.Errorf("source asset upstream binding is incomplete")
@@ -838,12 +851,16 @@ func refreshTaskVideoAssetSourceURL(ctx context.Context, source *model.VideoAsse
 		return "", fmt.Errorf("source material channel is unavailable")
 	}
 	if source.MaterialLibraryKey != "" {
-		library, err := resolveVideoMaterialLibrary(sourceChannel, sourceAdapter)
+		compatibilityKey, err := sourceAdapter.MaterialLibraryIdentity(sourceChannel)
 		if err != nil {
 			return "", err
 		}
-		if source.MaterialLibraryKey != library.key {
-			legacyKey, keyErr := materialLibraryIdentity(sourceAdapter.Provider(), "physical", library.record.CompatibilityHash)
+		libraryKey, err := materialLibraryIdentity(sourceAdapter.Provider(), fmt.Sprint(sourceChannel.Id), compatibilityKey)
+		if err != nil {
+			return "", err
+		}
+		if source.MaterialLibraryKey != libraryKey {
+			legacyKey, keyErr := materialLibraryIdentity(sourceAdapter.Provider(), "physical", compatibilityKey)
 			if keyErr != nil || source.MaterialLibraryKey != legacyKey {
 				// 仅兼容原渠道相同凭证的旧库标识；真正换凭证后禁止拿旧 ID 查询新库。
 				return "", fmt.Errorf("source material library has changed")
@@ -869,9 +886,6 @@ func refreshTaskVideoAssetSourceURL(ctx context.Context, source *model.VideoAsse
 	refreshedURL, err = validateUnifiedVideoMaterialURL(refreshedURL)
 	if err != nil {
 		return "", fmt.Errorf("source asset detail does not contain a downloadable URL: %w", err)
-	}
-	if strings.TrimSpace(refreshedURL) == strings.TrimSpace(source.SourceURL) {
-		return "", fmt.Errorf("source asset detail URL has not changed")
 	}
 	return refreshedURL, nil
 }

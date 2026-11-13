@@ -14,6 +14,8 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
+	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
@@ -67,8 +69,13 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	for assetID := range publicAssetIDs {
 		publicAssetIDList = append(publicAssetIDList, assetID)
 	}
+	if officialVideoTask {
+		if _, ok := relay.GetTaskAdaptor(relay.GetTaskPlatform(c)).(relaychannel.VideoAssetURLResolver); ok {
+			return resolveVideoAssetURLsForTask(c, info, body, rewrites, publicAssetIDList)
+		}
+	}
 	if len(rewrites) == 0 {
-		channel, _, allowedGroup, selectionErr := service.SelectUnifiedVideoTaskChannel(c, info.OriginModelName)
+		channel, _, allowedGroup, selectionErr := service.SelectUnifiedVideoTaskChannel(c, info.OriginModelName, false)
 		if selectionErr != nil {
 			return service.TaskErrorWrapperLocal(selectionErr, selectionErr.Code, selectionErr.StatusCode)
 		}
@@ -147,7 +154,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	var sourceBindingErr *dto.TaskError
 	if officialVideoTask {
 		// 统一请求先按模型选路，源素材只决定是否需要目标库快照，不能覆盖正常渠道选择。
-		selectedChannel, selectedProvider, selectedGroup, selectionErr := service.SelectUnifiedVideoTaskChannel(c, info.OriginModelName)
+		selectedChannel, selectedProvider, selectedGroup, selectionErr := service.SelectUnifiedVideoTaskChannel(c, info.OriginModelName, false)
 		if selectionErr != nil {
 			return service.TaskErrorWrapperLocal(selectionErr, selectionErr.Code, selectionErr.StatusCode)
 		}
@@ -339,6 +346,62 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		info.TaskRelayInfo.VideoAssetRepairCachedBindings = nil
 		info.TaskRelayInfo.VideoAssetRepairTargetChannel = 0
 		info.TaskRelayInfo.VideoAssetRepairTargetProvider = ""
+	}
+	return lockUnifiedVideoTaskChannel(c, info, channel, allowedGroup)
+}
+
+// resolveVideoAssetURLsForTask 为声明 URL 素材能力的任务适配器准备本次请求。
+// WARNING：只使用前置所有权校验得到的本地映射，禁止猜测公开素材地址或建立目标库绑定。
+func resolveVideoAssetURLsForTask(c *gin.Context, info *relaycommon.RelayInfo, body []byte, rewrites []videoAssetRewrite, publicAssetIDs []string) *dto.TaskError {
+	if len(publicAssetIDs) > 0 {
+		return service.TaskErrorWrapperLocal(fmt.Errorf("asset does not exist or cannot be resolved to an HTTPS URL"), "resolve_video_assets_failed", http.StatusBadRequest)
+	}
+	channel, _, allowedGroup, selectionErr := service.SelectUnifiedVideoTaskChannel(c, info.OriginModelName, true)
+	if selectionErr != nil {
+		return service.TaskErrorWrapperLocal(selectionErr, selectionErr.Code, selectionErr.StatusCode)
+	}
+	// 按实际选中渠道再次确认能力，避免配置变化时把 URL 转换应用到其它适配器。
+	resolver, ok := relay.GetTaskAdaptor(constant.TaskPlatform(fmt.Sprint(channel.Type))).(relaychannel.VideoAssetURLResolver)
+	if !ok {
+		return service.TaskErrorWrapperLocal(fmt.Errorf("selected video channel cannot resolve asset URLs"), "asset_channel_unavailable", http.StatusServiceUnavailable)
+	}
+	if !service.TokenCanUseModel(c, info.OriginModelName) {
+		return service.TaskErrorWrapperLocal(fmt.Errorf("token is not allowed to use model %s", info.OriginModelName), "model_forbidden", http.StatusForbidden)
+	}
+	for _, rewrite := range rewrites {
+		switch strings.TrimSpace(rewrite.Asset.Status) {
+		case model.VideoAssetStatusCompleted, model.VideoAssetStatusStale:
+		default:
+			return service.TaskErrorWrapperLocal(fmt.Errorf("asset %s is not completed", rewrite.Asset.PublicAssetID), "asset_not_ready", http.StatusTooManyRequests)
+		}
+	}
+	prepareSeedanceTaskRequestSnapshot(c, body, rewrites)
+	ctx := context.WithValue(c.Request.Context(), common.RequestIdKey, c.GetString(common.RequestIdKey))
+	ctx = service.WithUnifiedVideoMaterialUpstreamLogging(ctx, "TaskAssetURL")
+	replacements := make(map[string]string, len(rewrites))
+	for _, rewrite := range rewrites {
+		assetURL := rewrite.Asset.PublicAssetURL()
+		if _, exists := replacements[assetURL]; exists {
+			continue
+		}
+		mediaURL, err := resolver.ResolveVideoAssetURL(ctx, rewrite.Asset)
+		if err != nil {
+			return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
+		}
+		replacements[assetURL] = mediaURL
+	}
+	// 从原报文替换公开素材引用，保留 role、音频开关等字段，不使用中间的私有 ID 改写结果。
+	var payload any
+	if err := common.Unmarshal(body, &payload); err != nil {
+		return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
+	}
+	rewriteVideoAssetBindingValues(&payload, replacements)
+	updated, err := common.Marshal(payload)
+	if err != nil {
+		return service.TaskErrorWrapperLocal(err, "marshal_rewritten_video_asset_body_failed", http.StatusInternalServerError)
+	}
+	if err := replaceVideoAssetRequestBody(c, updated); err != nil {
+		return service.TaskErrorWrapperLocal(err, "replace_request_body_failed", http.StatusInternalServerError)
 	}
 	return lockUnifiedVideoTaskChannel(c, info, channel, allowedGroup)
 }

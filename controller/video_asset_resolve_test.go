@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/relay"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
@@ -25,6 +26,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 func setupVideoAssetResolveTestDB(t *testing.T) {
@@ -134,6 +136,215 @@ func newVideoAssetResolveContext(t *testing.T, body string) *gin.Context {
 	common.SetContextKey(ctx, constant.ContextKeyUsingGroup, "default")
 	common.SetContextKey(ctx, constant.ContextKeyTokenModelLimitEnabled, false)
 	return ctx
+}
+
+// URL 转换仅作用于声明能力的渠道，覆盖原库查询、源地址回退及所有权和状态边界。
+func TestResolveVideoAssetURLsForLumlum(t *testing.T) {
+	for _, path := range []string{relayconstant.OfficialVideoTaskPath, relayconstant.VolcArkVideoTaskPath} {
+		for _, tc := range []struct {
+			name, detailURL, sourceURL, status, libraryKey, targetGroup               string
+			queryStatus, owner, token, deletedAt, targetType, wantStatus, wantQueries int
+			unknown, modelDenied, sourceDisabled, canceled                            bool
+			wantURL                                                                   string
+		}{
+			{name: "detail_url", detailURL: "https://assets.example.com/fresh.png?signature=keep", wantURL: "https://assets.example.com/fresh.png?signature=keep", wantQueries: 1},
+			{name: "query_failed", queryStatus: 502, wantURL: "https://source.example.com/original.png", wantQueries: 1},
+			{name: "no_detail_url", wantURL: "https://source.example.com/original.png", wantQueries: 1},
+			{name: "http_detail_url", detailURL: "http://assets.example.com/fresh.png", wantURL: "https://source.example.com/original.png", wantQueries: 1},
+			{name: "detail_available_without_https_source", sourceURL: "http://source.example.com/original.png", detailURL: "https://assets.example.com/fresh.png", wantURL: "https://assets.example.com/fresh.png", wantQueries: 1},
+			{name: "same_user_other_token", token: 9, detailURL: "https://assets.example.com/fresh.png", wantURL: "https://assets.example.com/fresh.png", wantQueries: 1},
+			{name: "library_changed", libraryKey: "different-library", wantURL: "https://source.example.com/original.png"},
+			{name: "source_disabled", sourceDisabled: true, wantURL: "https://source.example.com/original.png"},
+			{name: "stale_source", status: model.VideoAssetStatusStale, queryStatus: 404, wantURL: "https://source.example.com/original.png", wantQueries: 1},
+			{name: "no_https_url", sourceURL: "http://source.example.com/original.png", wantStatus: 400, wantQueries: 1},
+			{name: "other_user", owner: 99, token: 99, wantStatus: 400},
+			{name: "deleted", deletedAt: 1, wantStatus: 400},
+			{name: "pending", status: model.VideoAssetBindingStatusPending, wantStatus: 429},
+			{name: "failed", status: model.VideoAssetBindingStatusFailed, wantStatus: 429},
+			{name: "unmapped_public_asset", unknown: true, wantStatus: 400},
+			{name: "model_forbidden", modelDenied: true, wantStatus: 403},
+			{name: "target_group_forbidden", targetGroup: "another-group", wantStatus: 503},
+			{name: "request_canceled", canceled: true, wantStatus: 400},
+			{name: "other_adapter_unchanged", targetType: constant.ChannelTypeGenericVideo, wantStatus: 503},
+		} {
+			t.Run(path+"/"+tc.name, func(t *testing.T) {
+				setupVideoAssetResolveTestDB(t)
+				var queries, writes atomic.Int32
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					if r.Method != http.MethodGet || r.URL.Path != "/api/v1/assets/original-private-id" {
+						writes.Add(1)
+						http.Error(w, "unexpected asset operation", http.StatusBadRequest)
+						return
+					}
+					queries.Add(1)
+					assert.Equal(t, "Bearer key-6101", r.Header.Get("Authorization"))
+					if tc.queryStatus != 0 {
+						w.WriteHeader(tc.queryStatus)
+						_, _ = io.WriteString(w, `{"error":{"code":"asset_not_found","message":"private upstream diagnostics"}}`)
+						return
+					}
+					_, _ = fmt.Fprintf(w, `{"id":"original-private-id","status":"Active","url":%q}`, tc.detailURL)
+				}))
+				t.Cleanup(server.Close)
+				const modelName = "dreamina-seedance-2-0"
+				insertVideoAssetResolveChannel(t, 6101, "default", modelName)
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 6101).Updates(map[string]any{
+					"type": constant.ChannelTypeTurboVideo, "setting": `{"asset_base_url":"` + server.URL + `"}`,
+				}).Error)
+				if tc.sourceDisabled {
+					require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 6101).Update("status", common.ChannelStatusManuallyDisabled).Error)
+				}
+				targetGroup := tc.targetGroup
+				if targetGroup == "" {
+					targetGroup = "default"
+				}
+				insertVideoAssetResolveChannel(t, 6102, targetGroup, modelName)
+				targetType := tc.targetType
+				if targetType == 0 {
+					targetType = constant.ChannelTypeLumlum
+				}
+				require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", 6102).Update("type", targetType).Error)
+				owner, token, status, sourceURL := tc.owner, tc.token, tc.status, tc.sourceURL
+				if owner == 0 {
+					owner = 7
+				}
+				if token == 0 {
+					token = 8
+				}
+				if status == "" {
+					status = model.VideoAssetStatusCompleted
+				}
+				if sourceURL == "" {
+					sourceURL = "https://source.example.com/original.png"
+				}
+				asset := &model.VideoAsset{
+					PublicAssetID: "asset-url-reference", UserID: owner, TokenID: token, ChannelID: 6101,
+					Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image", Status: status, SourceURL: sourceURL,
+					UpstreamAssetID: "original-private-id", UpstreamAssetURL: "asset://original-private-id",
+					RawResponse: `{"url":"https://assets.example.com/expired.png"}`, MaterialLibraryKey: tc.libraryKey, DeletedAt: int64(tc.deletedAt),
+				}
+				require.NoError(t, model.InsertVideoAsset(asset))
+				assetID := asset.PublicAssetID
+				if tc.unknown {
+					assetID = "asset-20260903000100-official"
+				}
+				body := `{"model":"` + modelName + `","content":[{"type":"image_url","role":"first_frame","image_url":{"url":"asset://` + assetID + `"}},{"type":"image_url","role":"last_frame","image_url":{"url":"asset://` + assetID + `"}}],"duration":5,"generate_audio":false,"watermark":false,"return_last_frame":true}`
+				ctx := newVideoAssetResolveContext(t, body)
+				ctx.Request.URL.Path = path
+				if tc.canceled {
+					requestCtx, cancel := context.WithCancel(ctx.Request.Context())
+					cancel()
+					ctx.Request = ctx.Request.WithContext(requestCtx)
+				}
+				common.SetContextKey(ctx, constant.ContextKeyChannelId, 6102)
+				common.SetContextKey(ctx, constant.ContextKeyChannelType, targetType)
+				if tc.modelDenied {
+					common.SetContextKey(ctx, constant.ContextKeyTokenModelLimitEnabled, true)
+					common.SetContextKey(ctx, constant.ContextKeyTokenModelLimit, map[string]bool{"another-model": true})
+				}
+				info := &relaycommon.RelayInfo{OriginModelName: modelName}
+				taskErr := resolveVideoAssetsForTask(ctx, info)
+				if tc.wantStatus != 0 {
+					require.NotNil(t, taskErr)
+					assert.Equal(t, tc.wantStatus, taskErr.StatusCode)
+					assert.NotContains(t, fmt.Sprint(taskErr.Error), "private upstream diagnostics")
+					if info.TaskRelayInfo != nil {
+						assert.Nil(t, info.LockedChannel)
+					}
+				} else {
+					require.Nil(t, taskErr)
+					assert.Equal(t, 6102, info.LockedChannel.(*model.Channel).Id)
+					actual := readVideoAssetResolveBody(t, ctx)
+					assert.Equal(t, tc.wantURL, gjson.Get(actual, "content.0.image_url.url").String())
+					assert.Equal(t, tc.wantURL, gjson.Get(actual, "content.1.image_url.url").String())
+					assert.Equal(t, "first_frame", gjson.Get(actual, "content.0.role").String())
+					assert.Equal(t, "last_frame", gjson.Get(actual, "content.1.role").String())
+					assert.False(t, gjson.Get(actual, "generate_audio").Bool())
+					assert.False(t, gjson.Get(actual, "watermark").Bool())
+					assert.True(t, gjson.Get(actual, "generate_audio").Exists())
+					assert.True(t, gjson.Get(actual, "watermark").Exists())
+					assert.True(t, gjson.Get(actual, "return_last_frame").Bool())
+					assert.Nil(t, info.TaskRelayInfo.VideoAssetRepairBindings)
+					adapter := relay.GetTaskAdaptor(relay.GetTaskPlatform(ctx))
+					info.ChannelMeta = &relaycommon.ChannelMeta{ChannelBaseUrl: "https://video.example/api", ApiKey: "sk-test"}
+					adapter.Init(info)
+					require.Nil(t, adapter.ValidateRequestAndSetAction(ctx, info), "转换后应通过 Lumlum 校验")
+					request, err := adapter.BuildRequestBody(ctx, info)
+					require.NoError(t, err)
+					upstreamBody, err := io.ReadAll(request)
+					require.NoError(t, err)
+					assert.Equal(t, tc.wantURL, gjson.GetBytes(upstreamBody, "content.0.image_url.url").String())
+					assert.NotContains(t, string(upstreamBody), "asset://")
+				}
+				assert.EqualValues(t, tc.wantQueries, queries.Load(), "同一素材重复引用只查一次")
+				assert.Zero(t, writes.Load(), "不能向任何素材库提交创建或重传")
+				var stored model.VideoAsset
+				require.NoError(t, model.DB.First(&stored, asset.ID).Error)
+				assert.Equal(t, *asset, stored, "URL 转换不能改写原素材映射")
+				var bindings int64
+				require.NoError(t, model.DB.Model(&model.VideoAssetBinding{}).Count(&bindings).Error)
+				assert.Zero(t, bindings, "无素材库渠道不能伪造目标绑定")
+			})
+		}
+	}
+}
+
+// 混合媒体可来自不同素材渠道，转换后继续保留引用角色及客户端原有 HTTPS 地址。
+func TestResolveVideoAssetURLsForLumlumMixedMedia(t *testing.T) {
+	setupVideoAssetResolveTestDB(t)
+	var queries atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, http.MethodGet, r.Method)
+		queries.Add(1)
+		id := strings.TrimPrefix(r.URL.Path, "/api/v1/assets/")
+		_, _ = fmt.Fprintf(w, `{"id":%q,"status":"Active","url":%q}`, id, "https://assets.example.com/"+id)
+	}))
+	t.Cleanup(server.Close)
+	const modelName = "dreamina-seedance-2-0"
+	for _, channelID := range []int{6201, 6202, 6203} {
+		insertVideoAssetResolveChannel(t, channelID, "default", modelName)
+		channelType := constant.ChannelTypeTurboVideo
+		if channelID == 6203 {
+			channelType = constant.ChannelTypeLumlum
+		}
+		require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channelID).Updates(map[string]any{
+			"type": channelType, "setting": `{"asset_base_url":"` + server.URL + `"}`,
+		}).Error)
+	}
+	for _, input := range []struct {
+		id, kind  string
+		channelID int
+	}{
+		{"image", "Image", 6201}, {"video", "Video", 6202}, {"audio", "Audio", 6202},
+	} {
+		require.NoError(t, model.InsertVideoAsset(&model.VideoAsset{
+			PublicAssetID: "asset-" + input.id, UserID: 7, TokenID: 8, ChannelID: input.channelID,
+			Provider: model.VideoAssetProviderTurboVideo, AssetType: input.kind, Status: model.VideoAssetStatusCompleted,
+			SourceURL: "https://source.example.com/" + input.id, UpstreamAssetID: input.id, UpstreamAssetURL: "asset://" + input.id,
+		}))
+	}
+	ctx := newVideoAssetResolveContext(t, `{"model":"dreamina-seedance-2-0","content":[
+		{"type":"text","text":"保持参考主体与运镜，制作产品广告。"},
+		{"type":"image_url","role":"reference_image","image_url":{"url":"asset://asset-image"}},
+		{"type":"video_url","role":"reference_video","video_url":{"url":"asset://asset-video"}},
+		{"type":"audio_url","role":"reference_audio","audio_url":{"url":"asset://asset-audio"}},
+		{"type":"image_url","role":"reference_image","image_url":{"url":"https://client.example.com/unchanged.png"}}
+	],"duration":5}`)
+	ctx.Request.URL.Path = relayconstant.OfficialVideoTaskPath
+	common.SetContextKey(ctx, constant.ContextKeyChannelId, 6203)
+	common.SetContextKey(ctx, constant.ContextKeyChannelType, constant.ChannelTypeLumlum)
+	info := &relaycommon.RelayInfo{OriginModelName: modelName}
+	require.Nil(t, resolveVideoAssetsForTask(ctx, info))
+	actual := readVideoAssetResolveBody(t, ctx)
+	assert.Equal(t, "https://assets.example.com/image", gjson.Get(actual, "content.1.image_url.url").String())
+	assert.Equal(t, "https://assets.example.com/video", gjson.Get(actual, "content.2.video_url.url").String())
+	assert.Equal(t, "https://assets.example.com/audio", gjson.Get(actual, "content.3.audio_url.url").String())
+	assert.Equal(t, "reference_video", gjson.Get(actual, "content.2.role").String())
+	assert.Equal(t, "reference_audio", gjson.Get(actual, "content.3.role").String())
+	assert.Equal(t, "https://client.example.com/unchanged.png", gjson.Get(actual, "content.4.image_url.url").String())
+	assert.Equal(t, "保持参考主体与运镜，制作产品广告。", gjson.Get(actual, "content.0.text").String())
+	assert.EqualValues(t, 3, queries.Load())
+	assert.Equal(t, 6203, info.LockedChannel.(*model.Channel).Id)
 }
 
 func TestResolveVideoAssetsForTaskRejectsUnknownVVDanceAsset(t *testing.T) {

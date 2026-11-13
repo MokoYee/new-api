@@ -14,6 +14,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	seedancebearerpkg "github.com/QuantumNous/new-api/pkg/seedancebearer"
 	"github.com/QuantumNous/new-api/relay/channel"
@@ -36,6 +37,7 @@ type TaskAdaptor struct {
 }
 
 var _ channel.TaskAdaptor = (*TaskAdaptor)(nil)
+var _ channel.VideoAssetURLResolver = (*TaskAdaptor)(nil)
 var _ service.ContextTaskPollingAdaptor = (*TaskAdaptor)(nil)
 
 type upstreamTask struct {
@@ -73,6 +75,37 @@ func (a *TaskAdaptor) Init(info *relaycommon.RelayInfo) {
 	a.request.Init(info)
 }
 
+// ResolveVideoAssetURL 优先查询原素材渠道的详情，失败或无 HTTPS 地址时使用保存的源地址。
+// WARNING：仅接受统一层已完成权限校验的素材，不修改原素材状态或创建目标素材。
+func (a *TaskAdaptor) ResolveVideoAssetURL(ctx context.Context, asset *model.VideoAsset) (string, error) {
+	if asset == nil {
+		return "", fmt.Errorf("asset does not exist or is not accessible")
+	}
+	if err := ctx.Err(); err != nil {
+		return "", fmt.Errorf("asset URL lookup canceled")
+	}
+	// 单个只读查询最多等待五秒，避免原素材库故障长期阻断本次视频请求。
+	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	mediaURL, queryErr := service.RefreshUnifiedVideoAssetURL(queryCtx, asset)
+	if ctx.Err() != nil {
+		return "", fmt.Errorf("asset URL lookup canceled")
+	}
+	if queryErr == nil {
+		parsed, err := url.Parse(strings.TrimSpace(mediaURL))
+		if err == nil && parsed.Scheme == "https" && parsed.Hostname() != "" && parsed.User == nil {
+			return parsed.String(), nil
+		}
+	}
+	parsed, err := url.Parse(strings.TrimSpace(asset.SourceURL))
+	if err != nil || parsed.Scheme != "https" || parsed.Hostname() == "" || parsed.User != nil {
+		return "", fmt.Errorf("asset has no usable HTTPS media URL")
+	}
+	// 不记录查询错误原文，避免把源渠道信息或凭证带入视频任务错误。
+	logger.LogInfo(ctx, "video asset URL lookup unavailable; using source URL for "+asset.PublicAssetID)
+	return parsed.String(), nil
+}
+
 func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycommon.RelayInfo) *dto.TaskError {
 	if a.configErr != nil {
 		return service.TaskErrorWrapperLocal(a.configErr, "invalid_channel_config", http.StatusInternalServerError)
@@ -80,7 +113,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	if taskErr := a.request.ValidateRequestAndSetAction(c, info); taskErr != nil {
 		return taskErr
 	}
-	// WARNING：此资源没有素材库；只能提交公网 HTTPS 媒体，不能把 asset:// 误当作可用绑定。
+	// WARNING：素材引用须先由统一层完成权限校验并转换；此处只接收公网 HTTPS 媒体。
 	var request struct {
 		Content []struct {
 			Type     string    `json:"type"`

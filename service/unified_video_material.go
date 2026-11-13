@@ -303,7 +303,8 @@ func SelectUnifiedVideoMaterialChannel(c *gin.Context) (*model.Channel, videoMat
 
 // SelectUnifiedVideoTaskChannel 沿用分发层按模型选中的渠道，素材准备不能将任务锁回源库。
 // 未经过分发层的内部调用复用正常模型路由；重传及修复必须锁定本次目标，禁止二次随机选路。
-func SelectUnifiedVideoTaskChannel(c *gin.Context, modelName string) (*model.Channel, string, string, *UnifiedVideoMaterialError) {
+// allowAssetURLs 仅供已声明素材 URL 转换能力的任务适配器使用，不改变素材库渠道的校验。
+func SelectUnifiedVideoTaskChannel(c *gin.Context, modelName string, allowAssetURLs bool) (*model.Channel, string, string, *UnifiedVideoMaterialError) {
 	modelName = strings.TrimSpace(modelName)
 	specificChannelID, err := unifiedVideoMaterialSpecificChannelID(c)
 	if err != nil || modelName == "" {
@@ -337,14 +338,18 @@ func SelectUnifiedVideoTaskChannel(c *gin.Context, modelName string) (*model.Cha
 		return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The selected video channel cannot use the requested assets.", http.StatusServiceUnavailable, err)
 	}
 	adapter := videoMaterialAdapterForChannel(channel)
-	if adapter == nil {
+	if adapter == nil && !allowAssetURLs {
 		return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The selected video channel cannot use the requested assets.", http.StatusServiceUnavailable, nil)
 	}
-	if err := adapter.ValidateChannel(channel); err != nil {
-		return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The selected video channel cannot use the requested assets.", http.StatusServiceUnavailable, err)
-	}
-	if materialErr := validateUnifiedVideoMaterialChannelRegion(c, channel, adapter); materialErr != nil {
-		return nil, "", "", materialErr
+	provider := ""
+	if adapter != nil {
+		if err := adapter.ValidateChannel(channel); err != nil {
+			return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The selected video channel cannot use the requested assets.", http.StatusServiceUnavailable, err)
+		}
+		if materialErr := validateUnifiedVideoMaterialChannelRegion(c, channel, adapter); materialErr != nil {
+			return nil, "", "", materialErr
+		}
+		provider = adapter.Provider()
 	}
 	if ok, _ := model.ChannelSatisfiesFilters(channel, modelName, GetChannelConstraints(c).Filters); !ok {
 		return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The selected video channel cannot use the requested assets.", http.StatusServiceUnavailable, nil)
@@ -357,7 +362,7 @@ func SelectUnifiedVideoTaskChannel(c *gin.Context, modelName string) (*model.Cha
 	}
 	for _, group := range groups {
 		if slices.Contains(channel.GetGroups(), group) && model.IsChannelEnabledForGroupModel(group, modelName, channelID) {
-			return channel, adapter.Provider(), group, nil
+			return channel, provider, group, nil
 		}
 	}
 	return nil, "", "", newUnifiedVideoMaterialError("asset_channel_unavailable", "The selected video channel cannot use the requested assets.", http.StatusServiceUnavailable, nil)
