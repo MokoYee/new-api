@@ -237,14 +237,14 @@ func TestAPIBillingPricesRespectUnitsAndConditions(t *testing.T) {
 	assert.InDelta(t, 1e6/common.QuotaPerUnit*3*4*0.6, prices["audio_output_tokens"], 1e-9)
 }
 
-// 查询在终态与结算凭据之间只返回可重试错误；最终额度从持久化凭据读取。
-func TestAPIBillingArkQueryRequiresConfirmedSettlement(t *testing.T) {
+// 结算信息是可选扩展，缺少凭据仍正常返回任务详情，不能把预扣或缺失值当最终费用。
+func TestAPIBillingArkQueryOnlyIncludesConfirmedCharges(t *testing.T) {
 	db := setupModelListControllerTestDB(t)
 	require.NoError(t, db.AutoMigrate(&model.Task{}, &model.VolcArkTaskDeletion{}, &model.Token{}, &model.Log{}, &model.SeedanceTaskLog{}))
 	user := model.User{Username: "ark-billing-user", Group: "default", Status: common.UserStatusEnabled, Quota: 10000}
 	require.NoError(t, db.Create(&user).Error)
 	require.NoError(t, db.Create(&model.Token{Id: 77, UserId: user.Id, Key: "billing-test-token", Status: common.TokenStatusEnabled, RemainQuota: 10000}).Error)
-	task := model.Task{TaskID: "cgt-billing-contract", UserId: user.Id, Status: model.TaskStatusSuccess, Quota: 900, CreatedAt: time.Now().Unix(), Data: []byte(`{"usage":{"total_tokens":41550,"completion_tokens":41550}}`), PrivateData: model.TaskPrivateData{TokenId: 77, VolcArkContext: &model.VolcArkTaskContext{}}}
+	task := model.Task{TaskID: "cgt-billing-contract", UserId: user.Id, Status: model.TaskStatusSuccess, Quota: 900, CreatedAt: time.Now().Unix(), Data: []byte(`{"usage":{"total_tokens":41550,"completion_tokens":41550}}`), PrivateData: model.TaskPrivateData{TokenId: 77, ResultURL: "https://example.com/video.mp4", VolcArkContext: &model.VolcArkTaskContext{}}}
 	require.NoError(t, db.Create(&task).Error)
 	query := func(tokenID int) (*httptest.ResponseRecorder, *apidto.TaskError) {
 		recorder := httptest.NewRecorder()
@@ -261,10 +261,23 @@ func TestAPIBillingArkQueryRequiresConfirmedSettlement(t *testing.T) {
 	assert.False(t, gjson.GetBytes(original.Body.Bytes(), "quota").Exists())
 	user.SetSetting(dto.UserSetting{APIBillingEnabled: true})
 	require.NoError(t, db.Model(&user).Update("setting", user.Setting).Error)
-	pending, taskErr := query(77)
-	require.NotNil(t, taskErr)
-	assert.Equal(t, http.StatusServiceUnavailable, taskErr.StatusCode)
-	assert.Equal(t, "1", pending.Header().Get("Retry-After"))
+	// 历史任务无论是否残留预扣，都应完整返回详情，缺少凭据不能虚报零费用。
+	for _, quota := range []int{900, 0} {
+		require.NoError(t, db.Model(&task).UpdateColumn("quota", quota).Error)
+		pending, taskErr := query(77)
+		require.Nil(t, taskErr)
+		assert.Equal(t, http.StatusOK, pending.Code)
+		assert.JSONEq(t, original.Body.String(), pending.Body.String())
+		assert.Equal(t, "succeeded", gjson.GetBytes(pending.Body.Bytes(), "status").String())
+		assert.Equal(t, "https://example.com/video.mp4", gjson.GetBytes(pending.Body.Bytes(), "content.video_url").String())
+		assert.Equal(t, int64(41550), gjson.GetBytes(pending.Body.Bytes(), "usage.total_tokens").Int())
+		assert.Empty(t, pending.Header().Get("Retry-After"))
+		for _, field := range []string{"quota", "cost_usd", "quota_per_unit"} {
+			assert.False(t, gjson.GetBytes(pending.Body.Bytes(), field).Exists(), field)
+		}
+	}
+	require.NoError(t, db.Model(&task).UpdateColumn("quota", 900).Error)
+	task.Quota = 900
 	// 与实际额度相同也必须落凭据，不能只有差额非零才发布结算。
 	service.RecalculateTaskQuota(context.Background(), &task, 900, "exact reservation")
 	completed, taskErr := query(77)
@@ -286,8 +299,13 @@ func TestAPIBillingArkQueryRequiresConfirmedSettlement(t *testing.T) {
 	task.Status = model.TaskStatusFailure
 	task.PrivateData.BillingSettlement = nil
 	require.NoError(t, db.Model(&task).Updates(map[string]any{"status": task.Status, "private_data": task.PrivateData}).Error)
-	_, taskErr = query(77)
-	require.NotNil(t, taskErr)
+	pendingRefund, taskErr := query(77)
+	require.Nil(t, taskErr)
+	assert.Equal(t, http.StatusOK, pendingRefund.Code)
+	assert.Equal(t, "failed", gjson.GetBytes(pendingRefund.Body.Bytes(), "status").String())
+	for _, field := range []string{"quota", "cost_usd", "quota_per_unit"} {
+		assert.False(t, gjson.GetBytes(pendingRefund.Body.Bytes(), field).Exists(), field)
+	}
 	require.True(t, service.RefundTaskQuota(context.Background(), &task, "cancelled"))
 	refunded, taskErr := query(77)
 	require.Nil(t, taskErr)

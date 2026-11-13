@@ -685,9 +685,7 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *t
 		}
 		if relayconstant.IsVolcArkVideoTaskDetailPath(c.Request.URL.Path) {
 			response := TaskModel2VolcArkVideoTask(originTask)
-			if taskResp = applyAuthorizedVolcArkBilling(c, originTask, response); taskResp != nil {
-				return
-			}
+			applyAuthorizedVolcArkBilling(c, originTask, response)
 			respBody, err = common.Marshal(response)
 			if err != nil {
 				taskResp = service.TaskErrorWrapper(err, "marshal_response_failed", http.StatusInternalServerError)
