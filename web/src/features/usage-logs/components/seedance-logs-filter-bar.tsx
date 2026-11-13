@@ -61,6 +61,7 @@ type SeedanceFilters = {
   token?: string
   username?: string
   taskId?: string
+  upstreamTaskId?: string
   channel?: string
   status?: TaskLogStatusFilter
   type?: 'seedance' | 'wan' | 'minimax'
@@ -95,6 +96,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
     token: searchParams.token || undefined,
     username: searchParams.username || undefined,
     taskId: searchParams.filter || undefined,
+    upstreamTaskId: searchParams.upstreamTaskId || undefined,
     channel: searchParams.channel || undefined,
     status: searchParams.status,
     type: searchParams.videoType as SeedanceFilters['type'],
@@ -136,6 +138,9 @@ export function SeedanceLogsFilterBar<TData>(props: {
       token: filters.token,
       username: showUserFields ? filters.username : undefined,
       filter: filters.taskId,
+      upstreamTaskId: showAdminFields
+        ? filters.upstreamTaskId?.trim() || undefined
+        : undefined,
       channel: showAdminFields ? filters.channel : undefined,
       status: filters.status,
       videoType: filters.type,
@@ -239,7 +244,12 @@ export function SeedanceLogsFilterBar<TData>(props: {
         items={videoTypeItems}
         value={videoTypeValue}
         onValueChange={(value) =>
-          change('type', value == null || value === 'all' ? undefined : (value as SeedanceFilters['type']))
+          change(
+            'type',
+            value == null || value === 'all'
+              ? undefined
+              : (value as SeedanceFilters['type'])
+          )
         }
       >
         <SelectTrigger aria-label={t('Video Type')}>
@@ -291,7 +301,6 @@ export function SeedanceLogsFilterBar<TData>(props: {
         />
       </LogsFilterField>
       {statusFilter}
-          {videoTypeFilter}
     </>
   )
   const advanced = (
@@ -319,6 +328,17 @@ export function SeedanceLogsFilterBar<TData>(props: {
       {showAdminFields && (
         <LogsFilterField>
           <LogsFilterInput
+            aria-label={t('Upstream Task ID')}
+            placeholder={t('Upstream Task ID')}
+            value={filters.upstreamTaskId || ''}
+            onChange={(event) => change('upstreamTaskId', event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+        </LogsFilterField>
+      )}
+      {showAdminFields && (
+        <LogsFilterField>
+          <LogsFilterInput
             placeholder={t('Channel ID')}
             value={filters.channel || ''}
             onChange={(event) => change('channel', event.target.value)}
@@ -326,6 +346,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
           />
         </LogsFilterField>
       )}
+      {videoTypeFilter}
     </>
   )
   const activeFilters = [
@@ -337,6 +358,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
     filters.token,
     showUserFields ? filters.username : undefined,
     showAdminFields ? filters.channel : undefined,
+    showAdminFields ? filters.upstreamTaskId : undefined,
   ].filter(Boolean).length
   const internalDetailsToggle = (
     <Button
@@ -367,7 +389,6 @@ export function SeedanceLogsFilterBar<TData>(props: {
         <>
           {fields}
           {advanced}
-          {videoTypeFilter}
         </>
       }
       stats={<SeedanceLogsStats summary={props.summary} />}
@@ -376,14 +397,17 @@ export function SeedanceLogsFilterBar<TData>(props: {
       advancedFilterCount={
         [
           filters.token,
+          filters.type,
           showUserFields ? filters.group : undefined,
           showAdminFields ? filters.channel : undefined,
+          showAdminFields ? filters.upstreamTaskId : undefined,
         ].filter(Boolean).length
       }
       hasAdvancedActiveFilters={Boolean(
         filters.token ||
+        filters.type ||
         (showUserFields && filters.group) ||
-        (showAdminFields && filters.channel)
+        (showAdminFields && (filters.channel || filters.upstreamTaskId))
       )}
       hasActiveFilters={activeFilters > 0}
       onReset={reset}

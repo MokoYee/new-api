@@ -48,11 +48,19 @@ const usageLogsSearchSchema = z.object({
   userId: z.coerce.number().int().positive().optional().catch(undefined),
   requestId: z.string().optional().catch(''),
   upstreamRequestId: z.string().optional().catch(''),
+  upstreamTaskId: z.string().optional().catch(''),
   publicAssetId: z.string().optional().catch(''),
   outcome: z.enum(['success', 'failure']).optional().catch(undefined),
   videoType: z.enum(['seedance', 'wan', 'minimax']).optional().catch(undefined),
   status: z
-	.enum(['NOT_START', 'SUBMITTED', 'QUEUED', 'IN_PROGRESS', 'SUCCESS', 'FAILURE'])
+    .enum([
+      'NOT_START',
+      'SUBMITTED',
+      'QUEUED',
+      'IN_PROGRESS',
+      'SUCCESS',
+      'FAILURE',
+    ])
     .optional()
     .catch(undefined),
   startTime: z.number().optional(),

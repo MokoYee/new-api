@@ -75,6 +75,7 @@ func getSeedanceTaskLogs(c *gin.Context, scope taskLogScope, userIDs []int) {
 		TokenName:      strings.TrimSpace(c.Query("token_name")),
 		ChannelID:      strings.TrimSpace(c.Query("channel_id")),
 		TaskID:         strings.TrimSpace(c.Query("task_id")),
+		UpstreamTaskID: strings.TrimSpace(c.Query("upstream_task_id")),
 		Status:         strings.TrimSpace(c.Query("status")),
 		Username:       strings.TrimSpace(c.Query("username")),
 		StartTimestamp: startTimestamp,
@@ -117,6 +118,7 @@ func applySeedanceTaskLogScope(params *model.SeedanceTaskQueryParams, scope task
 	}
 	if scope != taskLogScopeAdmin {
 		params.ChannelID = ""
+		params.UpstreamTaskID = ""
 	}
 }
 

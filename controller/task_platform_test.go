@@ -188,18 +188,20 @@ func TestApplySeedanceTaskLogScopeIgnoresUnauthorizedFilters(t *testing.T) {
 		userIDs         []int
 		wantUsername    string
 		wantChannelID   string
+		wantUpstreamID  string
 		wantScopedUsers []int
 	}{
 		{name: "self", scope: taskLogScopeSelf, userIDs: []int{42}, wantScopedUsers: []int{42}},
 		{name: "managed", scope: taskLogScopeManaged, userIDs: []int{7, 8}, wantUsername: "customer", wantScopedUsers: []int{7, 8}},
-		{name: "admin", scope: taskLogScopeAdmin, wantUsername: "customer", wantChannelID: "99"},
+		{name: "admin", scope: taskLogScopeAdmin, wantUsername: "customer", wantChannelID: "99", wantUpstreamID: "upstream-private"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			params := model.SeedanceTaskQueryParams{Username: "customer", ChannelID: "99"}
+			params := model.SeedanceTaskQueryParams{Username: "customer", ChannelID: "99", UpstreamTaskID: "upstream-private"}
 			applySeedanceTaskLogScope(&params, testCase.scope, testCase.userIDs)
 			assert.Equal(t, testCase.wantUsername, params.Username)
 			assert.Equal(t, testCase.wantChannelID, params.ChannelID)
+			assert.Equal(t, testCase.wantUpstreamID, params.UpstreamTaskID)
 			assert.Equal(t, testCase.wantScopedUsers, params.UserIDs)
 		})
 	}

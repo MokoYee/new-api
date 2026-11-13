@@ -494,6 +494,7 @@ export interface GetSeedanceTaskLogsParams {
   token_name?: string
   username?: string
   task_id?: string
+  upstream_task_id?: string
   status?: TaskLogStatusFilter
   start_timestamp?: number
   end_timestamp?: number

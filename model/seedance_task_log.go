@@ -84,6 +84,7 @@ type SeedanceTaskQueryParams struct {
 	TokenName      string
 	ChannelID      string
 	TaskID         string
+	UpstreamTaskID string
 	Status         string
 	Username       string
 	StartTimestamp int64
@@ -184,6 +185,9 @@ func seedanceTaskLogQuery(params SeedanceTaskQueryParams) *gorm.DB {
 	}
 	if params.TaskID != "" {
 		query = query.Where("task_id = ?", params.TaskID)
+	}
+	if params.UpstreamTaskID != "" {
+		query = query.Where("upstream_task_id = ?", params.UpstreamTaskID)
 	}
 	if params.Status != "" {
 		query = query.Where("status = ?", params.Status)

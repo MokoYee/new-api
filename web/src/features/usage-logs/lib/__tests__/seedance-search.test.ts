@@ -17,12 +17,18 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { describe, test } from 'vitest'
+
+import { afterEach, describe, expect, test, vi } from 'vitest'
+
+import { api } from '@/lib/api'
 
 import {
   buildSeedanceLogSearchKey,
+  fetchLogsByCategory,
   getDefaultSeedanceTimeRange,
 } from '../utils'
+
+afterEach(() => vi.restoreAllMocks())
 
 describe('Seedance log search', () => {
   test('defaults to the current calendar day', () => {
@@ -49,4 +55,45 @@ describe('Seedance log search', () => {
       buildSeedanceLogSearchKey({ ...base, status: 'SUCCESS' })
     )
   })
+
+  test('changes the search key when the upstream task ID changes or is cleared', () => {
+    const base = { filter: 'public-task', upstreamTaskId: 'provider-task-1' }
+
+    expect(buildSeedanceLogSearchKey(base)).not.toBe(
+      buildSeedanceLogSearchKey({ ...base, upstreamTaskId: 'provider-task-2' })
+    )
+    expect(buildSeedanceLogSearchKey(base)).not.toBe(
+      buildSeedanceLogSearchKey({ ...base, upstreamTaskId: undefined })
+    )
+  })
+
+  test.each(['all', 'self', 'managed'] as const)(
+    'sends the upstream task ID only for the administrator scope (%s)',
+    async (dataScope) => {
+      const get = vi.spyOn(api, 'get').mockResolvedValue({
+        data: { success: true, data: { items: [], total: 0 } },
+      })
+
+      await fetchLogsByCategory({
+        logCategory: 'video',
+        dataScope,
+        page: 1,
+        pageSize: 20,
+        searchParams: {
+          filter: 'public-task',
+          upstreamTaskId: 'provider/task?part=1&n=2',
+        },
+        columnFilters: [],
+      })
+
+      const request = new URL(
+        String(get.mock.calls[0]?.[0]),
+        'https://gateway.test'
+      )
+      expect(request.searchParams.get('task_id')).toBe('public-task')
+      expect(request.searchParams.get('upstream_task_id')).toBe(
+        dataScope === 'all' ? 'provider/task?part=1&n=2' : null
+      )
+    }
+  )
 })
