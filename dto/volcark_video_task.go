@@ -20,6 +20,10 @@ type VolcArkVideoTaskCreatedResponse struct {
 // VolcArkVideoTaskResponse 是火山方舟查询视频任务的严格响应契约。
 // 可选字段使用 omitempty，避免向客户输出火山协议之外的空字段。
 type VolcArkVideoTaskResponse struct {
+	Quota        *int     `json:"quota,omitempty"`
+	CostUSD      *float64 `json:"cost_usd,omitempty"`
+	QuotaPerUnit *float64 `json:"quota_per_unit,omitempty"`
+
 	ID                    string                        `json:"id"`
 	Model                 string                        `json:"model"`
 	Status                string                        `json:"status"`

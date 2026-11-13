@@ -9,6 +9,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	apidto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/pkg/tripo"
@@ -319,6 +320,47 @@ func ListModels(c *gin.Context, modelType int) {
 			"nextPageToken": nil,
 		})
 	default:
+		// 只有显式授权的请求构造扩展 DTO，静态模型和其他协议不携带用户售价。
+		enabled := false
+		var authErr error
+		if c.Request.URL.Path == "/v1/models" {
+			c.Header("Cache-Control", "private, no-store")
+			enabled, authErr = model.GetUserAPIBillingEnabled(c.GetInt("id"))
+		}
+		if authErr != nil {
+			common.SysError("read API billing permission: " + authErr.Error())
+		}
+		if enabled && authErr == nil {
+			userGroup := groups.userGroup
+			if userGroup == "" {
+				var groupErr error
+				userGroup, groupErr = model.GetUserGroup(c.GetInt("id"), false)
+				if groupErr != nil {
+					c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": "get user group failed"})
+					return
+				}
+			}
+			prices := make(map[string]model.Pricing)
+			for _, price := range model.GetPricing() {
+				prices[price.ModelName] = price
+			}
+			type pricedModel struct {
+				dto.OpenAIModels
+				*apidto.APIModelPricing
+			}
+			data := make([]pricedModel, 0, len(userOpenAiModels))
+			for _, item := range userOpenAiModels {
+				entry := pricedModel{OpenAIModels: item}
+				if price, ok := prices[item.Id]; ok && helper.HasModelBillingConfig(item.Id) {
+					entry.APIModelPricing = service.BuildAPIModelPricing(price, userGroup, ownerGroups)
+				} else {
+					entry.APIModelPricing = &apidto.APIModelPricing{ModelName: item.Id, Status: "unavailable", PricingVariants: []apidto.APIPriceVariant{}}
+				}
+				data = append(data, entry)
+			}
+			c.JSON(http.StatusOK, gin.H{"success": true, "data": data, "object": "list"})
+			return
+		}
 		c.JSON(200, gin.H{
 			"success": true,
 			"data":    userOpenAiModels,

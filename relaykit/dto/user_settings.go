@@ -16,6 +16,7 @@ type UserSetting struct {
 	SidebarModules                   string  `json:"sidebar_modules,omitempty"`                      // SidebarModules 左侧边栏模块配置
 	AnalyticsScope                   string  `json:"analytics_scope,omitempty"`                      // AnalyticsScope 统计数据范围，仅管理员可配置
 	ModelSquareAccess                bool    `json:"model_square_access,omitempty"`                  // ModelSquareAccess 是否允许访问需要登录的模型广场，仅管理员可配置
+	APIBillingEnabled                bool    `json:"api_billing_enabled,omitempty"`                  // 是否授权接口返回模型价格和任务最终扣费，仅管理员可配置
 	VideoMaterialDisabled            bool    `json:"video_material_disabled,omitempty"`              // 是否禁用素材库接口，仅管理员可配置
 	BillingPreference                string  `json:"billing_preference,omitempty"`                   // BillingPreference 扣费策略（订阅/钱包）
 	Language                         string  `json:"language,omitempty"`                             // Language 用户语言偏好 (zh, en)

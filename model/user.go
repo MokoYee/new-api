@@ -113,6 +113,7 @@ type User struct {
 	LinuxDOId             string                     `json:"linux_do_id" gorm:"column:linux_do_id;index"`
 	Setting               string                     `json:"setting" gorm:"type:text;column:setting"`
 	AnalyticsScope        string                     `json:"analytics_scope,omitempty" gorm:"-:all"`
+	APIBillingEnabled     bool                       `json:"api_billing_enabled" gorm:"-:all"`
 	ModelSquareAccess     bool                       `json:"model_square_access" gorm:"-:all"`
 	VideoMaterialDisabled bool                       `json:"video_material_disabled,omitempty" gorm:"-:all"`
 	Remark                string                     `json:"remark,omitempty" gorm:"type:varchar(255)" validate:"max=255"`
@@ -225,6 +226,7 @@ func UpdateUserSetting(userId int, setting dto.UserSetting) error {
 			}
 		}
 		setting.VideoMaterialDisabled = currentSetting.VideoMaterialDisabled
+		setting.APIBillingEnabled = currentSetting.APIBillingEnabled
 		settingBytes, err := common.Marshal(setting)
 		if err != nil {
 			return err
@@ -254,6 +256,25 @@ func GetUserVideoMaterialDisabled(userId int) (bool, error) {
 		}
 	}
 	return setting.VideoMaterialDisabled, nil
+}
+
+// GetUserAPIBillingEnabled 实时读取接口计费授权，撤销后不受节点缓存延迟影响。
+// WARNING: 查询失败、用户不存在或设置损坏均不得放行价格信息。
+func GetUserAPIBillingEnabled(userID int) (bool, error) {
+	if userID <= 0 {
+		return false, errors.New("invalid user id")
+	}
+	var user User
+	if err := DB.Select("setting").First(&user, userID).Error; err != nil {
+		return false, err
+	}
+	var setting dto.UserSetting
+	if user.Setting != "" {
+		if err := common.UnmarshalJsonStr(user.Setting, &setting); err != nil {
+			return false, err
+		}
+	}
+	return setting.APIBillingEnabled, nil
 }
 
 // userBindColumns 允许通过 UpdateUserBindColumn 更新的第三方账号绑定列白名单。

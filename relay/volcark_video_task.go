@@ -1,12 +1,17 @@
 package relay
 
 import (
+	"errors"
+	"math"
+	"net/http"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/gin-gonic/gin"
 	"github.com/tidwall/gjson"
 )
 
@@ -277,4 +282,36 @@ func volcArkTaskDataPaths(field string) []string {
 		"response.data." + field,
 		"response.data.task." + field,
 	}
+}
+
+// applyAuthorizedVolcArkBilling 只对已授权查询发布最终金额，不影响回调或其他协议。
+// WARNING: 成功态先于结算可见时返回可重试错误，不能泄露预扣费作为最终费用。
+func applyAuthorizedVolcArkBilling(c *gin.Context, task *model.Task, response *dto.VolcArkVideoTaskResponse) *dto.TaskError {
+	enabled, err := model.GetUserAPIBillingEnabled(c.GetInt("id"))
+	if err != nil {
+		common.SysError("read API billing permission: " + err.Error())
+		return nil
+	}
+	if !enabled {
+		return nil
+	}
+	c.Header("Cache-Control", "private, no-store")
+	if task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure {
+		return nil
+	}
+	settlement := task.PrivateData.BillingSettlement
+	if settlement == nil || settlement.Quota != task.Quota || settlement.Quota < 0 || settlement.QuotaPerUnit <= 0 || math.IsNaN(settlement.QuotaPerUnit) || math.IsInf(settlement.QuotaPerUnit, 0) || (task.Status == model.TaskStatusFailure && settlement.Quota != 0) {
+		c.Header("Retry-After", "1")
+		return service.TaskErrorWrapperLocal(errors.New("Task billing has not been confirmed; retry the query later"), "Billing.NotSettled", http.StatusServiceUnavailable)
+	}
+	quota := settlement.Quota
+	cost := float64(quota) / settlement.QuotaPerUnit
+	if math.IsNaN(cost) || math.IsInf(cost, 0) {
+		return service.TaskErrorWrapperLocal(errors.New("Task billing conversion is invalid"), "Billing.InvalidConversion", http.StatusInternalServerError)
+	}
+	unit := settlement.QuotaPerUnit
+	response.Quota = &quota
+	response.CostUSD = &cost
+	response.QuotaPerUnit = &unit
+	return nil
 }

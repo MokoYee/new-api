@@ -71,6 +71,7 @@ type updateUserRequest struct {
 	Group                 string                     `json:"group"`
 	Remark                string                     `json:"remark"`
 	AnalyticsScope        *string                    `json:"analytics_scope"`
+	APIBillingEnabled     *bool                      `json:"api_billing_enabled"`
 	ModelSquareAccess     *bool                      `json:"model_square_access"`
 	PasswordResetRequired *bool                      `json:"password_reset_required"`
 	VideoMaterialRPM      *int                       `json:"video_material_rpm"`
@@ -639,6 +640,7 @@ func GetUser(c *gin.Context) {
 	}
 	userSetting := user.GetSetting()
 	user.VideoMaterialDisabled = userSetting.VideoMaterialDisabled
+	user.APIBillingEnabled = userSetting.APIBillingEnabled
 	if user.Role == common.RoleCommonUser {
 		user.AnalyticsScope = userSetting.AnalyticsScope
 		user.ModelSquareAccess = userSetting.ModelSquareAccess
@@ -933,7 +935,7 @@ func UpdateUser(c *gin.Context) {
 		if req.PasswordResetRequired != nil {
 			updates["password_reset_required"] = *req.PasswordResetRequired
 		}
-		if req.AnalyticsScope != nil || req.ModelSquareAccess != nil || req.VideoMaterialDisabled != nil {
+		if req.AnalyticsScope != nil || req.ModelSquareAccess != nil || req.VideoMaterialDisabled != nil || req.APIBillingEnabled != nil {
 			userSetting := updatedUser.GetSetting()
 			if req.AnalyticsScope != nil {
 				if originUser.Role == common.RoleCommonUser && *req.AnalyticsScope == analyticsScopeAll {
@@ -944,6 +946,9 @@ func UpdateUser(c *gin.Context) {
 			}
 			if req.ModelSquareAccess != nil {
 				userSetting.ModelSquareAccess = originUser.Role == common.RoleCommonUser && *req.ModelSquareAccess
+			}
+			if req.APIBillingEnabled != nil {
+				userSetting.APIBillingEnabled = *req.APIBillingEnabled
 			}
 			if req.VideoMaterialDisabled != nil {
 				userSetting.VideoMaterialDisabled = *req.VideoMaterialDisabled
@@ -995,6 +1000,9 @@ func UpdateUser(c *gin.Context) {
 	}
 	if req.VideoMaterialDisabled != nil {
 		auditDetails["video_material_disabled"] = *req.VideoMaterialDisabled
+	}
+	if req.APIBillingEnabled != nil {
+		auditDetails["api_billing_enabled"] = *req.APIBillingEnabled
 	}
 	if req.AnalyticsScope != nil {
 		auditDetails["analytics_scope"] = *req.AnalyticsScope
@@ -1799,6 +1807,7 @@ func UpdateUserSetting(c *gin.Context) {
 		RecordIpLog:                      req.RecordIpLog,
 		Language:                         existingSettings.Language,
 		// 个人通知设置不能重置管理员授权或其他独立设置。
+		APIBillingEnabled:     existingSettings.APIBillingEnabled,
 		ModelSquareAccess:     existingSettings.ModelSquareAccess,
 		VideoMaterialDisabled: existingSettings.VideoMaterialDisabled,
 		AnalyticsScope:        existingSettings.AnalyticsScope,

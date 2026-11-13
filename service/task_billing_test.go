@@ -871,6 +871,54 @@ func TestRefundTaskQuota_Subscription(t *testing.T) {
 	assert.Zero(t, getTaskQuota(t, task.ID))
 }
 
+// 零费用任务也必须发布结算凭据，且不能增加退款或改变用户余额。
+func TestArkZeroQuotaCompletionAndFailurePublishSettlement(t *testing.T) {
+	for _, flow := range []string{"free_model", "free_group", "batch_failure", "poll_failure", "timeout"} {
+		t.Run(flow, func(t *testing.T) {
+			truncate(t)
+			const userID, initialQuota = 701, 10000
+			seedUser(t, userID, initialQuota)
+			task := makeTask(userID, 0, 0, 0, BillingSourceWallet, 0)
+			task.TaskID = "ark_zero_" + flow
+			task.Status = model.TaskStatusInProgress
+			task.PrivateData.VolcArkContext = &model.VolcArkTaskContext{}
+			task.PrivateData.BillingContext = &model.TaskBillingContext{ModelRatio: 1, GroupRatio: 1}
+			switch flow {
+			case "free_model":
+				task.Status = model.TaskStatusSuccess
+				task.PrivateData.BillingContext.ModelRatio = 0
+			case "free_group":
+				task.Status = model.TaskStatusSuccess
+				task.PrivateData.BillingContext.GroupRatio = 0
+			case "timeout":
+				task.SubmitTime = time.Now().Add(-time.Hour).Unix()
+				previousTimeout := constant.TaskTimeoutMinutes
+				constant.TaskTimeoutMinutes = 1
+				t.Cleanup(func() { constant.TaskTimeoutMinutes = previousTimeout })
+			}
+			require.NoError(t, model.DB.Create(task).Error)
+			switch flow {
+			case "free_model", "free_group":
+				RecalculateTaskQuotaByTokens(context.Background(), task, 100)
+			case "batch_failure":
+				require.NoError(t, applyPluginBatchResult(context.Background(), &mockAdaptor{}, task, &BatchTaskResult{TaskInfo: relaycommon.TaskInfo{Status: model.TaskStatusFailure}}, http.StatusOK))
+			case "poll_failure":
+				require.NoError(t, failPluginTaskFromPoll(context.Background(), &mockAdaptor{}, task, task.Status, "upstream task not found"))
+			case "timeout":
+				sweepTimedOutTasks(context.Background())
+			}
+			var stored model.Task
+			require.NoError(t, model.DB.First(&stored, task.ID).Error)
+			require.NotNil(t, stored.PrivateData.BillingSettlement)
+			assert.Zero(t, stored.PrivateData.BillingSettlement.Quota)
+			assert.Equal(t, common.QuotaPerUnit, stored.PrivateData.BillingSettlement.QuotaPerUnit)
+			assert.Zero(t, stored.Quota)
+			assert.Equal(t, initialQuota, getUserQuota(t, userID))
+			assert.Zero(t, countLogs(t))
+		})
+	}
+}
+
 func TestRefundTaskQuota_ZeroQuota(t *testing.T) {
 	truncate(t)
 	ctx := context.Background()

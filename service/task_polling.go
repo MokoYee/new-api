@@ -238,7 +238,7 @@ func sweepTimedOutTasks(ctx context.Context) {
 			continue
 		}
 		timedOutCount++
-		if !isLegacy && task.Quota != 0 {
+		if !isLegacy && (task.Quota != 0 || task.PrivateData.VolcArkContext != nil) {
 			RefundTaskQuota(ctx, task, reason)
 		} else if err := model.UpsertSeedanceTaskLog(task); err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after timeout for %s failed: %v", task.TaskID, err))
@@ -513,7 +513,7 @@ func applyPluginBatchResult(ctx context.Context, adaptor TaskPollingAdaptor, tas
 	if parsedStatus == model.TaskStatusSuccess {
 		settleTaskBillingOnComplete(ctx, adaptor, task, &result.TaskInfo)
 	}
-	if parsedStatus == model.TaskStatusFailure && task.Quota != 0 {
+	if parsedStatus == model.TaskStatusFailure && (task.Quota != 0 || task.PrivateData.VolcArkContext != nil) {
 		RefundTaskQuota(ctx, task, task.FailReason)
 	}
 	DispatchTaskCallback(ctx, task)
@@ -1042,7 +1042,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	if shouldSettle {
 		settleTaskBillingOnComplete(ctx, adaptor, task, taskResult)
 	}
-	if shouldRefund {
+	if shouldRefund || (pollTrace.persisted && task.PrivateData.VolcArkContext != nil && task.Status == model.TaskStatusFailure && task.Quota == 0) {
 		RefundTaskQuota(ctx, task, task.FailReason)
 	}
 	if pollTrace.persisted {
@@ -1496,7 +1496,7 @@ func failPluginTaskFromPoll(ctx context.Context, adaptor TaskPollingAdaptor, tas
 	if err != nil || !won {
 		return err
 	}
-	if task.Quota != 0 {
+	if task.Quota != 0 || task.PrivateData.VolcArkContext != nil {
 		RefundTaskQuota(ctx, task, reason)
 	} else if err := model.UpsertSeedanceTaskLog(task); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after plugin poll failure for %s failed: %v", task.TaskID, err))
@@ -1557,6 +1557,9 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 	// 0. 按次计费的任务不做差额结算
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.PerCallBilling {
 		logger.LogInfo(ctx, fmt.Sprintf("任务 %s 按次计费，跳过差额结算", task.TaskID))
+		if task.PrivateData.VolcArkContext != nil {
+			persistTaskBillingSettlement(ctx, task)
+		}
 		return
 	}
 	// 1. 优先让 adaptor 决定最终额度
@@ -1570,7 +1573,10 @@ func settleTaskBillingOnComplete(ctx context.Context, adaptor TaskPollingAdaptor
 		RecalculateTaskQuotaByTokens(ctx, task, billingTokens)
 		return
 	}
-	// 3. 无调整，保持预扣额度
+	// 3. 原计费策略不需要差额调整，确认保留已扣额度。
+	if task.PrivateData.VolcArkContext != nil {
+		persistTaskBillingSettlement(ctx, task)
+	}
 }
 
 func taskBillingTokenCount(task *model.Task, taskResult *relaycommon.TaskInfo) int {

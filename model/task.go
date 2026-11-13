@@ -119,7 +119,15 @@ func (m Properties) Value() (driver.Value, error) {
 	return string(b), nil
 }
 
+// TaskBillingSettlement 只在实际资金调整完成后持久化；缺失时不能把预扣当最终扣费。
+type TaskBillingSettlement struct {
+	Quota        int     `json:"quota"`
+	QuotaPerUnit float64 `json:"quota_per_unit"`
+}
+
 type TaskPrivateData struct {
+	BillingSettlement *TaskBillingSettlement `json:"billing_settlement,omitempty"`
+
 	Key            string `json:"key,omitempty"`
 	UpstreamTaskID string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
 	ResultURL      string `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
@@ -252,7 +260,7 @@ func (p TaskPrivateData) Value() (driver.Value, error) {
 	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" &&
 		p.Execution == nil && p.RequestId == "" && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
-		p.VolcArkContext == nil &&
+		p.VolcArkContext == nil && p.BillingSettlement == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 {
 		return nil, nil
 	}
@@ -618,6 +626,33 @@ func (Task *Task) Update() error {
 	var err error
 	err = DB.Save(Task).Error
 	return err
+}
+
+// UpdateSettledQuota 将最终额度与结算凭据在同一个 UPDATE 中发布。
+// WARNING: 保留数据库里的冻结快照，不能持久化结算日志临时覆盖的用量事实。
+func (t *Task) UpdateSettledQuota(quotaPerUnit float64) error {
+	settlement := &TaskBillingSettlement{Quota: t.Quota, QuotaPerUnit: quotaPerUnit}
+	if err := DB.Transaction(func(tx *gorm.DB) error {
+		var stored Task
+		if err := lockForUpdate(tx).Select("id", "status", "quota", "private_data").Where("id = ?", t.ID).First(&stored).Error; err != nil {
+			return err
+		}
+		if stored.Status != t.Status {
+			return fmt.Errorf("task settlement state changed: %s", t.TaskID)
+		}
+		// MySQL 对相同内容的 UPDATE 可能返回零行；先识别已经发布的相同结算。
+		if previous := stored.PrivateData.BillingSettlement; previous != nil && *previous == *settlement && stored.Quota == t.Quota {
+			return nil
+		}
+		stored.PrivateData.BillingSettlement = settlement
+		return tx.Model(&Task{}).Where("id = ?", t.ID).Updates(map[string]any{
+			"quota": t.Quota, "private_data": stored.PrivateData,
+		}).Error
+	}); err != nil {
+		return err
+	}
+	t.PrivateData.BillingSettlement = settlement
+	return nil
 }
 
 func (t *Task) UpdateQuota() error {

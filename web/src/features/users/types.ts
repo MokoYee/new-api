@@ -63,6 +63,7 @@ export const userSchema = z.object({
   remark: z.string().optional(),
   analytics_scope: z.string().optional(),
   model_square_access: z.boolean().optional(),
+  api_billing_enabled: z.boolean().optional(),
   password_reset_required: z.boolean().optional(),
   video_material_rpm: z.number().optional(),
   video_material_disabled: z.boolean().optional(),
@@ -135,6 +136,7 @@ export interface UserFormData {
   remark?: string // Only used when updating user
   analytics_scope?: string // Only used when updating user
   model_square_access?: boolean // Only used when updating user
+  api_billing_enabled?: boolean
   password_reset_required?: boolean
   video_material_rpm?: number
   video_material_disabled?: boolean

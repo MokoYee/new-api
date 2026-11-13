@@ -281,12 +281,35 @@ func attachTaskRefundStatsAdjustment(other *model.LogOther, adjustment taskRefun
 	}
 }
 
+// persistTaskBillingSettlement 仅发布已经确认的结算；失败时不创建最终金额凭据。
+func persistTaskBillingSettlement(ctx context.Context, task *model.Task) bool {
+	if task.PrivateData.VolcArkContext == nil || (task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure) {
+		if err := task.UpdateQuota(); err != nil {
+			logger.LogError(ctx, fmt.Sprintf("回写任务额度失败 task %s: %v", task.TaskID, err))
+			return false
+		}
+		return true
+	}
+	if common.QuotaPerUnit <= 0 || math.IsNaN(common.QuotaPerUnit) || math.IsInf(common.QuotaPerUnit, 0) || task.Quota < 0 {
+		logger.LogError(ctx, fmt.Sprintf("任务 %s 结算换算比例或额度无效", task.TaskID))
+		return false
+	}
+	if err := task.UpdateSettledQuota(common.QuotaPerUnit); err != nil {
+		logger.LogError(ctx, fmt.Sprintf("发布最终任务扣费失败 task %s: %v", task.TaskID, err))
+		return false
+	}
+	return true
+}
+
 // RefundTaskQuota 统一的任务失败退款逻辑。
 // 当异步任务失败时，退还资金与令牌额度，并回减用户和渠道用量。
 // 返回资金来源是否已成功退还；失败时保留 quota，供显式重试或人工对账。
 func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool {
 	quota := task.Quota
 	if quota == 0 {
+		if task.PrivateData.VolcArkContext != nil && !persistTaskBillingSettlement(ctx, task) {
+			return false
+		}
 		if err := model.UpsertSeedanceTaskLog(task); err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after zero-quota refund for %s failed: %v", task.TaskID, err))
 		}
@@ -326,8 +349,8 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	// 5. 资金退款完成后再清除持久化标记。
 	// 回写失败必须显式告警，避免漏掉潜在的重复退款风险。
 	task.Quota = 0
-	if err := task.UpdateQuota(); err != nil {
-		logger.LogError(ctx, fmt.Sprintf("退款成功但清除 task quota 失败 task %s: %s", task.TaskID, err.Error()))
+	if !persistTaskBillingSettlement(ctx, task) && task.PrivateData.VolcArkContext != nil {
+		return false
 	}
 	if err := model.UpsertSeedanceTaskLog(task); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after refund for %s failed: %v", task.TaskID, err))
@@ -353,6 +376,9 @@ func recalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	quotaDelta := actualQuota - preConsumedQuota
 
 	if quotaDelta == 0 {
+		if task.PrivateData.VolcArkContext != nil && !persistTaskBillingSettlement(ctx, task) {
+			return
+		}
 		if err := model.UpsertSeedanceTaskLogSettlement(task, matchedTier); err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after unchanged settlement for %s failed: %v", task.TaskID, err))
 		}
@@ -379,9 +405,7 @@ func recalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	taskAdjustTokenQuota(ctx, task, quotaDelta)
 
 	task.Quota = actualQuota
-	if err := task.UpdateQuota(); err != nil {
-		logger.LogError(ctx, fmt.Sprintf("差额结算回写 quota 失败 task %s: %s", task.TaskID, err.Error()))
-	}
+	persistTaskBillingSettlement(ctx, task)
 	if err := model.UpsertSeedanceTaskLogSettlement(task, matchedTier); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after settlement failed for %s: %v", task.TaskID, err))
 	}
@@ -489,6 +513,10 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, billing
 		}
 	}
 	if modelRatio <= 0 || finalGroupRatio <= 0 {
+		// 旧计费策略保留零扣费时，也要确认结算，避免授权查询永久等待。
+		if task.PrivateData.VolcArkContext != nil && task.Quota == 0 {
+			persistTaskBillingSettlement(ctx, task)
+		}
 		return
 	}
 

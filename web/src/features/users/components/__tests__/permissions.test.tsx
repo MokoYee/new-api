@@ -281,3 +281,33 @@ it.each([false, true])(
     expect(put.mock.calls[0][1]).not.toHaveProperty('admin_permissions')
   }
 )
+
+// 授权默认关闭，管理员切换后提交明确的布尔值。
+it.each([undefined, true])(
+  'saves the API billing permission (previous=%s)',
+  async (enabled) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    renderPermissions(10, undefined, {
+      ...target,
+      role: 1,
+      api_billing_enabled: enabled,
+    })
+    await screen.findByDisplayValue('Managed admin')
+    const toggle = screen.getByRole('checkbox', {
+      name: 'Authorize API billing information',
+    })
+    await waitFor(() =>
+      expect(toggle).toHaveAttribute('aria-checked', String(!!enabled))
+    )
+    await userEvent.click(toggle)
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/user/',
+        expect.objectContaining({ api_billing_enabled: !enabled })
+      )
+    )
+  }
+)
