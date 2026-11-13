@@ -626,36 +626,6 @@ export function UsersMutateDrawer({
                       )}
                     />
                     <h4 className='pt-2 text-sm font-medium'>
-                      {t('API Billing Information')}
-                    </h4>
-                    <FormField
-                      control={form.control}
-                      name='api_billing_enabled'
-                      render={({ field }) => (
-                        <FormItem className='flex items-start gap-3'>
-                          <FormControl>
-                            <Checkbox
-                              checked={Boolean(field.value)}
-                              onCheckedChange={(checked) =>
-                                field.onChange(checked === true)
-                              }
-                            />
-                          </FormControl>
-                          <div className='min-w-0 space-y-1'>
-                            <FormLabel>
-                              {t('Authorize API billing information')}
-                            </FormLabel>
-                            <FormDescription>
-                              {t(
-                                'Include effective model prices and final video task charges in API responses for this user.'
-                              )}
-                            </FormDescription>
-                            <FormMessage />
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <h4 className='pt-2 text-sm font-medium'>
                       {t('Model Square')}
                     </h4>
                     <FormField
@@ -808,6 +778,40 @@ export function UsersMutateDrawer({
                       </div>
                     ))}
                   </div>
+                </SideDrawerSection>
+              )}
+              {isUpdate && (
+                <SideDrawerSection>
+                  <h3 className='text-sm font-medium'>
+                    {t('API Billing Information')}
+                  </h3>
+                  <FormField
+                    control={form.control}
+                    name='api_billing_enabled'
+                    render={({ field }) => (
+                      <FormItem className='flex items-start gap-3'>
+                        <FormControl>
+                          <Checkbox
+                            checked={Boolean(field.value)}
+                            onCheckedChange={(checked) =>
+                              field.onChange(checked === true)
+                            }
+                          />
+                        </FormControl>
+                        <div className='min-w-0 space-y-1'>
+                          <FormLabel>
+                            {t('Authorize API billing information')}
+                          </FormLabel>
+                          <FormDescription>
+                            {t(
+                              'Include effective model prices and final video task charges in API responses for this user.'
+                            )}
+                          </FormDescription>
+                          <FormMessage />
+                        </div>
+                      </FormItem>
+                    )}
+                  />
                 </SideDrawerSection>
               )}
             </form>

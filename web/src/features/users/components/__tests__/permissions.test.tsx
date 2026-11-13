@@ -282,16 +282,21 @@ it.each([false, true])(
   }
 )
 
-// 授权默认关闭，管理员切换后提交明确的布尔值。
-it.each([undefined, true])(
-  'saves the API billing permission (previous=%s)',
-  async (enabled) => {
+// 计费授权放在抽屉末尾，并覆盖超管编辑管理员的授权与撤销。
+it.each([
+  { viewerRole: 10, targetRole: 1, enabled: undefined },
+  { viewerRole: 10, targetRole: 1, enabled: true },
+  { viewerRole: 100, targetRole: 10, enabled: undefined },
+  { viewerRole: 100, targetRole: 10, enabled: true },
+])(
+  'saves the final API billing option for role $targetRole (previous=$enabled)',
+  async ({ viewerRole, targetRole, enabled }) => {
     const put = vi
       .spyOn(api, 'put')
       .mockResolvedValue({ data: { success: true } })
-    renderPermissions(10, undefined, {
+    renderPermissions(viewerRole, undefined, {
       ...target,
-      role: 1,
+      role: targetRole,
       api_billing_enabled: enabled,
     })
     await screen.findByDisplayValue('Managed admin')
@@ -301,13 +306,18 @@ it.each([undefined, true])(
     await waitFor(() =>
       expect(toggle).toHaveAttribute('aria-checked', String(!!enabled))
     )
+    expect(screen.getAllByRole('heading').at(-1)).toHaveTextContent(
+      'API Billing Information'
+    )
+    expect(screen.getAllByRole('checkbox').at(-1)).toBe(toggle)
     await userEvent.click(toggle)
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() =>
       expect(put).toHaveBeenCalledWith(
         '/api/user/',
-        expect.objectContaining({ api_billing_enabled: !enabled })
+        expect.objectContaining({ id: 2, api_billing_enabled: !enabled })
       )
     )
+    expect(put.mock.calls[0][1]).not.toHaveProperty('role')
   }
 )
