@@ -66,6 +66,143 @@ func auditRequest(router http.Handler, method, path, token string) *httptest.Res
 	return response
 }
 
+// TestManagedAuditLogsScope 验证主账号沿用用量日志的归属范围，筛选和翻页均不能扩大权限。
+func TestManagedAuditLogsScope(t *testing.T) {
+	owner, token := setupAccessTokenAudit(t)
+	owner.Role = common.RoleAgentUser
+	require.NoError(t, model.DB.Model(owner).Update("role", owner.Role).Error)
+	childToken, otherToken := "managed-child-token", "other-main-token"
+	users := []model.User{
+		{Username: "audit-child", Role: common.RoleCommonUser, AgentId: owner.Id, Status: common.UserStatusEnabled, AffCode: "audit-child", AccessToken: &childToken},
+		{Username: "audit-deleted", Role: common.RoleCommonUser, AgentId: owner.Id, Status: common.UserStatusEnabled, AffCode: "audit-deleted"},
+		{Username: "audit-other", Role: common.RoleAgentUser, Status: common.UserStatusEnabled, AffCode: "audit-other", AccessToken: &otherToken},
+	}
+	for i := range users {
+		require.NoError(t, model.DB.Create(&users[i]).Error)
+	}
+	require.NoError(t, model.DB.Delete(&users[1]).Error)
+	metadata := model.AuditOther{
+		Op:        &model.AuditOperation{Action: "token.create", Params: model.AuditFields{"name": "test"}},
+		AdminInfo: &model.AuditAdminInfo{AdminID: 99},
+		AuditInfo: &model.AuditRequestInfo{Method: http.MethodPost},
+		RootInfo:  model.AuditFields{"private": "root-only"},
+	}
+	rows := []model.AuditLog{
+		{EventId: "managed-main", UserId: owner.Id, Username: owner.Username, ActorRole: common.RoleAgentUser, Category: model.AuditCategorySecurity},
+		{EventId: "managed-child", UserId: users[0].Id, Username: users[0].Username, ActorRole: common.RoleCommonUser, Category: model.AuditCategorySecurity},
+		{EventId: "managed-deleted", UserId: users[1].Id, Username: users[1].Username, ActorRole: common.RoleCommonUser, Category: model.AuditCategorySecurity},
+		{EventId: "managed-other", UserId: users[2].Id, Username: users[2].Username, ActorRole: common.RoleCommonUser, Category: model.AuditCategorySecurity},
+		{EventId: "managed-root", UserId: users[0].Id, Username: users[0].Username, ActorRole: common.RoleRootUser, Category: model.AuditCategorySecurity},
+		{EventId: "managed-quota", UserId: users[0].Id, Username: users[0].Username, ActorRole: common.RoleRootUser, Category: model.AuditCategoryQuota, Action: "user.quota_add"},
+		{EventId: "managed-access", UserId: owner.Id, Username: owner.Username, ActorRole: common.RoleAgentUser, Category: model.AuditCategoryAccessToken, TokenRef: model.AccessTokenFingerprint(token)},
+	}
+	for i, row := range rows {
+		row.CreatedAt = int64(100 + i)
+		row.Other = metadata
+		row.Ip = "192.0.2.1"
+		row.RequestId = row.EventId
+		model.RecordAuditLog(nil, row)
+	}
+	status, err := model.GetUserAccessTokenStatus(owner.Id)
+	require.NoError(t, err)
+	require.NotNil(t, status.LastUsedAt)
+	assert.EqualValues(t, 106, *status.LastUsedAt)
+	router := gin.New()
+	router.GET("/api/audit/managed", middleware.AgentAuth(), GetAuditLogs)
+	router.GET("/api/audit/self", middleware.UserAuth(), GetAuditLogs)
+	baseURL := "/api/audit/managed?start_timestamp=1&end_timestamp=1000"
+	for _, tc := range []struct {
+		name, query string
+		want        []string
+	}{
+		{name: "默认包含本人和直属子账号", want: []string{"managed-main", "managed-child", "managed-deleted", "managed-quota", "managed-access"}},
+		{name: "筛选子账号", query: "&username=audit-child", want: []string{"managed-child", "managed-quota"}},
+		{name: "按账号标识筛选", query: fmt.Sprintf("&user_id=%d", users[0].Id), want: []string{"managed-child", "managed-quota"}},
+		{name: "账号标识优先于历史名称", query: fmt.Sprintf("&user_id=%d&username=audit-other", users[0].Id), want: []string{"managed-child", "managed-quota"}},
+		{name: "筛选本人", query: fmt.Sprintf("&user_id=%d", owner.Id), want: []string{"managed-main", "managed-access"}},
+		{name: "拒绝外部账号标识", query: fmt.Sprintf("&user_id=%d", users[2].Id)},
+		{name: "拒绝外部账号名称", query: "&username=audit-other"},
+		{name: "保留已删除子账号历史", query: "&username=audit-deleted", want: []string{"managed-deleted"}},
+		{name: "请求参数不能替换主账号", query: fmt.Sprintf("&agent_id=%d&username=audit-other", users[2].Id)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			response := auditRequest(router, http.MethodGet, baseURL+tc.query, token)
+			var result struct {
+				Success bool
+				Data    struct{ Items []model.AuditLog }
+			}
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			require.True(t, result.Success, response.Body.String())
+			ids := make([]string, 0, len(result.Data.Items))
+			for _, entry := range result.Data.Items {
+				ids = append(ids, entry.EventId)
+				assert.Nil(t, entry.Other.AdminInfo)
+				assert.Nil(t, entry.Other.AuditInfo)
+				assert.Nil(t, entry.Other.RootInfo)
+				if entry.Category == model.AuditCategoryQuota {
+					assert.Zero(t, entry.ActorRole)
+					assert.Empty(t, entry.Ip)
+					assert.Empty(t, entry.RequestId)
+				}
+			}
+			assert.ElementsMatch(t, tc.want, ids)
+		})
+	}
+	// 使用真实游标连续翻页，确认后续请求仍应用相同的账号归属和脱敏约束。
+	var seen []string
+	cursor := ""
+	for {
+		response := auditRequest(router, http.MethodGet, baseURL+"&page_size=1&cursor="+url.QueryEscape(cursor), token)
+		var page struct {
+			Success bool
+			Data    struct {
+				Items      []model.AuditLog
+				HasMore    bool   `json:"has_more"`
+				NextCursor string `json:"next_cursor"`
+			}
+		}
+		require.NoError(t, common.Unmarshal(response.Body.Bytes(), &page))
+		require.True(t, page.Success)
+		require.Len(t, page.Data.Items, 1)
+		seen = append(seen, page.Data.Items[0].EventId)
+		if !page.Data.HasMore {
+			break
+		}
+		require.NotEmpty(t, page.Data.NextCursor)
+		require.NotEqual(t, cursor, page.Data.NextCursor)
+		require.Less(t, len(seen), 6)
+		cursor = page.Data.NextCursor
+	}
+	assert.ElementsMatch(t, []string{"managed-main", "managed-child", "managed-deleted", "managed-quota", "managed-access"}, seen)
+	t.Run("空账号范围不能退化为全局查询", func(t *testing.T) {
+		filter := model.AuditLogFilter{SelfView: true, UserIds: []int{}}
+		logs, total, err := model.GetAuditLogs(filter, 0, 20, common.RoleAgentUser)
+		require.NoError(t, err)
+		assert.Empty(t, logs)
+		assert.Zero(t, total)
+		page, err := model.GetAuditLogsCursor(filter, "", 20, common.RoleAgentUser)
+		require.NoError(t, err)
+		assert.Empty(t, page.Logs)
+	})
+	for _, raw := range []string{"-1", "bad"} {
+		response := auditRequest(router, http.MethodGet, baseURL+"&user_id="+raw, token)
+		assert.Contains(t, response.Body.String(), `"success":false`)
+	}
+	for _, credential := range []string{childToken, ""} {
+		response := auditRequest(router, http.MethodGet, baseURL, credential)
+		assert.NotEqual(t, http.StatusOK, response.Code)
+	}
+	// 归属每次查询都从主库读取，转移后的子账号不能继续通过旧主账号查看。
+	require.NoError(t, model.DB.Model(&users[0]).Update("agent_id", users[2].Id).Error)
+	response := auditRequest(router, http.MethodGet, baseURL+"&username=audit-child", token)
+	assert.Contains(t, response.Body.String(), `"success":true`)
+	assert.NotContains(t, response.Body.String(), "managed-child")
+	assert.NotContains(t, response.Body.String(), "managed-quota")
+	response = auditRequest(router, http.MethodGet, baseURL+"&username=audit-child", otherToken)
+	assert.Contains(t, response.Body.String(), `"success":true`)
+	assert.Contains(t, response.Body.String(), "managed-child")
+}
+
 func TestAccessTokenLifecycleAndLateRequests(t *testing.T) {
 	user, old := setupAccessTokenAudit(t)
 	router := gin.New()

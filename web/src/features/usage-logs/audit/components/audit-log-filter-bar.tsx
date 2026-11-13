@@ -22,12 +22,13 @@ import { useTranslation } from 'react-i18next'
 import { Combobox } from '@/components/ui/combobox'
 
 import { CompactDateTimeRangePicker } from '../../components/compact-date-time-range-picker'
+import { LogUsernameFilterCombobox } from '../../components/log-username-filter-combobox'
 import {
   LogsFilterField,
   LogsFilterInput,
   LogsFilterToolbar,
 } from '../../components/logs-filter-toolbar'
-import type { AuditFilters, AuditLog } from '../api'
+import type { AuditFilters, AuditLog, AuditScope } from '../api'
 
 function AuditFilterSelect(props: {
   label: string
@@ -54,7 +55,7 @@ export function AuditLogFilterBar(props: {
   table: Table<AuditLog>
   filters: AuditFilters
   onChange: (patch: Partial<AuditFilters>) => void
-  scope: 'all' | 'self'
+  scope: AuditScope
   accessOnly?: boolean
   tokenScope: string
   currentTokenRef?: string
@@ -139,6 +140,17 @@ export function AuditLogFilterBar(props: {
           }
         />
       )}
+      {props.scope === 'managed' && !props.accessOnly && (
+        <LogsFilterField>
+          <LogUsernameFilterCombobox
+            dataScope='managed'
+            value={props.filters.username}
+            onValueChange={(value, userId) =>
+              props.onChange({ username: value, user_id: userId })
+            }
+          />
+        </LogsFilterField>
+      )}
     </>
   )
   const advancedFilters =
@@ -187,13 +199,15 @@ export function AuditLogFilterBar(props: {
   const advancedCount = [
     props.filters.token_ref,
     props.filters.request_id,
-    props.filters.username,
+    props.scope === 'all' && props.filters.username,
   ].filter(Boolean).length
   const filterCount =
     advancedCount +
     [
       props.filters.success,
       props.filters.category,
+      props.scope === 'managed' &&
+        (props.filters.username || props.filters.user_id),
       props.tokenScope !== 'all',
     ].filter(Boolean).length
   const hasFilters =

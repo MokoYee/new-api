@@ -50,6 +50,9 @@ func GetAuditLogsCursor(filter AuditLogFilter, encodedCursor string, limit, view
 	}
 	query := LOG_DB.Model(&AuditLog{})
 	query = applyAuditActorVisibility(query, filter, viewerRole)
+	if filter.UserIds != nil {
+		query = query.Where("user_id IN ?", filter.UserIds)
+	}
 	if filter.UserId > 0 {
 		query = query.Where("user_id = ?", filter.UserId)
 	}

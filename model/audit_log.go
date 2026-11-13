@@ -64,6 +64,7 @@ type AuditLog struct {
 type AuditLogFilter struct {
 	SelfView        bool // Server-selected metadata projection, independent of the viewer's actual role.
 	UserId          int
+	UserIds         []int // 服务端确定的账号范围；nil 不限制，空切片不匹配任何账号。
 	Username        string
 	Category        string
 	TokenRef        string
@@ -116,7 +117,7 @@ func RecordAuditLog(c *gin.Context, entry AuditLog) {
 		entry.EventId = common.NewRequestId()
 	}
 	switch entry.ActorRole {
-	case common.RoleCommonUser, common.RoleAdminUser, common.RoleRootUser:
+	case common.RoleCommonUser, common.RoleAgentUser, common.RoleAdminUser, common.RoleRootUser:
 	default:
 		logger.LogError(ctx, fmt.Sprintf("audit actor role unavailable (request_id=%s, actor_role=%d)", entry.RequestId, entry.ActorRole))
 		entry.ActorRole = 0 // Unknown actors remain visible to root only.
@@ -163,6 +164,9 @@ func GetAuditLogs(filter AuditLogFilter, start, limit, viewerRole int) ([]*Audit
 		})))
 	}
 	query = applyAuditActorVisibility(query, filter, viewerRole)
+	if filter.UserIds != nil {
+		query = query.Where("user_id IN ?", filter.UserIds)
+	}
 	if filter.UserId > 0 {
 		query = query.Where("user_id = ?", filter.UserId)
 	}
@@ -204,11 +208,11 @@ func applyAuditActorVisibility(query *gorm.DB, filter AuditLogFilter, viewerRole
 	if viewerRole >= common.RoleRootUser {
 		return query
 	}
-	visibleRoles := []int{common.RoleCommonUser, common.RoleAdminUser}
-	if filter.SelfView && filter.UserId > 0 {
+	visibleRoles := []int{common.RoleCommonUser, common.RoleAgentUser, common.RoleAdminUser}
+	if filter.SelfView && (filter.UserId > 0 || filter.UserIds != nil) {
 		return query.Where(
-			"actor_role IN ? OR ((category = ? OR action IN ?) AND user_id = ?)",
-			visibleRoles, AuditCategoryQuota, quotaAuditActions, filter.UserId,
+			"actor_role IN ? OR category = ? OR action IN ?",
+			visibleRoles, AuditCategoryQuota, quotaAuditActions,
 		)
 	}
 	if viewerRole >= common.RoleAdminUser {
@@ -296,7 +300,7 @@ func GetUserAccessTokenStatus(userId int) (*UserAccessTokenStatus, error) {
 	var latest AuditLog
 	query := LOG_DB.Select("created_at", "ip").Where("user_id = ? AND token_ref = ? AND category = ?", userId, status.TokenRef, AuditCategoryAccessToken)
 	if user.Role < common.RoleRootUser {
-		query = query.Where("actor_role IN ?", []int{common.RoleCommonUser, common.RoleAdminUser})
+		query = query.Where("actor_role IN ?", []int{common.RoleCommonUser, common.RoleAgentUser, common.RoleAdminUser})
 	}
 	err := query.Order("created_at DESC").Order("event_id DESC").Take(&latest).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {

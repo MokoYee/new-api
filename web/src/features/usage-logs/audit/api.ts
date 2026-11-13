@@ -42,6 +42,8 @@ export interface AuditLog {
   content: string
   other: Record<string, unknown> | null
 }
+export type AuditScope = 'all' | 'managed' | 'self'
+
 export interface AuditFilters {
   p: number
   page_size: number
@@ -52,17 +54,18 @@ export interface AuditFilters {
   token_ref?: string
   exclude_token_ref?: string
   username?: string
+  user_id?: number
   request_id?: string
   cursor_mode?: number
   cursor?: string
 }
 export async function getAuditLogs(
-  scope: 'all' | 'self',
+  scope: AuditScope,
   params: AuditFilters
 ): Promise<{ items: AuditLog[]; has_more?: boolean; next_cursor?: string }> {
   const response = await api.get<
     ApiResponse<{ items: AuditLog[]; has_more?: boolean; next_cursor?: string }>
-  >(scope === 'all' ? '/api/audit' : '/api/audit/self', { params })
+  >(scope === 'all' ? '/api/audit' : `/api/audit/${scope}`, { params })
   if (!response.data.success || !response.data.data) {
     throw createServerError(response.data, t('Failed to load audit records'))
   }

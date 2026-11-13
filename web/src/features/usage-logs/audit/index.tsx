@@ -31,6 +31,7 @@ import {
 import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 
+import type { AuditScope } from './api'
 import { AuditLogViewer } from './components/audit-log-viewer'
 
 export function AuditLogs() {
@@ -47,7 +48,12 @@ export function AuditLogs() {
       ADMIN_PERMISSION_RESOURCES.AUDIT,
       ADMIN_PERMISSION_ACTIONS.READ
     )
-  const effectiveScope = canReadAll && !accessRevoked ? scope : 'self'
+  let effectiveScope: AuditScope = 'self'
+  if (user?.role === ROLE.AGENT) {
+    effectiveScope = 'managed'
+  } else if (canReadAll && !accessRevoked) {
+    effectiveScope = scope
+  }
   const userId = user?.id
   const handleAccessDenied = useCallback(async () => {
     setAccessRevoked(true)

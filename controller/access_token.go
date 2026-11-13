@@ -76,6 +76,26 @@ func GetAuditLogs(c *gin.Context) {
 		filter.UserId = c.GetInt("id")
 		filter.Username = ""
 		filter.SelfView = true
+	} else if c.FullPath() == "/api/audit/managed" {
+		if raw := c.Query("user_id"); raw != "" {
+			userId, err := strconv.Atoi(raw)
+			if err != nil || userId < 0 {
+				common.ApiErrorMsg(c, "Invalid audit filters")
+				return
+			}
+			filter.UserId = userId
+			if userId > 0 {
+				filter.Username = ""
+			}
+		}
+		// 归属由当前登录账号决定，客户端筛选只能缩小范围；沿用用户级脱敏。
+		userIds, err := model.GetAgentVisibleUserIds(c.GetInt("id"))
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		filter.UserIds = userIds
+		filter.SelfView = true
 	}
 	if !model.ValidAuditCategory(filter.Category) || !model.ValidTokenFingerprint(filter.TokenRef) || !model.ValidTokenFingerprint(filter.ExcludeTokenRef) {
 		common.ApiErrorMsg(c, "Invalid audit filters")

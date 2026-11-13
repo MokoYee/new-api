@@ -29,6 +29,7 @@ import type { AuditLog } from '../api'
 const AUDIT_ROLE_NAMES: Record<number, string> = {
   [ROLE.GUEST]: 'guest',
   [ROLE.USER]: 'user',
+  [ROLE.AGENT]: 'agent',
   [ROLE.ADMIN]: 'admin',
   [ROLE.SUPER_ADMIN]: 'root',
 }
@@ -403,7 +404,7 @@ export function buildAuditDetails(entry: AuditLog, t: TFunction) {
   }
   if (
     typeof summaryParams.role === 'number' &&
-    [0, 1, 10, 100].includes(summaryParams.role)
+    [0, 1, 5, 10, 100].includes(summaryParams.role)
   ) {
     summaryParams.role = AUDIT_ROLE_NAMES[summaryParams.role]
   }
@@ -451,7 +452,7 @@ export function buildAuditDetails(entry: AuditLog, t: TFunction) {
     actor = actorName ? `${actorName} (ID: ${actorId})` : `ID: ${actorId}`
   }
   let actorRole = ''
-  if (!hideFallbackActor && [1, 10, 100].includes(entry.actor_role)) {
+  if (!hideFallbackActor && [1, 5, 10, 100].includes(entry.actor_role)) {
     actorRole = AUDIT_ROLE_NAMES[entry.actor_role]
   }
   const authMethod =

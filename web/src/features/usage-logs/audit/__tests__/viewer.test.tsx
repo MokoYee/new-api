@@ -630,6 +630,76 @@ it.each([10, 100])(
   }
 )
 
+it.each([false, true])(
+  'main accounts filter managed audit history without extra scope tabs (mobile=%s)',
+  async (mobile) => {
+    const matchMedia = window.matchMedia.bind(window)
+    vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
+      ...matchMedia(query),
+      matches: mobile && query === '(max-width: 640px)',
+    }))
+    useAuthStore.getState().auth.setUser({ id: 1, username: 'main', role: 5 })
+    const get = vi.spyOn(api, 'get').mockImplementation(async (url) => ({
+      data: {
+        success: true,
+        data:
+          url === '/api/agent/users'
+            ? { items: [{ id: 2, username: 'child', display_name: 'child' }] }
+            : { items: [], has_more: true, next_cursor: 'next-page' },
+      },
+    }))
+    const client = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    })
+    render(
+      <QueryClientProvider client={client}>
+        <AuditLogs />
+      </QueryClientProvider>
+    )
+    await waitFor(() =>
+      expect(get).toHaveBeenCalledWith('/api/audit/managed', {
+        params: expect.not.objectContaining({ username: expect.any(String) }),
+      })
+    )
+    expect(
+      screen.queryByRole('tablist', { name: 'View scope' })
+    ).not.toBeInTheDocument()
+    await waitFor(() =>
+      expect(
+        screen.getByRole('button', { name: 'Go to next page' })
+      ).toBeEnabled()
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Go to next page' }))
+    await waitFor(() =>
+      expect(get).toHaveBeenLastCalledWith('/api/audit/managed', {
+        params: expect.objectContaining({ cursor: 'next-page' }),
+      })
+    )
+    if (mobile) fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('combobox', { name: 'Username' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'child' }))
+    await waitFor(() =>
+      expect(get).toHaveBeenLastCalledWith('/api/audit/managed', {
+        params: expect.objectContaining({
+          username: 'child',
+          user_id: 2,
+          cursor: undefined,
+        }),
+      })
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
+    await waitFor(() =>
+      expect(get).toHaveBeenLastCalledWith('/api/audit/managed', {
+        params: expect.objectContaining({ cursor: undefined }),
+      })
+    )
+    const params = get.mock.calls.at(-1)?.[1]?.params
+    expect(params?.username).toBeUndefined()
+    expect(params?.user_id).toBeUndefined()
+    expect(get).not.toHaveBeenCalledWith('/api/audit', expect.anything())
+  }
+)
+
 it.each([1, 10])(
   'role %i without an audit grant queries only its own records without scope tabs',
   async (role) => {

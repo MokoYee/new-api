@@ -27,7 +27,12 @@ import { Button } from '@/components/ui/button'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { getAuditLogs, type AuditFilters, type AuditLog } from '../api'
+import {
+  getAuditLogs,
+  type AuditFilters,
+  type AuditLog,
+  type AuditScope,
+} from '../api'
 import { useAuditLogColumns } from './audit-log-columns'
 import { AuditLogFilterBar } from './audit-log-filter-bar'
 
@@ -46,7 +51,7 @@ function getDefaultAuditRange() {
 }
 
 export function AuditLogViewer(props: {
-  scope: 'all' | 'self'
+  scope: AuditScope
   accessOnly?: boolean
   currentTokenRef?: string
   onAccessDenied?: () => Promise<void>
