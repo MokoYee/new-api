@@ -53,6 +53,10 @@ type UnifiedVideoMaterialError struct {
 	Message    string
 	StatusCode int
 	Cause      error
+	// AssetRejected 仅表示适配器确认的素材审核拒绝，不改变查询接口的成功传输状态。
+	AssetRejected bool
+	// PublicAssetID 仅用于将审核拒绝定位到当前请求字段，不保存或返回私有上游 ID。
+	PublicAssetID string
 	// AutomaticReupload 表示任务已进入自动补组、重传或续查候选素材的流程。
 	// 任务提交失败时由控制器据此补记使用错误日志，避免把普通素材校验错误误标成重传失败。
 	AutomaticReupload bool

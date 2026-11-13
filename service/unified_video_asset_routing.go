@@ -140,7 +140,7 @@ func getRoutedUnifiedVideoAsset(c *gin.Context, source *model.VideoAsset, group 
 	}
 	// 仅目标库没有绑定或已明确失效时创建。并发查询与视频任务共同争抢同一绑定租约。
 	_, _, transferErr := transferOneUnifiedVideoAssetForTask(ctx, channel, adapter, source, source.TokenID, library, requestIDFromContext(ctx))
-	if transferErr != nil && transferErr.Code != model.VideoAssetErrorPollTimeout && transferErr.Code != "asset_repair_in_progress" {
+	if transferErr != nil && !transferErr.AssetRejected && transferErr.Code != model.VideoAssetErrorPollTimeout && transferErr.Code != "asset_repair_in_progress" {
 		return nil, transferErr
 	}
 	if transferErr != nil && transferErr.Code == "asset_repair_in_progress" {

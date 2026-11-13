@@ -61,6 +61,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if err := rewriteVideoAssetValueForTaskWithPublicAssetsAndParams(c.GetInt("id"), c.GetInt("token_id"), strictAssetMapping, officialVideoTask, &payload, &rewrites, publicAssetIDs, publicAssetParams); err != nil {
 		return service.TaskErrorWrapperLocal(err, "resolve_video_assets_failed", http.StatusBadRequest)
 	}
+	c.Set("video_asset_params", publicAssetParams)
 	if len(rewrites) == 0 && len(publicAssetIDs) == 0 {
 		resetVideoAssetRequestBody(c, storage)
 		return nil
@@ -284,7 +285,7 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			taskTransferSources, c.GetString(common.RequestIdKey),
 		)
 		if transferErr != nil {
-			taskErr := service.TaskErrorWrapperLocal(transferErr, transferErr.Code, transferErr.StatusCode)
+			taskErr := taskVideoAssetError(c, transferErr)
 			taskErr.UsageErrorLogged = recordUnifiedVideoAssetReuploadFailureLog(c, info, channel, transferErr, true)
 			return taskErr
 		}
@@ -406,6 +407,17 @@ func resolveVideoAssetURLsForTask(c *gin.Context, info *relaycommon.RelayInfo, b
 	return lockUnifiedVideoTaskChannel(c, info, channel, allowedGroup)
 }
 
+// taskVideoAssetError 将审核拒绝关联到当前请求的素材字段，响应与使用日志复用同一位置。
+func taskVideoAssetError(c *gin.Context, materialErr *service.UnifiedVideoMaterialError) *dto.TaskError {
+	taskErr := service.TaskErrorWrapperLocal(materialErr, materialErr.Code, materialErr.StatusCode)
+	if materialErr.AssetRejected {
+		// 审核原因已由素材适配器过滤凭证，保留其中便于排查的源地址和请求标识。
+		taskErr.Message = materialErr.Message
+		taskErr.ArkParam = c.GetStringMapString("video_asset_params")[model.NormalizeVideoAssetID(materialErr.PublicAssetID)]
+	}
+	return taskErr
+}
+
 // recordUnifiedVideoAssetReuploadFailureLog 将自动修复或跨渠道重传失败关联到当前任务请求。
 // 素材编排错误按本地错误返回，不经过通用渠道错误日志，因此在调用处补记。
 func recordUnifiedVideoAssetReuploadFailureLog(c *gin.Context, info *relaycommon.RelayInfo, channel *model.Channel, materialErr *service.UnifiedVideoMaterialError, sourceAssetTransfer bool) bool {
@@ -415,7 +427,7 @@ func recordUnifiedVideoAssetReuploadFailureLog(c *gin.Context, info *relaycommon
 	if channel == nil {
 		channel = &model.Channel{Id: info.ChannelId, Name: common.GetContextKeyString(c, constant.ContextKeyChannelName)}
 	}
-	taskErr := service.TaskErrorWrapperLocal(materialErr, materialErr.Code, materialErr.StatusCode)
+	taskErr := taskVideoAssetError(c, materialErr)
 	taskErr = publicVideoTaskAssetError(taskErr, info)
 	content, publicCode, err := taskSubmissionErrorLogContent(c, taskErr)
 	if err != nil {
@@ -570,6 +582,11 @@ func rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID int, st
 					return err
 				}
 				if found {
+					if publicAssetParams != nil {
+						if _, exists := publicAssetParams[asset.PublicAssetID]; !exists {
+							publicAssetParams[asset.PublicAssetID] = childPath
+						}
+					}
 					// 统一任务保留公开 ID 到目标库确认后再替换，避免不同渠道的相同上游 ID 串素材。
 					if !taskTransferNeeded && (!allowSameUserTaskTransfer || !service.IsUnifiedVideoMaterialProvider(asset.Provider)) {
 						typed[key] = videoAssetUpstreamURL(asset)
@@ -609,6 +626,11 @@ func rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID int, st
 					return err
 				}
 				if found {
+					if publicAssetParams != nil {
+						if _, exists := publicAssetParams[asset.PublicAssetID]; !exists {
+							publicAssetParams[asset.PublicAssetID] = childPath
+						}
+					}
 					if !taskTransferNeeded && (!allowSameUserTaskTransfer || !service.IsUnifiedVideoMaterialProvider(asset.Provider)) {
 						typed[i] = videoAssetUpstreamURL(asset)
 					}

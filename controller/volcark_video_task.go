@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -110,6 +111,11 @@ func volcArkTaskErrorResponse(taskErr *dto.TaskError) (int, dto.VolcArkTaskError
 		response.Error.Param = &emptyParam
 	}
 	if taskErr.LocalError {
+		var materialErr *service.UnifiedVideoMaterialError
+		if errors.As(taskErr.Error, &materialErr) && materialErr.AssetRejected {
+			// 审核拒绝虽然发生在本地素材准备阶段，公开错误码仍取真实上游业务原因。
+			response.Error.Code = materialErr.Code
+		}
 		return statusCode, response
 	}
 	if code := strings.TrimSpace(taskErr.Code); code != "" && code != "fail_to_fetch_task" {

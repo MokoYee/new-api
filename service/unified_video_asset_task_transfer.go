@@ -140,7 +140,7 @@ func ReuploadUnifiedVideoAssetsForTask(ctx context.Context, userID, tokenID, tar
 			binding, _, transferErr := transferOneUnifiedVideoAssetForTask(transferContext, targetChannel, targetAdapter, source, tokenID, library, requestID)
 			if transferErr != nil {
 				resultMu.Lock()
-				if firstErr == nil || firstErr.Code == "asset_repair_in_progress" {
+				if firstErr == nil || firstErr.Code == "asset_repair_in_progress" || transferErr.AssetRejected && !firstErr.AssetRejected {
 					firstErr = transferErr
 				}
 				resultMu.Unlock()
@@ -413,7 +413,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				continue
 			}
 			if !sourceURLFallbackAttempted && !taskVideoAssetBindingCanRetryCreate(cached) {
-				return nil, nil, taskVideoAssetSourceURLFallbackExhausted()
+				return nil, nil, taskVideoAssetBindingFailure(adapter, taskVideoAssetBindingFromModel(cached), source.PublicAssetID)
 			}
 		}
 		if cached.Status == model.VideoAssetBindingStatusPending && !model.IsVideoAssetBindingCandidate(cached) {
@@ -485,7 +485,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				continue
 			}
 			if taskVideoAssetBindingFailed(refreshed) {
-				return nil, probe, taskVideoAssetSourceURLFallbackExhausted()
+				return nil, probe, taskVideoAssetBindingFailure(adapter, refreshed, source.PublicAssetID)
 			}
 			// Pending 保留原租约，下面共用等待间隔；超时后下次请求仍续查这个 ID。
 		}
@@ -535,7 +535,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				if updateErr != nil {
 					return nil, probe, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be updated. Please try again later.", updateErr)
 				}
-				return nil, probe, taskVideoAssetSourceURLFallbackExhausted()
+				return nil, probe, taskVideoAssetBindingFailure(adapter, refreshed, source.PublicAssetID)
 			}
 			if taskVideoAssetBindingReady(refreshed) {
 				updated, updateErr := model.UpdateVideoAssetBindingVerification(cached.ID, channel.Id, adapter.Provider(), cached.UpstreamAssetID, refreshed.UpstreamRecordID, refreshed.UpstreamAssetID, refreshed.UpstreamAssetURL, model.VideoAssetBindingStatusActive, refreshed.RawResponse, refreshed.ErrorCode, refreshed.Error, 0, cached.BindingVersion)
@@ -899,6 +899,19 @@ func taskVideoAssetSourceURLFallbackExhausted() *UnifiedVideoMaterialError {
 	)
 }
 
+// taskVideoAssetBindingFailure 保留明确审核拒绝的原因，普通失败继续沿用既有兜底。
+func taskVideoAssetBindingFailure(adapter videoMaterialAdapter, binding *videoMaterialAssetBinding, publicAssetID string) *UnifiedVideoMaterialError {
+	if classifier, ok := adapter.(videoMaterialAssetFailureClassifier); ok && binding != nil {
+		if rejected := classifier.classifyAssetFailure(binding.ErrorCode, binding.Error); rejected != nil {
+			materialErr := unifiedVideoMaterialUpstreamError("asset_repair_failed", "The input asset was rejected by content moderation.", rejected)
+			materialErr.AssetRejected = true
+			materialErr.PublicAssetID = publicAssetID
+			return materialErr
+		}
+	}
+	return taskVideoAssetSourceURLFallbackExhausted()
+}
+
 func logTaskVideoAssetSourceURLFallback(ctx context.Context, source *model.VideoAsset, targetTokenID int, channel *model.Channel, succeeded bool, reason string) {
 	result := "failed"
 	if succeeded {
@@ -1182,7 +1195,7 @@ func waitAndPersistTaskVideoAssetBinding(ctx context.Context, channel *model.Cha
 			if isVideoMaterialSourceURLDownloadFailed(binding.ErrorCode) {
 				return nil, true, nil
 			}
-			return nil, false, taskVideoAssetSourceURLFallbackExhausted()
+			return nil, false, taskVideoAssetBindingFailure(adapter, binding, source.PublicAssetID)
 		}
 		if !time.Now().Before(deadline) {
 			_, _ = model.ReleaseVideoAssetBindingLease(cached.ID, owner)

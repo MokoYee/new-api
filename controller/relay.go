@@ -1298,7 +1298,7 @@ func retryVideoAssetMapping(c *gin.Context, info *relaycommon.RelayInfo, taskErr
 			taskInfo.VideoAssetRepairTargetChannel, cachedMissing, c.GetString(common.RequestIdKey),
 		)
 		if repairErr != nil {
-			taskErr := service.TaskErrorWrapperLocal(repairErr, repairErr.Code, repairErr.StatusCode)
+			taskErr := taskVideoAssetError(c, repairErr)
 			taskErr.UsageErrorLogged = recordUnifiedVideoAssetReuploadFailureLog(c, info, nil, repairErr, true)
 			return false, taskErr
 		}
@@ -1428,7 +1428,8 @@ func taskSubmissionErrorLogContent(c *gin.Context, taskErr *taskdto.TaskError) (
 	if taskErr.StatusCode >= http.StatusInternalServerError {
 		publicError.Code = "video_task_submit_failed"
 		publicError.Message = "The video task could not be submitted. Please try again later."
-	} else {
+	} else if materialErr, ok := taskErr.Error.(*service.UnifiedVideoMaterialError); !ok || !materialErr.AssetRejected {
+		// 明确审核拒绝已由素材适配器过滤凭证，使用日志保留与客户端相同的公开原因。
 		publicError.Message = common.MaskSensitiveInfo(publicError.Message)
 	}
 	if taskErr.StatusCode == http.StatusTooManyRequests && relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) {
