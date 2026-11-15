@@ -2,13 +2,17 @@ package service
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -117,6 +121,191 @@ func writeBytePlusMaterialResponse(t *testing.T, w http.ResponseWriter, status i
 	w.WriteHeader(status)
 	_, err := io.WriteString(w, body)
 	require.NoError(t, err)
+}
+
+type bytePlusMaterialRoundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f bytePlusMaterialRoundTripperFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+// TestBytePlusMaterialQueryNetworkRetries 验证只读查询补偿网络故障，不重复创建或吞掉真实业务响应。
+func TestBytePlusMaterialQueryNetworkRetries(t *testing.T) {
+	const activeResponse = `{"ResponseMetadata":{},"Result":{"Id":"asset-upstream","Status":"Active"}}`
+	for _, test := range []struct {
+		name         string
+		failures     int
+		transportErr error
+		partialBody  bool
+		httpStatus   int
+		body         string
+		confirm      bool
+		wantCalls    int
+	}{
+		{name: "EOF_then_active", failures: 2, transportErr: io.EOF, body: activeResponse, wantCalls: 3},
+		{name: "third_retry_succeeds", failures: 3, transportErr: io.EOF, body: activeResponse, wantCalls: 4},
+		{name: "connection_reset", failures: 1, transportErr: syscall.ECONNRESET, body: activeResponse, wantCalls: 2},
+		{name: "network_timeout", failures: 1, transportErr: &net.DNSError{Err: "i/o timeout", IsTimeout: true}, body: activeResponse, wantCalls: 2},
+		{name: "truncated_body", failures: 1, partialBody: true, body: activeResponse, wantCalls: 2},
+		{name: "exhausted_without_nested_retries", failures: 20, transportErr: io.EOF, confirm: true, wantCalls: 4},
+		{name: "certificate_failure", failures: 20, transportErr: x509.UnknownAuthorityError{Cert: &x509.Certificate{}}, wantCalls: 1},
+		{name: "unknown_host", failures: 20, transportErr: &net.DNSError{Err: "no such host", IsNotFound: true}, wantCalls: 1},
+		{name: "business_rejection", httpStatus: http.StatusBadRequest, body: `{"ResponseMetadata":{"Error":{"Code":"InputImageSensitiveContentDetected","Message":"sensitive image"}}}`, wantCalls: 1},
+		{name: "not_found", httpStatus: http.StatusNotFound, body: `{"ResponseMetadata":{"Error":{"Code":"ResourceNotFound","Message":"asset not found"}}}`, wantCalls: 1},
+		{name: "server_error", httpStatus: http.StatusBadGateway, body: `{"ResponseMetadata":{"Error":{"Code":"InternalError","Message":"upstream failed"}}}`, wantCalls: 1},
+		{name: "invalid_response", body: `{`, wantCalls: 1},
+		{name: "failed_asset", body: `{"ResponseMetadata":{},"Result":{"Id":"asset-upstream","Status":"Failed","Error":{"Code":"InputImageSensitiveContentDetected","Message":"sensitive image"}}}`, wantCalls: 1},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			logBuffer := captureVideoMaterialTestLogs(t)
+			originalClient := httpClient
+			t.Cleanup(func() { httpClient = originalClient })
+			calls := 0
+			httpClient = &http.Client{Transport: bytePlusMaterialRoundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				assert.Equal(t, "GetAsset", r.URL.Query().Get("Action"))
+				assert.NotEmpty(t, r.Header.Get("Authorization"))
+				body, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				require.NoError(t, r.Body.Close())
+				assert.JSONEq(t, `{"Id":"asset-upstream","ProjectName":"production"}`, string(body))
+				if calls <= test.failures && !test.partialBody {
+					return nil, test.transportErr
+				}
+				responseBody := io.NopCloser(strings.NewReader(test.body))
+				if calls <= test.failures && test.partialBody {
+					responseBody = io.NopCloser(iotest.ErrReader(io.ErrUnexpectedEOF))
+				}
+				status := test.httpStatus
+				if status == 0 {
+					status = http.StatusOK
+				}
+				return &http.Response{StatusCode: status, Header: make(http.Header), Body: responseBody}, nil
+			})}
+			ctx := context.WithValue(context.Background(), common.RequestIdKey, "query-network-retry")
+			ctx = WithUnifiedVideoMaterialUpstreamLogging(ctx, "GetAsset")
+			adapter := bytePlusDanceVideoMaterialAdapter{}
+			channel := bytePlusDanceTestChannel("https://ark.example.com")
+			asset := &model.VideoAsset{UpstreamAssetID: "asset-upstream"}
+			var binding *videoMaterialAssetBinding
+			var adapterErr *videoMaterialAdapterError
+			if test.confirm {
+				binding, adapterErr = refreshUnifiedVideoMaterialAssetWithRetry(ctx, adapter, channel, asset, false)
+			} else {
+				binding, adapterErr = adapter.RefreshAsset(ctx, channel, asset)
+			}
+			assert.Equal(t, test.wantCalls, calls)
+			assert.Equal(t, calls, strings.Count(logBuffer.String(), "material_upstream_response "))
+			if test.body == activeResponse {
+				require.Nil(t, adapterErr)
+				require.NotNil(t, binding)
+				assert.Equal(t, model.VideoAssetStatusCompleted, binding.Status)
+				assert.Equal(t, "asset-upstream", binding.UpstreamAssetID)
+				assert.Contains(t, logBuffer.String(), fmt.Sprintf("attempt=%d ", calls))
+			} else if test.name == "failed_asset" {
+				require.Nil(t, adapterErr)
+				require.NotNil(t, binding)
+				assert.Equal(t, "failed", binding.Status)
+				assert.Equal(t, "InputImageSensitiveContentDetected", binding.ErrorCode)
+			} else {
+				require.NotNil(t, adapterErr)
+				assert.Nil(t, binding)
+				assert.Equal(t, test.confirm, adapterErr.QueryRetriesExhausted)
+				if test.httpStatus > 0 {
+					assert.Equal(t, test.httpStatus, adapterErr.StatusCode)
+					assert.Equal(t, test.body, string(adapterErr.ResponseBody))
+				}
+			}
+		})
+	}
+}
+
+// TestBytePlusMaterialQuerySharesTimeout 验证重试共用截止时间，预算耗尽或客户端取消后立即停止。
+func TestBytePlusMaterialQuerySharesTimeout(t *testing.T) {
+	for _, scenario := range []string{"same_deadline", "parent_deadline", "client_timeout", "canceled_backoff", "already_canceled"} {
+		t.Run(scenario, func(t *testing.T) {
+			originalClient := httpClient
+			t.Cleanup(func() { httpClient = originalClient })
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if scenario == "parent_deadline" {
+				var deadlineCancel context.CancelFunc
+				ctx, deadlineCancel = context.WithTimeout(ctx, 20*time.Millisecond)
+				defer deadlineCancel()
+			}
+			if scenario == "already_canceled" {
+				cancel()
+			}
+			calls := 0
+			var firstDeadline time.Time
+			httpClient = &http.Client{Timeout: time.Second, Transport: bytePlusMaterialRoundTripperFunc(func(r *http.Request) (*http.Response, error) {
+				calls++
+				deadline, ok := r.Context().Deadline()
+				require.True(t, ok)
+				if calls == 1 {
+					firstDeadline = deadline
+				} else {
+					assert.Equal(t, firstDeadline, deadline, "重试不能重新获得完整客户端超时")
+				}
+				if scenario == "same_deadline" && calls == 3 {
+					return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"Result":{"Id":"asset-upstream","Status":"Active"}}`))}, nil
+				}
+				if scenario == "canceled_backoff" {
+					cancel()
+				}
+				if scenario == "parent_deadline" {
+					<-r.Context().Done()
+					return nil, r.Context().Err()
+				}
+				return nil, io.EOF
+			})}
+			if scenario == "client_timeout" {
+				httpClient.Timeout = 20 * time.Millisecond
+			}
+			binding, adapterErr := (bytePlusDanceVideoMaterialAdapter{}).RefreshAsset(ctx, bytePlusDanceTestChannel("https://ark.example.com"), &model.VideoAsset{UpstreamAssetID: "asset-upstream"})
+			if scenario == "same_deadline" {
+				require.Nil(t, adapterErr)
+				require.NotNil(t, binding)
+				assert.Equal(t, 3, calls)
+				return
+			}
+			require.NotNil(t, adapterErr)
+			assert.Nil(t, binding)
+			assert.True(t, adapterErr.QueryRetriesExhausted)
+			if strings.Contains(scenario, "canceled") {
+				assert.ErrorIs(t, adapterErr.Cause, context.Canceled)
+			} else {
+				assert.ErrorIs(t, adapterErr.Cause, context.DeadlineExceeded)
+			}
+			if scenario == "already_canceled" {
+				assert.Zero(t, calls)
+			} else {
+				assert.Equal(t, 1, calls)
+			}
+			if scenario == "parent_deadline" {
+				deadline, _ := ctx.Deadline()
+				assert.Equal(t, deadline, firstDeadline)
+			}
+		})
+	}
+}
+
+func TestBytePlusMaterialWriteTransportFailureIsNotReplayed(t *testing.T) {
+	originalClient := httpClient
+	t.Cleanup(func() { httpClient = originalClient })
+	calls := 0
+	httpClient = &http.Client{Transport: bytePlusMaterialRoundTripperFunc(func(r *http.Request) (*http.Response, error) {
+		calls++
+		assert.Equal(t, "CreateAsset", r.URL.Query().Get("Action"))
+		return nil, io.EOF
+	})}
+	binding, adapterErr := (bytePlusDanceVideoMaterialAdapter{}).CreateAsset(context.Background(), bytePlusDanceTestChannel("https://ark.example.com"), videoMaterialAssetInput{
+		UpstreamGroupID: "group-upstream", Name: "reference", URL: "https://source.example.com/image.png", AssetType: "Image",
+	})
+	require.NotNil(t, adapterErr)
+	assert.Nil(t, binding)
+	assert.True(t, adapterErr.OutcomeUnknown)
+	assert.Equal(t, 1, calls)
 }
 
 func TestBytePlusVisualValidationUsesOfficialArkActions(t *testing.T) {

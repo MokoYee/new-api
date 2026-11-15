@@ -492,7 +492,7 @@ func TestUnifiedVideoMaterialPassesThroughUpstreamErrors(t *testing.T) {
 	}
 }
 
-// WARNING: GetAsset 的 EOF 是临时连接错误，下一次查询必须复用已保存的上游 ID。
+// WARNING: GetAsset 的网络重试耗尽后，下一次查询仍必须复用已保存的上游 ID。
 func TestUnifiedVideoMaterialGetAssetEOFResumesSavedBinding(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 	var queries, creates atomic.Int32
@@ -507,7 +507,7 @@ func TestUnifiedVideoMaterialGetAssetEOFResumesSavedBinding(t *testing.T) {
 		}
 		require.NoError(t, common.DecodeJson(r.Body, &input))
 		assert.Equal(t, "asset-upstream-eof", input.ID)
-		if queries.Add(1) == 1 {
+		if queries.Add(1) <= 4 {
 			conn, _, err := w.(http.Hijacker).Hijack()
 			require.NoError(t, err)
 			require.NoError(t, conn.Close())
@@ -554,7 +554,7 @@ func TestUnifiedVideoMaterialGetAssetEOFResumesSavedBinding(t *testing.T) {
 			assert.Equal(t, "Active", gjson.GetBytes(recorder.Body.Bytes(), "Result.Status").String())
 		}
 	}
-	assert.EqualValues(t, 2, queries.Load())
+	assert.EqualValues(t, 5, queries.Load())
 	assert.Zero(t, creates.Load())
 }
 

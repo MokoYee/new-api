@@ -32,6 +32,9 @@ func refreshUnifiedVideoMaterialAssetWithRetry(ctx context.Context, adapter vide
 			}
 		} else {
 			lastErr = adapterErr
+			if adapterErr.QueryRetriesExhausted {
+				return nil, adapterErr
+			}
 		}
 		if lastErr != nil && (!lastErr.NotFound || lastErr.OutcomeUnknown) {
 			uncertainErr = lastErr

@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
@@ -20,6 +24,9 @@ import (
 const (
 	bytePlusMaterialService = "ark"
 	bytePlusMaterialVersion = "2024-01-01"
+	// 查询失败最多补试三次；退避也计入同一轮查询的超时预算。
+	bytePlusMaterialQueryRetries    = 3
+	bytePlusMaterialQueryRetryDelay = 100 * time.Millisecond
 )
 
 type bytePlusDanceVideoMaterialAdapter struct{}
@@ -362,7 +369,7 @@ func (a bytePlusDanceVideoMaterialAdapter) RefreshAsset(ctx context.Context, cha
 	if err != nil {
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
-	response, requestErr := a.do(ctx, channel, "GetAsset", body)
+	response, requestErr := a.getAssetWithRetry(ctx, channel, body)
 	if requestErr != nil {
 		return nil, requestErr
 	}
@@ -389,6 +396,60 @@ func (a bytePlusDanceVideoMaterialAdapter) RefreshAsset(ctx context.Context, cha
 		binding.NextPollAt = common.GetTimestamp() + 5
 	}
 	return binding, nil
+}
+
+// getAssetWithRetry 只补偿只读查询的瞬时网络故障，不重放素材创建等写入。
+// WARNING: 所有尝试共享父请求、查询配置与 HTTP 客户端中最早的截止时间。
+func (a bytePlusDanceVideoMaterialAdapter) getAssetWithRetry(ctx context.Context, channel *model.Channel, body []byte) (*bytePlusMaterialResponse, *videoMaterialAdapterError) {
+	if err := a.ValidateChannel(channel); err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	client, err := GetHttpClientWithProxy(strings.TrimSpace(channel.GetSetting().Proxy))
+	if err != nil {
+		return nil, &videoMaterialAdapterError{Cause: err}
+	}
+	if client == nil {
+		client = http.DefaultClient
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	timeout := taskPollingRequestTimeout()
+	if client.Timeout > 0 {
+		timeout = min(timeout, client.Timeout)
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true, QueryRetriesExhausted: true}
+		}
+		response, queryErr := a.do(ctx, channel, "GetAsset", body)
+		if queryErr == nil || !bytePlusMaterialRetryableQueryError(queryErr) {
+			return response, queryErr
+		}
+		if attempt == bytePlusMaterialQueryRetries {
+			queryErr.QueryRetriesExhausted = true
+			return nil, queryErr
+		}
+		if err := waitUnifiedVideoMaterialAssetRefresh(ctx, bytePlusMaterialQueryRetryDelay<<attempt); err != nil {
+			return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true, QueryRetriesExhausted: true}
+		}
+	}
+}
+
+// bytePlusMaterialRetryableQueryError 保留真实 HTTP 业务响应，仅识别可恢复的传输错误。
+func bytePlusMaterialRetryableQueryError(err *videoMaterialAdapterError) bool {
+	if err == nil || err.StatusCode != 0 || !err.OutcomeUnknown || errors.Is(err.Cause, context.Canceled) {
+		return false
+	}
+	if errors.Is(err.Cause, io.EOF) || errors.Is(err.Cause, io.ErrUnexpectedEOF) ||
+		errors.Is(err.Cause, syscall.ECONNRESET) || errors.Is(err.Cause, syscall.ECONNABORTED) ||
+		errors.Is(err.Cause, syscall.EPIPE) || errors.Is(err.Cause, syscall.ECONNREFUSED) {
+		return true
+	}
+	var networkErr net.Error
+	return errors.As(err.Cause, &networkErr) && networkErr.Timeout()
 }
 
 func (a bytePlusDanceVideoMaterialAdapter) VerifyPublicAsset(ctx context.Context, channel *model.Channel, upstreamAssetID string) (*videoMaterialAssetBinding, *videoMaterialAdapterError) {

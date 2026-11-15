@@ -50,6 +50,8 @@ type videoMaterialAdapterError struct {
 	UpstreamMessage string
 	OutcomeUnknown  bool
 	NotFound        bool
+	// QueryRetriesExhausted 表示只读查询已耗尽网络重试次数或共享超时预算，外层不能再叠加重试。
+	QueryRetriesExhausted bool
 	// InProgress 表示内部依赖仍在创建，尚未执行本次上游写入。
 	InProgress bool
 	// SourceURLDownloadFailed 仅表示上游明确拒绝并确认无法下载 CreateAsset 的源 URL。
