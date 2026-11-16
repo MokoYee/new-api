@@ -597,7 +597,7 @@ func CompleteVideoAssetBinding(id int, owner, upstreamRecordID, upstreamAssetID,
 }
 
 // UpdateVideoAssetBindingVerification 更新缓存的最近一次上游确认结果。
-// 只允许更新没有被其他节点创建租约占用的 active/pending 绑定。
+// 本地累计超时不代表上游失败，允许真实查询纠正超时绑定，仍须校验候选、版本和租约。
 func UpdateVideoAssetBindingVerification(id, targetChannelID int, provider, expectedAssetID, upstreamRecordID, upstreamAssetID, upstreamAssetURL, status, rawResponse, errorCode, errorMessage string, nextPollAt, expectedVersion int64) (bool, error) {
 	provider = strings.TrimSpace(provider)
 	expectedAssetID = NormalizeVideoAssetID(expectedAssetID)
@@ -626,12 +626,14 @@ func UpdateVideoAssetBindingVerification(id, targetChannelID int, provider, expe
 	if status == VideoAssetBindingStatusActive {
 		updates["next_poll_at"] = 0
 		updates["last_used_at"] = now
+		updates["create_started_at"] = 0
 	} else if status == VideoAssetBindingStatusPending {
 		updates["create_started_at"] = gorm.Expr("CASE WHEN create_started_at = 0 THEN ? ELSE create_started_at END", now)
 	}
 	query := DB.Model(&VideoAssetBinding{}).
-		Where("id = ? and status IN ? and upstream_asset_id = ? and binding_lease_until <= ? and binding_version = ?", id,
-			[]string{VideoAssetBindingStatusActive, VideoAssetBindingStatusPending}, expectedAssetID, now, expectedVersion)
+		Where("id = ? and upstream_asset_id = ? and binding_lease_until <= ? and binding_version = ?", id, expectedAssetID, now, expectedVersion).
+		Where("(status IN ? OR (status = ? and error_code = ?))",
+			[]string{VideoAssetBindingStatusActive, VideoAssetBindingStatusPending}, VideoAssetBindingStatusFailed, VideoAssetErrorPollTimeout)
 	result := updateVideoAssetCreationState(query, DB.Model(&VideoAssetBinding{}).Select("creation_attempt_id").Where("id = ?", id), updates, status, upstreamRecordID, upstreamAssetID, errorCode, errorMessage)
 	if result.Error != nil || result.RowsAffected == 1 {
 		return result.RowsAffected == 1, result.Error
@@ -646,8 +648,8 @@ func MarkVideoAssetBindingStale(id int, expectedAssetID, errorCode, errorMessage
 		return false, ErrVideoAssetBindingInvalid
 	}
 	result := DB.Model(&VideoAssetBinding{}).
-		Where("id = ? and status = ? and upstream_asset_id = ? and binding_lease_until <= ? and binding_version = ?", id,
-			VideoAssetBindingStatusActive, expectedAssetID, common.GetTimestamp(), expectedVersion).
+		Where("id = ? and upstream_asset_id = ? and binding_lease_until <= ? and binding_version = ?", id, expectedAssetID, common.GetTimestamp(), expectedVersion).
+		Where("(status = ? OR (status = ? and error_code = ?))", VideoAssetBindingStatusActive, VideoAssetBindingStatusFailed, VideoAssetErrorPollTimeout).
 		Updates(map[string]any{
 			// 任务或详情已明确确认失效，旧 ID不能再作为可续查候选被陈旧 Active 响应复活。
 			"upstream_record_id": "",
@@ -786,4 +788,9 @@ func FailVideoAssetBindingProcessingTimeout(binding *VideoAssetBinding, owner st
 // IsVideoAssetBindingCandidate 返回绑定是否已经拥有可续查的上游素材 ID。
 func IsVideoAssetBindingCandidate(binding *VideoAssetBinding) bool {
 	return binding != nil && NormalizeVideoAssetID(binding.UpstreamAssetID) != ""
+}
+
+// IsVideoAssetBindingTimedOutCandidate 区分本地超时与上游明确失败；已有 ID 仍可续查，不能直接重建。
+func IsVideoAssetBindingTimedOutCandidate(binding *VideoAssetBinding) bool {
+	return IsVideoAssetBindingCandidate(binding) && binding.Status == VideoAssetBindingStatusFailed && binding.ErrorCode == VideoAssetErrorPollTimeout
 }

@@ -919,8 +919,18 @@ func TestGetUnifiedVideoAssetProcessingTimeout(t *testing.T) {
 				assert.Contains(t, record.Asset.Error, "30 minutes")
 				callsBefore := upstreamCalls.Load()
 				_, materialErr = GetUnifiedVideoAssetForUnifiedAPI(ctx, asset.PublicAssetID, "")
-				require.Nil(t, materialErr)
-				assert.Equal(t, callsBefore, upstreamCalls.Load(), "超时终态的重复查询不能再次轮询或创建")
+				if !test.repairing && !test.noAssetID && !test.disabled {
+					if test.upstream == "Unavailable" {
+						require.NotNil(t, materialErr)
+						assert.Equal(t, http.StatusServiceUnavailable, materialErr.StatusCode, "后续真实查询失败仍按原协议返回")
+					} else {
+						require.Nil(t, materialErr)
+					}
+					assert.Greater(t, upstreamCalls.Load(), callsBefore, "已有 ID 的本地超时绑定必须继续查询真实状态")
+				} else {
+					require.Nil(t, materialErr)
+					assert.Equal(t, callsBefore, upstreamCalls.Load(), "无候选或渠道不可用时不能重复创建")
+				}
 			}
 			wantLogCount := 1
 			if test.wantTimeout || test.repairing {
@@ -1975,17 +1985,22 @@ func TestGetUnifiedVideoAssetReusesChannelHistory(t *testing.T) {
 	}
 }
 
-// TestGetUnifiedVideoAssetBindingTimeoutIsTerminal 验证重传续查保留创建时刻，超时只影响目标库。
-func TestGetUnifiedVideoAssetBindingTimeoutIsTerminal(t *testing.T) {
+// TestGetUnifiedVideoAssetBindingTimeoutCanRecover 本地超时保留审计和候选，后续真实查询仍可恢复。
+func TestGetUnifiedVideoAssetBindingTimeoutCanRecover(t *testing.T) {
 	setupUnifiedVideoMaterialTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.VideoMaterialLog{}, &model.User{}))
 	require.NoError(t, model.DB.Create(&model.User{Id: 7, Username: "binding-timeout-user"}).Error)
 	var queries atomic.Int32
+	var active atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, http.MethodGet, r.Method, "超时不能再次创建")
 		assert.Equal(t, "/api/v1/assets/pending-b", r.URL.Path)
 		queries.Add(1)
-		_, _ = io.WriteString(w, `{"id":"pending-b","status":"Processing"}`)
+		status := "Processing"
+		if active.Load() {
+			status = "Active"
+		}
+		_, _ = fmt.Fprintf(w, `{"id":"pending-b","status":%q}`, status)
 	}))
 	t.Cleanup(server.Close)
 	insertUnifiedTurboChannel(t, 6201, server.URL, "default", false)
@@ -2020,20 +2035,38 @@ func TestGetUnifiedVideoAssetBindingTimeoutIsTerminal(t *testing.T) {
 	assert.Equal(t, startedAt, claimed.CreateStartedAt, "租约续查必须保留本轮累计时间")
 	_, err = model.ReleaseVideoAssetBindingLease(binding.ID, "resumed-request")
 	require.NoError(t, err)
-	for range 2 {
+	for i := range 2 {
 		ctx := newUnifiedVideoMaterialTestContext(t, source.TokenID, "default")
 		ctx.Set(common.RequestIdKey, "request-binding-timeout")
 		record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(ctx, source.PublicAssetID, "")
 		require.Nil(t, materialErr)
 		require.NotNil(t, record)
-		assert.Equal(t, model.VideoAssetBindingStatusFailed, record.Asset.Status)
-		assert.Equal(t, model.VideoAssetErrorPollTimeout, record.Asset.ErrorCode)
+		if i == 0 {
+			assert.Equal(t, model.VideoAssetBindingStatusFailed, record.Asset.Status)
+			assert.Equal(t, model.VideoAssetErrorPollTimeout, record.Asset.ErrorCode)
+		} else {
+			assert.Equal(t, model.VideoAssetBindingStatusPending, record.Asset.Status)
+			assert.Empty(t, record.Asset.ErrorCode)
+		}
 	}
-	assert.EqualValues(t, 1, queries.Load(), "超时终态不再轮询或创建")
+	assert.EqualValues(t, 2, queries.Load(), "累计超时不能永久拦截已有 ID 的查询")
 	var primary model.VideoAsset
 	require.NoError(t, model.DB.First(&primary, source.ID).Error)
 	assert.Equal(t, 6201, primary.ChannelID, "B 失败不能替换 A 主绑定")
 	assert.Equal(t, model.VideoAssetStatusCompleted, primary.Status)
+	active.Store(true)
+	record, materialErr := GetUnifiedVideoAssetForUnifiedAPI(newUnifiedVideoMaterialTestContext(t, source.TokenID, "default"), source.PublicAssetID, "")
+	require.Nil(t, materialErr)
+	require.NotNil(t, record)
+	assert.Equal(t, model.VideoAssetStatusCompleted, record.Asset.Status)
+	assert.Equal(t, "pending-b", record.Asset.UpstreamAssetID)
+	assert.Empty(t, record.Asset.ErrorCode)
+	require.NoError(t, model.DB.First(&primary, source.ID).Error)
+	assert.Equal(t, channel.Id, primary.ChannelID, "真实 Active 后才能切换主绑定")
+	stored, found, err := model.GetVideoAssetBinding(source.PublicAssetID, source.TokenID, library.key)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Zero(t, stored.CreateStartedAt, "已激活素材不能沿用旧创建时间触发后续超时")
 	require.NoError(t, model.DB.First(attempt, attempt.ID).Error)
 	assert.Equal(t, model.VideoAssetCreationStatusTimeout, attempt.Status)
 	assert.Zero(t, attempt.FirstActiveAt)
@@ -2043,6 +2076,133 @@ func TestGetUnifiedVideoAssetBindingTimeoutIsTerminal(t *testing.T) {
 	}, time.Second, 10*time.Millisecond)
 	assert.Equal(t, channel.Id, logs[0].ChannelID)
 	assert.Equal(t, "binding-timeout-user", logs[0].Username)
+}
+
+// TestTaskAssetTransferPollTimeoutRecovery 验证累计超时不会阻断任务，也不绕过候选和版本保护。
+func TestTaskAssetTransferPollTimeoutRecovery(t *testing.T) {
+	for _, scenario := range []string{"overdue_pending", "historical_timeout", "same_token_timeout", "processing_then_active", "canceled_then_retry", "missing", "replaced", "replaced_before_failure", "moderation_rejected"} {
+		t.Run(scenario, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			var queries, creates atomic.Int32
+			var binding *model.VideoAssetBinding
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets" {
+					creates.Add(1)
+					_, _ = io.WriteString(w, `{"id":"recreated-b","status":"Active"}`)
+					return
+				}
+				if r.Method != http.MethodGet || !strings.HasPrefix(r.URL.Path, "/api/v1/assets/") {
+					http.NotFound(w, r)
+					return
+				}
+				count := queries.Add(1)
+				id := strings.TrimPrefix(r.URL.Path, "/api/v1/assets/")
+				if scenario == "missing" && id == "pending-b" {
+					http.NotFound(w, r)
+					return
+				}
+				if scenario == "moderation_rejected" {
+					_, _ = io.WriteString(w, `{"id":"pending-b","status":"Failed","error":{"code":"InputImageSensitiveContentDetected","message":"sensitive image"}}`)
+					return
+				}
+				status := "Active"
+				if count == 1 {
+					switch scenario {
+					case "overdue_pending", "processing_then_active":
+						status = "Processing"
+					case "canceled_then_retry":
+						status = "Processing"
+						cancel()
+					case "replaced", "replaced_before_failure":
+						// 模拟查询期间另一请求替换候选，旧响应不能覆盖新 ID 或误报失败。
+						assert.NoError(t, model.DB.Model(binding).Updates(map[string]any{
+							"upstream_asset_id": "new-candidate", "binding_version": binding.BindingVersion + 1,
+						}).Error)
+						if scenario == "replaced_before_failure" {
+							_, _ = io.WriteString(w, `{"id":"pending-b","status":"Failed","error":{"code":"InputImageSensitiveContentDetected","message":"sensitive image"}}`)
+							return
+						}
+					}
+				}
+				_, _ = fmt.Fprintf(w, `{"id":%q,"status":%q}`, id, status)
+			}))
+			t.Cleanup(server.Close)
+			insertUnifiedTurboChannel(t, 6301, server.URL, "default", false)
+			channel, err := model.GetChannelById(6301, true)
+			require.NoError(t, err)
+			library, err := resolveVideoMaterialLibrary(channel, turboVideoMaterialAdapter{})
+			require.NoError(t, err)
+			source := &model.VideoAsset{PublicAssetID: "asset-timeout-recovery", UserID: 7, TokenID: 6302,
+				ChannelID: 6303, Provider: model.VideoAssetProviderTurboVideo, AssetType: "Image",
+				Status: model.VideoAssetStatusCompleted, SourceURL: "https://cdn.example.com/reference.png"}
+			if scenario == "same_token_timeout" {
+				source.TokenID, source.ChannelID = 6304, channel.Id
+				source.MaterialLibraryID, source.MaterialLibraryKey = library.record.ID, library.key
+				source.Status, source.ErrorCode = "failed", model.VideoAssetErrorPollTimeout
+				source.UpstreamAssetID, source.UpstreamAssetURL = "pending-b", "asset://pending-b"
+				require.NoError(t, model.InsertVideoAsset(source))
+			}
+			binding = &model.VideoAssetBinding{SourceAssetID: source.PublicAssetID, TargetTokenID: 6304,
+				LibraryKey: library.key, MaterialLibraryID: library.record.ID, TargetChannelID: channel.Id,
+				Provider: source.Provider, Status: model.VideoAssetBindingStatusFailed, ErrorCode: model.VideoAssetErrorPollTimeout,
+				UpstreamAssetID: "pending-b", UpstreamAssetURL: "asset://pending-b", CreateStartedAt: common.GetTimestamp() - 31*60}
+			if scenario == "overdue_pending" {
+				binding.Status, binding.ErrorCode = model.VideoAssetBindingStatusPending, ""
+			}
+			require.NoError(t, model.InsertVideoAssetBinding(binding))
+
+			replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(ctx, 7, 6304, channel.Id, []*model.VideoAsset{source}, "request-timeout-recovery")
+			if scenario == "canceled_then_retry" {
+				require.NotNil(t, materialErr)
+				assert.Equal(t, http.StatusTooManyRequests, materialErr.StatusCode)
+				stored, found, err := model.GetVideoAssetBinding(source.PublicAssetID, 6304, library.key)
+				require.NoError(t, err)
+				require.True(t, found)
+				assert.Equal(t, "pending-b", stored.UpstreamAssetID, "请求预算结束必须保留候选供客户端续查")
+				replacements, materialErr = ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 6304, channel.Id, []*model.VideoAsset{source}, "request-timeout-retry")
+			}
+			stored, found, err := model.GetVideoAssetBinding(source.PublicAssetID, 6304, library.key)
+			require.NoError(t, err)
+			require.True(t, found)
+			if scenario == "moderation_rejected" {
+				require.NotNil(t, materialErr)
+				assert.Equal(t, http.StatusBadRequest, materialErr.StatusCode)
+				assert.True(t, materialErr.AssetRejected)
+				assert.Equal(t, model.VideoAssetBindingStatusFailed, stored.Status)
+				assert.Equal(t, "InputImageSensitiveContentDetected", stored.ErrorCode)
+				callsBefore := queries.Load()
+				_, materialErr = ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 6304, channel.Id, []*model.VideoAsset{source}, "request-rejected-retry")
+				require.NotNil(t, materialErr)
+				assert.Equal(t, http.StatusBadRequest, materialErr.StatusCode)
+				assert.Equal(t, callsBefore, queries.Load(), "明确审核失败保持终态")
+				assert.Zero(t, creates.Load(), "真实审核失败不能自动重建")
+				return
+			}
+			require.Nil(t, materialErr)
+			wantID := "pending-b"
+			if scenario == "missing" {
+				wantID = "recreated-b"
+				assert.EqualValues(t, 1, creates.Load(), "只有明确不存在才重传一次")
+			} else {
+				assert.Zero(t, creates.Load(), "已有候选不能因本地超时重复上传")
+				if scenario == "replaced" || scenario == "replaced_before_failure" {
+					wantID = "new-candidate"
+				}
+			}
+			assert.Equal(t, "asset://"+wantID, replacements[source.PublicAssetID])
+			assert.Equal(t, wantID, stored.UpstreamAssetID)
+			assert.Equal(t, model.VideoAssetBindingStatusActive, stored.Status)
+			assert.Empty(t, stored.ErrorCode)
+			assert.Zero(t, stored.CreateStartedAt)
+			if scenario == "same_token_timeout" {
+				require.NoError(t, model.DB.First(source, source.ID).Error)
+				assert.Equal(t, model.VideoAssetStatusCompleted, source.Status)
+				assert.Empty(t, source.ErrorCode, "同 Token 主素材状态也应恢复")
+			}
+		})
+	}
 }
 
 // TestGetUnifiedVideoAssetRespectsCurrentChannelScope 缓存不能绕过禁用、分组、固定渠道及凭证库隔离。

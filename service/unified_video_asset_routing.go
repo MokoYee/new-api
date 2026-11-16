@@ -60,13 +60,14 @@ func getRoutedUnifiedVideoAsset(c *gin.Context, source *model.VideoAsset, group 
 		(cached.Status == model.VideoAssetBindingStatusCreating || cached.Status == model.VideoAssetBindingStatusPending || cached.Status == model.VideoAssetBindingStatusActive) {
 		return readLeasedUnifiedVideoAsset(c, source, group, cached)
 	}
-	if found && (cached.Status == model.VideoAssetBindingStatusActive || cached.Status == model.VideoAssetBindingStatusPending) {
+	timedOutCandidate := found && model.IsVideoAssetBindingTimedOutCandidate(cached)
+	if found && (cached.Status == model.VideoAssetBindingStatusActive || cached.Status == model.VideoAssetBindingStatusPending || timedOutCandidate) {
 		probe := taskVideoAssetBindingProbe(source, channel, adapter.Provider(), taskVideoAssetBindingFromModel(cached))
 		var refreshed *videoMaterialAssetBinding
 		var adapterErr *videoMaterialAdapterError
 		if model.IsVideoAssetBindingCandidate(cached) {
 			refreshed, adapterErr = adapter.RefreshAsset(ctx, channel, probe)
-			if cached.Status == model.VideoAssetBindingStatusActive && adapterErr != nil && adapterErr.NotFound && !adapterErr.OutcomeUnknown {
+			if (cached.Status == model.VideoAssetBindingStatusActive || timedOutCandidate) && adapterErr != nil && adapterErr.NotFound && !adapterErr.OutcomeUnknown {
 				// 普通失败立即返回，只有明确缺失才再次确认后进入修复。
 				refreshed, adapterErr = refreshUnifiedVideoMaterialAssetWithRetry(ctx, adapter, channel, probe, false)
 			}
@@ -85,7 +86,7 @@ func getRoutedUnifiedVideoAsset(c *gin.Context, source *model.VideoAsset, group 
 			}
 			return processingUnifiedVideoAssetRecord(latest, group), nil
 		}
-		if !taskVideoAssetBindingReady(refreshed) && (refreshed == nil || !taskVideoAssetBindingFailed(refreshed)) {
+		if !timedOutCandidate && !taskVideoAssetBindingReady(refreshed) && (refreshed == nil || !taskVideoAssetBindingFailed(refreshed)) {
 			if timedOut, timeoutErr := expireVideoAssetBindingProcessing(ctx, source, channel, cached, ""); timeoutErr != nil {
 				return nil, timeoutErr
 			} else if timedOut {
@@ -93,7 +94,7 @@ func getRoutedUnifiedVideoAsset(c *gin.Context, source *model.VideoAsset, group 
 			}
 		}
 		if adapterErr != nil {
-			if cached.Status == model.VideoAssetBindingStatusActive && adapterErr.NotFound && !adapterErr.OutcomeUnknown {
+			if (cached.Status == model.VideoAssetBindingStatusActive || timedOutCandidate) && adapterErr.NotFound && !adapterErr.OutcomeUnknown {
 				updated, updateErr := model.MarkVideoAssetBindingStale(cached.ID, cached.UpstreamAssetID, adapterErr.UpstreamCode, adapterErr.UpstreamMessage, cached.BindingVersion)
 				if updateErr != nil {
 					return nil, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be saved. Please try again later.", updateErr)
@@ -111,6 +112,10 @@ func getRoutedUnifiedVideoAsset(c *gin.Context, source *model.VideoAsset, group 
 				status = model.VideoAssetBindingStatusActive
 			} else if taskVideoAssetBindingFailed(refreshed) {
 				status = model.VideoAssetBindingStatusFailed
+			}
+			if timedOutCandidate && status == model.VideoAssetBindingStatusPending {
+				// 对外反映本次真实查询结果，历史超时及候选 ID 保留，后续查询仍可收敛到 Active。
+				return processingUnifiedVideoAssetRecord(source, group), nil
 			}
 			updated, updateErr := model.UpdateVideoAssetBindingVerification(cached.ID, channel.Id, adapter.Provider(), cached.UpstreamAssetID,
 				refreshed.UpstreamRecordID, refreshed.UpstreamAssetID, refreshed.UpstreamAssetURL, status, refreshed.RawResponse, refreshed.ErrorCode, refreshed.Error, refreshed.NextPollAt, cached.BindingVersion)
@@ -133,7 +138,7 @@ func getRoutedUnifiedVideoAsset(c *gin.Context, source *model.VideoAsset, group 
 			return processingUnifiedVideoAssetRecord(source, group), nil
 		}
 	}
-	if found && cached.Status == model.VideoAssetBindingStatusFailed &&
+	if found && cached.Status == model.VideoAssetBindingStatusFailed && !timedOutCandidate &&
 		!taskVideoAssetBindingCanRetryCreate(cached) &&
 		!isRecoverableVideoMaterialProcessingFailure(cached.ErrorCode, cached.Error) {
 		return routedVideoAssetRecord(source, group, channel, cached)

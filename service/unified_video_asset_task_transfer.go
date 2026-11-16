@@ -389,7 +389,8 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 		if ctx.Err() != nil || !time.Now().Before(deadline) {
 			return nil, nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being confirmed. Please retry later.", http.StatusTooManyRequests, ctx.Err())
 		}
-		if cached.Status == model.VideoAssetBindingStatusFailed {
+		timedOutCandidate := model.IsVideoAssetBindingTimedOutCandidate(cached)
+		if cached.Status == model.VideoAssetBindingStatusFailed && !timedOutCandidate {
 			if isRecoverableVideoMaterialProcessingFailure(cached.ErrorCode, cached.Error) {
 				if processingFailureRetryAttempted {
 					return nil, nil, taskVideoAssetSourceURLFallbackExhausted()
@@ -489,7 +490,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 			}
 			// Pending 保留原租约，下面共用等待间隔；超时后下次请求仍续查这个 ID。
 		}
-		if cached.Status == model.VideoAssetBindingStatusActive && model.IsVideoAssetBindingCandidate(cached) {
+		if (cached.Status == model.VideoAssetBindingStatusActive || timedOutCandidate) && model.IsVideoAssetBindingCandidate(cached) {
 			probe := taskVideoAssetBindingProbe(source, channel, adapter.Provider(), taskVideoAssetBindingFromModel(cached))
 			refreshed, adapterErr := refreshUnifiedVideoMaterialAssetWithRetry(ctx, adapter, channel, probe, false)
 			if adapterErr != nil {
@@ -531,9 +532,16 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 					}
 					continue
 				}
-				_, updateErr := model.UpdateVideoAssetBindingVerification(cached.ID, channel.Id, adapter.Provider(), cached.UpstreamAssetID, refreshed.UpstreamRecordID, refreshed.UpstreamAssetID, refreshed.UpstreamAssetURL, model.VideoAssetBindingStatusFailed, refreshed.RawResponse, refreshed.ErrorCode, refreshed.Error, 0, cached.BindingVersion)
+				updated, updateErr := model.UpdateVideoAssetBindingVerification(cached.ID, channel.Id, adapter.Provider(), cached.UpstreamAssetID, refreshed.UpstreamRecordID, refreshed.UpstreamAssetID, refreshed.UpstreamAssetURL, model.VideoAssetBindingStatusFailed, refreshed.RawResponse, refreshed.ErrorCode, refreshed.Error, 0, cached.BindingVersion)
 				if updateErr != nil {
 					return nil, probe, unifiedVideoMaterialStorageError("asset_binding_state_save_failed", "The target asset binding could not be updated. Please try again later.", updateErr)
+				}
+				if !updated {
+					cached, bindingErr = reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
+					if bindingErr != nil {
+						return nil, probe, bindingErr
+					}
+					continue
 				}
 				return nil, probe, taskVideoAssetBindingFailure(adapter, refreshed, source.PublicAssetID)
 			}
@@ -548,6 +556,17 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				cached, bindingErr = reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
 				if bindingErr != nil {
 					return nil, nil, bindingErr
+				}
+				continue
+			}
+			if timedOutCandidate {
+				// 超时历史已经落库；继续查询同一 ID，不重开创建计时，也不反复写入超时日志。
+				if waitErr := waitUnifiedVideoMaterialAssetRefresh(ctx, taskVideoAssetTransferPollInterval); waitErr != nil {
+					return nil, probe, newUnifiedVideoMaterialError("asset_repair_in_progress", "The target asset is still being confirmed. Please retry later.", http.StatusTooManyRequests, waitErr)
+				}
+				cached, bindingErr = reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
+				if bindingErr != nil {
+					return nil, probe, bindingErr
 				}
 				continue
 			}
@@ -579,6 +598,14 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 				candidateProbe := taskVideoAssetBindingProbe(source, channel, adapter.Provider(), binding)
 				completed, recreate, waitErr := waitAndPersistTaskVideoAssetBinding(ctx, channel, adapter, claimed, owner, source, binding)
 				if waitErr != nil {
+					if waitErr.Code == model.VideoAssetErrorPollTimeout {
+						// 累计超时只结束创建历史；当前请求在剩余预算内仍可续查，不能返回 504 卡住后续提交。
+						cached, bindingErr = reloadVideoAssetBinding(publicAssetID, targetTokenID, library.key)
+						if bindingErr != nil {
+							return nil, candidateProbe, bindingErr
+						}
+						continue
+					}
 					return nil, candidateProbe, waitErr
 				}
 				if recreate {
