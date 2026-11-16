@@ -1,7 +1,14 @@
 import { webcrypto } from 'node:crypto'
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -85,6 +92,9 @@ afterEach(() => {
 describe('OAuth application management', () => {
   it('verifies the exact application change and keeps the one-time secret out of mutation caches', async () => {
     const user = userEvent.setup()
+    const clipboard = vi
+      .spyOn(navigator.clipboard, 'writeText')
+      .mockResolvedValue()
     vi.spyOn(api, 'post').mockImplementation(async (url) => {
       if (url === '/api/verify') {
         return {
@@ -143,6 +153,22 @@ describe('OAuth application management', () => {
     )
     await user.click(screen.getByRole('button', { name: 'Verify' }))
     expect(await screen.findByText(secret)).toBeTruthy()
+    expect(
+      within(
+        screen.getByRole('dialog', { name: 'Client credentials' })
+      ).queryByRole('button', { name: 'Copy to clipboard' })
+    ).toBeNull()
+    const copyCredentials = screen.getByRole('button', {
+      name: 'Copy all credentials',
+    })
+    copyCredentials.focus()
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(clipboard).toHaveBeenCalledWith(
+        'client_id: sso_new\nclient_secret: one-time-client-secret'
+      )
+    )
+    expect(copyCredentials).toHaveAccessibleName('Copied')
     const create = vi
       .mocked(api.post)
       .mock.calls.find(([url]) => url === '/api/sso/admin/clients')
@@ -179,6 +205,9 @@ describe('OAuth application management', () => {
     )
     await act(async () => useAuthStore.getState().auth.reset())
     await waitFor(() => expect(screen.queryByText(secret)).toBeNull())
+    expect(
+      screen.queryByRole('button', { name: 'Copy all credentials' })
+    ).toBeNull()
   })
 })
 

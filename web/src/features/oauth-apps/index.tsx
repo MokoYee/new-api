@@ -258,6 +258,18 @@ export function OAuthApps() {
         }}
         title={t('Client credentials')}
         description={t('The secret is shown only once. Store it securely.')}
+        footer={
+          credentials?.client_secret ? (
+            <CopyButton
+              value={`client_id: ${credentials.client.client_id}\nclient_secret: ${credentials.client_secret}`}
+              variant='outline'
+              size='default'
+              aria-label={t('Copy all credentials')}
+            >
+              {t('Copy all')}
+            </CopyButton>
+          ) : null
+        }
       >
         {credentials && (
           <div className='space-y-4'>
@@ -265,22 +277,18 @@ export function OAuthApps() {
               <p className='text-muted-foreground text-sm'>
                 {t('OAuth Client ID')}
               </p>
-              <div className='flex items-center justify-between gap-3'>
-                <code className='break-all'>
-                  {credentials.client.client_id}
-                </code>
-                <CopyButton value={credentials.client.client_id} />
-              </div>
+              <code className='block break-all'>
+                {credentials.client.client_id}
+              </code>
             </div>
             {credentials.client_secret ? (
               <div className='space-y-2'>
                 <p className='text-muted-foreground text-sm'>
                   {t('OAuth Client Secret')}
                 </p>
-                <div className='flex items-center justify-between gap-3'>
-                  <code className='break-all'>{credentials.client_secret}</code>
-                  <CopyButton value={credentials.client_secret} />
-                </div>
+                <code className='block break-all'>
+                  {credentials.client_secret}
+                </code>
               </div>
             ) : (
               <p>
