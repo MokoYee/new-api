@@ -49,16 +49,10 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 	if a.configErr != nil {
 		return service.TaskErrorWrapperLocal(a.configErr, "invalid_channel_config", http.StatusInternalServerError)
 	}
-	if taskErr := a.request.ValidateRequestAndSetAction(c, info); taskErr != nil {
-		return taskErr
-	}
-	if err := a.validateParameters(c); err != nil {
-		return service.TaskErrorWrapperLocal(err, "invalid_request", http.StatusBadRequest)
-	}
-	return nil
+	return a.request.ValidateRequestAndSetAction(c, info)
 }
 
-// PrepareBillingRequest 在预扣费之前核对版本上限，防止把 2.5 时长发到 2.0 渠道。
+// PrepareBillingRequest 保留计费安全边界和渠道模型映射检查，业务参数由上游校验。
 func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.RelayInfo) error {
 	if a.configErr != nil {
 		return a.configErr
@@ -68,49 +62,6 @@ func (a *TaskAdaptor) PrepareBillingRequest(c *gin.Context, info *relaycommon.Re
 	}
 	if info.UpstreamModelName != a.profile.Model {
 		return fmt.Errorf("mapped model does not match the configured service; configure the channel model mapping")
-	}
-	return a.validateParameters(c)
-}
-
-func (a *TaskAdaptor) validateParameters(c *gin.Context) error {
-	var request struct {
-		Duration              *int    `json:"duration"`
-		Resolution            *string `json:"resolution"`
-		OutputFormat          *string `json:"output_format"`
-		BitrateMode           *string `json:"bitrate_mode"`
-		OmniReferenceTaskType *string `json:"omni_reference_task_type"`
-	}
-	if err := common.UnmarshalBodyReusable(c, &request); err != nil {
-		return err
-	}
-	maxDuration := 15
-	if a.profile.Is25 {
-		maxDuration = 30
-	}
-	if request.Duration != nil && *request.Duration != -1 && (*request.Duration < 4 || *request.Duration > maxDuration) {
-		return fmt.Errorf("duration must be -1 or between 4 and %d", maxDuration)
-	}
-	if request.Resolution != nil && *request.Resolution != "480p" && *request.Resolution != "720p" && *request.Resolution != "1080p" {
-		return fmt.Errorf("resolution must be 480p, 720p, or 1080p")
-	}
-	if request.OutputFormat != nil {
-		if !a.profile.Is25 || (*request.OutputFormat != "mp4" && *request.OutputFormat != "mov") {
-			return fmt.Errorf("output_format requires Seedance 2.5 and must be mp4 or mov")
-		}
-	}
-	if request.OmniReferenceTaskType != nil {
-		if !a.profile.Is25 {
-			return fmt.Errorf("omni_reference_task_type requires Seedance 2.5")
-		}
-		switch *request.OmniReferenceTaskType {
-		case "auto", "reference", "edit", "extend":
-		default:
-			return fmt.Errorf("invalid omni_reference_task_type")
-		}
-	}
-	// WARNING：两份文档均未声明 bitrate_mode，不能宣称支持并静默丢弃该参数。
-	if request.BitrateMode != nil {
-		return fmt.Errorf("bitrate_mode is not documented for this service")
 	}
 	return nil
 }

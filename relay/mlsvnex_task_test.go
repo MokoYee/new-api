@@ -55,6 +55,7 @@ func TestMLSVNEXRegisteredTaskFlow(t *testing.T) {
 					assert.True(t, gjson.GetBytes(body, "return_last_frame").Bool())
 					assert.True(t, gjson.GetBytes(body, "seed").Exists())
 					assert.Zero(t, gjson.GetBytes(body, "seed").Int())
+					assert.Equal(t, "standard", gjson.GetBytes(body, "bitrate_mode").String())
 					if version.name == "2.5" {
 						assert.Equal(t, "mp4", gjson.GetBytes(body, "output_format").String())
 						assert.Equal(t, "reference", gjson.GetBytes(body, "omni_reference_task_type").String())
@@ -85,7 +86,7 @@ func TestMLSVNEXRegisteredTaskFlow(t *testing.T) {
 				TaskRelayInfo:   &relaycommon.TaskRelayInfo{PublicTaskID: "task_public"},
 			}
 			adapter.Init(info)
-			body := fmt.Sprintf(`{"model":%q,"content":[{"type":"text","text":"晨光下产品缓慢旋转"}],"duration":8,"resolution":"480p","watermark":false,"generate_audio":false,"return_last_frame":true,"seed":0}`, version.publicModel)
+			body := fmt.Sprintf(`{"model":%q,"content":[{"type":"text","text":"晨光下产品缓慢旋转"}],"duration":8,"resolution":"480p","watermark":false,"generate_audio":false,"return_last_frame":true,"seed":0,"bitrate_mode":"standard"}`, version.publicModel)
 			if version.name == "2.5" {
 				body = strings.TrimSuffix(body, "}") + `,"output_format":"mp4","omni_reference_task_type":"reference"}`
 			}
@@ -164,29 +165,40 @@ func TestMLSVNEXSubmissionParsingRejectsUnknownOutcomes(t *testing.T) {
 	}
 }
 
-// 模型能力在预扣费之前验证；不明确的查询结果不能误判终态或重放付费请求。
+// 业务参数原样交给上游，保留计费安全边界；不明确的查询结果不能误判终态或重放付费请求。
 func TestMLSVNEXValidationAndUnknownOutcomes(t *testing.T) {
 	for _, tc := range []struct {
 		name, path, mapped, parameters string
 		valid                          bool
 	}{
 		{"2.0最大时长", "seedance2FromBot:1.1", "seedance2FromBot", `"duration":15`, true},
-		{"2.0超限", "seedance2FromBot:1.1", "seedance2FromBot", `"duration":16`, false},
+		{"2.0业务时长交上游校验", "seedance2FromBot:1.1", "seedance2FromBot", `"duration":16`, true},
+		{"业务最小时长交上游校验", "seedance2FromBot:1.1", "seedance2FromBot", `"duration":1`, true},
 		{"2.5最大时长", "seedance-2-5FromBot:1.1", "doubao-seedance-2-5-bot-THD", `"duration":30,"output_format":"mov","omni_reference_task_type":"edit"`, true},
 		{"缺少映射", "seedance2FromBot:1.1", "doubao-seedance-2-0", `"duration":8`, false},
-		{"2.0输出格式", "seedance2FromBot:1.1", "seedance2FromBot", `"output_format":"mov"`, false},
-		{"未声明码率", "seedance-2-5FromBot:1.1", "doubao-seedance-2-5-bot-THD", `"bitrate_mode":"high"`, false},
+		{"2.0业务参数及扩展字段透传", "seedance2FromBot:1.1", "seedance2FromBot", `"resolution":"future-resolution","output_format":"future-format","omni_reference_task_type":"future-reference","bitrate_mode":"future-bitrate","provider_extension":{"enabled":false,"level":0}`, true},
+		{"2.5业务参数及扩展字段透传", "seedance-2-5FromBot:1.1", "doubao-seedance-2-5-bot-THD", `"resolution":"future-resolution","output_format":"future-format","omni_reference_task_type":"future-reference","bitrate_mode":"high","provider_extension":{"enabled":false,"level":0}`, true},
+		{"计费时长不能为零", "seedance2FromBot:1.1", "seedance2FromBot", `"duration":0`, false},
+		{"计费时长不能超过安全上限", "seedance-2-5FromBot:1.1", "doubao-seedance-2-5-bot-THD", `"duration":31`, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			adapter := GetTaskAdaptor(constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeMLSVNEX)))
 			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: "https://video.example.com/ai/api/" + tc.path, ApiKey: "sk-local-test", UpstreamModelName: tc.mapped}}
 			adapter.Init(info)
 			ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
-			ctx.Request = httptest.NewRequest(http.MethodPost, "/ark/api/v3/contents/generations/tasks", strings.NewReader(`{"model":"doubao-seedance-2-0","content":[{"type":"text","text":"产品展示"}],`+tc.parameters+`}`))
+			body := `{"model":"doubao-seedance-2-0","content":[{"type":"text","text":"产品展示"}],` + tc.parameters + `}`
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/ark/api/v3/contents/generations/tasks", strings.NewReader(body))
 			ctx.Request.Header.Set("Content-Type", "application/json")
+			taskErr := adapter.ValidateRequestAndSetAction(ctx, info)
 			err := adapter.(channel.TaskBillingRequestPreparer).PrepareBillingRequest(ctx, info)
 			if tc.valid {
+				require.Nil(t, taskErr)
 				require.NoError(t, err)
+				requestBody, err := adapter.BuildRequestBody(ctx, info)
+				require.NoError(t, err)
+				data, err := io.ReadAll(requestBody)
+				require.NoError(t, err)
+				assert.JSONEq(t, body, string(data), "业务参数及未知扩展字段应完整透传")
 			} else {
 				require.Error(t, err)
 			}
