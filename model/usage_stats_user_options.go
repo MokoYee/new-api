@@ -23,8 +23,8 @@ func SearchUsageStatsUserOptions(ctx context.Context, keyword string) ([]UsageSt
 	if keyword == "" {
 		return options, nil
 	}
-	// 前缀搜索使用用户名索引；历史统计允许选择已删除账户，不扫描日志或计算总数。
-	pattern := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(keyword) + "%"
+	// 用户名任意位置均可匹配；历史统计允许选择已删除账户，不扫描日志或计算总数。
+	pattern := escapeUsageStatsLikeContainsPattern(keyword)
 	err := DB.WithContext(ctx).Unscoped().Model(&User{}).
 		Select("id", "username", "display_name").
 		Where("username LIKE ? ESCAPE '!'", pattern).

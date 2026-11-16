@@ -70,32 +70,47 @@ func TestUsageStatsUserOptionsEnforceScopeAndMinimalProjection(t *testing.T) {
 }
 
 func TestUsageStatsUserOptionsBoundSearchAndEscapeWildcards(t *testing.T) {
+	// 搜索语义用例不消耗共享限流额度，避免边界输入被频率限制掩盖。
+	originalSearchRateLimitEnable := common.SearchRateLimitEnable
+	common.SearchRateLimitEnable = false
+	t.Cleanup(func() { common.SearchRateLimitEnable = originalSearchRateLimitEnable })
 	fixture := setupAgentRouteSecurityFixture(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.AuditLog{}))
-	for _, name := range []string{"literal_%!", "literal-other"} {
+	for _, name := range []string{"literal_%!", "literal-other", "gpt-official", "botgpt", "test-gpt-user", "测试gpt官方"} {
 		require.NoError(t, model.DB.Create(&model.User{Username: name, AffCode: name}).Error)
 	}
 	for _, tc := range []struct {
-		keyword string
-		success bool
-		count   int
+		keyword   string
+		success   bool
+		usernames []string
 	}{
-		{"", true, 0},
-		{"  ", true, 0},
-		{"literal_%!", true, 1},
-		{"nonexistent", true, 0},
-		{strings.Repeat("x", 129), false, 0},
+		{"", true, nil},
+		{"  ", true, nil},
+		// 包含匹配必须同时返回前缀、中间和后缀命中，不能只检查结果数量。
+		{"gpt", true, []string{"botgpt", "gpt-official", "test-gpt-user", "测试gpt官方"}},
+		{"  gpt  ", true, []string{"botgpt", "gpt-official", "test-gpt-user", "测试gpt官方"}},
+		{"literal_%!", true, []string{"literal_%!"}},
+		{"_%!", true, []string{"literal_%!"}},
+		{"%", true, []string{"literal_%!"}},
+		{"_", true, []string{"literal_%!"}},
+		{"!", true, []string{"literal_%!"}},
+		{"nonexistent", true, nil},
+		{strings.Repeat("x", 129), false, nil},
 	} {
 		t.Run(tc.keyword, func(t *testing.T) {
 			response := performSecurityRequest(fixture.engine, fixture.roleTokens[common.RoleAdminUser], "/api/usage-stats/user-options?keyword="+url.QueryEscape(tc.keyword))
 			require.Equal(t, http.StatusOK, response.Code)
 			var result struct {
-				Success bool             `json:"success"`
-				Data    []map[string]any `json:"data"`
+				Success bool                         `json:"success"`
+				Data    []model.UsageStatsUserOption `json:"data"`
 			}
 			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
 			assert.Equal(t, tc.success, result.Success)
-			assert.Len(t, result.Data, tc.count)
+			var usernames []string
+			for _, option := range result.Data {
+				usernames = append(usernames, option.Username)
+			}
+			assert.Equal(t, tc.usernames, usernames)
 		})
 	}
 }
