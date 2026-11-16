@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -196,6 +197,7 @@ func TestBytePlusMaterialQueryNetworkRetries(t *testing.T) {
 			}
 			assert.Equal(t, test.wantCalls, calls)
 			assert.Equal(t, calls, strings.Count(logBuffer.String(), "material_upstream_response "))
+			assert.NotContains(t, logBuffer.String(), "conn_acquisitions=", "新增网络诊断仅用于 CreateAsset")
 			if test.body == activeResponse {
 				require.Nil(t, adapterErr)
 				require.NotNil(t, binding)
@@ -290,22 +292,95 @@ func TestBytePlusMaterialQuerySharesTimeout(t *testing.T) {
 	}
 }
 
-func TestBytePlusMaterialWriteTransportFailureIsNotReplayed(t *testing.T) {
-	originalClient := httpClient
-	t.Cleanup(func() { httpClient = originalClient })
-	calls := 0
-	httpClient = &http.Client{Transport: bytePlusMaterialRoundTripperFunc(func(r *http.Request) (*http.Response, error) {
-		calls++
-		assert.Equal(t, "CreateAsset", r.URL.Query().Get("Action"))
-		return nil, io.EOF
-	})}
-	binding, adapterErr := (bytePlusDanceVideoMaterialAdapter{}).CreateAsset(context.Background(), bytePlusDanceTestChannel("https://ark.example.com"), videoMaterialAssetInput{
-		UpstreamGroupID: "group-upstream", Name: "reference", URL: "https://source.example.com/image.png", AssetType: "Image",
-	})
-	require.NotNil(t, adapterErr)
-	assert.Nil(t, binding)
-	assert.True(t, adapterErr.OutcomeUnknown)
-	assert.Equal(t, 1, calls)
+// TestBytePlusMaterialWriteNetworkDiagnostics 验证真实连接复用、断连诊断和原有创建语义。
+func TestBytePlusMaterialWriteNetworkDiagnostics(t *testing.T) {
+	for _, scenario := range []struct {
+		name       string
+		reuse      bool
+		disconnect bool
+	}{
+		{name: "fresh_connection_EOF", disconnect: true},
+		{name: "reused_connection_EOF", reuse: true, disconnect: true},
+		{name: "reused_connection_success", reuse: true},
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			logBuffer := captureVideoMaterialTestLogs(t)
+			var calls, callerTraceCalls atomic.Int32
+			wantCalls := int32(1)
+			if scenario.reuse {
+				wantCalls++
+			}
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				count := calls.Add(1)
+				assert.Equal(t, "CreateAsset", r.URL.Query().Get("Action"))
+				assert.Contains(t, r.Header.Get("Authorization"), "Credential=material-access/")
+				body, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				assert.JSONEq(t, `{"GroupId":"group-upstream","Name":"reference","URL":"https://source.example.com/image.png","AssetType":"Image","ProjectName":"production"}`, string(body))
+				if scenario.disconnect && count == wantCalls {
+					// 真实关闭连接且不发送响应，覆盖 EOF，而不是伪造 HTTP 502。
+					hijacker, ok := w.(http.Hijacker)
+					require.True(t, ok)
+					conn, _, err := hijacker.Hijack()
+					require.NoError(t, err)
+					require.NoError(t, conn.Close())
+					return
+				}
+				writeBytePlusMaterialResponse(t, w, http.StatusOK, `{"Result":{"Id":"asset-upstream"}}`)
+			}))
+			t.Cleanup(server.Close)
+			useBytePlusMaterialTestClient(t, server)
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			t.Cleanup(cancel)
+			ctx = context.WithValue(ctx, common.RequestIdKey, "material-network-diagnostics")
+			ctx = WithUnifiedVideoMaterialUpstreamLogging(ctx, "CreateAsset")
+			ctx = httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{
+				GotConn: func(httptrace.GotConnInfo) { callerTraceCalls.Add(1) },
+			})
+			adapter := bytePlusDanceVideoMaterialAdapter{}
+			channel := bytePlusDanceTestChannel(server.URL)
+			input := videoMaterialAssetInput{UpstreamGroupID: "group-upstream", Name: "reference", URL: "https://source.example.com/image.png", AssetType: "Image"}
+			if scenario.reuse {
+				binding, adapterErr := adapter.CreateAsset(ctx, channel, input)
+				require.Nil(t, adapterErr)
+				require.NotNil(t, binding)
+			}
+			binding, adapterErr := adapter.CreateAsset(ctx, channel, input)
+			if scenario.disconnect {
+				require.NotNil(t, adapterErr)
+				assert.ErrorIs(t, adapterErr.Cause, io.EOF)
+				assert.True(t, adapterErr.OutcomeUnknown)
+				assert.Nil(t, binding)
+			} else {
+				require.Nil(t, adapterErr)
+				require.NotNil(t, binding)
+				assert.Equal(t, "asset-upstream", binding.UpstreamAssetID)
+			}
+			assert.Equal(t, wantCalls, calls.Load(), "诊断不能重放素材创建")
+			assert.Equal(t, wantCalls, callerTraceCalls.Load(), "调用方已有的跟踪回调必须保留")
+			var responseLog string
+			for line := range strings.SplitSeq(logBuffer.String(), "\n") {
+				if strings.Contains(line, "material_upstream_response ") {
+					responseLog = line
+				}
+			}
+			assert.Contains(t, responseLog, "material-network-diagnostics")
+			assert.Contains(t, responseLog, fmt.Sprintf("attempt=%d ", wantCalls))
+			assert.Contains(t, responseLog, fmt.Sprintf("conn_reused=%t ", scenario.reuse))
+			assert.Contains(t, responseLog, "conn_acquisitions=1 ")
+			assert.Regexp(t, `deadline_remaining_ms=\d+`, responseLog)
+			if scenario.disconnect {
+				assert.Contains(t, responseLog, "status_code=0 ")
+				assert.Contains(t, responseLog, "first_response_byte_ms=-1 ")
+			} else {
+				assert.Contains(t, responseLog, "wrote_request=true ")
+				assert.Regexp(t, `first_response_byte_ms=\d+`, responseLog)
+			}
+			for _, secret := range []string{"video-key", "material-secret", "Credential=", "Authorization"} {
+				assert.NotContains(t, logBuffer.String(), secret)
+			}
+		})
+	}
 }
 
 func TestBytePlusVisualValidationUsesOfficialArkActions(t *testing.T) {

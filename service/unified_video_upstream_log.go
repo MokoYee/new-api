@@ -43,6 +43,7 @@ type unifiedVideoMaterialUpstreamCall struct {
 	channelName string
 	provider    string
 	startedAt   time.Time
+	httpTrace   *videoMaterialHTTPTrace
 }
 
 // WithUnifiedVideoMaterialUpstreamLogging 为统一素材请求启用上游阶段日志。
@@ -127,6 +128,9 @@ func (call unifiedVideoMaterialUpstreamCall) finish(ctx context.Context, statusC
 		call.stage, call.attemptText, time.Since(call.startedAt).Milliseconds(), call.channelID, call.channelName, call.provider,
 		call.method, call.target, statusCode, logger.FormatPayloadForLog(unifiedVideoUpstreamBodyPreview(body)),
 	)
+	if call.httpTrace != nil {
+		message += call.httpTrace.logFields()
+	}
 	if requestErr != nil {
 		message += fmt.Sprintf(" error=%q", requestErr.Error())
 	}

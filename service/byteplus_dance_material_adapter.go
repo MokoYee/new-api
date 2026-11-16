@@ -561,6 +561,10 @@ func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *mode
 		logCtx = withUnifiedVideoMaterialUpstreamStage(ctx, action)
 	}
 	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(logCtx, channel, a.Provider(), http.MethodPost, target.String(), RedactVideoVisualValidationPayload(action, body))
+	if action == "CreateAsset" {
+		// 仅为素材创建的 EOF/502 排障补充连接诊断，不改变其它 Action 的调用行为。
+		req = upstreamCall.traceRequest(req)
+	}
 	response, err := executeVideoMaterialRequest(client, req)
 	if err != nil {
 		upstreamCall.finish(logCtx, 0, nil, err)
