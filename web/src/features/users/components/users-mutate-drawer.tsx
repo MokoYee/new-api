@@ -504,39 +504,6 @@ export function UsersMutateDrawer({
 
                   <FormField
                     control={form.control}
-                    name='video_material_rpm'
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>{t('Material upload RPM')}</FormLabel>
-                        <FormControl>
-                          <Input
-                            type='number'
-                            min={0}
-                            max={MAX_VIDEO_MATERIAL_RPM}
-                            step={1}
-                            inputMode='numeric'
-                            value={field.value ?? 0}
-                            onBlur={field.onBlur}
-                            onChange={(event) => {
-                              const value = event.target.value
-                              field.onChange(value === '' ? 0 : Number(value))
-                            }}
-                            name={field.name}
-                            ref={field.ref}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {t(
-                            'Maximum CreateAsset requests per minute for this user. 0 means unlimited.'
-                          )}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-
-                  <FormField
-                    control={form.control}
                     name='remark'
                     render={({ field }) => (
                       <FormItem>
@@ -586,21 +553,118 @@ export function UsersMutateDrawer({
                       </FormItem>
                     )}
                   />
+
+                  <FormField
+                    control={form.control}
+                    name='video_material_rpm'
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>{t('Material upload RPM')}</FormLabel>
+                        <FormControl>
+                          <Input
+                            type='number'
+                            min={0}
+                            max={MAX_VIDEO_MATERIAL_RPM}
+                            step={1}
+                            inputMode='numeric'
+                            value={field.value ?? 0}
+                            onBlur={field.onBlur}
+                            onChange={(event) => {
+                              const value = event.target.value
+                              field.onChange(value === '' ? 0 : Number(value))
+                            }}
+                            name={field.name}
+                            ref={field.ref}
+                          />
+                        </FormControl>
+                        <FormDescription>
+                          {t(
+                            'Maximum CreateAsset requests per minute for this user. 0 means unlimited.'
+                          )}
+                        </FormDescription>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
                 </SideDrawerSection>
               )}
 
-              {isUpdate && selectedRole === ROLE.USER && (
+              {isUpdate && (
                 <SideDrawerSection>
                   <h3 className='text-sm font-medium'>
                     {t('Extended Permissions')}
                   </h3>
+                  {selectedRole === ROLE.USER && (
+                    <div className='space-y-2'>
+                      <h4 className='text-sm font-medium'>
+                        {t('Usage Statistics')}
+                      </h4>
+                      <FormField
+                        control={form.control}
+                        name='analytics_scope'
+                        render={({ field }) => (
+                          <FormItem className='flex items-start gap-3'>
+                            <FormControl>
+                              <Checkbox
+                                checked={Boolean(field.value)}
+                                onCheckedChange={(checked) =>
+                                  field.onChange(checked === true)
+                                }
+                              />
+                            </FormControl>
+                            <div className='min-w-0 space-y-1'>
+                              <FormLabel>
+                                {t("View all users' usage statistics")}
+                              </FormLabel>
+                              <FormDescription>
+                                {t(
+                                  "View and export all users' usage statistics. This does not grant access to user management or other users' usage logs."
+                                )}
+                              </FormDescription>
+                              <FormMessage />
+                            </div>
+                          </FormItem>
+                        )}
+                      />
+                      <h4 className='pt-2 text-sm font-medium'>
+                        {t('Model Square')}
+                      </h4>
+                      <FormField
+                        control={form.control}
+                        name='model_square_access'
+                        render={({ field }) => (
+                          <FormItem className='flex items-start gap-3'>
+                            <FormControl>
+                              <Checkbox
+                                checked={Boolean(field.value)}
+                                onCheckedChange={(checked) =>
+                                  field.onChange(checked === true)
+                                }
+                              />
+                            </FormControl>
+                            <div className='min-w-0 space-y-1'>
+                              <FormLabel>
+                                {t('Access the model square')}
+                              </FormLabel>
+                              <FormDescription>
+                                {t(
+                                  'Allow access to model pricing, capabilities, and performance data when the model square requires sign-in. This does not grant model management permissions.'
+                                )}
+                              </FormDescription>
+                              <FormMessage />
+                            </div>
+                          </FormItem>
+                        )}
+                      />
+                    </div>
+                  )}
                   <div className='space-y-2'>
                     <h4 className='text-sm font-medium'>
-                      {t('Usage Statistics')}
+                      {t('API Billing Information')}
                     </h4>
                     <FormField
                       control={form.control}
-                      name='analytics_scope'
+                      name='api_billing_enabled'
                       render={({ field }) => (
                         <FormItem className='flex items-start gap-3'>
                           <FormControl>
@@ -613,41 +677,11 @@ export function UsersMutateDrawer({
                           </FormControl>
                           <div className='min-w-0 space-y-1'>
                             <FormLabel>
-                              {t("View all users' usage statistics")}
+                              {t('Authorize API billing information')}
                             </FormLabel>
                             <FormDescription>
                               {t(
-                                "View and export all users' usage statistics. This does not grant access to user management or other users' usage logs."
-                              )}
-                            </FormDescription>
-                            <FormMessage />
-                          </div>
-                        </FormItem>
-                      )}
-                    />
-                    <h4 className='pt-2 text-sm font-medium'>
-                      {t('Model Square')}
-                    </h4>
-                    <FormField
-                      control={form.control}
-                      name='model_square_access'
-                      render={({ field }) => (
-                        <FormItem className='flex items-start gap-3'>
-                          <FormControl>
-                            <Checkbox
-                              checked={Boolean(field.value)}
-                              onCheckedChange={(checked) =>
-                                field.onChange(checked === true)
-                              }
-                            />
-                          </FormControl>
-                          <div className='min-w-0 space-y-1'>
-                            <FormLabel>
-                              {t('Access the model square')}
-                            </FormLabel>
-                            <FormDescription>
-                              {t(
-                                'Allow access to model pricing, capabilities, and performance data when the model square requires sign-in. This does not grant model management permissions.'
+                                'Include effective model prices and final video task charges in API responses for this user.'
                               )}
                             </FormDescription>
                             <FormMessage />
@@ -778,40 +812,6 @@ export function UsersMutateDrawer({
                       </div>
                     ))}
                   </div>
-                </SideDrawerSection>
-              )}
-              {isUpdate && (
-                <SideDrawerSection>
-                  <h3 className='text-sm font-medium'>
-                    {t('API Billing Information')}
-                  </h3>
-                  <FormField
-                    control={form.control}
-                    name='api_billing_enabled'
-                    render={({ field }) => (
-                      <FormItem className='flex items-start gap-3'>
-                        <FormControl>
-                          <Checkbox
-                            checked={Boolean(field.value)}
-                            onCheckedChange={(checked) =>
-                              field.onChange(checked === true)
-                            }
-                          />
-                        </FormControl>
-                        <div className='min-w-0 space-y-1'>
-                          <FormLabel>
-                            {t('Authorize API billing information')}
-                          </FormLabel>
-                          <FormDescription>
-                            {t(
-                              'Include effective model prices and final video task charges in API responses for this user.'
-                            )}
-                          </FormDescription>
-                          <FormMessage />
-                        </div>
-                      </FormItem>
-                    )}
-                  />
                 </SideDrawerSection>
               )}
             </form>

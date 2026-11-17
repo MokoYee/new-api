@@ -17,7 +17,13 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -110,6 +116,48 @@ afterEach(() => {
   vi.restoreAllMocks()
   useAuthStore.getState().auth.reset()
 })
+
+it.each([1, 10])(
+  'groups material upload RPM below the disable switch and preserves saving for role %s',
+  async (role) => {
+    const put = vi
+      .spyOn(api, 'put')
+      .mockResolvedValue({ data: { success: true } })
+    renderPermissions(100, undefined, {
+      ...target,
+      role,
+      video_material_disabled: true,
+      video_material_rpm: 12,
+    })
+    await screen.findByDisplayValue('Managed admin')
+
+    const section = screen
+      .getByRole('heading', { name: 'Material Library' })
+      .closest('section')
+    if (!section) throw new Error('Material library section is missing')
+    const materialControls = within(section)
+    const toggle = materialControls.getByRole('switch', {
+      name: 'Disable material library',
+    })
+    const rpm = materialControls.getByRole('spinbutton', {
+      name: 'Material upload RPM',
+    })
+    expect(rpm).toHaveValue(12)
+    expect(
+      toggle.compareDocumentPosition(rpm) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).not.toBe(0)
+    await userEvent.clear(rpm)
+    await userEvent.type(rpm, '25')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() =>
+      expect(put).toHaveBeenCalledWith(
+        '/api/user/',
+        expect.objectContaining({ id: 2, video_material_rpm: 25 })
+      )
+    )
+    expect(put.mock.calls[0][1]).not.toHaveProperty('video_material_disabled')
+  }
+)
 
 it.each([undefined, true])(
   'saves the independent material library restriction (previous=%s)',
@@ -282,14 +330,14 @@ it.each([false, true])(
   }
 )
 
-// 计费授权放在抽屉末尾，并覆盖超管编辑管理员的授权与撤销。
+// 计费授权归入扩展权限，同时保留超管编辑管理员的授权与撤销。
 it.each([
   { viewerRole: 10, targetRole: 1, enabled: undefined },
   { viewerRole: 10, targetRole: 1, enabled: true },
   { viewerRole: 100, targetRole: 10, enabled: undefined },
   { viewerRole: 100, targetRole: 10, enabled: true },
 ])(
-  'saves the final API billing option for role $targetRole (previous=$enabled)',
+  'groups API billing under extended permissions and saves it for role $targetRole (previous=$enabled)',
   async ({ viewerRole, targetRole, enabled }) => {
     const put = vi
       .spyOn(api, 'put')
@@ -306,10 +354,20 @@ it.each([
     await waitFor(() =>
       expect(toggle).toHaveAttribute('aria-checked', String(!!enabled))
     )
-    expect(screen.getAllByRole('heading').at(-1)).toHaveTextContent(
-      'API Billing Information'
+    const section = screen
+      .getByRole('heading', { name: 'Extended Permissions' })
+      .closest('section')
+    if (!section) throw new Error('Extended permissions section is missing')
+    expect(section).toContainElement(toggle)
+    expect(
+      within(section)
+        .getAllByRole('heading', { level: 4 })
+        .map((heading) => heading.textContent)
+    ).toEqual(
+      targetRole === 1
+        ? ['Usage Statistics', 'Model Square', 'API Billing Information']
+        : ['API Billing Information']
     )
-    expect(screen.getAllByRole('checkbox').at(-1)).toBe(toggle)
     await userEvent.click(toggle)
     await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() =>
