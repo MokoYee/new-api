@@ -595,31 +595,36 @@ func (a *Adaptor) ConvertImageRequest(c *gin.Context, info *relaycommon.RelayInf
 				_ = file.Close()
 			}
 
-			// Handle mask file if present
-			if maskFiles, exists := mf.File["mask"]; exists && len(maskFiles) > 0 {
-				maskFile, err := maskFiles[0].Open()
-				if err != nil {
-					return nil, errors.New("failed to open mask file")
+			// 标注图层与遮罩都需要保留文件内容，普通表单字段转发不会包含这些文件。
+			for _, name := range []string{"mask", "markup"} {
+				files := mf.File[name]
+				if len(files) == 0 {
+					continue
 				}
-				// 复制完立即关闭，避免在循环内使用 defer 占用资源
+				file, err := files[0].Open()
+				if err != nil {
+					return nil, fmt.Errorf("failed to open %s file: %w", name, err)
+				}
 
-				// Determine MIME type for mask file
-				mimeType := detectImageMimeType(maskFiles[0].Filename)
-
-				// Create a form file with the appropriate content type
 				h := make(textproto.MIMEHeader)
-				h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="mask"; filename="%s"`, maskFiles[0].Filename))
-				h.Set("Content-Type", mimeType)
+				h.Set("Content-Disposition", fmt.Sprintf(`form-data; name="%s"; filename="%s"`, name, files[0].Filename))
+				h.Set("Content-Type", detectImageMimeType(files[0].Filename))
 
-				maskPart, err := writer.CreatePart(h)
+				part, err := writer.CreatePart(h)
 				if err != nil {
-					return nil, errors.New("create form file failed for mask")
+					_ = file.Close()
+					return nil, fmt.Errorf("create form file failed for %s: %w", name, err)
 				}
 
-				if _, err := io.Copy(maskPart, maskFile); err != nil {
-					return nil, errors.New("copy mask file failed")
+				// 复制失败时也必须关闭文件，避免磁盘暂存的上传文件泄漏句柄。
+				_, copyErr := io.Copy(part, file)
+				closeErr := file.Close()
+				if copyErr != nil {
+					return nil, fmt.Errorf("copy %s file failed: %w", name, copyErr)
 				}
-				_ = maskFile.Close()
+				if closeErr != nil {
+					return nil, fmt.Errorf("close %s file failed: %w", name, closeErr)
+				}
 			}
 		} else {
 			return nil, errors.New("no multipart form data found")

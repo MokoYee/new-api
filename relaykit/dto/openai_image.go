@@ -51,8 +51,14 @@ type ImageRequest struct {
 	Images                           json.RawMessage                   `json:"images,omitempty"`
 	Mask                             json.RawMessage                   `json:"mask,omitempty"`
 	InputFidelity                    json.RawMessage                   `json:"input_fidelity,omitempty"`
-	Watermark                        *bool                             `json:"watermark,omitempty"`
-	LayerDecomposition               *bool                             `json:"layer_decomposition,omitempty"`
+	// WARNING：新增参数必须显式声明，否则落入 Extra 后会在转发序列化时丢失；保留原始 JSON 也能保留显式零值。
+	Complexity         json.RawMessage `json:"complexity,omitempty"`
+	Markup             json.RawMessage `json:"markup,omitempty"`
+	Svg                json.RawMessage `json:"svg,omitempty"`
+	FrameCount         json.RawMessage `json:"frame_count,omitempty"`
+	FrameDurationMs    json.RawMessage `json:"frame_duration_ms,omitempty"`
+	Watermark          *bool           `json:"watermark,omitempty"`
+	LayerDecomposition *bool           `json:"layer_decomposition,omitempty"`
 	// zhipu 4v
 	WatermarkEnabled json.RawMessage `json:"watermark_enabled,omitempty"`
 	UserId           json.RawMessage `json:"user_id,omitempty"`
