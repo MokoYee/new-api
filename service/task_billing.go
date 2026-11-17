@@ -281,9 +281,15 @@ func attachTaskRefundStatsAdjustment(other *model.LogOther, adjustment taskRefun
 	}
 }
 
+// taskNeedsBillingSettlement 覆盖 Ark 与按实际时长计费的视频任务，不依赖供应商名称。
+func taskNeedsBillingSettlement(task *model.Task) bool {
+	return task.PrivateData.VolcArkContext != nil ||
+		(task.PrivateData.BillingContext != nil && task.PrivateData.BillingContext.BillingUsageType == relaycommon.TaskBillingUsageTypeVideoDuration)
+}
+
 // persistTaskBillingSettlement 仅发布已经确认的结算；失败时不创建最终金额凭据。
 func persistTaskBillingSettlement(ctx context.Context, task *model.Task) bool {
-	if task.PrivateData.VolcArkContext == nil || (task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure) {
+	if !taskNeedsBillingSettlement(task) || (task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure) {
 		if err := task.UpdateQuota(); err != nil {
 			logger.LogError(ctx, fmt.Sprintf("回写任务额度失败 task %s: %v", task.TaskID, err))
 			return false
@@ -307,7 +313,7 @@ func persistTaskBillingSettlement(ctx context.Context, task *model.Task) bool {
 func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool {
 	quota := task.Quota
 	if quota == 0 {
-		if task.PrivateData.VolcArkContext != nil && !persistTaskBillingSettlement(ctx, task) {
+		if taskNeedsBillingSettlement(task) && !persistTaskBillingSettlement(ctx, task) {
 			return false
 		}
 		if err := model.UpsertSeedanceTaskLog(task); err != nil {
@@ -349,7 +355,7 @@ func RefundTaskQuota(ctx context.Context, task *model.Task, reason string) bool 
 	// 5. 资金退款完成后再清除持久化标记。
 	// 回写失败必须显式告警，避免漏掉潜在的重复退款风险。
 	task.Quota = 0
-	if !persistTaskBillingSettlement(ctx, task) && task.PrivateData.VolcArkContext != nil {
+	if !persistTaskBillingSettlement(ctx, task) && taskNeedsBillingSettlement(task) {
 		return false
 	}
 	if err := model.UpsertSeedanceTaskLog(task); err != nil {
@@ -376,7 +382,7 @@ func recalculateTaskQuota(ctx context.Context, task *model.Task, actualQuota int
 	quotaDelta := actualQuota - preConsumedQuota
 
 	if quotaDelta == 0 {
-		if task.PrivateData.VolcArkContext != nil && !persistTaskBillingSettlement(ctx, task) {
+		if taskNeedsBillingSettlement(task) && !persistTaskBillingSettlement(ctx, task) {
 			return
 		}
 		if err := model.UpsertSeedanceTaskLogSettlement(task, matchedTier); err != nil {
@@ -514,7 +520,7 @@ func RecalculateTaskQuotaByTokens(ctx context.Context, task *model.Task, billing
 	}
 	if modelRatio <= 0 || finalGroupRatio <= 0 {
 		// 旧计费策略保留零扣费时，也要确认结算，避免授权查询永久等待。
-		if task.PrivateData.VolcArkContext != nil && task.Quota == 0 {
+		if taskNeedsBillingSettlement(task) && task.Quota == 0 {
 			persistTaskBillingSettlement(ctx, task)
 		}
 		return

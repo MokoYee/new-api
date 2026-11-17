@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"regexp"
 	"strconv"
@@ -685,14 +686,17 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *t
 		}
 		if relayconstant.IsVolcArkVideoTaskDetailPath(c.Request.URL.Path) {
 			response := TaskModel2VolcArkVideoTask(originTask)
-			applyAuthorizedVolcArkBilling(c, originTask, response)
+			response.APITaskBilling = authorizedVideoTaskBilling(c, originTask)
 			respBody, err = common.Marshal(response)
 			if err != nil {
 				taskResp = service.TaskErrorWrapper(err, "marshal_response_failed", http.StatusInternalServerError)
 			}
 			return
 		}
-		respBody, err = common.Marshal(TaskModel2VideoGenerationTask(originTask))
+		response := TaskModel2VideoGenerationTask(originTask)
+		response.APITaskBilling = authorizedVideoTaskBilling(c, originTask)
+		applySettledVideoDurationUsage(c, originTask, response)
+		respBody, err = common.Marshal(response)
 		if err != nil {
 			taskResp = service.TaskErrorWrapper(err, "marshal_response_failed", http.StatusInternalServerError)
 		}
@@ -958,6 +962,37 @@ func TaskModel2LegacyVideoGenerationTask(task *model.Task) *dto.LegacyVideoGener
 	return response
 }
 
+// applySettledVideoDurationUsage 仅为授权且已结算的按秒任务补充实际用量。
+// WARNING: 只解析本地上游快照，不请求上游，也不以请求时长冒充实际用量。
+func applySettledVideoDurationUsage(c *gin.Context, task *model.Task, response *taskdto.VideoGenerationTaskResponse) {
+	if response.APITaskBilling == nil || task.Status != model.TaskStatusSuccess || task.PrivateData.BillingContext == nil ||
+		task.PrivateData.BillingContext.BillingUsageType != relaycommon.TaskBillingUsageTypeVideoDuration {
+		return
+	}
+	parser, ok := GetTaskAdaptor(task.Platform).(interface {
+		ParseTaskResultForTask([]byte, *model.Task) (*relaycommon.TaskInfo, error)
+	})
+	if !ok {
+		return
+	}
+	usage, err := parser.ParseTaskResultForTask(task.Data, task)
+	if err != nil {
+		logger.LogWarn(c, fmt.Sprintf("解析任务 %s 的已结算用量失败: %v", task.TaskID, err))
+		return
+	}
+	if usage == nil || usage.Status != model.TaskStatusSuccess || usage.BillingDuration <= 0 || math.IsNaN(usage.BillingDuration) ||
+		math.IsInf(usage.BillingDuration, 0) || usage.BillingDuration > relaycommon.MaxTaskDurationSeconds || strings.TrimSpace(usage.BillingResolution) == "" {
+		return
+	}
+	if response.Usage == nil {
+		response.Usage = &taskdto.VideoGenerationTaskUsage{}
+	}
+	response.Usage.Seconds = &usage.BillingDuration
+	response.Usage.Resolution = usage.BillingResolution
+	response.Usage.InputVideoSeconds = usage.BillingInputVideoDuration
+	response.Usage.OutputVideoSeconds = usage.BillingOutputVideoDuration
+}
+
 // TaskModel2VideoGenerationTask 将内部任务转换为统一视频任务公开契约。
 func TaskModel2VideoGenerationTask(task *model.Task) *taskdto.VideoGenerationTaskResponse {
 	createdAt := task.CreatedAt
@@ -1008,8 +1043,10 @@ func TaskModel2VideoGenerationTask(task *model.Task) *taskdto.VideoGenerationTas
 		completionTokens, totalTokens := relaycommon.ExtractTaskUsageTokens(task.Data)
 		if completionTokens > 0 || totalTokens > 0 {
 			response.Usage = &taskdto.VideoGenerationTaskUsage{
-				CompletionTokens: completionTokens,
-				TotalTokens:      totalTokens,
+				VideoGenerationTaskTokenUsage: &taskdto.VideoGenerationTaskTokenUsage{
+					CompletionTokens: completionTokens,
+					TotalTokens:      totalTokens,
+				},
 			}
 		}
 	}

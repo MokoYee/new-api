@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 
@@ -11,8 +12,10 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	apidto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
@@ -21,6 +24,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
+)
+
+// 真实配置用于约束价格展开与最终扣费采用相同的分辨率及美元单价。
+const (
+	wan3APIBillingExpression      = `param("resolution") == "480p" ? tier("480p", fixed(param("duration") * 0.04411764705882353)) : param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.08823529411764706)) : tier("1080p", fixed(param("duration") * 0.17647058823529413))`
+	wan3PrimeAPIBillingExpression = `param("resolution") == "480p" ? tier("480p", fixed(param("duration") * 0.0661764705882353)) : param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.1323529411764706)) : tier("1080p", fixed(param("duration") * 0.2647058823529412))`
 )
 
 // 权限测试同时覆盖管理员授权、即时撤销以及用户偏好写入不能自行提权。
@@ -80,6 +89,53 @@ func TestAPIBillingModelsPreserveUnauthorizedResponse(t *testing.T) {
 	user.SetSetting(dto.UserSetting{})
 	require.NoError(t, db.Model(&user).Update("setting", user.Setting).Error)
 	assert.JSONEq(t, original.Body.String(), query(constant.ChannelTypeOpenAI).Body.String())
+}
+
+// 模型列表必须完整提供两种 Wan 定价的三档折后秒价。
+func TestAPIBillingWanModelsListResolutionPrices(t *testing.T) {
+	db := setupModelListControllerTestDB(t)
+	withSelfUseModeDisabled(t)
+	configurePricingControllerSettings(t, `{"default":"默认"}`, `{"default":0.65}`, `{}`, `[]`, nil)
+	withTieredBillingConfig(t,
+		map[string]string{"wan3.0-video": "tiered_expr", "wan3.0-video-prime": "tiered_expr"},
+		map[string]string{"wan3.0-video": wan3APIBillingExpression, "wan3.0-video-prime": wan3PrimeAPIBillingExpression})
+	user := model.User{Username: "wan-pricing-user", Group: "default", Status: common.UserStatusEnabled}
+	user.SetSetting(dto.UserSetting{APIBillingEnabled: true})
+	require.NoError(t, db.Create(&user).Error)
+	require.NoError(t, db.Create(&model.Channel{Id: 42, Name: "wan", Type: constant.ChannelTypeAli, Status: common.ChannelStatusEnabled, Models: "wan3.0-video,wan3.0-video-prime", Group: "default"}).Error)
+	require.NoError(t, db.Create(&[]model.Ability{
+		{Group: "default", Model: "wan3.0-video", ChannelId: 42, Enabled: true},
+		{Group: "default", Model: "wan3.0-video-prime", ChannelId: 42, Enabled: true},
+	}).Error)
+	recorder := httptest.NewRecorder()
+	ctx, _ := gin.CreateTestContext(recorder)
+	ctx.Request = httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	ctx.Set("id", user.Id)
+	ListModels(ctx, constant.ChannelTypeOpenAI)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	models := gjson.GetBytes(recorder.Body.Bytes(), "data").Array()
+	require.Len(t, models, 2)
+	for _, entry := range models {
+		require.Equal(t, "available", entry.Get("pricing_status").String())
+		assert.Equal(t, "per_second", entry.Get("pricing_policy_name").String())
+		variants := entry.Get("pricing_variants").Array()
+		require.Len(t, variants, 3)
+		rates := map[string]float64{"480p": 0.04411764705882353, "720p": 0.08823529411764706, "1080p": 0.17647058823529413}
+		if entry.Get("id").String() == "wan3.0-video-prime" {
+			rates = map[string]float64{"480p": 0.0661764705882353, "720p": 0.1323529411764706, "1080p": 0.2647058823529412}
+		}
+		for _, variant := range variants {
+			resolution := variant.Get("resolution").String()
+			require.Contains(t, rates, resolution)
+			assert.Equal(t, resolution+"_no_ref", variant.Get("key").String())
+			assert.Equal(t, "seconds", variant.Get("usage_field").String())
+			assert.Equal(t, "second", variant.Get("unit").String())
+			assert.InDelta(t, rates[resolution]*0.65, variant.Get("effective_price").Float(), 1e-12)
+			delete(rates, resolution)
+		}
+		assert.Empty(t, rates)
+	}
+	assert.NotContains(t, recorder.Body.String(), "param(")
 }
 
 // 静态展开必须覆盖真实折扣、按秒/百万 Token 单位、零价及条件回退。
@@ -168,6 +224,35 @@ func TestAPIBillingPricesRespectUnitsAndConditions(t *testing.T) {
 			want:       map[string]float64{"720p_no_ref": 0.072, "1080p_no_ref": 0.108}, unit: "second",
 		},
 		{
+			// 原生计费会把分辨率转为小写，插件元数据的大写枚举不能改变实际命中档位。
+			name:       "wan3 native with uppercase metadata",
+			expression: wan3APIBillingExpression,
+			schema:     map[string]jsplugin.UsageFieldSchema{"seconds": {Unit: "second"}, "resolution": {Enum: []string{"480P", "720P", "1080P"}}},
+			want:       map[string]float64{"480p_no_ref": 0.04411764705882353 * 0.6, "720p_no_ref": 0.08823529411764706 * 0.6, "1080p_no_ref": 0.17647058823529413 * 0.6},
+			unit:       "second", usageField: "seconds",
+		},
+		{
+			name:       "wan3 prime native with uppercase metadata",
+			expression: wan3PrimeAPIBillingExpression,
+			schema:     map[string]jsplugin.UsageFieldSchema{"seconds": {Unit: "second"}, "resolution": {Enum: []string{"480P", "720P", "1080P"}}},
+			want:       map[string]float64{"480p_no_ref": 0.0661764705882353 * 0.6, "720p_no_ref": 0.1323529411764706 * 0.6, "1080p_no_ref": 0.2647058823529412 * 0.6},
+			unit:       "second", usageField: "seconds",
+		},
+		{
+			// 插件用量字符串仍按声明值精确比较，不能一并改成忽略大小写。
+			name:       "plugin uppercase resolution remains case sensitive",
+			expression: `u("resolution") == "480p" ? tier("lower", u("seconds") * 10) : tier("upper", u("seconds") * 0.2)`,
+			schema:     map[string]jsplugin.UsageFieldSchema{"seconds": {Unit: "second"}, "resolution": {Enum: []string{"480P"}}},
+			want:       map[string]float64{"480P_no_ref": 0.12}, unit: "second", usageField: "seconds",
+		},
+		{
+			// 非按秒视频的原生请求参数同样不能被本次 Wan 修复改变语义。
+			name:       "other native resolution remains case sensitive",
+			expression: `param("resolution") == "480P" ? tier("upper", c * 0.2) : tier("lower", c * 10)`,
+			schema:     map[string]jsplugin.UsageFieldSchema{"resolution": {Enum: []string{"480P"}}},
+			want:       map[string]float64{"480P_no_ref": 0.12}, unit: "million_tokens", usageField: "output_tokens",
+		},
+		{
 			name:       "native token reference matrix",
 			expression: `param("resolution") == "720p" ? (param("input_has_video") == true ? tier("ref720", c * 6) : tier("plain720", c * 10)) : (param("input_has_video") == true ? tier("ref1080", c * 9) : tier("plain1080", c * 15))`,
 			schema:     map[string]jsplugin.UsageFieldSchema{"resolution": {Enum: []string{"720p", "1080p"}}},
@@ -195,6 +280,8 @@ func TestAPIBillingPricesRespectUnitsAndConditions(t *testing.T) {
 	}
 	for _, tc := range matrices {
 		t.Run(tc.name, func(t *testing.T) {
+			originalSchema, err := common.Marshal(tc.schema)
+			require.NoError(t, err)
 			result := service.BuildAPIModelPricing(model.Pricing{ModelName: "video-contract", EnableGroup: []string{"discount"}, BillingMode: "tiered_expr", BillingExpr: tc.expression, BillingUsageSchema: tc.schema}, "vip", []string{"discount"})
 			require.Equal(t, "available", result.Status)
 			require.Len(t, result.PricingVariants, len(tc.want))
@@ -220,6 +307,9 @@ func TestAPIBillingPricesRespectUnitsAndConditions(t *testing.T) {
 			assert.NotContains(t, string(body), "expression")
 			assert.NotContains(t, string(body), "param(")
 			assert.NotContains(t, string(body), "official_price")
+			actualSchema, err := common.Marshal(tc.schema)
+			require.NoError(t, err)
+			assert.JSONEq(t, string(originalSchema), string(actualSchema))
 		})
 	}
 	// 旧倍率模式的音频输出单价必须包含音频输入倍率，不能少乘一次倍率。
@@ -318,4 +408,111 @@ func TestAPIBillingArkQueryOnlyIncludesConfirmedCharges(t *testing.T) {
 	revoked, taskErr := query(77)
 	require.Nil(t, taskErr)
 	assert.False(t, gjson.GetBytes(revoked.Body.Bytes(), "quota").Exists())
+}
+
+// Wan 查询复用冻结价格和结算凭据；请求的预估秒数不能冒充上游最终用量。
+func TestAPIBillingWanQueryUsesSettledDurationCharges(t *testing.T) {
+	for _, unchanged := range []bool{true, false} {
+		t.Run(map[bool]string{true: "exact reservation", false: "refund difference"}[unchanged], func(t *testing.T) {
+			db := setupModelListControllerTestDB(t)
+			require.NoError(t, db.AutoMigrate(&model.Task{}, &model.Token{}, &model.Log{}, &model.SeedanceTaskLog{}))
+			user := model.User{Username: "wan-billing-user", Group: "default", Status: common.UserStatusEnabled, Quota: 1000000}
+			require.NoError(t, db.Create(&user).Error)
+			require.NoError(t, db.Create(&model.Token{Id: 77, UserId: user.Id, Key: "wan-test-token", Status: common.TokenStatusEnabled, RemainQuota: 1000000}).Error)
+			actualQuota := common.QuotaRound(11.5 * 0.08823529411764706 * 0.65 * common.QuotaPerUnit)
+			reservation := actualQuota
+			if !unchanged {
+				reservation += 1000
+			}
+			inputHasVideo := true
+			task := model.Task{
+				TaskID: "wan-billing-contract", UserId: user.Id, Status: model.TaskStatusSuccess, Quota: reservation,
+				Platform: constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeAli)), Properties: model.Properties{OriginModelName: "wan3.0-video"},
+				Data: []byte(`{"output":{"task_status":"SUCCEEDED","video_url":"https://example.com/wan.mp4"},"usage":{"duration":11.5,"sr":720,"input_video_duration":3.5,"output_video_duration":8}}`),
+				PrivateData: model.TaskPrivateData{TokenId: 77, ResultURL: "https://example.com/wan.mp4", BillingContext: &model.TaskBillingContext{
+					BillingUsageType: relaycommon.TaskBillingUsageTypeVideoDuration, Resolution: "1080p", Duration: 30, InputHasVideo: &inputHasVideo,
+					TieredBillingSnapshot: &billingexpr.BillingSnapshot{BillingMode: "tiered_expr", ExprString: wan3APIBillingExpression, ExprVersion: 1, GroupRatio: 0.65, QuotaPerUnit: common.QuotaPerUnit},
+				}},
+			}
+			require.NoError(t, db.Create(&task).Error)
+			// 之后修改运营分组折扣也不能改变已创建任务的冻结结算价格。
+			oldRatios := ratio_setting.GroupRatio2JSONString()
+			t.Cleanup(func() { require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(oldRatios)) })
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":0.1}`))
+			query := func(tokenID int) (*httptest.ResponseRecorder, *apidto.TaskError) {
+				recorder := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(recorder)
+				ctx.Request = httptest.NewRequest(http.MethodGet, "/api/v3/contents/generations/tasks/"+task.TaskID, nil)
+				ctx.Params = gin.Params{{Key: "task_id", Value: task.TaskID}}
+				ctx.Set("id", user.Id)
+				ctx.Set("token_id", tokenID)
+				return recorder, relay.RelayTaskFetch(ctx, relayconstant.RelayModeVideoFetchByID)
+			}
+			original, taskErr := query(77)
+			require.Nil(t, taskErr)
+			assert.False(t, gjson.GetBytes(original.Body.Bytes(), "quota").Exists())
+			assert.True(t, gjson.GetBytes(original.Body.Bytes(), "usage").Type == gjson.Null)
+			user.SetSetting(dto.UserSetting{APIBillingEnabled: true})
+			require.NoError(t, db.Model(&user).Update("setting", user.Setting).Error)
+			historical, taskErr := query(77)
+			require.Nil(t, taskErr)
+			assert.JSONEq(t, original.Body.String(), historical.Body.String())
+			service.RecalculateTaskQuotaByVideoUsage(context.Background(), &task, &relaycommon.TaskInfo{BillingResolution: "720p"})
+			missingUsage, taskErr := query(77)
+			require.Nil(t, taskErr)
+			assert.JSONEq(t, original.Body.String(), missingUsage.Body.String())
+			service.RecalculateTaskQuotaByVideoUsage(context.Background(), &task, &relaycommon.TaskInfo{BillingDuration: 11.5, BillingResolution: "720p"})
+			completed, taskErr := query(77)
+			require.Nil(t, taskErr)
+			require.True(t, gjson.GetBytes(completed.Body.Bytes(), "quota").Exists())
+			assert.Equal(t, int64(actualQuota), gjson.GetBytes(completed.Body.Bytes(), "quota").Int())
+			assert.InDelta(t, float64(actualQuota)/common.QuotaPerUnit, gjson.GetBytes(completed.Body.Bytes(), "cost_usd").Float(), 1e-12)
+			assert.Equal(t, common.QuotaPerUnit, gjson.GetBytes(completed.Body.Bytes(), "quota_per_unit").Float())
+			assert.Equal(t, 11.5, gjson.GetBytes(completed.Body.Bytes(), "usage.seconds").Float())
+			assert.Equal(t, "720p", gjson.GetBytes(completed.Body.Bytes(), "usage.resolution").String())
+			assert.Equal(t, 3.5, gjson.GetBytes(completed.Body.Bytes(), "usage.input_video_seconds").Float())
+			assert.Equal(t, float64(8), gjson.GetBytes(completed.Body.Bytes(), "usage.output_video_seconds").Float())
+			assert.False(t, gjson.GetBytes(completed.Body.Bytes(), "usage.total_tokens").Exists())
+			assert.Equal(t, "private, no-store", completed.Header().Get("Cache-Control"))
+			var persisted model.Task
+			require.NoError(t, db.First(&persisted, task.ID).Error)
+			require.NotNil(t, persisted.PrivateData.BillingContext)
+			assert.Equal(t, 30, persisted.PrivateData.BillingContext.Duration)
+			assert.Equal(t, "1080p", persisted.PrivateData.BillingContext.Resolution)
+			require.NotNil(t, persisted.PrivateData.BillingContext.TieredBillingSnapshot)
+			assert.Equal(t, 0.65, persisted.PrivateData.BillingContext.TieredBillingSnapshot.GroupRatio)
+			user.SetSetting(dto.UserSetting{})
+			require.NoError(t, db.Model(&user).Update("setting", user.Setting).Error)
+			unauthorized, taskErr := query(77)
+			require.Nil(t, taskErr)
+			assert.JSONEq(t, original.Body.String(), unauthorized.Body.String())
+			user.SetSetting(dto.UserSetting{APIBillingEnabled: true})
+			require.NoError(t, db.Model(&user).Update("setting", user.Setting).Error)
+			// 错 Token 继续拒绝，不能因为授权金额查询扩大任务可见范围。
+			_, taskErr = query(78)
+			require.NotNil(t, taskErr)
+			// 退款前不能暴露旧结算金额；实际退款完成后明确返回零费用。
+			task.Status = model.TaskStatusFailure
+			require.NoError(t, db.Model(&task).Update("status", task.Status).Error)
+			failed, taskErr := query(77)
+			require.Nil(t, taskErr)
+			assert.False(t, gjson.GetBytes(failed.Body.Bytes(), "quota").Exists())
+			require.True(t, service.RefundTaskQuota(context.Background(), &task, "failed"))
+			refunded, taskErr := query(77)
+			require.Nil(t, taskErr)
+			require.True(t, gjson.GetBytes(refunded.Body.Bytes(), "quota").Exists())
+			assert.Zero(t, gjson.GetBytes(refunded.Body.Bytes(), "quota").Int())
+			assert.Zero(t, gjson.GetBytes(refunded.Body.Bytes(), "cost_usd").Float())
+			// 零额度退款重试仍能幂等发布凭据，不再次改变资金。
+			require.True(t, service.RefundTaskQuota(context.Background(), &task, "already refunded"))
+			refundedAgain, taskErr := query(77)
+			require.Nil(t, taskErr)
+			assert.JSONEq(t, refunded.Body.String(), refundedAgain.Body.String())
+			user.SetSetting(dto.UserSetting{})
+			require.NoError(t, db.Model(&user).Update("setting", user.Setting).Error)
+			revoked, taskErr := query(77)
+			require.Nil(t, taskErr)
+			assert.False(t, gjson.GetBytes(revoked.Body.Bytes(), "quota").Exists())
+		})
+	}
 }

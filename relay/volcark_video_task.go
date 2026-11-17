@@ -281,33 +281,31 @@ func volcArkTaskDataPaths(field string) []string {
 	}
 }
 
-// applyAuthorizedVolcArkBilling 只对已授权查询发布最终金额，不影响回调或其他协议。
+// authorizedVideoTaskBilling 只对已授权的视频详情查询发布最终金额，不影响回调。
 // WARNING: 缺失或尚未确认的结算只省略计费字段，不阻断详情，也不能将预扣当最终费用。
-func applyAuthorizedVolcArkBilling(c *gin.Context, task *model.Task, response *dto.VolcArkVideoTaskResponse) {
+func authorizedVideoTaskBilling(c *gin.Context, task *model.Task) *dto.APITaskBilling {
 	enabled, err := model.GetUserAPIBillingEnabled(c.GetInt("id"))
 	if err != nil {
 		common.SysError("read API billing permission: " + err.Error())
-		return
+		return nil
 	}
 	if !enabled {
-		return
+		return nil
 	}
 	c.Header("Cache-Control", "private, no-store")
 	if task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure {
-		return
+		return nil
 	}
 	settlement := task.PrivateData.BillingSettlement
 	if settlement == nil || settlement.Quota != task.Quota || settlement.Quota < 0 || settlement.QuotaPerUnit <= 0 || math.IsNaN(settlement.QuotaPerUnit) || math.IsInf(settlement.QuotaPerUnit, 0) || (task.Status == model.TaskStatusFailure && settlement.Quota != 0) {
-		return
+		return nil
 	}
 	quota := settlement.Quota
 	cost := float64(quota) / settlement.QuotaPerUnit
 	if math.IsNaN(cost) || math.IsInf(cost, 0) {
 		common.SysError("invalid task billing conversion for " + task.TaskID)
-		return
+		return nil
 	}
 	unit := settlement.QuotaPerUnit
-	response.Quota = &quota
-	response.CostUSD = &cost
-	response.QuotaPerUnit = &unit
+	return &dto.APITaskBilling{Quota: &quota, CostUSD: &cost, QuotaPerUnit: &unit}
 }

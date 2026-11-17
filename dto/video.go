@@ -49,6 +49,7 @@ type VideoTaskError struct {
 // VideoGenerationTaskResponse 是统一视频任务接口的火山方舟兼容响应。
 // 该结构只暴露稳定的公开任务字段，禁止携带内部渠道、用户或上游任务标识。
 type VideoGenerationTaskResponse struct {
+	*APITaskBilling
 	ID        string                      `json:"id"`
 	Model     string                      `json:"model"`
 	Status    string                      `json:"status"`
@@ -67,8 +68,17 @@ type VideoGenerationTaskContent struct {
 	LastFrameURL string `json:"last_frame_url,omitempty"`
 }
 
-// VideoGenerationTaskUsage 保存上游返回的视频生成 Token 用量。
+// VideoGenerationTaskUsage 保存上游确认的实际用量，按秒任务不虚构 Token 数。
 type VideoGenerationTaskUsage struct {
+	*VideoGenerationTaskTokenUsage
+	Seconds            *float64 `json:"seconds,omitempty"`
+	Resolution         string   `json:"resolution,omitempty"`
+	InputVideoSeconds  *float64 `json:"input_video_seconds,omitempty"`
+	OutputVideoSeconds *float64 `json:"output_video_seconds,omitempty"`
+}
+
+// VideoGenerationTaskTokenUsage 保留既有 Token 用量报文，包括显式零值。
+type VideoGenerationTaskTokenUsage struct {
 	CompletionTokens int `json:"completion_tokens"`
 	TotalTokens      int `json:"total_tokens"`
 }

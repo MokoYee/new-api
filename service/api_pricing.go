@@ -129,6 +129,7 @@ func apiExpressionPriceVariants(node ast.Node, base dto.APIPriceVariant, schema 
 		domains["resolution"] = slices.Clone(resolutions)
 	}
 	var tierResolutions []string
+	var nativeResolution, nativeDuration bool
 	ast.Find(node, func(current ast.Node) bool {
 		if binary, ok := current.(*ast.BinaryNode); ok && (binary.Operator == "==" || binary.Operator == "!=") {
 			for _, pair := range [][2]ast.Node{{binary.Left, binary.Right}, {binary.Right, binary.Left}} {
@@ -140,6 +141,10 @@ func apiExpressionPriceVariants(node ast.Node, base dto.APIPriceVariant, schema 
 			}
 		}
 		if field, ok := apiPriceDimension(current); ok {
+			if current.(*ast.CallNode).Callee.String() == "param" {
+				nativeResolution = nativeResolution || field == "resolution"
+				nativeDuration = nativeDuration || field == "duration"
+			}
 			// 只展开实际引用的其他枚举，避免未使用的 video_input 覆盖原生输入视频条件。
 			if values := schema[field].Enum; len(values) > 0 {
 				if _, exists := domains[field]; !exists {
@@ -158,6 +163,8 @@ func apiExpressionPriceVariants(node ast.Node, base dto.APIPriceVariant, schema 
 		}
 		return false
 	})
+	// 只对按 duration 计费的原生视频应用小写规则，其他请求参数保持原有精确匹配。
+	nativeResolution = nativeResolution && nativeDuration
 	if len(schema["resolution"].Enum) == 0 {
 		for _, resolution := range tierResolutions {
 			if !slices.Contains(domains["resolution"], resolution) {
@@ -192,7 +199,7 @@ func apiExpressionPriceVariants(node ast.Node, base dto.APIPriceVariant, schema 
 	}
 	var variants []dto.APIPriceVariant
 	for _, context := range contexts {
-		priceNode, label, err := apiPriceLeaf(node, context)
+		priceNode, label, err := apiPriceLeaf(node, context, nativeResolution)
 		if err != nil {
 			return nil, err
 		}
@@ -202,6 +209,10 @@ func apiExpressionPriceVariants(node ast.Node, base dto.APIPriceVariant, schema 
 			switch name {
 			case "resolution":
 				item.Resolution = value
+				if nativeResolution {
+					// 原生视频计费使用小写分辨率；只转换返回值，不修改共享元数据或插件用量。
+					item.Resolution = strings.ToLower(strings.TrimSpace(value))
+				}
 				if value == "" {
 					if isAPIResolutionLabel(label) {
 						item.Resolution = label
@@ -322,17 +333,17 @@ func apiPriceDimension(node ast.Node) (string, bool) {
 }
 
 // apiPriceLeaf 仅解释离散条件，不执行时间、请求头或动态用量范围规则。
-func apiPriceLeaf(node ast.Node, context map[string]string) (ast.Node, string, error) {
+func apiPriceLeaf(node ast.Node, context map[string]string, normalizeResolution bool) (ast.Node, string, error) {
 	if branch, ok := node.(*ast.ConditionalNode); ok {
-		value, err := apiPriceConditionValue(branch.Cond, context)
+		value, err := apiPriceConditionValue(branch.Cond, context, normalizeResolution)
 		condition, boolean := value.(bool)
 		if err != nil || !boolean {
 			return nil, "", fmt.Errorf("unsupported pricing condition")
 		}
 		if condition {
-			return apiPriceLeaf(branch.Exp1, context)
+			return apiPriceLeaf(branch.Exp1, context, normalizeResolution)
 		}
-		return apiPriceLeaf(branch.Exp2, context)
+		return apiPriceLeaf(branch.Exp2, context, normalizeResolution)
 	}
 	if call, ok := node.(*ast.CallNode); ok && call.Callee.String() == "tier" && len(call.Arguments) == 2 {
 		if label, ok := call.Arguments[0].(*ast.StringNode); ok {
@@ -344,10 +355,13 @@ func apiPriceLeaf(node ast.Node, context map[string]string) (ast.Node, string, e
 }
 
 // apiPriceConditionValue 保留字符串与布尔的类型区别，不能把字符串 true 当成布尔 true。
-func apiPriceConditionValue(node ast.Node, context map[string]string) (any, error) {
+func apiPriceConditionValue(node ast.Node, context map[string]string, normalizeResolution bool) (any, error) {
 	if field, ok := apiPriceDimension(node); ok {
 		if value, exists := context[field]; exists {
 			call := node.(*ast.CallNode)
+			if normalizeResolution && call.Callee.String() == "param" && field == "resolution" {
+				return strings.ToLower(strings.TrimSpace(value)), nil
+			}
 			if call.Callee.String() == "param" && (field == "input_has_video" || field == "with_reference" || field == "generate_audio") {
 				return value == "true", nil
 			}
@@ -360,13 +374,13 @@ func apiPriceConditionValue(node ast.Node, context map[string]string) (any, erro
 	case *ast.BoolNode:
 		return value.Value, nil
 	case *ast.UnaryNode:
-		inner, err := apiPriceConditionValue(value.Node, context)
+		inner, err := apiPriceConditionValue(value.Node, context, normalizeResolution)
 		if flag, ok := inner.(bool); err == nil && value.Operator == "!" && ok {
 			return !flag, nil
 		}
 	case *ast.BinaryNode:
-		left, leftErr := apiPriceConditionValue(value.Left, context)
-		right, rightErr := apiPriceConditionValue(value.Right, context)
+		left, leftErr := apiPriceConditionValue(value.Left, context, normalizeResolution)
+		right, rightErr := apiPriceConditionValue(value.Right, context, normalizeResolution)
 		if leftErr != nil || rightErr != nil {
 			break
 		}
