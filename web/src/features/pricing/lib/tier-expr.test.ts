@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
 
-import { describe, test } from 'vitest'
+import { describe, expect, test } from 'vitest'
 
 import {
   evalExprLocally,
@@ -35,6 +35,9 @@ import {
 
 const standardVideoExpr =
   'param("resolution") == "4k" ? (param("input_has_video") == true ? tier("4k_video", c * 2.4) : tier("4k", c * 4)) : param("resolution") == "1080p" ? (param("input_has_video") == true ? tier("1080p_video", c * 4.7) : tier("1080p", c * 7.7)) : param("input_has_video") == true ? tier("480p_720p_video", c * 4.3) : tier("480p_720p", c * 7)'
+
+const seedance25VideoExpr =
+  'param("resolution") == "4k" ? (param("input_has_video") == true ? tier("4k_video_input", c * 2.7941176470588235) : tier("4k_image_text_input", c * 4.558823529411765)) : param("resolution") == "1080p" ? (param("input_has_video") == true ? tier("1080p_video_input", c * 6.764705882352941) : tier("1080p_image_text_input", c * 11.323529411764707)) : (param("input_has_video") == true ? tier("480p_720p_video_input", c * 6.176470588235294) : tier("480p_720p_image_text_input", c * 10.294117647058824))'
 
 const emptyExtraTokens: ExtraTokenValues = {
   cacheReadTokens: 0,
@@ -233,12 +236,123 @@ describe('Seedream per-image pricing expressions', () => {
 })
 
 describe('video parameter pricing expressions', () => {
+  test.each([
+    [
+      'rounded decimal',
+      2.7941176470588234,
+      'param("input_has_video") == true ? tier("video", c * 2.7941176470588235) : tier("image", c * 3.5)',
+    ],
+    [
+      'scientific notation',
+      2.1,
+      'param("input_has_video") == true ? tier("video", c * 2.1e0) : tier("image", c * 3.5000)',
+    ],
+  ] as const)(
+    'recognizes %s without changing its prices',
+    (_name, unitCost, expression) => {
+      const config = tryParseVideoPricingConfig(expression)
+
+      expect(config?.rows).toEqual([
+        {
+          resolution: null,
+          withVideoTier: 'video',
+          withoutVideoTier: 'image',
+          withVideoUnitCost: unitCost,
+          withoutVideoUnitCost: 3.5,
+        },
+      ])
+    }
+  )
+
+  test('recognizes a parenthesized fallback without decimal normalization', () => {
+    const expression = `${standardVideoExpr.replace(': param("input_has_video")', ': (param("input_has_video")')})`
+    expect(tryParseVideoPricingConfig(expression)).toEqual(
+      tryParseVideoPricingConfig(standardVideoExpr)
+    )
+  })
+
+  test('preserves all Seedance 2.5 resolution prices when the fallback is parenthesized', () => {
+    const config = tryParseVideoPricingConfig(seedance25VideoExpr)
+    expect(config).not.toBeNull()
+    expect(config?.rows.map((row) => row.resolution)).toEqual([
+      '4k',
+      '1080p',
+      null,
+    ])
+
+    const regenerated = generateExprFromVideoPricingConfig(config)
+    const cases = [
+      // 原式尾数为 35 的系数与尾数为 34 的写法对应同一个双精度浮点数。
+      ['4k', 2.7941176470588234, 4.558823529411765, '4k'],
+      ['1080p', 6.764705882352941, 11.323529411764707, '1080p'],
+      ['720p', 6.176470588235294, 10.294117647058824, '480p_720p'],
+      ['480p', 6.176470588235294, 10.294117647058824, '480p_720p'],
+    ] as const
+    for (const [resolution, withVideo, withoutVideo, tier] of cases) {
+      for (const inputHasVideo of [true, false]) {
+        const params = { resolution, input_has_video: inputHasVideo }
+        const result = evalExprLocally(
+          seedance25VideoExpr,
+          0,
+          100,
+          emptyExtraTokens,
+          params
+        )
+        expect(result.error).toBeNull()
+        expect(result.cost).toBe(
+          100 * (inputHasVideo ? withVideo : withoutVideo)
+        )
+        expect(result.matchedTier).toBe(
+          `${tier}_${inputHasVideo ? 'video_input' : 'image_text_input'}`
+        )
+        expect(
+          evalExprLocally(regenerated, 0, 100, emptyExtraTokens, params)
+        ).toEqual(result)
+      }
+    }
+  })
+
+  test.each([
+    `(${seedance25VideoExpr}) + c * 1`,
+    seedance25VideoExpr.replace(
+      'c * 2.7941176470588235',
+      'c * 2.7941176470588235 + 1'
+    ),
+    seedance25VideoExpr.replace(
+      '"input_has_video") == true',
+      '"input_has_video") == false'
+    ),
+  ])(
+    'keeps expressions outside the video matrix contract on the general pricing path',
+    (expression) => {
+      expect(tryParseVideoPricingConfig(expression)).toBeNull()
+    }
+  )
+
   test('round-trips the standard resolution and video-input price matrix', () => {
     const config = tryParseVideoPricingConfig(standardVideoExpr)
 
     assert.ok(config)
     assert.equal(config.rows.length, 3)
     assert.equal(generateExprFromVideoPricingConfig(config), standardVideoExpr)
+  })
+
+  test('preserves the existing Seedance 2.0 expression and every configured price', () => {
+    const expression =
+      'param("resolution") == "4k" ? (param("input_has_video") == true ? tier("4k_video", c * 2.353) : tier("4k", c * 3.824)) : param("resolution") == "1080p" ? (param("input_has_video") == true ? tier("1080p_video", c * 4.559) : tier("1080p", c * 7.5)) : param("input_has_video") == true ? tier("480p_720p_video", c * 4.118) : tier("480p_720p", c * 6.765)'
+    const config = tryParseVideoPricingConfig(expression)
+
+    expect(
+      config?.rows.map((row) => [
+        row.withVideoUnitCost,
+        row.withoutVideoUnitCost,
+      ])
+    ).toEqual([
+      [2.353, 3.824],
+      [4.559, 7.5],
+      [4.118, 6.765],
+    ])
+    expect(generateExprFromVideoPricingConfig(config)).toBe(expression)
   })
 
   test('evaluates resolution and video-input parameters locally', () => {

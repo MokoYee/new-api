@@ -86,6 +86,12 @@ test.each([
     price: '$46',
   },
   {
+    name: 'Seedance 2.5 parenthesized matrix with full decimal coefficients',
+    expr: 'param("resolution") == "4k" ? (param("input_has_video") == true ? tier("4k_video_input", c * 2.7941176470588235) : tier("4k_image_text_input", c * 4.558823529411765)) : param("resolution") == "1080p" ? (param("input_has_video") == true ? tier("1080p_video_input", c * 6.764705882352941) : tier("1080p_image_text_input", c * 11.323529411764707)) : (param("input_has_video") == true ? tier("480p_720p_video_input", c * 6.176470588235294) : tier("480p_720p_image_text_input", c * 10.294117647058824))',
+    tier: '480p_720p_image_text_input',
+    price: '$10.2941',
+  },
+  {
     name: 'per second pricing',
     expr: 'param("resolution") == "720p" ? tier("720p", fixed(param("duration") * 0.08)) : tier("other", fixed(param("duration") * 0.16))',
     tier: '720p',

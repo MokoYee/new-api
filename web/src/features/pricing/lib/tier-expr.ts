@@ -544,6 +544,44 @@ export function generateExprFromVideoPricingConfig(
   return expression
 }
 
+// 视频矩阵按节点和精确数值比较，忽略源码位置、等价括号及同值数字的写法差异。
+function hasSameVideoPricingStructure(
+  left: ExpressionNode,
+  right: ExpressionNode
+): boolean {
+  switch (left.kind) {
+    case 'literal':
+      return right.kind === 'literal' && left.value === right.value
+    case 'variable':
+      return right.kind === 'variable' && left.name === right.name
+    case 'call':
+      return (
+        right.kind === 'call' &&
+        left.name === right.name &&
+        left.args.length === right.args.length &&
+        left.args.every((arg, index) =>
+          hasSameVideoPricingStructure(arg, right.args[index])
+        )
+      )
+    case 'binary':
+      return (
+        right.kind === 'binary' &&
+        left.operator === right.operator &&
+        hasSameVideoPricingStructure(left.left, right.left) &&
+        hasSameVideoPricingStructure(left.right, right.right)
+      )
+    case 'conditional':
+      return (
+        right.kind === 'conditional' &&
+        hasSameVideoPricingStructure(left.condition, right.condition) &&
+        hasSameVideoPricingStructure(left.yes, right.yes) &&
+        hasSameVideoPricingStructure(left.no, right.no)
+      )
+    default:
+      return false
+  }
+}
+
 export function tryParseVideoPricingConfig(
   exprStr: string | null | undefined
 ): VideoPricingConfig | null {
@@ -576,7 +614,15 @@ export function tryParseVideoPricingConfig(
   const regenerated = generateExprFromVideoPricingConfig(config)
   const normalize = (value: string) =>
     stripOuterParentheses(value).replaceAll(/\s+/g, '')
-  return normalize(regenerated) === normalize(body) ? config : null
+  if (normalize(regenerated) === normalize(body)) return config
+
+  // 保留已有识别路径；仅在结构完全一致时接纳原先因格式差异被拒绝的表达式。
+  const original = compileBillingExpression(body)
+  const generated = compileBillingExpression(regenerated)
+  if (original.status !== 'ready' || generated.status !== 'ready') return null
+  return hasSameVideoPricingStructure(original.ast, generated.ast)
+    ? config
+    : null
 }
 
 function parsePerSecondVideoTier(

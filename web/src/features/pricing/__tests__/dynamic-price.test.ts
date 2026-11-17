@@ -55,6 +55,27 @@ const summaryOptions = {
 }
 
 describe('expression price summaries', () => {
+  test('shows all Seedance 2.5 prices with a parenthesized fallback and full decimal coefficients', () => {
+    const expression =
+      'param("resolution") == "4k" ? (param("input_has_video") == true ? tier("4k_video_input", c * 2.7941176470588235) : tier("4k_image_text_input", c * 4.558823529411765)) : param("resolution") == "1080p" ? (param("input_has_video") == true ? tier("1080p_video_input", c * 6.764705882352941) : tier("1080p_image_text_input", c * 11.323529411764707)) : (param("input_has_video") == true ? tier("480p_720p_video_input", c * 6.176470588235294) : tier("480p_720p_image_text_input", c * 10.294117647058824))'
+    const summary = getDynamicPricingSummary(
+      pricingModel({ billing_mode: 'tiered_expr', billing_expr: expression }),
+      { tokenUnit: 'M' }
+    )
+
+    expect(summary?.videoPricing?.rows.map((row) => row.resolution)).toEqual([
+      '4k',
+      '1080p',
+      null,
+    ])
+    expect(summary?.primaryEntries.map((entry) => entry.value)).toEqual([
+      2.7941176470588234, 4.558823529411765, 6.764705882352941,
+      11.323529411764707, 6.176470588235294, 10.294117647058824,
+    ])
+    expect(summary?.isSpecialExpression).toBe(false)
+    expect(summary?.rawExpression).toBe(expression)
+  })
+
   test('keeps request prices unchanged by token units and separates mixed billing units', () => {
     const model = pricingModel({
       billing_mode: 'tiered_expr',
