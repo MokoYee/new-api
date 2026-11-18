@@ -407,12 +407,14 @@ func resolveVideoAssetURLsForTask(c *gin.Context, info *relaycommon.RelayInfo, b
 	return lockUnifiedVideoTaskChannel(c, info, channel, allowedGroup)
 }
 
-// taskVideoAssetError 将审核拒绝关联到当前请求的素材字段，响应与使用日志复用同一位置。
+// taskVideoAssetError 将素材业务错误关联到请求字段，响应与使用日志复用同一位置。
 func taskVideoAssetError(c *gin.Context, materialErr *service.UnifiedVideoMaterialError) *dto.TaskError {
 	taskErr := service.TaskErrorWrapperLocal(materialErr, materialErr.Code, materialErr.StatusCode)
 	if materialErr.AssetRejected {
 		// 审核原因已由素材适配器过滤凭证，保留其中便于排查的源地址和请求标识。
 		taskErr.Message = materialErr.Message
+	}
+	if materialErr.PublicAssetID != "" {
 		taskErr.ArkParam = c.GetStringMapString("video_asset_params")[model.NormalizeVideoAssetID(materialErr.PublicAssetID)]
 	}
 	return taskErr

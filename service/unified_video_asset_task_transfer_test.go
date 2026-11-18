@@ -31,6 +31,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -391,6 +392,172 @@ func TestReuploadUnifiedVideoAssetsForTaskUsesSourceDetailURLAfterDownloadFailur
 	assert.EqualValues(t, 1, sourceDetailCalls.Load(), "只查询一次源素材详情")
 	assert.Equal(t, []string{sourceURL, "https://cdn.example.com/refreshed.png"}, seenURLs)
 	assert.Equal(t, sourceURL, source.SourceURL, "源素材原始 URL 只读，不应被详情 URL 覆盖")
+}
+
+// 马栏山的实际下载拒绝与旧失败快照共用源素材地址刷新，并保留原有素材记录。
+func TestTaskAssetTransferRefreshesBytePlusSourceAfterMLSVNEXDownloadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		name                   string
+		historical             bool
+		sourceUnavailable      bool
+		historyStatus          string
+		wantSourceQueries      []string
+		wantErrorStatus        int
+		refreshedURLRejected   bool
+		expectedTargetRequests []string
+	}{
+		{name: "new_rejection", historyStatus: "Active", wantSourceQueries: []string{"source-upstream"}, expectedTargetRequests: []string{"expired", "fresh"}},
+		{name: "historical_rejection", historical: true, wantSourceQueries: []string{"source-upstream"}, expectedTargetRequests: []string{"fresh"}},
+		{name: "new_rejection_original_channel_503", sourceUnavailable: true, wantSourceQueries: []string{"source-upstream"}, wantErrorStatus: http.StatusBadRequest, expectedTargetRequests: []string{"expired"}},
+		{name: "historical_original_channel_503", historical: true, sourceUnavailable: true, wantSourceQueries: []string{"source-upstream"}, wantErrorStatus: http.StatusBadRequest},
+		{name: "fresh_url_rejected", historical: true, refreshedURLRejected: true, wantSourceQueries: []string{"source-upstream"}, wantErrorStatus: http.StatusBadRequest, expectedTargetRequests: []string{"fresh"}},
+		{name: "history_recovers_new_rejection", sourceUnavailable: true, historyStatus: "Active", wantSourceQueries: []string{"source-upstream", "history-upstream"}, expectedTargetRequests: []string{"expired", "fresh"}},
+		{name: "history_recovers_cached_rejection", historical: true, sourceUnavailable: true, historyStatus: "Active", wantSourceQueries: []string{"source-upstream", "history-upstream"}, expectedTargetRequests: []string{"fresh"}},
+		{name: "only_one_history_lookup", historical: true, sourceUnavailable: true, historyStatus: "Failed", wantSourceQueries: []string{"source-upstream", "history-upstream"}, wantErrorStatus: http.StatusBadRequest},
+		{name: "unconfirmed_history_is_retryable", historical: true, sourceUnavailable: true, historyStatus: "Processing", wantSourceQueries: []string{"source-upstream", "history-upstream"}, wantErrorStatus: http.StatusTooManyRequests},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setupUnifiedVideoMaterialTestDB(t)
+			const targetPath = "/ai/api/seedance-2-5FromBot:1.1"
+			const expiredURL = "https://source.example.com/expired.wav?signature=expired"
+			const freshURL = "https://source.example.com/fresh.wav?signature=fresh"
+			const downloadError = "InvalidParameter.DownloadFailed"
+			var callsMu sync.Mutex
+			var sourceQueries []string
+			var creates []string
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				require.NoError(t, err)
+				switch r.URL.Path {
+				case "/":
+					assert.Equal(t, "GetAsset", r.URL.Query().Get("Action"))
+					var request struct {
+						ID          string `json:"Id"`
+						ProjectName string
+					}
+					require.NoError(t, common.Unmarshal(body, &request))
+					assert.Equal(t, "production", request.ProjectName)
+					callsMu.Lock()
+					sourceQueries = append(sourceQueries, request.ID)
+					callsMu.Unlock()
+					if request.ID == "source-upstream" && tc.sourceUnavailable {
+						writeSeedanceBearerMaterialResponse(t, w, http.StatusServiceUnavailable, `{"ResponseMetadata":{"Error":{"Code":"ServiceUnavailable","Message":"source service is unavailable"}}}`)
+						return
+					}
+					status := "Active"
+					if request.ID == "history-upstream" {
+						status = tc.historyStatus
+					}
+					writeSeedanceBearerMaterialResponse(t, w, http.StatusOK,
+						fmt.Sprintf(`{"Result":{"Id":%q,"Status":%q,"URL":%q}}`, request.ID, status, freshURL))
+				case targetPath + "/assetGroupCreate":
+					writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"Result":{"Id":"target-group"}}`)
+				case targetPath + "/assetCreate":
+					var request struct {
+						URL string `json:"URL"`
+					}
+					require.NoError(t, common.Unmarshal(body, &request))
+					callsMu.Lock()
+					switch request.URL {
+					case expiredURL:
+						creates = append(creates, "expired")
+					case freshURL:
+						creates = append(creates, "fresh")
+					default:
+						t.Error("目标渠道收到非预期的素材地址")
+					}
+					callsMu.Unlock()
+					if request.URL == expiredURL || tc.refreshedURLRejected {
+						writeSeedanceBearerMaterialResponse(t, w, http.StatusBadRequest,
+							`{"ResponseMetadata":{"Error":{"Code":"InvalidParameter.DownloadFailed","Message":"download source failed: HTTP 403"}}}`)
+						return
+					}
+					writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"Result":{"Id":"target-upstream"}}`)
+				case targetPath + "/assetGet":
+					writeSeedanceBearerMaterialResponse(t, w, http.StatusOK, `{"Result":{"Id":"target-upstream","GroupId":"target-group","Status":"Active"}}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(server.Close)
+			useSeedanceBearerMaterialTestClient(t, server)
+			original := bytePlusDanceTestChannel(server.URL)
+			original.Id, original.Status = 2351, common.ChannelStatusEnabled
+			target := seedanceBearerMaterialTestChannel(server.URL + targetPath)
+			target.Id, target.Type, target.Status = 2352, constant.ChannelTypeMLSVNEX, common.ChannelStatusEnabled
+			require.NoError(t, model.DB.Create(original).Error)
+			require.NoError(t, model.DB.Create(target).Error)
+			library, err := resolveVideoMaterialLibrary(target, mlsvnexVideoMaterialAdapter{})
+			require.NoError(t, err)
+			source := &model.VideoAsset{
+				PublicAssetID: "asset-expired-audio", UserID: 7, TokenID: 2353, ChannelID: original.Id,
+				Provider: model.VideoAssetProviderBytePlusDance, AssetType: "Audio", Status: model.VideoAssetStatusCompleted,
+				DisplayName: "reference", SourceURL: expiredURL, UpstreamAssetID: "source-upstream",
+			}
+			require.NoError(t, model.InsertVideoAsset(source))
+			if tc.historyStatus != "" {
+				// 较新的别 Token、停用渠道和换凭证记录都不能挤掉有效的历史候选。
+				for i, id := range []string{"older-upstream", "history-upstream", "other-token-upstream", "disabled-upstream", "changed-key-upstream"} {
+					history := bytePlusDanceTestChannel(server.URL)
+					history.Id, history.Status = 2354+i, common.ChannelStatusEnabled
+					if id == "disabled-upstream" {
+						history.Status = common.ChannelStatusManuallyDisabled
+					}
+					require.NoError(t, model.DB.Create(history).Error)
+					historyLibrary, err := resolveVideoMaterialLibrary(history, bytePlusDanceVideoMaterialAdapter{})
+					require.NoError(t, err)
+					tokenID, libraryKey := source.TokenID, historyLibrary.key
+					if id == "other-token-upstream" {
+						tokenID++
+					}
+					if id == "changed-key-upstream" {
+						libraryKey += "-retired"
+					}
+					require.NoError(t, model.InsertVideoAssetBinding(&model.VideoAssetBinding{
+						SourceAssetID: source.PublicAssetID, TargetTokenID: tokenID, LibraryKey: libraryKey,
+						TargetChannelID: history.Id, Provider: model.VideoAssetProviderBytePlusDance,
+						Status: model.VideoAssetBindingStatusActive, UpstreamAssetID: id, LastVerifiedAt: int64(i + 1),
+					}))
+				}
+			}
+			if tc.historical {
+				require.NoError(t, model.InsertVideoAssetBinding(&model.VideoAssetBinding{
+					SourceAssetID: source.PublicAssetID, TargetTokenID: source.TokenID, LibraryKey: library.key,
+					MaterialLibraryID: library.record.ID, TargetChannelID: target.Id, Provider: model.VideoAssetProviderMLSVNEX,
+					Status: model.VideoAssetBindingStatusFailed, ErrorCode: downloadError, Error: "upstream material request failed",
+				}))
+			}
+
+			replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), source.UserID, source.TokenID, target.Id, []*model.VideoAsset{source}, "request-audio-recovery")
+			callsMu.Lock()
+			assert.Equal(t, tc.wantSourceQueries, sourceQueries)
+			assert.Equal(t, tc.expectedTargetRequests, creates)
+			callsMu.Unlock()
+			saved, found, err := model.GetVideoAssetBinding(source.PublicAssetID, source.TokenID, library.key)
+			require.NoError(t, err)
+			require.True(t, found)
+			if tc.wantErrorStatus != 0 {
+				require.NotNil(t, materialErr)
+				assert.Equal(t, tc.wantErrorStatus, materialErr.StatusCode)
+				if tc.wantErrorStatus == http.StatusBadRequest {
+					assert.Equal(t, "asset_reupload_required", materialErr.Code)
+					assert.Contains(t, materialErr.Message, source.PublicAssetID)
+					assert.NotContains(t, materialErr.Message, "https://")
+				} else {
+					assert.Equal(t, "asset_repair_in_progress", materialErr.Code)
+				}
+				assert.True(t, materialErr.AutomaticReupload)
+				assert.Equal(t, model.VideoAssetBindingStatusFailed, saved.Status)
+				assert.Equal(t, downloadError, saved.ErrorCode)
+				assert.Empty(t, saved.BindingLeaseOwner)
+				return
+			}
+			require.Nil(t, materialErr)
+			assert.Equal(t, "asset://target-upstream", replacements[source.PublicAssetID])
+			assert.Equal(t, model.VideoAssetBindingStatusActive, saved.Status)
+			assert.Equal(t, "target-upstream", saved.UpstreamAssetID)
+		})
+	}
 }
 
 func TestVideoMaterialSourceURLDownloadFailureRequiresExactUpstreamCode(t *testing.T) {
@@ -1068,13 +1235,13 @@ func TestTaskAssetTransferLegacyLibrarySourceURLFallback(t *testing.T) {
 			require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", channel.Id).Updates(map[string]any{"key": test.key, "status": status}).Error)
 			source.MaterialLibraryKey = test.libraryKey
 			before := queries.Load()
-			result, err := refreshTaskVideoAssetSourceURL(context.Background(), source)
+			result, materialErr := refreshTaskVideoAssetSourceURL(context.Background(), source, channel.Id+1)
 			if test.allowed {
-				require.NoError(t, err)
+				require.Nil(t, materialErr)
 				assert.Equal(t, "https://cdn.example.com/fresh.png", result)
 				assert.Equal(t, before+1, queries.Load())
 			} else {
-				require.Error(t, err)
+				require.NotNil(t, materialErr)
 				assert.Equal(t, before, queries.Load(), "凭证变更或渠道禁用后不能查询旧素材 ID")
 			}
 			assert.Equal(t, "https://cdn.example.com/expired.png", source.SourceURL, "兜底不能改写用户原始 URL")

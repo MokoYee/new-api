@@ -436,6 +436,10 @@ func TestUnifiedVideoAssetRepairFailureLogs(t *testing.T) {
 			}
 			if tc.invalidURL {
 				assert.Zero(t, assetCreates.Load())
+				assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+				assert.Equal(t, "asset_reupload_required", taskErr.Code)
+				assert.Contains(t, taskErr.Message, asset.PublicAssetID)
+				assert.Equal(t, "content[0].image_url.url", taskErr.ArkParam)
 			}
 			if tc.unregistered {
 				assert.Zero(t, assetCreates.Load())

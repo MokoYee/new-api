@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -76,6 +77,18 @@ func ListPendingVideoAssetBindings(sourceAssetID string, targetTokenID int) ([]*
 	err := DB.Where("source_asset_id = ? and target_token_id = ? and status IN ? and create_started_at > ?",
 		NormalizeVideoAssetID(sourceAssetID), targetTokenID, []string{VideoAssetBindingStatusCreating, VideoAssetBindingStatusPending, VideoAssetBindingStatusUnknown}, 0).
 		Order("create_started_at DESC, id DESC").Find(&bindings).Error
+	return bindings, err
+}
+
+// ListVideoAssetRecoveryBindings 读取源 Token 的历史有效绑定，按最近确认时间降序选取恢复来源。
+func ListVideoAssetRecoveryBindings(ctx context.Context, source *VideoAsset, targetChannelID int) ([]VideoAssetBinding, error) {
+	var bindings []VideoAssetBinding
+	err := DB.WithContext(ctx).Model(&VideoAssetBinding{}).
+		Select("target_channel_id", "provider", "library_key", "upstream_record_id", "upstream_asset_id").
+		Where("source_asset_id = ? and target_token_id = ? and status = ? and upstream_asset_id <> ''",
+			NormalizeVideoAssetID(source.PublicAssetID), source.TokenID, VideoAssetBindingStatusActive).
+		Where("target_channel_id NOT IN ?", []int{source.ChannelID, targetChannelID}).
+		Order("last_verified_at DESC, id DESC").Find(&bindings).Error
 	return bindings, err
 }
 

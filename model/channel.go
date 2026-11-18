@@ -1,6 +1,7 @@
 package model
 
 import (
+	"context"
 	"database/sql/driver"
 	"encoding/json"
 	"errors"
@@ -1124,8 +1125,13 @@ func (channel *Channel) GetHeaderOverride() map[string]any {
 }
 
 func GetChannelsByIds(ids []int) ([]*Channel, error) {
+	return GetChannelsByIdsContext(context.Background(), ids)
+}
+
+// GetChannelsByIdsContext 批量读取当前渠道配置，沿用调用方的取消和超时预算。
+func GetChannelsByIdsContext(ctx context.Context, ids []int) ([]*Channel, error) {
 	var channels []*Channel
-	err := DB.Where("id in (?)", ids).Find(&channels).Error
+	err := DB.WithContext(ctx).Where("id in (?)", ids).Find(&channels).Error
 	return channels, err
 }
 

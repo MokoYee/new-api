@@ -54,7 +54,7 @@ type UnifiedVideoMaterialError struct {
 	Cause      error
 	// AssetRejected 仅表示适配器确认的素材审核拒绝，不改变查询接口的成功传输状态。
 	AssetRejected bool
-	// PublicAssetID 仅用于将审核拒绝定位到当前请求字段，不保存或返回私有上游 ID。
+	// PublicAssetID 用于将素材业务错误定位到当前请求字段，只使用平台素材 ID。
 	PublicAssetID string
 	// AutomaticReupload 表示任务已进入自动补组、重传或续查候选素材的流程。
 	// 任务提交失败时由控制器据此补记使用错误日志，避免把普通素材校验错误误标成重传失败。
@@ -1887,28 +1887,33 @@ func selectVideoAssetGroupMaterialBinding(ctx context.Context, group *model.Vide
 }
 
 func loadVideoMaterialChannelBinding(channelID int, provider string) (*model.Channel, videoMaterialAdapter, error) {
-	provider = strings.TrimSpace(provider)
-	if channelID <= 0 || provider == "" {
+	if channelID <= 0 || strings.TrimSpace(provider) == "" {
 		return nil, nil, fmt.Errorf("video material channel binding is invalid")
 	}
 	channel, err := model.GetChannelById(channelID, true)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load video material channel binding: %w", err)
 	}
+	adapter, err := resolveBoundVideoMaterialAdapter(channel, provider)
+	return channel, adapter, err
+}
+
+// resolveBoundVideoMaterialAdapter 校验渠道实际使用的适配器与持久化绑定一致。
+func resolveBoundVideoMaterialAdapter(channel *model.Channel, provider string) (videoMaterialAdapter, error) {
 	if channel == nil {
-		return nil, nil, fmt.Errorf("video material channel binding does not exist")
+		return nil, fmt.Errorf("video material channel binding does not exist")
 	}
 	if channel.ChannelInfo.IsMultiKey {
-		return channel, nil, fmt.Errorf("bound video material channel uses an indeterminate credential")
+		return nil, fmt.Errorf("bound video material channel uses an indeterminate credential")
 	}
 	adapter := videoMaterialAdapterForChannel(channel)
-	if adapter == nil || adapter.Provider() != provider {
-		return channel, nil, fmt.Errorf("bound video material adapter is unavailable")
+	if adapter == nil || adapter.Provider() != strings.TrimSpace(provider) {
+		return nil, fmt.Errorf("bound video material adapter is unavailable")
 	}
 	if err := adapter.ValidateChannel(channel); err != nil {
-		return channel, nil, fmt.Errorf("validate bound video material channel: %w", err)
+		return nil, fmt.Errorf("validate bound video material channel: %w", err)
 	}
-	return channel, adapter, nil
+	return adapter, nil
 }
 
 func loadBoundUnifiedVideoMaterialChannel(c *gin.Context, channelID int, provider string) (*model.Channel, videoMaterialAdapter, *UnifiedVideoMaterialError) {

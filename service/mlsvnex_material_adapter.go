@@ -270,6 +270,8 @@ func (a mlsvnexVideoMaterialAdapter) do(ctx context.Context, channel *model.Chan
 			UpstreamMessage: message,
 			ResponseBody:    append([]byte(nil), response.Body...),
 			OutcomeUnknown:  unknown,
+			SourceURLDownloadFailed: action == "CreateAsset" && !unknown &&
+				isVideoMaterialSourceURLDownloadFailed(code),
 		}
 	}
 	if common.GetJsonType(envelope.Result) != "object" {
