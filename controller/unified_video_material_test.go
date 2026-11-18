@@ -542,7 +542,7 @@ func TestUnifiedVideoMaterialGetAssetEOFResumesSavedBinding(t *testing.T) {
 		if attempt == 0 {
 			assert.Equal(t, http.StatusBadGateway, recorder.Code)
 			assert.Equal(t, "asset_get_failed", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Code").String())
-			assert.Contains(t, gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String(), "EOF")
+			assert.Equal(t, "The asset could not be queried. Please try again later.", gjson.GetBytes(recorder.Body.Bytes(), "ResponseMetadata.Error.Message").String())
 			stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, asset.PublicAssetID)
 			require.NoError(t, err)
 			require.True(t, found)

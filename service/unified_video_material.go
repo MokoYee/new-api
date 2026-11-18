@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -2332,13 +2331,8 @@ func unifiedVideoMaterialUpstreamError(code, message string, err *videoMaterialA
 			statusCode = err.StatusCode
 		}
 		// 写入结果是否确定只控制恢复策略，不应遮盖已收到的真实 5xx 错误。
+		// 无上游响应时使用公开兜底文案，网络异常原文留在 Cause 和请求关联日志中。
 		code, message = VideoMaterialPublicErrorText(err.UpstreamCode, err.UpstreamMessage, code, message)
-		var requestErr *url.Error
-		if err.StatusCode == 0 && err.OutcomeUnknown && err.Cause != nil &&
-			(errors.As(err.Cause, &requestErr) || errors.Is(err.Cause, io.EOF) || errors.Is(err.Cause, io.ErrUnexpectedEOF)) {
-			// 没有上游响应可透传时，保留连接失败原因，不能伪装成上游业务拒绝。
-			message = redactVideoMaterialCredentials(err.Cause.Error())
-		}
 	}
 	materialErr := newUnifiedVideoMaterialError(code, message, statusCode, err)
 	if err != nil && err.StatusCode >= http.StatusBadRequest {

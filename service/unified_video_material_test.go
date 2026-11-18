@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -43,6 +44,25 @@ func TestUnifiedVideoMaterialErrorInternalCauseClassification(t *testing.T) {
 	storageCause := fmt.Errorf("database unavailable")
 	storageErr := unifiedVideoMaterialStorageError("asset_state_save_failed", "save failed", storageCause)
 	assert.ErrorIs(t, storageErr.InternalCause(), storageCause)
+}
+
+func TestUnifiedVideoMaterialNoUpstreamResponseUsesPublicMessage(t *testing.T) {
+	const address = "https://provider.example.com/private/assetGet"
+	const publicMessage = "The asset could not be queried. Please try again later."
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded, io.EOF, io.ErrUnexpectedEOF} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			upstream := &videoMaterialAdapterError{
+				Cause: &url.Error{Op: "Post", URL: address, Err: cause}, OutcomeUnknown: true,
+			}
+			materialErr := unifiedVideoMaterialUpstreamError("asset_get_failed", publicMessage, upstream)
+			assert.Equal(t, http.StatusBadGateway, materialErr.StatusCode)
+			assert.Equal(t, "asset_get_failed", materialErr.Code)
+			assert.Equal(t, publicMessage, materialErr.Message)
+			assert.Same(t, upstream, materialErr.Cause)
+			assert.Contains(t, materialErr.Cause.Error(), address)
+			assert.Nil(t, materialErr.UpstreamResponse())
+		})
+	}
 }
 
 func TestUnifiedVideoMaterialErrorClientStatusCodeMapping(t *testing.T) {
