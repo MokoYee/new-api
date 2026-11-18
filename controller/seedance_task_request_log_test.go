@@ -124,7 +124,15 @@ func TestLogSeedanceTaskRequestSnapshotIncludesSubmissionFailure(t *testing.T) {
 
 func TestPrepareSeedanceTaskRequestAssetIDsKeepsUnknownAssetsSearchable(t *testing.T) {
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
-	body := []byte(`{"content":[{"image_url":{"url":"asset://asset-unknown"}},{"audio_url":{"url":"asset://asset-audio"}}]}`)
+	body := []byte(`{"content":[
+		{"type":"text","text":"asset://asset-unknown中的人物在asset://asset-video中的场景里弹琴。"},
+		{"type":"text","text":"asset://asset-unknown"},
+		{"type":"image_url","image_url":{"url":"asset://asset-unknown","hint":"asset://asset-ignored"},"role":"reference_image"},
+		{"type":"video_url","video_url":{"url":"asset://asset-video"},"role":"reference_video"},
+		{"type":"audio_url","audio_url":{"url":"asset://asset-audio"},"role":"reference_audio"},
+		{"type":"draft_task","draft_task":{"id":"task-draft"}},
+		{"type":"image_url","image_url":{"url":"https://source.example.com/unchanged.png"}}
+	],"future_field":{"url":"asset://asset-ignored"}}`)
 	var payload any
 	require.NoError(t, common.Unmarshal(body, &payload))
 
@@ -133,5 +141,25 @@ func TestPrepareSeedanceTaskRequestAssetIDsKeepsUnknownAssetsSearchable(t *testi
 	assert.JSONEq(t, string(body), c.GetString(seedanceTaskRequestSnapshotKey))
 	assets, exists := c.Get(seedanceTaskRequestAssetsKey)
 	require.True(t, exists)
-	assert.Equal(t, []seedanceTaskAssetSnapshot{{AssetID: "asset-audio"}, {AssetID: "asset-unknown"}}, assets)
+	assert.Equal(t, []seedanceTaskAssetSnapshot{{AssetID: "asset-audio"}, {AssetID: "asset-unknown"}, {AssetID: "asset-video"}}, assets)
+
+	// 跨渠道替换与日志提取使用同一字段范围，提示词、样片和扩展字段必须完整保留。
+	rewriteVideoAssetBindingValues(&payload, map[string]string{
+		"asset://asset-unknown": "asset://upstream-image",
+		"asset://asset-video":   "asset://upstream-video",
+		"asset://asset-audio":   "asset://upstream-audio",
+		"asset://asset-ignored": "must-not-be-replaced",
+		"task-draft":            "must-not-be-replaced",
+	})
+	updated, err := common.Marshal(payload)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"content":[
+		{"type":"text","text":"asset://asset-unknown中的人物在asset://asset-video中的场景里弹琴。"},
+		{"type":"text","text":"asset://asset-unknown"},
+		{"type":"image_url","image_url":{"url":"asset://upstream-image","hint":"asset://asset-ignored"},"role":"reference_image"},
+		{"type":"video_url","video_url":{"url":"asset://upstream-video"},"role":"reference_video"},
+		{"type":"audio_url","audio_url":{"url":"asset://upstream-audio"},"role":"reference_audio"},
+		{"type":"draft_task","draft_task":{"id":"task-draft"}},
+		{"type":"image_url","image_url":{"url":"https://source.example.com/unchanged.png"}}
+	],"future_field":{"url":"asset://asset-ignored"}}`, string(updated))
 }

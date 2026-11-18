@@ -526,31 +526,54 @@ func buildVideoAssetRepairContext(body []byte, rewrites []videoAssetRewrite) ([]
 	return canonicalBody, bindings
 }
 
-func rewriteVideoAssetBindingValues(value *any, replacements map[string]string) {
-	switch typed := (*value).(type) {
-	case map[string]any:
-		for key, child := range typed {
-			if str, ok := child.(string); ok {
-				if replacement, found := replacements[strings.TrimSpace(str)]; found {
-					typed[key] = replacement
-					continue
-				}
-			}
-			childValue := child
-			rewriteVideoAssetBindingValues(&childValue, replacements)
-			typed[key] = childValue
+type videoTaskMediaURLField struct {
+	object map[string]any
+	path   string
+}
+
+// videoTaskMediaURLFields 统一素材解析、绑定替换和日志快照的地址范围。
+// WARNING: 不能递归扫描任意字符串，否则提示词和样片任务可能被误当成素材引用。
+func videoTaskMediaURLFields(value any) []videoTaskMediaURLField {
+	payload, ok := value.(map[string]any)
+	if !ok {
+		return nil
+	}
+	content, ok := payload["content"].([]any)
+	if !ok {
+		return nil
+	}
+	var fields []videoTaskMediaURLField
+	for index, rawItem := range content {
+		item, ok := rawItem.(map[string]any)
+		if !ok {
+			continue
 		}
-	case []any:
-		for index, child := range typed {
-			if str, ok := child.(string); ok {
-				if replacement, found := replacements[strings.TrimSpace(str)]; found {
-					typed[index] = replacement
-					continue
-				}
-			}
-			childValue := child
-			rewriteVideoAssetBindingValues(&childValue, replacements)
-			typed[index] = childValue
+		contentType, _ := item["type"].(string)
+		switch contentType {
+		case "image_url", "video_url", "audio_url":
+		default:
+			continue
+		}
+		media, ok := item[contentType].(map[string]any)
+		if !ok {
+			continue
+		}
+		if _, ok := media["url"].(string); !ok {
+			continue
+		}
+		fields = append(fields, videoTaskMediaURLField{
+			object: media,
+			path:   fmt.Sprintf("content[%d].%s.url", index, contentType),
+		})
+	}
+	return fields
+}
+
+func rewriteVideoAssetBindingValues(value *any, replacements map[string]string) {
+	for _, field := range videoTaskMediaURLFields(*value) {
+		url := field.object["url"].(string)
+		if replacement, found := replacements[strings.TrimSpace(url)]; found {
+			field.object["url"] = replacement
 		}
 	}
 }
@@ -568,116 +591,46 @@ func rewriteVideoAssetValueForTaskWithPublicAssets(userID, tokenID int, strict, 
 }
 
 func rewriteVideoAssetValueForTaskWithPublicAssetsAndParams(userID, tokenID int, strict, allowSameUserTaskTransfer bool, value *any, rewrites *[]videoAssetRewrite, publicAssetIDs map[string]struct{}, publicAssetParams map[string]string) error {
-	return rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID, strict, allowSameUserTaskTransfer, value, rewrites, publicAssetIDs, publicAssetParams, "")
-}
-
-func rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID int, strict, allowSameUserTaskTransfer bool, value *any, rewrites *[]videoAssetRewrite, publicAssetIDs map[string]struct{}, publicAssetParams map[string]string, path string) error {
-	switch typed := (*value).(type) {
-	case map[string]any:
-		for key, child := range typed {
-			childPath := appendVideoTaskJSONPath(path, key)
-			if str, ok := child.(string); ok && strings.HasPrefix(strings.TrimSpace(str), model.VideoAssetURLPrefix) {
-				asset, found, taskTransferNeeded, err := getVideoAssetForTask(userID, tokenID, str, strict, allowSameUserTaskTransfer)
-				if err != nil {
-					return err
-				}
-				if found {
-					if publicAssetParams != nil {
-						if _, exists := publicAssetParams[asset.PublicAssetID]; !exists {
-							publicAssetParams[asset.PublicAssetID] = childPath
-						}
-					}
-					// 统一任务保留公开 ID 到目标库确认后再替换，避免不同渠道的相同上游 ID 串素材。
-					if !taskTransferNeeded && (!allowSameUserTaskTransfer || !service.IsUnifiedVideoMaterialProvider(asset.Provider)) {
-						typed[key] = videoAssetUpstreamURL(asset)
-					}
-					*rewrites = append(*rewrites, videoAssetRewrite{Asset: asset, TaskTransferNeeded: taskTransferNeeded})
-					continue
-				}
-				if strict {
-					if allowSameUserTaskTransfer && publicAssetIDs != nil {
-						// 官方公共素材可能没有本地映射：按选中渠道验证上游 Active 后放行，不创建私有绑定。
-						// 已登记的其它用户私有素材仍由公共素材验证器拦截，不能借此绕过所有权。
-						if assetID := model.NormalizeSeedancePublicAssetID(str); assetID != "" {
-							publicAssetIDs[assetID] = struct{}{}
-							if publicAssetParams != nil {
-								if _, exists := publicAssetParams[assetID]; !exists {
-									publicAssetParams[assetID] = childPath
-								}
-							}
-							continue
-						}
-					}
-					return fmt.Errorf("asset does not exist or is not accessible")
-				}
-			}
-			childAny := child
-			if err := rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites, publicAssetIDs, publicAssetParams, childPath); err != nil {
-				return err
-			}
-			typed[key] = childAny
+	for _, field := range videoTaskMediaURLFields(*value) {
+		url := field.object["url"].(string)
+		if !strings.HasPrefix(strings.TrimSpace(url), model.VideoAssetURLPrefix) {
+			continue
 		}
-	case []any:
-		for i, child := range typed {
-			childPath := appendVideoTaskJSONArrayPath(path, i)
-			if str, ok := child.(string); ok && strings.HasPrefix(strings.TrimSpace(str), model.VideoAssetURLPrefix) {
-				asset, found, taskTransferNeeded, err := getVideoAssetForTask(userID, tokenID, str, strict, allowSameUserTaskTransfer)
-				if err != nil {
-					return err
+		asset, found, taskTransferNeeded, err := getVideoAssetForTask(userID, tokenID, url, strict, allowSameUserTaskTransfer)
+		if err != nil {
+			return err
+		}
+		if found {
+			if publicAssetParams != nil {
+				if _, exists := publicAssetParams[asset.PublicAssetID]; !exists {
+					publicAssetParams[asset.PublicAssetID] = field.path
 				}
-				if found {
+			}
+			// 统一任务保留公开 ID 到目标库确认后再替换，避免不同渠道的相同上游 ID 串素材。
+			if !taskTransferNeeded && (!allowSameUserTaskTransfer || !service.IsUnifiedVideoMaterialProvider(asset.Provider)) {
+				field.object["url"] = videoAssetUpstreamURL(asset)
+			}
+			*rewrites = append(*rewrites, videoAssetRewrite{Asset: asset, TaskTransferNeeded: taskTransferNeeded})
+			continue
+		}
+		if strict {
+			if allowSameUserTaskTransfer && publicAssetIDs != nil {
+				// 官方公共素材可能没有本地映射：按选中渠道验证上游 Active 后放行，不创建私有绑定。
+				// 已登记的其它用户私有素材仍由公共素材验证器拦截，不能借此绕过所有权。
+				if assetID := model.NormalizeSeedancePublicAssetID(url); assetID != "" {
+					publicAssetIDs[assetID] = struct{}{}
 					if publicAssetParams != nil {
-						if _, exists := publicAssetParams[asset.PublicAssetID]; !exists {
-							publicAssetParams[asset.PublicAssetID] = childPath
+						if _, exists := publicAssetParams[assetID]; !exists {
+							publicAssetParams[assetID] = field.path
 						}
 					}
-					if !taskTransferNeeded && (!allowSameUserTaskTransfer || !service.IsUnifiedVideoMaterialProvider(asset.Provider)) {
-						typed[i] = videoAssetUpstreamURL(asset)
-					}
-					*rewrites = append(*rewrites, videoAssetRewrite{Asset: asset, TaskTransferNeeded: taskTransferNeeded})
 					continue
 				}
-				if strict {
-					if allowSameUserTaskTransfer && publicAssetIDs != nil {
-						if assetID := model.NormalizeSeedancePublicAssetID(str); assetID != "" {
-							publicAssetIDs[assetID] = struct{}{}
-							if publicAssetParams != nil {
-								if _, exists := publicAssetParams[assetID]; !exists {
-									publicAssetParams[assetID] = childPath
-								}
-							}
-							continue
-						}
-					}
-					return fmt.Errorf("asset does not exist or is not accessible")
-				}
 			}
-			childAny := child
-			if err := rewriteVideoAssetValueForTaskWithPublicAssetsAtPath(userID, tokenID, strict, allowSameUserTaskTransfer, &childAny, rewrites, publicAssetIDs, publicAssetParams, childPath); err != nil {
-				return err
-			}
-			typed[i] = childAny
+			return fmt.Errorf("asset does not exist or is not accessible")
 		}
 	}
 	return nil
-}
-
-func appendVideoTaskJSONPath(path, key string) string {
-	key = strings.TrimSpace(key)
-	if path == "" {
-		return key
-	}
-	if key == "" {
-		return path
-	}
-	return path + "." + key
-}
-
-func appendVideoTaskJSONArrayPath(path string, index int) string {
-	if path == "" {
-		return fmt.Sprintf("[%d]", index)
-	}
-	return fmt.Sprintf("%s[%d]", path, index)
 }
 
 func getVideoAssetForTask(userID, tokenID int, assetID string, strict, allowSameUserTaskTransfer bool) (*model.VideoAsset, bool, bool, error) {

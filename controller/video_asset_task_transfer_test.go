@@ -1083,16 +1083,16 @@ func TestRewriteVideoAssetValueForTaskAllowsSameUserCrossTokenOnlyDuringTaskReso
 		UpstreamAssetURL: "asset://source-upstream",
 	}))
 
-	payload := any(map[string]any{"url": "asset://asset-cross-token"})
+	payload := newVideoAssetReferencePayload("asset://asset-cross-token")
 	rewrites := make([]videoAssetRewrite, 0, 1)
 	err := rewriteVideoAssetValueForTask(7, 2402, true, true, &payload, &rewrites)
 
 	require.NoError(t, err)
 	require.Len(t, rewrites, 1)
 	assert.True(t, rewrites[0].TaskTransferNeeded)
-	assert.Equal(t, "asset://asset-cross-token", payload.(map[string]any)["url"])
+	assert.Equal(t, newVideoAssetReferencePayload("asset://asset-cross-token"), payload)
 
-	ordinaryPayload := any(map[string]any{"url": "asset://asset-cross-token"})
+	ordinaryPayload := newVideoAssetReferencePayload("asset://asset-cross-token")
 	ordinaryRewrites := make([]videoAssetRewrite, 0, 1)
 	err = rewriteVideoAssetValue(7, 2402, true, &ordinaryPayload, &ordinaryRewrites)
 	assert.Error(t, err)
@@ -1107,7 +1107,7 @@ func TestRewriteVideoAssetValueForTaskRejectsDifferentUser(t *testing.T) {
 		Status: model.VideoAssetStatusCompleted, SourceURL: "https://cdn.example.com/reference.png",
 	}))
 
-	payload := any(map[string]any{"url": "asset://asset-different-user"})
+	payload := newVideoAssetReferencePayload("asset://asset-different-user")
 	rewrites := make([]videoAssetRewrite, 0, 1)
 	err := rewriteVideoAssetValueForTask(7, 2404, true, true, &payload, &rewrites)
 
@@ -1117,7 +1117,7 @@ func TestRewriteVideoAssetValueForTaskRejectsDifferentUser(t *testing.T) {
 
 func TestRewriteVideoAssetValueForTaskCollectsUnknownOfficialPublicAsset(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
-	payload := any(map[string]any{"url": "asset://asset-20260903000100-official"})
+	payload := newVideoAssetReferencePayload("asset://asset-20260903000100-official")
 	rewrites := make([]videoAssetRewrite, 0, 1)
 	publicAssetIDs := make(map[string]struct{})
 	publicAssetParams := make(map[string]string)
@@ -1127,12 +1127,14 @@ func TestRewriteVideoAssetValueForTaskCollectsUnknownOfficialPublicAsset(t *test
 	require.NoError(t, err)
 	assert.Empty(t, rewrites)
 	assert.Equal(t, map[string]struct{}{"asset-20260903000100-official": {}}, publicAssetIDs)
-	assert.Equal(t, map[string]string{"asset-20260903000100-official": "url"}, publicAssetParams)
-	assert.Equal(t, "asset://asset-20260903000100-official", payload.(map[string]any)["url"])
+	assert.Equal(t, map[string]string{"asset-20260903000100-official": "content[0].image_url.url"}, publicAssetParams)
+	assert.Equal(t, newVideoAssetReferencePayload("asset://asset-20260903000100-official"), payload)
 
 	nestedPayload := any(map[string]any{
 		"content": []any{
+			map[string]any{"type": "text", "text": "asset://asset-20260903000100-official中的人物"},
 			map[string]any{
+				"type":      "image_url",
 				"image_url": map[string]any{"url": "asset://asset-20260903000100-official"},
 			},
 		},
@@ -1140,9 +1142,9 @@ func TestRewriteVideoAssetValueForTaskCollectsUnknownOfficialPublicAsset(t *test
 	nestedParams := make(map[string]string)
 	nestedRewrites := make([]videoAssetRewrite, 0, 1)
 	require.NoError(t, rewriteVideoAssetValueForTaskWithPublicAssetsAndParams(7, 2405, true, true, &nestedPayload, &nestedRewrites, make(map[string]struct{}), nestedParams))
-	assert.Equal(t, "content[0].image_url.url", nestedParams["asset-20260903000100-official"])
+	assert.Equal(t, "content[1].image_url.url", nestedParams["asset-20260903000100-official"])
 
-	ordinaryPayload := any(map[string]any{"url": "asset://asset-20260903000100-official"})
+	ordinaryPayload := newVideoAssetReferencePayload("asset://asset-20260903000100-official")
 	ordinaryRewrites := make([]videoAssetRewrite, 0, 1)
 	assert.Error(t, rewriteVideoAssetValueForTask(7, 2405, true, true, &ordinaryPayload, &ordinaryRewrites))
 }

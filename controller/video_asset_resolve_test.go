@@ -138,6 +138,64 @@ func newVideoAssetResolveContext(t *testing.T, body string) *gin.Context {
 	return ctx
 }
 
+func newVideoAssetReferencePayload(assetURL string) any {
+	return map[string]any{"content": []any{
+		map[string]any{"type": "image_url", "image_url": map[string]any{"url": assetURL}},
+	}}
+}
+
+// 提示词和样片不是素材依赖；即使内容以素材地址开头，也不能进入查库或替换流程。
+func TestVideoTaskAssetReferencesIgnoreNonMediaFields(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"chinese_prompt", `{"content":[{"type":"text","text":"asset://asset-20261117015741-m1gkd中的人物在asset://asset-20261117015740-ilpsn中的琴棚里弹琴。"}]}`},
+		{"exact_asset_prompt", `{"content":[{"type":"text","text":"asset://asset-public"}]}`},
+		{"draft_and_metadata", `{"content":[{"type":"draft_task","draft_task":{"id":"task-draft","hint":"asset://asset-public"}}],"metadata":{"type":"image_url","image_url":{"url":"asset://asset-public"}}}`},
+		{"mismatched_media", `{"content":[{"type":"text","text":"剧情分镜","image_url":{"url":"asset://asset-public"}},{"type":"image_url","audio_url":{"url":"asset://asset-public"}},{"type":"future_type","image_url":{"url":"asset://asset-public"}}]}`},
+		{"malformed_media", `{"content":[null,"asset://asset-public",{"type":"image_url","image_url":"asset://asset-public"},{"type":"video_url","video_url":{"url":123}},{"image_url":{"url":"asset://asset-public"}}]}`},
+	} {
+		for _, path := range []string{relayconstant.OfficialVideoTaskPath, relayconstant.VolcArkVideoTaskPath} {
+			t.Run(tc.name+path, func(t *testing.T) {
+				ctx := newVideoAssetResolveContext(t, tc.body)
+				ctx.Request.URL.Path = path
+				// 不初始化数据库；非媒体字段必须在任何素材查询之前被排除。
+				require.Nil(t, resolveVideoAssetsForTask(ctx, &relaycommon.RelayInfo{OriginModelName: "doubao-seedance-2-5"}))
+				assert.Equal(t, tc.body, readVideoAssetResolveBody(t, ctx))
+				_, loggedAssets := ctx.Get(seedanceTaskRequestAssetsKey)
+				assert.False(t, loggedAssets)
+
+				var payload any
+				require.NoError(t, common.Unmarshal([]byte(tc.body), &payload))
+				rewriteVideoAssetBindingValues(&payload, map[string]string{
+					"asset://asset-public": "asset://upstream-private",
+					"task-draft":           "task-must-not-be-rewritten",
+				})
+				updated, err := common.Marshal(payload)
+				require.NoError(t, err)
+				assert.JSONEq(t, tc.body, string(updated))
+			})
+		}
+	}
+}
+
+// 三类媒体均保留素材校验，不能因跳过提示词而把真正的素材地址一起放行。
+func TestRewriteVideoAssetValueRejectsUnknownTypedMedia(t *testing.T) {
+	for _, contentType := range []string{"image_url", "video_url", "audio_url"} {
+		t.Run(contentType, func(t *testing.T) {
+			payload := any(map[string]any{"content": []any{
+				map[string]any{"type": contentType, contentType: map[string]any{"url": "asset://unknown"}},
+			}})
+			var rewrites []videoAssetRewrite
+			// Token 为零时模型直接返回未找到，无需连接数据库即可验证解析边界。
+			err := rewriteVideoAssetValue(7, 0, true, &payload, &rewrites)
+			require.EqualError(t, err, "asset does not exist or is not accessible")
+			assert.Empty(t, rewrites)
+		})
+	}
+}
+
 // URL 转换仅作用于声明能力的渠道，覆盖原库查询、源地址回退及所有权和状态边界。
 func TestResolveVideoAssetURLsForLumlum(t *testing.T) {
 	for _, path := range []string{relayconstant.OfficialVideoTaskPath, relayconstant.VolcArkVideoTaskPath} {

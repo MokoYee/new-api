@@ -67,18 +67,10 @@ func prepareSeedanceTaskRequestAssetIDs(c *gin.Context, body []byte, payload any
 }
 
 func collectSeedanceTaskRequestAssetIDs(value any, assetIDs map[string]struct{}) {
-	switch typed := value.(type) {
-	case map[string]any:
-		for _, child := range typed {
-			collectSeedanceTaskRequestAssetIDs(child, assetIDs)
-		}
-	case []any:
-		for _, child := range typed {
-			collectSeedanceTaskRequestAssetIDs(child, assetIDs)
-		}
-	case string:
-		if strings.HasPrefix(strings.TrimSpace(typed), model.VideoAssetURLPrefix) {
-			if assetID := model.NormalizeVideoAssetID(typed); assetID != "" {
+	for _, field := range videoTaskMediaURLFields(value) {
+		url := field.object["url"].(string)
+		if strings.HasPrefix(strings.TrimSpace(url), model.VideoAssetURLPrefix) {
+			if assetID := model.NormalizeVideoAssetID(url); assetID != "" {
 				assetIDs[assetID] = struct{}{}
 			}
 		}
