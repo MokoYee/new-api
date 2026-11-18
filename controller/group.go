@@ -2,7 +2,9 @@ package controller
 
 import (
 	"net/http"
+	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting"
@@ -24,12 +26,26 @@ func GetGroups(c *gin.Context) {
 }
 
 func GetUserGroups(c *gin.Context) {
+	getUserGroups(c, false)
+}
+
+// GetSelfUserGroups 返回当前用户可用的分组。
+// 默认隐藏 Token 市场内部分组，显式请求完整分组时仍受用户原有分组权限限制。
+func GetSelfUserGroups(c *gin.Context) {
+	includeTokenMarketGroups := strings.EqualFold(strings.TrimSpace(c.GetHeader("X-Include-TM-Groups")), "true")
+	getUserGroups(c, !includeTokenMarketGroups)
+}
+
+func getUserGroups(c *gin.Context, hideTokenMarketGroups bool) {
 	usableGroups := make(map[string]map[string]any)
 	userGroup := ""
 	userId := c.GetInt("id")
 	userGroup, _ = model.GetUserGroup(userId, false)
 	userUsableGroups := service.GetUserUsableGroups(userGroup)
 	for groupName, _ := range ratio_setting.GetGroupRatioCopy() {
+		if hideTokenMarketGroups && common.IsTokenMarketGroup(groupName) {
+			continue
+		}
 		// UserUsableGroups contains the groups that the user can use
 		if desc, ok := userUsableGroups[groupName]; ok {
 			usableGroups[groupName] = map[string]any{

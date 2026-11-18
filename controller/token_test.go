@@ -30,6 +30,7 @@ type tokenAPIResponse struct {
 }
 
 type tokenPageResponse struct {
+	Total int                 `json:"total"`
 	Items []tokenResponseItem `json:"items"`
 }
 
@@ -457,6 +458,46 @@ func TestGetAllTokensMasksKeyInResponse(t *testing.T) {
 	if strings.Contains(recorder.Body.String(), token.Key) {
 		t.Fatalf("list response leaked raw token key: %s", recorder.Body.String())
 	}
+}
+
+func TestTokenListsHideTokenMarketGroups(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+	visible := seedToken(t, db, 1, "visible-token", "tm-visible-key")
+	hidden := seedToken(t, db, 1, "hidden-token", "ordinary-key")
+	hidden.Group = "tm-internal"
+	require.NoError(t, db.Save(hidden).Error)
+
+	listCtx, listRecorder := newAuthenticatedContext(t, http.MethodGet, "/api/token/?p=1&size=10", nil, 1)
+	GetAllTokens(listCtx)
+
+	listResponse := decodeAPIResponse(t, listRecorder)
+	require.True(t, listResponse.Success, listResponse.Message)
+	var listPage tokenPageResponse
+	require.NoError(t, common.Unmarshal(listResponse.Data, &listPage))
+	require.Equal(t, 1, listPage.Total)
+	require.Len(t, listPage.Items, 1)
+	assert.Equal(t, visible.Id, listPage.Items[0].ID)
+
+	searchHiddenCtx, searchHiddenRecorder := newAuthenticatedContext(t, http.MethodGet, "/api/token/search?keyword=hidden-token&p=1&size=10", nil, 1)
+	SearchTokens(searchHiddenCtx)
+
+	searchHiddenResponse := decodeAPIResponse(t, searchHiddenRecorder)
+	require.True(t, searchHiddenResponse.Success, searchHiddenResponse.Message)
+	var hiddenPage tokenPageResponse
+	require.NoError(t, common.Unmarshal(searchHiddenResponse.Data, &hiddenPage))
+	assert.Equal(t, 0, hiddenPage.Total)
+	assert.Empty(t, hiddenPage.Items)
+
+	searchVisibleCtx, searchVisibleRecorder := newAuthenticatedContext(t, http.MethodGet, "/api/token/search?keyword=visible-token&p=1&size=10", nil, 1)
+	SearchTokens(searchVisibleCtx)
+
+	searchVisibleResponse := decodeAPIResponse(t, searchVisibleRecorder)
+	require.True(t, searchVisibleResponse.Success, searchVisibleResponse.Message)
+	var visiblePage tokenPageResponse
+	require.NoError(t, common.Unmarshal(searchVisibleResponse.Data, &visiblePage))
+	assert.Equal(t, 1, visiblePage.Total)
+	assert.Len(t, visiblePage.Items, 1)
+	assert.Equal(t, visible.Id, visiblePage.Items[0].ID)
 }
 
 func TestAddTokenReturnsIDWithoutKey(t *testing.T) {

@@ -104,10 +104,25 @@ func (token *Token) GetIpLimits() []string {
 	return ipLimits
 }
 
+func tokenGroupColumn() string {
+	if commonGroupCol != "" {
+		return commonGroupCol
+	}
+	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+		return `"group"`
+	}
+	return "`group`"
+}
+
+func applyVisibleUserTokenFilter(query *gorm.DB) *gorm.DB {
+	groupColumn := tokenGroupColumn()
+	return query.Where(groupColumn+" IS NULL OR "+groupColumn+" NOT LIKE ?", common.TokenMarketGroupPrefix+"%")
+}
+
 func GetAllUserTokens(userId int, startIdx int, num int) ([]*Token, error) {
 	var tokens []*Token
 	var err error
-	err = DB.Where("user_id = ?", userId).Order("id desc").Limit(num).Offset(startIdx).Find(&tokens).Error
+	err = applyVisibleUserTokenFilter(DB.Where("user_id = ?", userId)).Order("id desc").Limit(num).Offset(startIdx).Find(&tokens).Error
 	return tokens, err
 }
 
@@ -174,7 +189,7 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 	maxTokens := operation_setting.GetMaxUserTokens()
 	hasFuzzy := strings.Contains(keyword, "%") || strings.Contains(token, "%")
 	if hasFuzzy {
-		count, err := CountUserTokens(userId)
+		count, err := CountVisibleUserTokens(userId)
 		if err != nil {
 			common.SysLog("failed to count user tokens: " + err.Error())
 			return nil, 0, errors.New("获取令牌数量失败")
@@ -184,7 +199,7 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 		}
 	}
 
-	baseQuery := DB.Model(&Token{}).Where("user_id = ?", userId)
+	baseQuery := applyVisibleUserTokenFilter(DB.Model(&Token{}).Where("user_id = ?", userId))
 
 	// 非空才加 LIKE 条件，空则跳过（不过滤该字段）
 	if keyword != "" {
@@ -510,10 +525,18 @@ func decreaseTokenQuota(id int, quota int) (err error) {
 	return err
 }
 
-// CountUserTokens returns total number of tokens for the given user, used for pagination
+// CountUserTokens returns the total number of tokens for the given user.
+// 创建 API Key 的数量上限校验需要包含隐藏分组中的 Key。
 func CountUserTokens(userId int) (int64, error) {
 	var total int64
 	err := DB.Model(&Token{}).Where("user_id = ?", userId).Count(&total).Error
+	return total, err
+}
+
+// CountVisibleUserTokens returns the number of tokens shown in the user's API Key list.
+func CountVisibleUserTokens(userId int) (int64, error) {
+	var total int64
+	err := applyVisibleUserTokenFilter(DB.Model(&Token{}).Where("user_id = ?", userId)).Count(&total).Error
 	return total, err
 }
 
