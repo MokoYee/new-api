@@ -90,6 +90,26 @@ func TestGeneralOpenAIRequestPreserveQwenThinkingBudget(t *testing.T) {
 	assert.Equal(t, int64(0), value.Int())
 }
 
+func TestGeneralOpenAIRequestPreserveQwenChatOptions(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		body string
+	}{
+		{name: "配置思考展示和缓存", body: `{"model":"qwen4-max","thinking_display":"summarized","prompt_cache_options":{"mode":"explicit","ttl":"1h"}}`},
+		{name: "显式空缓存配置", body: `{"model":"qwen4-max","prompt_cache_options":{}}`},
+		{name: "省略可选字段", body: `{"model":"qwen4-max"}`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var req GeneralOpenAIRequest
+			require.NoError(t, kitutil.Unmarshal([]byte(tt.body), &req))
+
+			encoded, err := kitutil.Marshal(req)
+			require.NoError(t, err)
+			assert.JSONEq(t, tt.body, string(encoded))
+		})
+	}
+}
+
 func TestGeneralOpenAIRequestPreserveQwQThinkingBudget(t *testing.T) {
 	req := GeneralOpenAIRequest{
 		Model:          "QwQ-32B",

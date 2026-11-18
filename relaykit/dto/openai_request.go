@@ -91,6 +91,8 @@ type GeneralOpenAIRequest struct {
 	VlHighResolutionImages json.RawMessage `json:"vl_high_resolution_images,omitempty"`
 	EnableThinking         json.RawMessage `json:"enable_thinking,omitempty"`
 	ThinkingBudget         json.RawMessage `json:"thinking_budget,omitempty"`
+	ThinkingDisplay        json.RawMessage `json:"thinking_display,omitempty"`
+	PromptCacheOptions     json.RawMessage `json:"prompt_cache_options,omitempty"`
 	ChatTemplateKwargs     json.RawMessage `json:"chat_template_kwargs,omitempty"`
 	EnableSearch           json.RawMessage `json:"enable_search,omitempty"`
 	TranslationOptions     json.RawMessage `json:"translation_options,omitempty"`
