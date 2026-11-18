@@ -35,6 +35,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestReuploadUnifiedVideoAssetsForTaskUsesTargetChannelWithoutMutatingSource(t *testing.T) {
@@ -1256,9 +1257,11 @@ func TestTaskAssetTransferReusesFreshActiveBinding(t *testing.T) {
 		sameToken   bool
 		age         time.Duration
 		wantQueries int32
+		touchRace   bool
 	}{
 		{name: "cross_token_fresh", age: time.Hour},
 		{name: "same_token_fresh", sameToken: true, age: time.Hour},
+		{name: "same_token_concurrent_binding_update", sameToken: true, age: time.Hour, touchRace: true},
 		{name: "expired", age: 13 * time.Hour, wantQueries: 1},
 		{name: "future_verification", age: -time.Hour, wantQueries: 1},
 	} {
@@ -1296,6 +1299,26 @@ func TestTaskAssetTransferReusesFreshActiveBinding(t *testing.T) {
 				UpstreamAssetURL: "asset://fresh-upstream", LastVerifiedAt: now - int64(test.age/time.Second), LastUsedAt: now - 3600}
 			require.NoError(t, model.InsertVideoAssetBinding(binding))
 
+			if test.touchRace {
+				const callback = "test:concurrent_asset_binding_update"
+				changed := false
+				require.NoError(t, model.DB.Callback().Update().Before("gorm:update").Register(callback, func(tx *gorm.DB) {
+					updates, _ := tx.Statement.Dest.(map[string]any)
+					if _, touching := updates["last_used_at"]; changed || tx.Statement.Table != "video_asset_bindings" || !touching {
+						return
+					}
+					changed = true
+					// 在触碰旧版本前模拟另一个请求更新绑定，无需依赖执行时序。
+					err := tx.Session(&gorm.Session{NewDB: true}).Exec(
+						"UPDATE video_asset_bindings SET binding_version = binding_version + 1 WHERE id = ?", binding.ID,
+					).Error
+					if err != nil {
+						tx.AddError(err)
+					}
+				}))
+				t.Cleanup(func() { require.NoError(t, model.DB.Callback().Update().Remove(callback)) })
+			}
+
 			replacements, materialErr := ReuploadUnifiedVideoAssetsForTask(context.Background(), 7, 9904, channel.Id,
 				[]*model.VideoAsset{source}, "request-fresh-binding")
 
@@ -1307,6 +1330,9 @@ func TestTaskAssetTransferReusesFreshActiveBinding(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, found)
 			assert.GreaterOrEqual(t, stored.LastUsedAt, now)
+			if test.touchRace {
+				assert.Equal(t, binding.BindingVersion+1, stored.BindingVersion)
+			}
 			if test.wantQueries == 0 {
 				assert.Equal(t, binding.LastVerifiedAt, stored.LastVerifiedAt, "缓存命中不能延长上游确认的有效期")
 			}

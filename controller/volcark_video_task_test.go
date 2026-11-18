@@ -160,6 +160,18 @@ func TestRespondTaskErrorUsesStrictVolcArkEnvelope(t *testing.T) {
 			wantJSON:   `{"error":{"code":"InvalidParameter","message":"duration must be between 4 and 15","type":"BadRequest"}}`,
 		},
 		{
+			name: "asset download failure identifies the request field",
+			taskError: &dto.TaskError{
+				Code:       "asset_reupload_required",
+				Message:    "The source file for asset asset-test could not be downloaded. Please upload the asset again.",
+				ArkParam:   "content[1].audio_url.url",
+				StatusCode: http.StatusBadRequest,
+				LocalError: true,
+			},
+			wantStatus: http.StatusBadRequest,
+			wantJSON:   `{"error":{"code":"InvalidParameter","message":"The request failed because the source file for the asset referenced in 'content[1].audio_url.url' could not be downloaded. Request id: request-ark-test","param":"content[1].audio_url.url","type":"BadRequest"}}`,
+		},
+		{
 			name: "platform internal error",
 			taskError: &dto.TaskError{
 				Code:       "task_persist_failed",
@@ -199,7 +211,7 @@ func TestRespondTaskErrorUsesStrictVolcArkEnvelope(t *testing.T) {
 			recorder := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(recorder)
 			c.Request = httptest.NewRequest(http.MethodPost, "/ark/api/v3/contents/generations/tasks", nil)
-			c.Set(common.RequestIdKey, "must-not-appear-in-body")
+			c.Set(common.RequestIdKey, "request-ark-test")
 
 			respondTaskError(c, tt.taskError)
 

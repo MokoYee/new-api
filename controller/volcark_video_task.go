@@ -2,6 +2,7 @@ package controller
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -115,6 +116,16 @@ func volcArkTaskErrorResponse(taskErr *dto.TaskError) (int, dto.VolcArkTaskError
 		if errors.As(taskErr.Error, &materialErr) && materialErr.AssetRejected {
 			// 审核拒绝虽然发生在本地素材准备阶段，公开错误码仍取真实上游业务原因。
 			response.Error.Code = materialErr.Code
+		}
+		if statusCode == http.StatusBadRequest && taskErr.Code == "asset_reupload_required" {
+			// 下载失败用请求字段定位素材，请求标识使用平台本次请求的编号。
+			response.Error.Message = "The request failed because the source file for a referenced asset could not be downloaded."
+			if response.Error.Param != nil {
+				response.Error.Message = fmt.Sprintf("The request failed because the source file for the asset referenced in '%s' could not be downloaded.", *response.Error.Param)
+			}
+			if requestID := strings.TrimSpace(taskErr.RequestID); requestID != "" {
+				response.Error.Message += " Request id: " + requestID
+			}
 		}
 		return statusCode, response
 	}
