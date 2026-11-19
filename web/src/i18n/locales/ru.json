@@ -2705,6 +2705,7 @@
     "Expires at": "Истекает",
     "Expires in": "До истечения",
     "Export CSV": "Экспорт CSV",
+    "Exported {{count}} logs": "Экспортировано журналов: {{count}}",
     "Exported channel usage statistics ({{startDate}} to {{endDate}})": "Экспортирована статистика использования по каналам ({{startDate}}–{{endDate}})",
     "Exported profit analysis ({{startDate}} to {{endDate}})": "Экспортирован анализ прибыли ({{startDate}}–{{endDate}})",
     "Exported summary usage statistics ({{startDate}} to {{endDate}})": "Экспортирована сводная статистика использования ({{startDate}}–{{endDate}})",

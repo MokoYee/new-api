@@ -2705,6 +2705,7 @@
     "Expires at": "Expire le",
     "Expires in": "Expire dans",
     "Export CSV": "Exporter en CSV",
+    "Exported {{count}} logs": "Journaux exportés : {{count}}",
     "Exported channel usage statistics ({{startDate}} to {{endDate}})": "Statistiques d’utilisation par canal exportées (du {{startDate}} au {{endDate}})",
     "Exported profit analysis ({{startDate}} to {{endDate}})": "Analyse des bénéfices exportée (du {{startDate}} au {{endDate}})",
     "Exported summary usage statistics ({{startDate}} to {{endDate}})": "Synthèse des statistiques d’utilisation exportée (du {{startDate}} au {{endDate}})",

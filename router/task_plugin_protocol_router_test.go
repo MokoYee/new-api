@@ -28,6 +28,8 @@ func TestHostProtocolRegistryDrivesProtocolRoutesOnce(t *testing.T) {
 		"GET /v2/query/video_generation/:task_id",
 		"POST /v1/responses",
 		"GET /v1/responses/:response_id",
+		"POST /v1/images/generations",
+		"POST /v1/images/edits",
 	}
 	actual := make([]string, 0, len(engine.Routes()))
 	for _, route := range engine.Routes() {

@@ -127,10 +127,10 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 
 			listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query)[0]
 			require.Equal(t, true, listed["success"])
-			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
+			assert.Len(t, listed["data"].(map[string]any)["items"], 2)
 			listed = callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query+"&username=alice")[0]
 			require.Equal(t, true, listed["success"])
-			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
+			assert.Len(t, listed["data"].(map[string]any)["items"], 2)
 
 			own := callLogHandler(t, ExportUserLogs, 1, common.RoleCommonUser, query)
 			require.Len(t, own, 3)
@@ -146,6 +146,11 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "primary", all[2]["channel_name"])
 			assert.Contains(t, all[2]["other"], "admin_info")
 			assert.Equal(t, true, all[3]["success"])
+
+			filteredByUser := callLogHandler(t, ExportAllLogs, 3, common.RoleAdminUser, query+"&user_id=2")
+			require.Len(t, filteredByUser, 2)
+			assert.Equal(t, []any{"b-1"}, exportedRequestIds(filteredByUser))
+			assert.Equal(t, float64(1), filteredByUser[1]["data"].(map[string]any)["count"])
 		})
 	}
 }
@@ -184,7 +189,7 @@ func TestLogExportRules(t *testing.T) {
 		// Without a start, a user's search reaches back the whole range.
 		listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, "")[0]
 		assert.Equal(t, true, listed["success"])
-		assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
+		assert.Len(t, listed["data"].(map[string]any)["items"], 2)
 
 		logSetting.MaxRangeDays = 400
 		assert.Equal(t, true, callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, tooLong)[0]["success"])

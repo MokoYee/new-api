@@ -378,6 +378,43 @@ type RequestSigner interface {
 	SignUpstreamRequest(c *gin.Context, info *common.RelayInfo, method string, target *url.URL, header http.Header) error
 }
 
+// validateUpstreamRequestURL prevents a malformed channel configuration from
+// reaching net/http as a relative URL. A relative URL can only fail after the
+// relay has already selected the channel, which hides the real configuration
+// problem and bypasses the normal channel retry path.
+func validateUpstreamRequestURL(rawURL string, allowedSchemes ...string) error {
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("parse upstream request url: %w", err)
+	}
+	if parsed.Scheme == "" || parsed.Host == "" {
+		return fmt.Errorf("upstream request url must be absolute: %q", rawURL)
+	}
+	if len(allowedSchemes) == 0 {
+		return nil
+	}
+	for _, scheme := range allowedSchemes {
+		if strings.EqualFold(parsed.Scheme, scheme) {
+			return nil
+		}
+	}
+	return fmt.Errorf("unsupported upstream request url scheme %q", parsed.Scheme)
+}
+
+// validateConfiguredUpstreamRequestURL only enforces an absolute upstream URL
+// after a real channel has been selected. Quota and parameter validation can
+// finish before channel selection and must keep their original client error.
+func validateConfiguredUpstreamRequestURL(info *common.RelayInfo, rawURL string, allowedSchemes ...string) error {
+	if info == nil || info.ChannelMeta == nil {
+		return nil
+	}
+	meta := info.ChannelMeta
+	if meta.ChannelId <= 0 && meta.ChannelType == 0 && strings.TrimSpace(meta.ChannelBaseUrl) == "" {
+		return nil
+	}
+	return validateUpstreamRequestURL(rawURL, allowedSchemes...)
+}
+
 func signUpstreamRequest(adaptor any, c *gin.Context, info *common.RelayInfo, method string, target *url.URL, header http.Header) error {
 	signer, ok := adaptor.(RequestSigner)
 	if !ok {
@@ -393,6 +430,9 @@ func DoApiRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
 		return nil, fmt.Errorf("get request url failed: %w", err)
+	}
+	if err := validateConfiguredUpstreamRequestURL(info, fullRequestURL, "http", "https"); err != nil {
+		return nil, err
 	}
 	logger.LogDebug(c, "fullRequestURL: %s", common.SanitizeURLForLog(fullRequestURL))
 	req, err := http.NewRequest(c.Request.Method, fullRequestURL, requestBody)
@@ -424,6 +464,9 @@ func DoFormRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBod
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
 		return nil, fmt.Errorf("get request url failed: %w", err)
+	}
+	if err := validateConfiguredUpstreamRequestURL(info, fullRequestURL, "http", "https"); err != nil {
+		return nil, err
 	}
 	logger.LogDebug(c, "fullRequestURL: %s", common.SanitizeURLForLog(fullRequestURL))
 	req, err := http.NewRequest(c.Request.Method, fullRequestURL, requestBody)
@@ -472,6 +515,9 @@ func DoWssRequest(a Adaptor, c *gin.Context, info *common.RelayInfo, requestBody
 	fullRequestURL, err := a.GetRequestURL(info)
 	if err != nil {
 		return nil, fmt.Errorf("get request url failed: %w", err)
+	}
+	if err := validateConfiguredUpstreamRequestURL(info, fullRequestURL, "http", "https", "ws", "wss"); err != nil {
+		return nil, err
 	}
 	fullRequestURL = toWebSocketURL(fullRequestURL)
 	if targetURL, parseErr := url.Parse(fullRequestURL); parseErr == nil {
@@ -551,6 +597,12 @@ func keepUpstreamRedirectResponse(_ *http.Request, _ []*http.Request) error {
 }
 
 func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http.Response, error) {
+	if req == nil || req.URL == nil {
+		return nil, errors.New("upstream request URL is missing")
+	}
+	if err := validateUpstreamRequestURL(req.URL.String(), "http", "https"); err != nil {
+		return nil, err
+	}
 	// 重试前清理上次的 ID，避免本次响应缺少指定头时在用量日志中记录旧值。
 	if c != nil {
 		c.Set(common2.UpstreamRequestIdKey, "")
@@ -635,6 +687,9 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 func DoTaskApiRequest(a TaskRequestAdaptor, c *gin.Context, info *common.RelayInfo, requestBody io.Reader) (*http.Response, error) {
 	fullRequestURL, err := a.BuildRequestURL(info)
 	if err != nil {
+		return nil, err
+	}
+	if err := validateConfiguredUpstreamRequestURL(info, fullRequestURL, "http", "https"); err != nil {
 		return nil, err
 	}
 	logUpstream := c != nil && c.Request != nil && (constant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) || constant.IsMiniMaxVideoTaskCollectionPath(c.Request.URL.Path))

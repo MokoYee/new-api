@@ -2705,6 +2705,7 @@
     "Expires at": "有効期限",
     "Expires in": "期限まで",
     "Export CSV": "CSV をエクスポート",
+    "Exported {{count}} logs": "{{count}} 件のログをエクスポートしました",
     "Exported channel usage statistics ({{startDate}} to {{endDate}})": "チャネル使用量統計をエクスポートしました（{{startDate}}～{{endDate}}）",
     "Exported profit analysis ({{startDate}} to {{endDate}})": "利益分析をエクスポートしました（{{startDate}}～{{endDate}}）",
     "Exported summary usage statistics ({{startDate}} to {{endDate}})": "使用量サマリー統計をエクスポートしました（{{startDate}}～{{endDate}}）",

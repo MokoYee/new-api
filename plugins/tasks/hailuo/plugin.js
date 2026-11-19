@@ -27,6 +27,12 @@ const H3_USAGE_SCHEMA = {
     unit: "second",
     description: { en: "Input video unit price", zh: "输入视频单价" },
   },
+  // H3 参考音频按总时长上限预扣，成功后以官方用量结算。
+  input_audio_seconds: {
+    type: "number",
+    unit: "second",
+    description: { en: "Input audio unit price", zh: "输入音频单价" },
+  },
 };
 
 // Hailuo 2.3 and 2.3-Fast allow duration 6 or 10 at 768P or 1080P.
@@ -89,7 +95,7 @@ export const meta = {
     en: "MiniMax Hailuo video generation (text-to-video, image-to-video, and MiniMax-H3 multimodal reference)",
     zh: "MiniMax 海螺视频生成（文生视频、图生视频、MiniMax-H3 多模态参考生视频）",
   },
-  version: "1.1.4",
+  version: "1.4.0",
   author: { name: "QuantumNous" },
   channelTypes: [35],
   models: [H3_MODEL].concat(V1_MODELS),
@@ -100,6 +106,13 @@ export const meta = {
   usageSchema: Object.assign({}, H3_USAGE_SCHEMA, {
     resolution: {
       enum: ["512P", "768P", "720P", "1080P", "2K"],
+      enumLabels: {
+        "512P": { en: "512P", zh: "512P" },
+        "768P": { en: "768P", zh: "768P" },
+        "720P": { en: "720P", zh: "720P" },
+        "1080P": { en: "1080P", zh: "1080P" },
+        "2K": { en: "2K", zh: "2K" },
+      },
       description: RESOLUTION_DESCRIPTION,
     },
     // H3 input image count (estimated at submit, actual on completion).
@@ -133,7 +146,55 @@ export const meta = {
     { label: "H3 2K 5s · input video", facts: { seconds: 5, resolution: "2K", input_images: 0, input_video_seconds: 15, input_audio_seconds: 0 } },
     { label: "H3 2K 5s · input audio", facts: { seconds: 5, resolution: "2K", input_images: 0, input_video_seconds: 0, input_audio_seconds: 15 } },
   ],
+  // 每个模型族只暴露实际参与计费的维度，避免非 H3 模型显示或接受无效的
+  // 输入媒体价格配置。usageSchema 仍保留联合字段，供模型别名无法唯一解析时使用。
+  usageProfiles: [
+    {
+      models: ["MiniMax-H3"],
+      schema: H3_USAGE_SCHEMA,
+      examples: [
+        { label: "H3 768P 5s", facts: { seconds: 5, resolution: "768P", input_images: 0, input_video_seconds: 0, input_audio_seconds: 0 } },
+        { label: "H3 2K 5s", facts: { seconds: 5, resolution: "2K", input_images: 0, input_video_seconds: 0, input_audio_seconds: 0 } },
+        { label: "H3 2K 5s · 9 images", facts: { seconds: 5, resolution: "2K", input_images: 9, input_video_seconds: 0, input_audio_seconds: 0 } },
+        { label: "H3 2K 5s · input video", facts: { seconds: 5, resolution: "2K", input_images: 0, input_video_seconds: 15, input_audio_seconds: 0 } },
+        { label: "H3 2K 5s · input audio", facts: { seconds: 5, resolution: "2K", input_images: 0, input_video_seconds: 0, input_audio_seconds: 15 } },
+      ],
+    },
+    {
+      models: ["MiniMax-Hailuo-2.3", "MiniMax-Hailuo-2.3-Fast"],
+      schema: HAILUO_23_USAGE_SCHEMA,
+      examples: [
+        { label: "2.3 768P 6s", facts: { seconds: 6, resolution: "768P" } },
+        { label: "2.3 768P 10s", facts: { seconds: 10, resolution: "768P" } },
+        { label: "2.3 1080P 6s", facts: { seconds: 6, resolution: "1080P" } },
+      ],
+    },
+    {
+      models: ["MiniMax-Hailuo-02"],
+      schema: HAILUO_02_USAGE_SCHEMA,
+      examples: [
+        { label: "02 512P 6s", facts: { seconds: 6, resolution: "512P" } },
+        { label: "02 512P 10s", facts: { seconds: 10, resolution: "512P" } },
+        { label: "02 768P 6s", facts: { seconds: 6, resolution: "768P" } },
+        { label: "02 768P 10s", facts: { seconds: 10, resolution: "768P" } },
+        { label: "02 1080P 6s", facts: { seconds: 6, resolution: "1080P" } },
+      ],
+    },
+    {
+      models: ["T2V-01-Director", "T2V-01", "I2V-01-Director", "I2V-01-live", "I2V-01", "S2V-01"],
+      schema: HAILUO_01_USAGE_SCHEMA,
+      examples: [{ label: "01-series 720P 6s", facts: { seconds: 6 } }],
+    },
+  ],
   routes: [
+    // 保留旧版网关已经对外提供的 MiniMax 原生入口，避免升级后历史客户端
+    // 被强制切换到 /minimax 前缀。H3 入口继续同时提供官方 /v2 与网关前缀。
+    { method: "POST", path: "/v1/video_generation", type: "submit", decode: "createTask", render: "taskCreated", models: V1_MODELS },
+    { method: "GET", path: "/v1/query/video_generation", type: "query", taskIdParam: "task_id", render: "taskStatus" },
+    { method: "GET", path: "/hailuo/v1/query/video_generation/:task_id", type: "query", render: "taskStatus" },
+    { method: "GET", path: "/v1/files/retrieve", type: "query", taskIdParam: "file_id", render: "fileRetrieve" },
+    { method: "POST", path: "/v2/video_generation", type: "submit", models: [H3_MODEL], decode: "createH3Task", render: "taskCreated" },
+    { method: "GET", path: "/v2/query/video_generation/:task_id", type: "query", render: "h3TaskStatus" },
     { method: "POST", path: "/minimax/v2/video_generation", type: "submit", models: ["MiniMax-H3"], decode: "createH3Task", render: "taskCreated" },
     { method: "GET", path: "/minimax/v2/query/video_generation/:task_id", type: "query", render: "taskStatus" },
   ],
@@ -244,7 +305,6 @@ const H3_MAX_REFERENCE_VIDEOS = 3;
 const H3_MAX_REFERENCE_AUDIOS = 3;
 const H3_MAX_INPUT_VIDEO_SECONDS = 15;
 const H3_MAX_INPUT_AUDIO_SECONDS = 15;
-const H3_RATIOS = ["adaptive", "21:9", "16:9", "4:3", "1:1", "3:4", "9:16"];
 
 // MiniMax-H3 speaks the /v2 video generation contract: a multimodal `content`
 // array instead of flat frame fields, an explicit `ratio`, 768P/2K resolutions,
@@ -390,17 +450,16 @@ function h3HasVisualContent(content) {
   });
 }
 
-// 官方多模态参考包含音频参考，只有纯文本输入禁止 adaptive。
+// 官方协议由上游校验 ratio。网关只根据是否包含媒体选择默认值，避免
+// 本地新增限制导致旧客户端请求在到达官方接口前被拒绝。
 function h3Ratio(req, content) {
   const metadata = req.metadata || {};
   const ratio = trimmed(metadata.ratio);
+  if (ratio) return ratio;
   const hasMedia = content.some(function (item) {
     return item && ["image_url", "video_url", "audio_url"].includes(item.type);
   });
-  if (!ratio) return hasMedia ? "adaptive" : "16:9";
-  if (!H3_RATIOS.includes(ratio)) throw new Error(H3_MODEL + " ratio must be one of " + H3_RATIOS.join(", "));
-  if (ratio === "adaptive" && !hasMedia) throw new Error(H3_MODEL + " ratio adaptive requires a media input");
-  return ratio;
+  return hasMedia ? "adaptive" : "16:9";
 }
 
 // The content, duration and resolution MiniMax-H3 renders: those the host
@@ -547,6 +606,10 @@ export const native = {
   // the task, so a downstream gateway reads the same state.
   taskStatus: function (ctx, task) {
     const data = plainObject(task.data) || {};
+    // H3 native callers may use the legacy renderer name on a prefixed route.
+    // Preserve the H3 task envelope whenever the upstream snapshot has a task
+    // object, while keeping the flat /v1 response for legacy models.
+    if (plainObject(data.task)) return native.h3TaskStatus(ctx, task);
     const output = Object.assign({}, data, { task_id: task.task_id });
     // The client downloads the video through the gateway, whose
     // /v1/files/retrieve takes the task id as the file id.
@@ -681,7 +744,15 @@ export function extractUsage(ctx) {
         : 0,
     };
   }
-  return { seconds: outboundDuration(req), resolution: outboundResolution(req, model), input_images: 0, input_video_seconds: 0, input_audio_seconds: 0 };
+  if (req.vendorBody) {
+    return {
+      seconds: outboundDuration(req.vendorBody),
+      resolution: v1NativeResolution(model, req.vendorBody),
+      input_images: 0,
+      input_video_seconds: 0,
+    };
+  }
+  return { seconds: outboundDuration(req), resolution: outboundResolution(req, model), input_images: 0, input_video_seconds: 0 };
 }
 
 export function buildQueryRequest(ctx) {

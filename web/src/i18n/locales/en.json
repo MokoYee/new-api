@@ -2706,6 +2706,7 @@
     "Expires at": "Expires at",
     "Expires in": "Expires in",
     "Export CSV": "Export CSV",
+    "Exported {{count}} logs": "Exported {{count}} logs",
     "Exported channel usage statistics ({{startDate}} to {{endDate}})": "Exported channel usage statistics ({{startDate}} to {{endDate}})",
     "Exported profit analysis ({{startDate}} to {{endDate}})": "Exported profit analysis ({{startDate}} to {{endDate}})",
     "Exported summary usage statistics ({{startDate}} to {{endDate}})": "Exported summary usage statistics ({{startDate}} to {{endDate}})",

@@ -29,6 +29,34 @@ func TestNewTaskAPIRequestInheritsClientCancellation(t *testing.T) {
 	require.ErrorIs(t, upstream.Context().Err(), context.Canceled)
 }
 
+func TestValidateUpstreamRequestURLRejectsRelativeURL(t *testing.T) {
+	for _, testCase := range []struct {
+		name string
+		raw  string
+	}{
+		{name: "empty", raw: ""},
+		{name: "relative path", raw: "/v1/responses"},
+		{name: "missing host", raw: "https:///v1/responses"},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			require.Error(t, validateUpstreamRequestURL(testCase.raw, "http", "https"))
+		})
+	}
+
+	require.NoError(t, validateUpstreamRequestURL("https://provider.example/v1/responses", "http", "https"))
+}
+
+func TestDoRequestRejectsRelativeURLBeforeTransport(t *testing.T) {
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "http://client.test/v1/chat/completions", strings.NewReader("{}"))
+	req, err := http.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader("{}"))
+	require.NoError(t, err)
+
+	_, err = DoRequest(c, req, &relaycommon.RelayInfo{})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must be absolute")
+}
+
 func TestDoRequestUsesConfiguredUpstreamRequestIDHeader(t *testing.T) {
 	service.InitHttpClient()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

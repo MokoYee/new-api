@@ -57,6 +57,7 @@ func taskPluginProtocolHandlers(protocol, operation string) ([]gin.HandlerFunc, 
 		}, nil
 	case "minimax_video.create":
 		return []gin.HandlerFunc{
+			defaultPluginDispatcher.dispatch,
 			middleware.RouteTag("relay"), middleware.VideoProxyLog("task"), middleware.TokenAuth(), middleware.SystemPerformanceCheck(),
 			middleware.PinTaskPluginEndpoint(),
 			func(c *gin.Context) {
@@ -73,7 +74,7 @@ func taskPluginProtocolHandlers(protocol, operation string) ([]gin.HandlerFunc, 
 	case "openai_responses.retrieve":
 		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), controller.RetrieveTaskPluginResponse}, nil
 	case "minimax_video.retrieve":
-		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.VideoProxyLog("task"), middleware.TokenAuth(), middleware.MiniMaxTaskContract(), controller.RetrieveMiniMaxVideoTask}, nil
+		return []gin.HandlerFunc{defaultPluginDispatcher.dispatch, middleware.RouteTag("relay"), middleware.VideoProxyLog("task"), middleware.TokenAuth(), middleware.MiniMaxTaskContract(), controller.RetrieveMiniMaxVideoTask}, nil
 	case "openai_video.retrieve":
 		return []gin.HandlerFunc{middleware.RouteTag("relay"), middleware.TokenAuth(), defaultPluginDispatcher.handOffNativeTaskQuery, middleware.Distribute(), controller.RelayTaskFetch}, nil
 	case "openai_video.content":

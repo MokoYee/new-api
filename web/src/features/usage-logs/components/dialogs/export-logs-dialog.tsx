@@ -51,7 +51,7 @@ const DEFAULT_MAX_RANGE_DAYS = 365
 export function ExportLogsDialog() {
   const { t } = useTranslation()
   const searchParams = route.useSearch()
-  const { canManageScope, isAdminView } = useLogsViewScope()
+  const { canManageScope, dataScope, isAdminView } = useLogsViewScope()
   const { status } = useStatus()
   const [open, setOpen] = useState(false)
   const [range, setRange] = useState<{ start?: Date; end?: Date }>({})
@@ -98,7 +98,9 @@ export function ExportLogsDialog() {
     if (!range.start || !range.end) return
     const controller = new AbortController()
     abortRef.current = controller
-    const lines = [toCsvLine(getLogCsvHeader(isAdminView, t))]
+    const lines = [
+      toCsvLine(getLogCsvHeader(isAdminView, t, dataScope !== 'self')),
+    ]
     setExportedCount(0)
     try {
       const count = await exportLogs(
@@ -107,18 +109,20 @@ export function ExportLogsDialog() {
             page: 1,
             pageSize: 1,
             searchParams,
-            isAdmin: isAdminView,
+            dataScope,
           }),
           p: undefined,
           page_size: undefined,
           start_timestamp: Math.floor(range.start.getTime() / 1000),
           end_timestamp: Math.floor(range.end.getTime() / 1000),
         },
-        isAdminView,
+        dataScope,
         {
           signal: controller.signal,
           onLog: (log) => {
-            lines.push(toCsvLine(getLogCsvRow(log, isAdminView, t)))
+            lines.push(
+              toCsvLine(getLogCsvRow(log, isAdminView, t, dataScope !== 'self'))
+            )
             if (lines.length % 500 === 0) setExportedCount(lines.length - 1)
           },
         }

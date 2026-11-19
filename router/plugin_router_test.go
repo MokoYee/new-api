@@ -533,6 +533,9 @@ func TestBuiltInPluginRoutesAreServedBesideHostRoutes(t *testing.T) {
 		_, err = registry.RegisterFactory(source, jsplugin.Options{Key: plugin.Meta.Key})
 		require.NoError(t, err)
 	}
+	previousDefaultRegistry := defaultPluginDispatcher.registry
+	defaultPluginDispatcher.registry = registry
+	t.Cleanup(func() { defaultPluginDispatcher.registry = previousDefaultRegistry })
 	builder := newPluginGenerationBuilder(outer.Routes(), nil, testPluginRouteHandlers(
 		func(c *gin.Context, _ *jsplugin.RoutingGeneration, binding jsplugin.RouteBinding) {
 			c.String(http.StatusOK, binding.Plugin.Meta.Key)
@@ -938,6 +941,7 @@ func TestNativeRouteCredentialFormsAuthenticateThroughTokenAuth(t *testing.T) {
 
 	outer := gin.New()
 	SetTaskPluginProtocolRouter(outer)
+	SetVideoRouter(outer)
 	registry := jsplugin.NewRegistry()
 	for _, key := range []string{"vidu", "google", "doubao"} {
 		source, err := plugins.Source(key)
@@ -945,6 +949,9 @@ func TestNativeRouteCredentialFormsAuthenticateThroughTokenAuth(t *testing.T) {
 		_, err = registry.RegisterFactory(source, jsplugin.Options{Key: key})
 		require.NoError(t, err)
 	}
+	previousDefaultRegistry := defaultPluginDispatcher.registry
+	defaultPluginDispatcher.registry = registry
+	t.Cleanup(func() { defaultPluginDispatcher.registry = previousDefaultRegistry })
 	handlers := func(generation *jsplugin.RoutingGeneration, group jsplugin.RouteGroup) []gin.HandlerFunc {
 		production := productionPluginRouteHandlers(generation, group)
 		return []gin.HandlerFunc{production[0], production[1], production[2], func(c *gin.Context) {

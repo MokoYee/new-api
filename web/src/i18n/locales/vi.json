@@ -2705,6 +2705,7 @@
     "Expires at": "Hết hạn lúc",
     "Expires in": "Còn lại",
     "Export CSV": "Xuất CSV",
+    "Exported {{count}} logs": "Đã xuất {{count}} nhật ký",
     "Exported channel usage statistics ({{startDate}} to {{endDate}})": "Đã xuất thống kê mức sử dụng theo kênh ({{startDate}} đến {{endDate}})",
     "Exported profit analysis ({{startDate}} to {{endDate}})": "Đã xuất phân tích lợi nhuận ({{startDate}} đến {{endDate}})",
     "Exported summary usage statistics ({{startDate}} to {{endDate}})": "Đã xuất thống kê mức sử dụng tổng hợp ({{startDate}} đến {{endDate}})",

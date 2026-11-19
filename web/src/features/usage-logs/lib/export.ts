@@ -28,15 +28,16 @@ import {
 
 type Translate = (key: string, options?: Record<string, unknown>) => string
 
-/**
- * Column titles of the exported log file. User and channel columns are only
- * in the administrator view, matching the log table.
- */
-export function getLogCsvHeader(isAdmin: boolean, t: Translate): string[] {
+/** Column titles of the exported log file, matching the current log scope. */
+export function getLogCsvHeader(
+  isAdmin: boolean,
+  t: Translate,
+  includeUser = isAdmin
+): string[] {
   return [
     t('Time'),
     t('Type'),
-    ...(isAdmin ? [t('User')] : []),
+    ...(includeUser ? [t('User')] : []),
     t('Token'),
     t('Group'),
     t('Model'),
@@ -58,7 +59,8 @@ export function getLogCsvHeader(isAdmin: boolean, t: Translate): string[] {
 export function getLogCsvRow(
   log: UsageLog,
   isAdmin: boolean,
-  t: Translate
+  t: Translate,
+  includeUser = isAdmin
 ): string[] {
   const other = parseLogOther(log.other ?? '')
   const usage = isDisplayableLogType(log.type)
@@ -76,7 +78,7 @@ export function getLogCsvRow(
   return [
     formatTimestampToDate(log.created_at),
     t(getLogTypeConfig(log.type).label),
-    ...(isAdmin ? [log.username ?? ''] : []),
+    ...(includeUser ? [log.username ?? ''] : []),
     logTokenName(log, t),
     log.group ?? '',
     log.model_name ?? '',

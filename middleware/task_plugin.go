@@ -963,7 +963,17 @@ func PrepareTaskPluginEndpoint() gin.HandlerFunc {
 		c.Set("expected_task_plugin_key", pinned.Plugin.Meta.Key)
 		c.Set("task_plugin_key", pinned.Plugin.Meta.Key)
 		c.Set("platform", pinned.Plugin.Meta.Key)
+		// 保留原始候选集合用于诊断和共享端点元数据，同时追加一条仅允许
+		// 解码成功候选的身份过滤。这样首个候选的参数校验失败后，分发不会
+		// 复用它已经选中的渠道，而是继续选择真正可执行的备用渠道。
 		service.AppendTaskPluginIdentityFilter(c, pinned.Plugin.Meta.Key)
+		if len(deferred) > 0 {
+			acceptedPinned := pinned
+			acceptedPinned.Candidates = accepted
+			c.Set(pluginruntime.ContextKeyPinnedEndpoint, acceptedPinned)
+			service.AppendTaskPluginIdentityFilter(c, pinned.Plugin.Meta.Key)
+			c.Set(pluginruntime.ContextKeyPinnedEndpoint, pinned)
+		}
 		c.Set("relay_mode", relayconstant.RelayModeVideoSubmit)
 		if strings.TrimSpace(action) != "" {
 			c.Set("task_action", action)

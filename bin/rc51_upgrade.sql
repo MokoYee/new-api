@@ -4,16 +4,16 @@
 -- 【发布前执行】
 -- 1. 保持 @rc51_phase = 'PRE_RELEASE'。
 -- 2. 在计划发布前执行本脚本一次，确认备份数量、旧令牌保护结果和额度字段检查结果。
--- 3. 执行完成后再发布 botapi-v1.0.0-rc51-v1 镜像。
+-- 3. 执行完成后再发布首次 rc51 镜像（当前修复发布使用 botapi-v1.0.0-rc51-v2）。
 --
 -- 【发布后执行】
 -- 1. 等 rc51 应用启动完成 AutoMigrate，确认 user_access_tokens 表已经存在。
 -- 2. 只把 @rc51_phase 改成 'POST_RELEASE'，其他配置保持不变。
 -- 3. 在同一个应用主库再次执行本脚本，确认 PAT 更新数量和最终结果。
 --
--- 当前假设发布时间为 2026-11-19 14:30:00（Asia/Shanghai，UTC+08:00）。
--- @rc51_pat_cutoff 使用固定 Unix 时间戳 1795069800，避免 MySQL 会话时区导致边界偏移。
--- 如果实际发布时间改变，必须同步修改 @rc51_release_at 和 @rc51_pat_cutoff。
+-- 当前假设发布时间为 20261119-143000（YYYYMMDD-HHMMSS，Asia/Shanghai，UTC+08:00）。
+-- 只需要修改 @rc51_release_at，脚本会在 MySQL 内部转换为 PAT 的 created_at 比较值。
+-- 不需要人工计算或填写 Unix 时间戳。
 --
 -- 本脚本不会启动服务、连接 Redis、修改用户额度或修改 Ark 预扣费逻辑。
 -- 直接执行 SQL 前先确认当前连接的是应用主库，而不是日志库。
@@ -22,14 +22,69 @@
 -- 发布前执行时使用 PRE_RELEASE。
 -- 发布后执行时仅改为 POST_RELEASE。
 SET @rc51_phase = 'PRE_RELEASE';
-SET @rc51_release_at = '2026-11-19 14:30:00 Asia/Shanghai';
-SET @rc51_pat_cutoff = 1795069800;
+SET @rc51_release_at = '20261119-143000';
+SET @rc51_release_at_dt = STR_TO_DATE(@rc51_release_at, '%Y%m%d-%H%i%s');
+SET @rc51_pat_created_before = TIMESTAMPDIFF(
+    SECOND,
+    '1970-01-01 00:00:00',
+    CONVERT_TZ(@rc51_release_at_dt, '+08:00', '+00:00')
+);
+SET @rc51_pat_table_exists = (
+    SELECT COUNT(*)
+    FROM information_schema.TABLES
+    WHERE TABLE_SCHEMA = DATABASE()
+      AND TABLE_NAME = 'user_access_tokens'
+);
+
+-- 使用支持 DELIMITER 的 MySQL 客户端执行本脚本。
+-- 这个临时校验过程让阶段、时间和发布后表存在性校验真正中止脚本，
+-- 避免只输出 ERROR 后仍继续修改令牌数据。
+DELIMITER $$
+
+DROP PROCEDURE IF EXISTS `rc51_validate_upgrade_input`$$
+CREATE PROCEDURE `rc51_validate_upgrade_input`()
+SQL SECURITY INVOKER
+BEGIN
+    IF @rc51_phase IS NULL OR @rc51_phase NOT IN ('PRE_RELEASE', 'POST_RELEASE') THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'rc51_phase must be PRE_RELEASE or POST_RELEASE';
+    END IF;
+
+    IF @rc51_release_at IS NULL
+       OR @rc51_release_at NOT REGEXP '^[0-9]{8}-[0-9]{6}$'
+       OR @rc51_release_at_dt IS NULL
+       OR DATE_FORMAT(@rc51_release_at_dt, '%Y%m%d-%H%i%s') <> @rc51_release_at
+       OR @rc51_pat_created_before IS NULL
+       OR @rc51_pat_created_before <= 0 THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'rc51_release_at must be a valid YYYYMMDD-HHMMSS value';
+    END IF;
+
+    IF @rc51_phase = 'POST_RELEASE' AND @rc51_pat_table_exists = 0 THEN
+        SIGNAL SQLSTATE '45000'
+            SET MESSAGE_TEXT = 'user_access_tokens is missing after release; stop and check AutoMigrate';
+    END IF;
+END$$
+
+CALL `rc51_validate_upgrade_input`()$$
+DROP PROCEDURE `rc51_validate_upgrade_input`$$
+
+DELIMITER ;
 
 SELECT
-    '请确认计划发布时间与 @rc51_release_at 一致' AS release_time_check,
+    '请确认计划发布时间与 @rc51_release_at 一致，格式为 YYYYMMDD-HHMMSS' AS release_time_check,
     @rc51_release_at AS scheduled_release_at,
-    @rc51_pat_cutoff AS pat_cutoff_unix,
+    DATE_FORMAT(@rc51_release_at_dt, '%Y-%m-%d %H:%i:%s') AS scheduled_release_at_readable,
     @rc51_phase AS selected_phase;
+
+SELECT
+    CASE
+        WHEN @rc51_release_at REGEXP '^[0-9]{8}-[0-9]{6}$'
+         AND @rc51_release_at_dt IS NOT NULL
+         AND DATE_FORMAT(@rc51_release_at_dt, '%Y%m%d-%H%i%s') = @rc51_release_at
+        THEN 'OK'
+        ELSE 'ERROR: 发布时间必须是有效的 YYYYMMDD-HHMMSS，例如 20261119-143000'
+    END AS release_time_format_check;
 
 SELECT
     @rc51_phase AS phase,
@@ -128,7 +183,7 @@ ORDER BY FIELD(c.COLUMN_NAME, 'quota', 'used_quota', 'aff_quota', 'aff_history')
 -- ============================================================================
 
 -- user_access_tokens 由 rc51 AutoMigrate 创建，因此 PRE_RELEASE 阶段自动跳过。
--- 只迁移计划发布时间前创建且当前有过期时间的 PAT。
+-- 迁移计划发布时间前创建的全部 PAT，包括已经按 rc51 默认策略过期的旧 PAT。
 SET @rc51_all_scopes = JSON_ARRAY(
     'account_security:read',
     'account_security:write',
@@ -168,16 +223,9 @@ SET @rc51_all_scopes = JSON_ARRAY(
     'wallet:write'
 );
 
-SET @rc51_pat_table_exists = (
-    SELECT COUNT(*)
-    FROM information_schema.TABLES
-    WHERE TABLE_SCHEMA = DATABASE()
-      AND TABLE_NAME = 'user_access_tokens'
-);
-
 SET @rc51_pat_preview_sql = IF(
     @rc51_phase = 'POST_RELEASE' AND @rc51_pat_table_exists = 1,
-    'SELECT COUNT(*) AS pat_rows_to_update FROM user_access_tokens WHERE created_at < @rc51_pat_cutoff AND expires_at > 0',
+    'SELECT COUNT(*) AS pat_rows_to_update FROM user_access_tokens WHERE created_at < @rc51_pat_created_before',
     'SELECT 0 AS pat_rows_to_update, ''skipped_before_rc51_automigrate'' AS status'
 );
 PREPARE rc51_pat_preview FROM @rc51_pat_preview_sql;
@@ -186,7 +234,7 @@ DEALLOCATE PREPARE rc51_pat_preview;
 
 SET @rc51_pat_update_sql = IF(
     @rc51_phase = 'POST_RELEASE' AND @rc51_pat_table_exists = 1,
-    'UPDATE user_access_tokens SET scopes = @rc51_all_scopes, expires_at = 0 WHERE created_at < @rc51_pat_cutoff AND expires_at > 0',
+    'UPDATE user_access_tokens SET scopes = @rc51_all_scopes, expires_at = 0 WHERE created_at < @rc51_pat_created_before',
     'SELECT ''skipped_before_rc51_automigrate'' AS status'
 );
 PREPARE rc51_pat_update FROM @rc51_pat_update_sql;
@@ -199,5 +247,5 @@ SELECT
     CASE
         WHEN @rc51_phase = 'PRE_RELEASE' THEN 'pre-release checks and legacy token protection completed'
         WHEN @rc51_phase = 'POST_RELEASE' AND @rc51_pat_table_exists = 1 THEN 'PAT migration completed'
-        ELSE 'post-release PAT migration skipped because rc51 table is unavailable'
+        ELSE 'unexpected phase state'
     END AS result;

@@ -121,6 +121,66 @@ export const getUserLogStats = (
   params: Omit<GetLogStatsParams, 'username' | 'channel'> = {}
 ) => fetchLogStats('/api/log', params, 'self')
 
+/**
+ * 流式导出符合筛选条件的日志。服务端逐行返回日志对象，最后返回成功结果。
+ */
+export async function exportLogs(
+  params: GetLogsParams,
+  dataScope: LogsDataScope,
+  options: { signal: AbortSignal; onLog: (log: UsageLog) => void }
+): Promise<number> {
+  const queryParams = buildQueryParams(
+    params as unknown as Record<string, unknown>
+  )
+  const response = await fetch(
+    `${buildApiPath('/api/log', dataScope)}/export?${queryParams}`,
+    {
+      credentials: 'include',
+      headers: await getFreshAuthHeaders(),
+      signal: options.signal,
+    }
+  )
+  if (!response.ok || !response.body) {
+    const body: unknown = await response.json().catch(() => null)
+    throw createServerError(body ?? { status: response.status })
+  }
+
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  let result: { success?: unknown; data?: { count?: number } } | null = null
+  for (;;) {
+    const { done, value } = await reader.read()
+    buffer += done ? decoder.decode() : decoder.decode(value, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = done ? '' : (lines.pop() ?? '')
+    for (const line of lines) {
+      if (!line.trim()) continue
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(line)
+      } catch {
+        throw createServerError(null)
+      }
+      if (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        'success' in parsed &&
+        typeof parsed.success === 'boolean'
+      ) {
+        result = parsed as { success: boolean; data?: { count?: number } }
+      } else {
+        options.onLog(parsed as UsageLog)
+      }
+    }
+    if (done) break
+  }
+  if (result?.success !== true) {
+    throw createServerError(result)
+  }
+  return result.data?.count ?? 0
+}
+
 export async function getLogModelOptions(): Promise<{
   success: boolean
   message?: string

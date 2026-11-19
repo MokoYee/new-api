@@ -52,7 +52,7 @@ func SetVideoRouter(router *gin.Engine) {
 	turboVideoRouter.Use(middleware.RouteTag("relay"))
 	turboVideoRouter.Use(middleware.SystemPerformanceCheck())
 	turboVideoRouter.Use(middleware.VideoProxyLog("task"))
-	turboVideoRouter.Use(middleware.TokenAuth(), middleware.Distribute())
+	turboVideoRouter.Use(defaultPluginDispatcher.dispatch, middleware.TokenAuth(), middleware.Distribute())
 	{
 		turboVideoRouter.POST("/contents/generations/tasks", controller.RelayTask)
 		turboVideoRouter.GET("/contents/generations/tasks/:task_id", controller.RelayTaskFetch)
@@ -128,7 +128,7 @@ func SetVideoRouter(router *gin.Engine) {
 	klingV1Router := router.Group("/kling/v1")
 	klingV1Router.Use(middleware.RouteTag("relay"))
 	klingV1Router.Use(middleware.VideoProxyLog("task"))
-	klingV1Router.Use(middleware.KlingRequestConvert(), middleware.TokenAuth(), middleware.Distribute())
+	klingV1Router.Use(defaultPluginDispatcher.dispatch, middleware.KlingRequestConvert(), middleware.TokenAuth(), middleware.Distribute())
 	{
 		klingV1Router.POST("/videos/text2video", controller.RelayTask)
 		klingV1Router.POST("/videos/image2video", controller.RelayTask)

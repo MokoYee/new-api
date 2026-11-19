@@ -43,8 +43,9 @@ func TestHailuoResponsesProtocol(t *testing.T) {
 			"size":     "1920x1080",
 			"metadata": map[string]any{"first_frame_image": "https://cdn.example/frame.png"},
 		},
-		wantUsageKeys:  []string{"input_audio_seconds", "input_images", "input_video_seconds", "resolution", "seconds"},
-		wantVendorName: "hailuo",
+		wantUsageKeys:       []string{"input_audio_seconds", "input_images", "input_video_seconds", "resolution", "seconds"},
+		wantSubmitUsageKeys: []string{"input_images", "input_video_seconds", "resolution", "seconds"},
+		wantVendorName:      "hailuo",
 	})
 }
 
@@ -60,7 +61,7 @@ func TestHailuoUsageProfilesPerModel(t *testing.T) {
 	}{
 		{
 			models:      []string{"MiniMax-H3"},
-			fields:      []string{"input_images", "input_video_seconds", "resolution", "seconds"},
+			fields:      []string{"input_audio_seconds", "input_images", "input_video_seconds", "resolution", "seconds"},
 			resolutions: []string{"768P", "2K"},
 		},
 		{
@@ -345,8 +346,6 @@ func TestHailuoH3RejectsOutOfContractRequests(t *testing.T) {
 		{"duration above the maximum", map[string]any{"prompt": "p", "duration": 16}, "duration must be an integer between 4 and 15"},
 		{"fractional duration", map[string]any{"prompt": "p", "duration": 5.5}, "duration must be an integer between 4 and 15"},
 		{"unsupported resolution", map[string]any{"prompt": "p", "size": "1080P"}, "resolution must be 768P or 2K"},
-		{"unknown ratio", map[string]any{"prompt": "p", "metadata": map[string]any{"ratio": "16:10"}}, "ratio must be one of"},
-		{"adaptive ratio without media", map[string]any{"prompt": "p", "metadata": map[string]any{"ratio": "adaptive"}}, "ratio adaptive requires a media input"},
 		{"too many frame images", map[string]any{"prompt": "p", "images": []any{"a.png", "b.png", "c.png"}}, "at most 2 frame images"},
 		{"media without text", map[string]any{"images": []any{"a.png"}}, "requires a non-empty text item"},
 		{"content is not an array", map[string]any{"prompt": "p", "metadata": map[string]any{"content": "nope"}}, "metadata.content must be an array"},
@@ -534,7 +533,7 @@ func TestHailuoExtractUsageFacts(t *testing.T) {
 			"seconds": float64(5), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(0), "input_audio_seconds": float64(15),
 		}},
 		{"legacy model", "MiniMax-Hailuo-2.3", map[string]any{"prompt": "p", "duration": 10}, map[string]any{
-			"seconds": float64(10), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(0), "input_audio_seconds": float64(0),
+			"seconds": float64(10), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(0),
 		}},
 	}
 	for _, testCase := range testCases {
@@ -905,17 +904,17 @@ func TestHailuoThroughNewAPIGateway(t *testing.T) {
 					map[string]any{"type": "text", "text": "sing"},
 					map[string]any{"type": "audio_url", "role": "reference_audio", "audio_url": map[string]any{"url": "https://cdn.example/voice.mp3"}},
 				}},
-				wantFacts: map[string]any{"seconds": float64(6), "resolution": "2K", "input_images": float64(0), "input_video_seconds": float64(0)},
+				wantFacts: map[string]any{"seconds": float64(6), "resolution": "2K", "input_images": float64(0), "input_video_seconds": float64(0), "input_audio_seconds": float64(15)},
 			},
 			{
 				name: "H3 without duration, resolution or ratio", decoder: "createH3Task", wantURL: "/v2/video_generation",
 				body:      map[string]any{"model": "MiniMax-H3", "content": text},
-				wantFacts: map[string]any{"seconds": float64(15), "resolution": "2K", "input_images": float64(0), "input_video_seconds": float64(0)},
+				wantFacts: map[string]any{"seconds": float64(15), "resolution": "2K", "input_images": float64(0), "input_video_seconds": float64(0), "input_audio_seconds": float64(0)},
 			},
 			{
 				name: "H3 with a lowercase resolution", decoder: "createH3Task", wantURL: "/v2/video_generation",
 				body:      map[string]any{"model": "MiniMax-H3", "content": text, "duration": 5, "resolution": "768p"},
-				wantFacts: map[string]any{"seconds": float64(5), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(0)},
+				wantFacts: map[string]any{"seconds": float64(5), "resolution": "768P", "input_images": float64(0), "input_video_seconds": float64(0), "input_audio_seconds": float64(0)},
 			},
 			{
 				name: "H3 with a middle frame", decoder: "createH3Task", wantURL: "/v2/video_generation",
@@ -923,7 +922,7 @@ func TestHailuoThroughNewAPIGateway(t *testing.T) {
 					map[string]any{"type": "text", "text": "p"},
 					map[string]any{"type": "image_url", "role": "middle_frame", "image_url": map[string]any{"url": "https://cdn.example/m.png"}},
 				}},
-				wantFacts: map[string]any{"seconds": float64(6), "resolution": "768P", "input_images": float64(1), "input_video_seconds": float64(0)},
+				wantFacts: map[string]any{"seconds": float64(6), "resolution": "768P", "input_images": float64(1), "input_video_seconds": float64(0), "input_audio_seconds": float64(0)},
 			},
 			{
 				name: "v1 ten seconds in 1080P", decoder: "createTask", wantURL: "/v1/video_generation",

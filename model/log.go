@@ -637,6 +637,7 @@ func billingEventSemanticsFromSignals(logType int, businessKind string, hasPreCo
 // Username and Channel are administrator filters.
 type LogFilter struct {
 	Type              int
+	UserId            int
 	StartTimestamp    int64
 	EndTimestamp      int64
 	ModelName         string
@@ -652,6 +653,9 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	var err error
 	if f.Type != LogTypeUnknown {
 		tx = tx.Where("logs.type = ?", f.Type)
+	}
+	if f.UserId != 0 {
+		tx = tx.Where("logs.user_id = ?", f.UserId)
 	}
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", f.ModelName); err != nil {
 		return nil, err
@@ -748,6 +752,89 @@ func GetUserLogs(userId int, filter LogFilter, startIdx int, num int) (logs []*L
 
 	formatUserLogs(logs, startIdx)
 	return logs, total, err
+}
+
+// StreamAllLogs 按管理员或 Root 的可见范围逐条读取日志，避免导出时把整批结果载入内存。
+func StreamAllLogs(ctx context.Context, filter LogFilter, role int, fn func(*Log) error) error {
+	tx, err := filter.apply(LOG_DB.WithContext(ctx))
+	if err != nil {
+		return err
+	}
+	visibility := logOtherVisibilityAdmin
+	if role >= common.RoleRootUser {
+		visibility = logOtherVisibilityRoot
+	}
+	channelNames := make(map[int]string)
+	return streamLogs(tx, func(log *Log) error {
+		if log.ChannelId != 0 {
+			name, ok := channelNames[log.ChannelId]
+			if !ok {
+				if channel, cacheErr := CacheGetChannel(log.ChannelId); cacheErr == nil && channel != nil {
+					name = channel.Name
+				}
+				channelNames[log.ChannelId] = name
+			}
+			log.ChannelName = name
+		}
+		log.Other = formatLogOtherJSON(log.Other, visibility)
+		return fn(log)
+	})
+}
+
+// StreamUserLogs 按普通用户日志列表的脱敏规则逐条读取日志。
+func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*Log) error) error {
+	tx, err := filter.apply(LOG_DB.WithContext(ctx).Where("logs.user_id = ?", userId))
+	if err != nil {
+		return err
+	}
+	position := 0
+	return streamLogs(tx, func(log *Log) error {
+		formatUserLogs([]*Log{log}, position)
+		position++
+		return fn(log)
+	})
+}
+
+// StreamManagedLogs 按代理商名下用户范围逐条读取日志，并应用代理商脱敏规则。
+func StreamManagedLogs(ctx context.Context, userIds []int, selectedUserId int, filter LogFilter, fn func(*Log) error) error {
+	if len(userIds) == 0 {
+		return nil
+	}
+	tx, err := filter.apply(LOG_DB.WithContext(ctx).Where("logs.user_id IN ?", userIds))
+	if err != nil {
+		return err
+	}
+	if selectedUserId > 0 {
+		tx = tx.Where("logs.user_id = ?", selectedUserId)
+	}
+	position := 0
+	return streamLogs(tx, func(log *Log) error {
+		formatManagedLogs([]*Log{log}, position)
+		position++
+		return fn(log)
+	})
+}
+
+func streamLogs(tx *gorm.DB, fn func(*Log) error) error {
+	order := "logs.created_at desc, logs.id desc"
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		order = clickHouseLogOrder("logs.")
+	}
+	rows, err := tx.Model(&Log{}).Order(order).Rows()
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var log Log
+		if err := LOG_DB.ScanRows(rows, &log); err != nil {
+			return err
+		}
+		if err := fn(&log); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
 }
 
 func GetManagedLogs(userIds []int, logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, startIdx int, num int, group string, requestId string) (logs []*Log, total int64, err error) {

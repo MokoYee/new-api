@@ -50,6 +50,7 @@ import { buildCommonLogSearchKey, getDefaultTimeRange } from '../lib/utils'
 import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
+import { ExportLogsDialog } from './dialogs/export-logs-dialog'
 import { LogModelFilterCombobox } from './log-model-filter-combobox'
 import { LogUsernameFilterCombobox } from './log-username-filter-combobox'
 import {

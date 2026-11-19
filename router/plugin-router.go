@@ -264,7 +264,11 @@ func (b *pluginGenerationBuilder) admitPlugins(
 // prefix meets only the first check.
 func (b *pluginGenerationBuilder) validatePlugin(plugin *jsplugin.LoadedPlugin, candidate *jsplugin.RoutingGeneration) ([]jsplugin.SkippedRoute, error) {
 	key := plugin.Meta.Key
-	if _, hostSegment := b.hostSegments[key]; hostSegment {
+	// These built-ins retain legacy host routes from the local deployment. The
+	// routes are still registered and authenticated by the host router, while
+	// third-party plugins remain fail-closed when their key collides with a
+	// host namespace.
+	if _, hostSegment := b.hostSegments[key]; hostSegment && !legacyBuiltinHostNamespace(key) {
 		return nil, fmt.Errorf("plugin key %q is a host path segment", key)
 	}
 	// Taken from the whole candidate generation, so the outcome does not
@@ -301,7 +305,7 @@ func (b *pluginGenerationBuilder) validatePlugin(plugin *jsplugin.LoadedPlugin, 
 		_, builtInPrefix := builtInPrefixes[first]
 		reason := ""
 		switch {
-		case b.routeAnsweredByHost(route):
+		case b.routeAnsweredByHost(route) && !legacyBuiltinHostRoute(key, route):
 			reason = "host_route"
 		case (otherKey || builtInPrefix) && !binding.OwnPrefix:
 			reason = "key_namespace"
@@ -311,6 +315,37 @@ func (b *pluginGenerationBuilder) validatePlugin(plugin *jsplugin.LoadedPlugin, 
 		}
 	}
 	return skipped, nil
+}
+
+func legacyBuiltinHostNamespace(key string) bool {
+	switch key {
+	case "doubao", "jimeng", "kling":
+		return true
+	default:
+		return false
+	}
+}
+
+var legacyBuiltinHostRoutes = map[string]map[string]struct{}{
+	"doubao": {
+		http.MethodPost + " /api/v3/contents/generations/tasks":         {},
+		http.MethodGet + " /api/v3/contents/generations/tasks/:task_id": {},
+	},
+	"hailuo": {
+		http.MethodPost + " /v2/video_generation":               {},
+		http.MethodGet + " /v2/query/video_generation/:task_id": {},
+	},
+	"kling": {
+		http.MethodPost + " /kling/v1/videos/text2video":          {},
+		http.MethodPost + " /kling/v1/videos/image2video":         {},
+		http.MethodGet + " /kling/v1/videos/text2video/:task_id":  {},
+		http.MethodGet + " /kling/v1/videos/image2video/:task_id": {},
+	},
+}
+
+func legacyBuiltinHostRoute(key string, route jsplugin.Route) bool {
+	_, ok := legacyBuiltinHostRoutes[key][route.Method+" "+route.Path]
+	return ok
 }
 
 // routeAnsweredByHost reports whether a static route of the same method, or

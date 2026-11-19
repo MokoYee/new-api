@@ -35,6 +35,7 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 		UpstreamRequestId: c.Query("upstream_request_id"),
 	}
 	if admin {
+		filter.UserId, _ = strconv.Atoi(c.Query("user_id"))
 		filter.Username = c.Query("username")
 		filter.Channel, _ = strconv.Atoi(c.Query("channel"))
 	}
@@ -44,6 +45,9 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 // limitLogTimeRange keeps dashboard and user log queries inside the configured retention window.
 func limitLogTimeRange(startTimestamp int64, endTimestamp int64) (int64, error) {
 	maxRange := operation_setting.GetLogSetting().MaxRangeSeconds()
+	if startTimestamp != 0 && endTimestamp != 0 && endTimestamp < startTimestamp {
+		return 0, common.NewMessage("End time must be after start time")
+	}
 	end := common.GetTimestamp()
 	if endTimestamp != 0 {
 		end = min(end, endTimestamp)
@@ -118,6 +122,14 @@ func GetUserLogs(c *gin.Context) {
 	logType, _ := strconv.Atoi(c.Query("type"))
 	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
 	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	if c.GetInt("role") < common.RoleAdminUser {
+		limitedStartTimestamp, err := limitLogTimeRange(startTimestamp, endTimestamp)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		startTimestamp = limitedStartTimestamp
+	}
 	tokenName := c.Query("token_name")
 	modelName := c.Query("model_name")
 	group := c.Query("group")
@@ -146,6 +158,27 @@ func ExportUserLogs(c *gin.Context) {
 	exportLogs(c, false)
 }
 
+// ExportManagedLogs streams the logs visible to the current agent.
+func ExportManagedLogs(c *gin.Context) {
+	userIds, err := model.GetAgentVisibleUserIds(c.GetInt("id"))
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	filter := logFilterFromQuery(c, false)
+	filter.Username = c.Query("username")
+	startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	filter.StartTimestamp = startTimestamp
+	exportLogsWithStream(c, func(fn func(*model.Log) error) error {
+		selectedUserId, _ := strconv.Atoi(c.Query("user_id"))
+		return model.StreamManagedLogs(c.Request.Context(), userIds, selectedUserId, filter, fn)
+	})
+}
+
 func exportLogs(c *gin.Context, all bool) {
 	filter := logFilterFromQuery(c, all)
 	startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
@@ -154,6 +187,15 @@ func exportLogs(c *gin.Context, all bool) {
 		return
 	}
 	filter.StartTimestamp = startTimestamp
+	exportLogsWithStream(c, func(fn func(*model.Log) error) error {
+		if all {
+			return model.StreamAllLogs(c.Request.Context(), filter, c.GetInt("role"), fn)
+		}
+		return model.StreamUserLogs(c.Request.Context(), c.GetInt("id"), filter, fn)
+	})
+}
+
+func exportLogsWithStream(c *gin.Context, stream func(func(*model.Log) error) error) {
 
 	userID := c.GetInt("id")
 	release, ok, err := service.AcquireLogExportLock(userID)
@@ -185,21 +227,10 @@ func exportLogs(c *gin.Context, all bool) {
 		count++
 		return nil
 	}
-	var logs []*model.Log
-	if all {
-		logs, _, err = model.GetAllLogs(filter, 0, 10000)
-	} else {
-		logs, _, err = model.GetUserLogs(userID, filter, 0, 10000)
-	}
-	if err != nil {
+	if err := stream(writeLog); err != nil {
 		common.SysError(common.LogText("failed to export logs: %s", err.Error()))
 		common.ApiErrorT(c, "Failed to export logs")
 		return
-	}
-	for _, logEntry := range logs {
-		if err := writeLog(logEntry); err != nil {
-			return
-		}
 	}
 	common.ApiSuccess(c, gin.H{"count": count})
 }

@@ -2702,6 +2702,7 @@
     "Expires at": "到期時間",
     "Expires in": "剩餘到期時間",
     "Export CSV": "导出 CSV",
+    "Exported {{count}} logs": "已匯出 {{count}} 筆日誌",
     "Exported channel usage statistics ({{startDate}} to {{endDate}})": "已匯出渠道用量統計（{{startDate}} 至 {{endDate}}）",
     "Exported profit analysis ({{startDate}} to {{endDate}})": "已匯出利潤分析（{{startDate}} 至 {{endDate}}）",
     "Exported summary usage statistics ({{startDate}} to {{endDate}})": "已匯出彙總用量統計（{{startDate}} 至 {{endDate}}）",

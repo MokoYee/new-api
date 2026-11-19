@@ -55,6 +55,9 @@ func authHelper(c *gin.Context, minRole int) {
 }
 
 func authRoleHelper(c *gin.Context, minRole int, exactRole int) {
+	if _, started := c.Get(accessTokenAuditContextKey); !started {
+		defer finishAccessTokenAudit(c)
+	}
 	user, identity, useAccessToken, err := authenticateDashboardRequest(c)
 	if err != nil {
 		writeDashboardAuthError(c, err)
