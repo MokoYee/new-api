@@ -1,21 +1,47 @@
--- rc51 升级辅助脚本，适用于 MySQL 5.7.8+。
+-- ============================================================================
+-- rc51 升级辅助脚本，适用于 MySQL 8.0.18。
+-- ============================================================================
+-- 【发布前执行】
+-- 1. 保持 @rc51_phase = 'PRE_RELEASE'。
+-- 2. 在计划发布前执行本脚本一次，确认备份数量、旧令牌保护结果和额度字段检查结果。
+-- 3. 执行完成后再发布 botapi-v1.0.0-rc51-v1 镜像。
 --
--- 执行方式：
---   1. 上线前保持 @rc51_phase = 'PRE_RELEASE' 执行一次。
---   2. 确认结果后发布 rc51，等待 rc51 首次启动并完成 AutoMigrate。
---   3. 将 @rc51_phase 改为 'POST_RELEASE'，在同一主库执行一次。
+-- 【发布后执行】
+-- 1. 等 rc51 应用启动完成 AutoMigrate，确认 user_access_tokens 表已经存在。
+-- 2. 只把 @rc51_phase 改成 'POST_RELEASE'，其他配置保持不变。
+-- 3. 在同一个应用主库再次执行本脚本，确认 PAT 更新数量和最终结果。
+--
+-- 当前假设发布时间为 2026-11-19 14:30:00（Asia/Shanghai，UTC+08:00）。
+-- @rc51_pat_cutoff 使用固定 Unix 时间戳 1795069800，避免 MySQL 会话时区导致边界偏移。
+-- 如果实际发布时间改变，必须同步修改 @rc51_release_at 和 @rc51_pat_cutoff。
 --
 -- 本脚本不会启动服务、连接 Redis、修改用户额度或修改 Ark 预扣费逻辑。
 -- 直接执行 SQL 前先确认当前连接的是应用主库，而不是日志库。
 
+-- 【唯一需要切换的配置】
+-- 发布前执行时使用 PRE_RELEASE。
+-- 发布后执行时仅改为 POST_RELEASE。
 SET @rc51_phase = 'PRE_RELEASE';
-SET @rc51_pat_cutoff = UNIX_TIMESTAMP('2026-11-19 00:00:00');
+SET @rc51_release_at = '2026-11-19 14:30:00 Asia/Shanghai';
+SET @rc51_pat_cutoff = 1795069800;
+
+SELECT
+    '请确认计划发布时间与 @rc51_release_at 一致' AS release_time_check,
+    @rc51_release_at AS scheduled_release_at,
+    @rc51_pat_cutoff AS pat_cutoff_unix,
+    @rc51_phase AS selected_phase;
 
 SELECT
     @rc51_phase AS phase,
     DATABASE() AS current_database,
     VERSION() AS mysql_version,
     @@collation_database AS database_collation;
+
+-- ============================================================================
+-- 【发布前执行区】PRE_RELEASE
+-- 下面的备份、旧令牌保护和额度字段检查必须在发布前完成。
+-- 发布后重复执行也不会重复覆盖旧令牌备份，但发布前必须确认结果。
+-- ============================================================================
 
 -- 1. options 预检查，只读。
 SHOW CREATE TABLE `options`;
@@ -95,9 +121,14 @@ WHERE c.TABLE_SCHEMA = DATABASE()
   AND c.COLUMN_NAME IN ('quota', 'used_quota', 'aff_quota', 'aff_history')
 ORDER BY FIELD(c.COLUMN_NAME, 'quota', 'used_quota', 'aff_quota', 'aff_history');
 
--- 5. 发布后 PAT 迁移。
+-- ============================================================================
+-- 【发布后执行区】POST_RELEASE
+-- 发布 rc51 并完成 AutoMigrate 后，改为 POST_RELEASE 再执行本区。
+-- PRE_RELEASE 阶段会明确跳过 PAT 迁移，避免上线前误改 PAT 数据。
+-- ============================================================================
+
 -- user_access_tokens 由 rc51 AutoMigrate 创建，因此 PRE_RELEASE 阶段自动跳过。
--- 当前截止时间应替换为实际发布前的时间点。
+-- 只迁移计划发布时间前创建且当前有过期时间的 PAT。
 SET @rc51_all_scopes = JSON_ARRAY(
     'account_security:read',
     'account_security:write',
