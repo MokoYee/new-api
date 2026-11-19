@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	taskdto "github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relay/channel"
 	tasklumlum "github.com/QuantumNous/new-api/relay/channel/task/lumlum"
@@ -175,6 +176,7 @@ func TestLumlumRegisteredTaskFlow(t *testing.T) {
 
 // 新渠道必须沿用模型表达式计费，缺少定价时不能悄悄回落为固定价格。
 func TestLumlumRequiresVideoPricing(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/ark/api/v3/contents/generations/tasks", nil)
 	info := &relaycommon.RelayInfo{

@@ -40,6 +40,14 @@ func GetEndpointTypesByChannelType(channelType int, modelName string) []constant
 		endpointTypes = []constant.EndpointType{constant.EndpointTypeOpenAI}
 	case constant.ChannelTypeXai:
 		endpointTypes = []constant.EndpointType{constant.EndpointTypeOpenAI, constant.EndpointTypeOpenAIResponse}
+	case constant.ChannelTypeSGLang:
+		// SGLang 的高级预设同时登记 OpenAI、Responses 和 Anthropic 路由，
+		// 端点候选必须与实际登记的路由保持一致。
+		endpointTypes = []constant.EndpointType{
+			constant.EndpointTypeOpenAI,
+			constant.EndpointTypeOpenAIResponse,
+			constant.EndpointTypeAnthropic,
+		}
 	case constant.ChannelTypeSora, constant.ChannelTypeGenericVideo:
 		endpointTypes = []constant.EndpointType{constant.EndpointTypeOpenAIVideo}
 	case constant.ChannelTypeDoubaoVideo, constant.ChannelTypeTurboVideo, constant.ChannelTypeVVDance,

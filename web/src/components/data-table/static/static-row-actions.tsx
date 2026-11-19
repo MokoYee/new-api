@@ -37,6 +37,7 @@ type StaticRowActionsProps = {
   editDisabled?: boolean
   copyDisabled?: boolean
   deleteDisabled?: boolean
+  hideMenu?: boolean
 }
 
 export function StaticRowActions(props: StaticRowActionsProps) {
@@ -51,29 +52,31 @@ export function StaticRowActions(props: StaticRowActionsProps) {
       >
         <Pencil />
       </Button>
-      <DataTableRowActionMenu ariaLabel={props.menuLabel}>
-        {props.copyLabel && props.onCopy ? (
+      {!props.hideMenu && (
+        <DataTableRowActionMenu ariaLabel={props.menuLabel}>
+          {props.copyLabel && props.onCopy ? (
+            <DropdownMenuItem
+              onClick={props.onCopy}
+              disabled={props.copyDisabled}
+            >
+              {props.copyLabel}
+              <DropdownMenuShortcut>
+                <Copy size={16} />
+              </DropdownMenuShortcut>
+            </DropdownMenuItem>
+          ) : null}
           <DropdownMenuItem
-            onClick={props.onCopy}
-            disabled={props.copyDisabled}
+            onClick={props.onDelete}
+            disabled={props.deleteDisabled}
+            className='text-destructive focus:text-destructive'
           >
-            {props.copyLabel}
+            {props.deleteLabel}
             <DropdownMenuShortcut>
-              <Copy size={16} />
+              <Trash2 size={16} />
             </DropdownMenuShortcut>
           </DropdownMenuItem>
-        ) : null}
-        <DropdownMenuItem
-          onClick={props.onDelete}
-          disabled={props.deleteDisabled}
-          className='text-destructive focus:text-destructive'
-        >
-          {props.deleteLabel}
-          <DropdownMenuShortcut>
-            <Trash2 size={16} />
-          </DropdownMenuShortcut>
-        </DropdownMenuItem>
-      </DataTableRowActionMenu>
+        </DataTableRowActionMenu>
+      )}
     </div>
   )
 }

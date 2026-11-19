@@ -27,6 +27,7 @@ import {
   type ParsedTier,
 } from '@/features/pricing/lib/billing-expr'
 import { tryParseSeedreamPricingConfig } from '@/features/pricing/lib/tier-expr'
+import { translateServerText } from '@/lib/server-error-message'
 
 import type { UsageLog } from '../data/schema'
 import type { LogOtherData } from '../types'

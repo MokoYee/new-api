@@ -33,6 +33,7 @@ export interface ChannelTypeConfig {
   requiresOrganization?: boolean
   requiresRegion?: boolean
   supportedModels?: string[]
+  defaultBaseUrl?: string
   hints?: {
     baseUrl?: string
     key?: string
@@ -330,6 +331,10 @@ export function getChannelTypeConfig(type: number): ChannelTypeConfig {
       icon: 'openai',
     }
   )
+}
+
+export function getDefaultBaseUrl(type: number): string {
+  return CHANNEL_TYPE_CONFIGS[type]?.defaultBaseUrl || ''
 }
 
 /**

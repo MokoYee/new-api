@@ -39,6 +39,7 @@ import { BotProtectionSection } from '../bot-protection-section'
 
 const defaults = {
   TurnstileCheckEnabled: false,
+  TurnstileKeyLookupEnabled: false,
   TurnstileSiteKey: '',
   TurnstileSecretKey: '',
 }

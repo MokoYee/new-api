@@ -7,10 +7,12 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
@@ -19,14 +21,15 @@ import (
 )
 
 type agentRouteSecurityFixture struct {
-	engine     *gin.Engine
-	tokens     map[int]string
-	roleTokens map[int]string
-	commonUser model.User
-	agentA     model.User
-	agentB     model.User
-	managedA   model.User
-	managedB   model.User
+	engine        *gin.Engine
+	tokens        map[int]string
+	sessionTokens map[int]string
+	roleTokens    map[int]string
+	commonUser    model.User
+	agentA        model.User
+	agentB        model.User
+	managedA      model.User
+	managedB      model.User
 }
 
 func newSecurityTestAPIRouter() *gin.Engine {
@@ -46,11 +49,15 @@ func setupAgentRouteSecurityFixture(t *testing.T) agentRouteSecurityFixture {
 	dsn := fmt.Sprintf("file:%s?mode=memory&cache=shared", strings.ReplaceAll(t.Name(), "/", "_"))
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.Log{}, &model.CasbinRule{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.Log{}, &model.CasbinRule{}, &model.Option{}))
 	model.DB = db
 	model.LOG_DB = db
 	common.SetDatabaseTypes(common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
 	common.RedisEnabled = false
+	// 这些夹具使用 rc51 迁移前的 users.access_token。初始化过渡期配置，
+	// 让路由鉴权测试覆盖实际兼容期行为，而不是因测试数据库没有 options
+	// 记录被误判为已退休。
+	require.NoError(t, model.EnsureLegacyAccessTokenRetireAt(time.Now().Unix()))
 
 	tokens := make(map[int]string)
 	createUser := func(username string, role int, agentID int) model.User {
@@ -73,6 +80,8 @@ func setupAgentRouteSecurityFixture(t *testing.T) agentRouteSecurityFixture {
 	root := createUser("root-user", common.RoleRootUser, 0)
 	managedA := createUser("managed-a", common.RoleCommonUser, agentA.Id)
 	managedB := createUser("managed-b", common.RoleCommonUser, agentB.Id)
+	agentSession, err := service.CreateLoginSession(agentA.Id, "password", "127.0.0.1", "agent-route-test")
+	require.NoError(t, err)
 
 	t.Cleanup(func() {
 		model.DB = originalDB
@@ -87,7 +96,8 @@ func setupAgentRouteSecurityFixture(t *testing.T) agentRouteSecurityFixture {
 
 	return agentRouteSecurityFixture{
 		engine: newSecurityTestAPIRouter(), tokens: tokens,
-		commonUser: commonUser,
+		sessionTokens: map[int]string{agentA.Id: agentSession.AccessToken},
+		commonUser:    commonUser,
 		roleTokens: map[int]string{
 			common.RoleCommonUser: tokens[commonUser.Id],
 			common.RoleAgentUser:  tokens[agentA.Id],
@@ -185,15 +195,14 @@ func TestModelPricingRoutesRequireRootAndReachConfigHandlers(t *testing.T) {
 	assert.Contains(t, response.Body.String(), "缺少公开倍率配置")
 }
 
-func TestAnonymousPerfMetricsResponseDisablesSharedCaching(t *testing.T) {
+func TestAnonymousPerfMetricsResponseRequiresModelSquareLogin(t *testing.T) {
 	engine := newSecurityTestAPIRouter()
 
 	recorder := httptest.NewRecorder()
 	request := httptest.NewRequest(http.MethodGet, "/api/perf-metrics?model=test-model", nil)
 	engine.ServeHTTP(recorder, request)
 
-	require.Equal(t, http.StatusOK, recorder.Code)
-	require.Contains(t, recorder.Header().Get("Cache-Control"), "no-store")
+	require.Equal(t, http.StatusUnauthorized, recorder.Code)
 }
 
 func TestPricingRouteMatchesModelSquareAccessPermission(t *testing.T) {
@@ -349,7 +358,7 @@ func TestAgentRoutesRequireExactAgentRole(t *testing.T) {
 		})
 	}
 
-	agentResponse := performSecurityRequest(fixture.engine, fixture.tokens[fixture.agentA.Id], "/api/agent/users")
+	agentResponse := performSecurityRequest(fixture.engine, fixture.sessionTokens[fixture.agentA.Id], "/api/agent/users")
 	require.Equal(t, http.StatusOK, agentResponse.Code)
 	require.Contains(t, agentResponse.Body.String(), `"success":true`)
 }
@@ -407,7 +416,7 @@ func TestAgentCannotReadAnotherAgentsUser(t *testing.T) {
 	fixture := setupAgentRouteSecurityFixture(t)
 	target := fmt.Sprintf("/api/agent/users/%d", fixture.managedB.Id)
 
-	response := performSecurityRequest(fixture.engine, fixture.tokens[fixture.agentA.Id], target)
+	response := performSecurityRequest(fixture.engine, fixture.sessionTokens[fixture.agentA.Id], target)
 
 	require.Equal(t, http.StatusOK, response.Code)
 	var payload struct {

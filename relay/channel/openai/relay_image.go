@@ -42,7 +42,7 @@ func OpenaiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 		return nil, types.WithOpenAIError(*oaiError, resp.StatusCode)
 	}
 
-	info.UpdateImageCount(gjson.GetBytes(responseBody, "data.#").Int())
+	info.UpdateImageCount(openaiImageResponseCount(responseBody))
 	updateOpenAIImageBillingUsage(info, &usageResp.Usage, responseBody)
 
 	// 写入新的 response body
@@ -281,7 +281,7 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 	normalizeOpenAIUsage(&usageResp.Usage)
 	applyUsagePostProcessing(info, &usageResp.Usage, responseBody)
 
-	imageCount := gjson.GetBytes(responseBody, "data.#").Int()
+	imageCount := openaiImageResponseCount(responseBody)
 	info.UpdateImageCount(imageCount)
 	updateOpenAIImageBillingUsage(info, &usageResp.Usage, responseBody)
 
@@ -380,27 +380,34 @@ func updateOpenAIImageBillingUsage(info *relaycommon.RelayInfo, usage *dto.Usage
 	}
 	data := gjson.GetBytes(responseBody, "data")
 	successfulImages := 0
-	hasImageResults := data.IsArray()
-	if hasImageResults {
-		for _, image := range data.Array() {
-			if successfulImages >= dto.MaxImageN {
-				break
-			}
-			imageError := image.Get("error")
-			if imageError.Exists() && imageError.Type != gjson.Null {
-				continue
-			}
-			successfulImages++
-			size := strings.TrimSpace(image.Get("size").String())
-			large, known := dto.IsLargeImageSize(size)
-			// 只记录经过尺寸解析验证的 WIDTHxHEIGHT，避免把上游任意字符串写入使用日志。
-			normalizedSize := strings.ToLower(strings.ReplaceAll(size, "×", "x"))
-			if known && strings.Contains(normalizedSize, "x") && len(normalizedSize) <= 32 {
-				details.OutputSizes = append(details.OutputSizes, normalizedSize)
-			}
-			if !known || large {
-				details.LargeOutputCount++
-			}
+	hasImageResults := data.IsArray() || data.IsObject()
+	var imageResults []gjson.Result
+	if data.IsArray() {
+		imageResults = data.Array()
+	} else if data.IsObject() {
+		imageResults = []gjson.Result{data}
+	}
+	for _, image := range imageResults {
+		if successfulImages >= dto.MaxImageN {
+			break
+		}
+		if image.Get("url").String() == "" && image.Get("b64_json").String() == "" {
+			continue
+		}
+		imageError := image.Get("error")
+		if imageError.Exists() && imageError.Type != gjson.Null {
+			continue
+		}
+		successfulImages++
+		size := strings.TrimSpace(image.Get("size").String())
+		large, known := dto.IsLargeImageSize(size)
+		// 只记录经过尺寸解析验证的 WIDTHxHEIGHT，避免把上游任意字符串写入使用日志。
+		normalizedSize := strings.ToLower(strings.ReplaceAll(size, "×", "x"))
+		if known && strings.Contains(normalizedSize, "x") && len(normalizedSize) <= 32 {
+			details.OutputSizes = append(details.OutputSizes, normalizedSize)
+		}
+		if !known || large {
+			details.LargeOutputCount++
 		}
 	}
 	if usage.GeneratedImages != nil {

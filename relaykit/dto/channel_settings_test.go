@@ -2,7 +2,7 @@ package dto
 
 import (
 	"encoding/json"
-	"regexp"
+	regexp "github.com/MoeForge/moego/regexp"
 	"strings"
 	"testing"
 

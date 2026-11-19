@@ -147,8 +147,15 @@ func decideRelayRetry(c *gin.Context, info *relaycommon.RelayInfo, err *types.Ne
 	if info != nil {
 		statusCode = info.GetUpstreamStatusCode()
 	}
-	if statusCode == 0 && err != nil {
+	// A provider-plugin converter may turn a successful transport response into
+	// a protocol error with its own retryable status. In that case RelayInfo
+	// still contains the transport's 2xx status, so the converted error status
+	// must drive the retry decision.
+	if (statusCode < 400 || statusCode > 599) && err != nil {
 		statusCode = err.GetUpstreamStatusCode()
+		if statusCode < 400 || statusCode > 599 {
+			statusCode = err.StatusCode
+		}
 	}
 	hasHTTPResponse := statusCode >= 100 && statusCode <= 599
 	localError := !hasHTTPResponse && err != nil && !types.IsChannelError(err) && types.IsSkipRetryError(err)

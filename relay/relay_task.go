@@ -50,6 +50,7 @@ type TaskSubmitResult struct {
 }
 
 var upstreamVideoAssetIDPattern = regexp.MustCompile(`(?i)\b(?:asset|material|dla)-[a-z0-9][a-z0-9._-]*\b`)
+var taskFailureURLPattern = regexp.MustCompile(`(?i)\b(?:https?|wss?)://[^\s"<>{}]+`)
 
 // ResolveOriginTask 处理基于已有任务的提交（remix / continuation）：
 // 查找原始任务、从中提取模型名称、将渠道锁定到原始任务的渠道
@@ -483,7 +484,7 @@ func taskPriceDataPerCall(c *gin.Context, info *relaycommon.RelayInfo, adaptor c
 	// 与官方一致，仅同名模型跨插件时强制检查各插件的用量契约。
 	// 单插件的存量表达式仍可使用未声明但实际返回的扩展用量字段。
 	if pinned.Plugin != nil && pinned.Generation != nil && (pinned.Generation.SharedModel(modelName) || pinned.Generation.SharedModel(info.UpstreamModelName)) {
-		schema, _ := pinned.Plugin.Meta.UsageForModel(info.UpstreamModelName)
+		schema, _ := pinned.Plugin.Meta.UsageForModels(info.UpstreamModelName, modelName, info.OriginModelName)
 		if !billing_setting.TaskExprCompatible(expr, schema) {
 			return types.PriceData{}, fmt.Errorf("task model %s pricing is not configured for plugin %s", modelName, pluginKey)
 		}
@@ -782,16 +783,20 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	if adaptor == nil {
 		return nil
 	}
+	pollKey := strings.TrimSpace(task.PrivateData.Key)
+	if pollKey == "" {
+		pollKey = channelModel.Key
+	}
 	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
 		ChannelType:     channelModel.Type,
 		ChannelId:       channelModel.Id,
 		ChannelBaseUrl:  baseURL,
-		ApiKey:          channelModel.Key,
+		ApiKey:          pollKey,
 		ChannelSetting:  channelModel.GetSetting(),
 		HeadersOverride: channelModel.GetHeaderOverride(),
 	}})
 
-	resp, err := adaptor.FetchTask(baseURL, channelModel.Key, task, proxy)
+	resp, err := adaptor.FetchTask(baseURL, pollKey, task, proxy)
 	if err != nil || resp == nil {
 		return nil
 	}
@@ -1150,6 +1155,12 @@ func SanitizeTaskFailureReason(task *model.Task) string {
 		}
 	}
 	reason = upstreamVideoAssetIDPattern.ReplaceAllString(reason, "[redacted]")
+	// 任务公开接口不应泄露上游域名、路径或查询参数。完整的 URL 仍保留在
+	// 内部 FailReason 中，便于管理员排查上游故障。
+	reason = taskFailureURLPattern.ReplaceAllStringFunc(reason, func(match string) string {
+		trimmed := strings.TrimRight(match, ".,;:!?')")
+		return "[redacted]" + match[len(trimmed):]
+	})
 	if candidate, detail, found := strings.Cut(reason, ":"); found {
 		candidate = strings.TrimSpace(candidate)
 		detail = strings.TrimSpace(detail)

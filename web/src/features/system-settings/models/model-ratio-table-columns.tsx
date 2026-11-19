@@ -28,8 +28,7 @@ import { cn } from '@/lib/utils'
 
 import {
   getModeLabel,
-  getModeVariant,
-  getExpressionTypeLabel,
+  getPriceChangeKind,
   getPriceDetail,
   getPriceSummary,
   type ModelRow,
@@ -102,27 +101,86 @@ export function buildModelRatioColumns({
       header: ({ column }) => (
         <DataTableColumnHeader column={column} title={t('Model name')} />
       ),
-      cell: ({ row }) => (
-        <div className='flex min-w-0 items-center gap-2 font-medium'>
-          <span className='min-w-0 truncate'>{row.getValue('name')}</span>
-          {row.original.billingMode === 'tiered_expr' && (
-            <StatusBadge
-              label={t(getExpressionTypeLabel(row.original))}
-              variant='info'
-              copyable={false}
-              className='shrink-0'
-            />
-          )}
-          {row.original.hasConflict && (
-            <StatusBadge
-              label={t('Conflict')}
-              variant='danger'
-              copyable={false}
-              className='shrink-0'
-            />
-          )}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const issues = pricingIssues?.get(row.original.name)
+        const isTaskModel = Boolean(taskModelNames?.has(row.original.name))
+        const hasConfiguredTaskPricing =
+          row.original.billingMode === 'tiered_expr' &&
+          Boolean(row.original.billingExpr)
+        // A price that needs attention must not look configured.
+        const showTaskPricingBadge =
+          !issues && isTaskModel && hasConfiguredTaskPricing
+        const showTieredBadge =
+          !issues && row.original.billingMode === 'tiered_expr' && !isTaskModel
+        const issueText = issues
+          ?.map((issue) =>
+            t('{{name}}: {{reason}}', {
+              name: issue.plugin_name,
+              reason: t(PRICING_ISSUE_REASONS[issue.reason]),
+            })
+          )
+          .join(' · ')
+        const changeKind = getPriceChangeKind(row.original)
+
+        return (
+          <div className='flex min-w-0 flex-col gap-0.5'>
+            <div className='flex min-w-0 items-center gap-2 font-medium'>
+              <span
+                className={cn(
+                  'min-w-0 truncate',
+                  row.original.isDraftDeleted && 'line-through'
+                )}
+              >
+                {row.getValue('name')}
+              </span>
+              {changeKind && <PriceChangeBadge kind={changeKind} />}
+              {showTieredBadge && !row.original.isDraftDeleted ? (
+                <StatusBadge
+                  label={t('Tiered')}
+                  copyable={false}
+                  className='bg-muted text-foreground shrink-0 px-2 font-normal'
+                />
+              ) : null}
+              {showTaskPricingBadge && !row.original.isDraftDeleted ? (
+                <StatusBadge
+                  label={t('Task pricing')}
+                  copyable={false}
+                  className='bg-muted text-foreground shrink-0 px-2 font-normal'
+                />
+              ) : null}
+              {row.original.hasConflict && (
+                <StatusBadge
+                  label={t('Conflict')}
+                  variant='danger'
+                  copyable={false}
+                  className='shrink-0'
+                />
+              )}
+              {issues ? (
+                <StatusBadge
+                  label={t('Price needs attention')}
+                  variant='warning'
+                  copyable={false}
+                  className='shrink-0'
+                />
+              ) : null}
+            </div>
+            {changeKind === 'modified' ? (
+              <PriceChangeSummary row={row.original} />
+            ) : null}
+            {issueText ? (
+              <span
+                className='text-muted-foreground truncate text-xs'
+                title={issueText}
+              >
+                {issueText}
+              </span>
+            ) : null}
+          </div>
+        )
+      },
+      // The only option is PRICE_ATTENTION_FILTER.
+      filterFn: (row) => Boolean(pricingIssues?.has(row.original.name)),
       enableHiding: false,
     },
     {
@@ -180,19 +238,37 @@ export function buildModelRatioColumns({
     {
       id: 'actions',
       header: () => <div>{t('Actions')}</div>,
-      cell: ({ row }) => (
-        <StaticRowActions
-          editLabel={t('Edit')}
-          copyLabel={t('Copy')}
-          deleteLabel={t('Delete')}
-          menuLabel={t('Open menu')}
-          onEdit={() => onEdit(row.original)}
-          onCopy={() => onCopy(row.original)}
-          onDelete={() => onDelete(row.original.name)}
-          copyDisabled={copyDisabled}
-          deleteDisabled={deleteDisabled}
-        />
-      ),
+      cell: ({ row }) => {
+        if (row.original.isDraftDeleted) {
+          return (
+            <div className='flex justify-end'>
+              <Button
+                variant='ghost'
+                size='sm'
+                onClick={() => onRestore(row.original.name)}
+              >
+                <Undo2 data-icon='inline-start' />
+                {t('Undo')}
+              </Button>
+            </div>
+          )
+        }
+        return (
+          <StaticRowActions
+            editLabel={t('Edit')}
+            copyLabel={t('Copy')}
+            deleteLabel={t('Delete')}
+            menuLabel={t('Open menu')}
+            onEdit={() => onEdit(row.original)}
+            onCopy={() => onCopy(row.original)}
+            // Only a saved price can be removed; an unpriced row has none.
+            onDelete={() => onDelete(row.original.name)}
+            copyDisabled={copyDisabled}
+            deleteDisabled={deleteDisabled}
+            hideMenu={!row.original.saved}
+          />
+        )
+      },
       enableHiding: false,
     },
   ]

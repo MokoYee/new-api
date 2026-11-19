@@ -26,9 +26,7 @@ import {
   MODEL_FETCHABLE_TYPES,
   OPENAI_FIELD_PASSTHROUGH_TYPES,
 } from '../constants'
-import { CHANNEL_TYPE_ADVANCED_CUSTOM } from './advanced-custom'
 import { channelFormSchema, type ChannelFormValues } from './channel-form'
-import { supportsResponsesWebSocket } from './responses-websocket'
 
 export type ChannelProviderTarget =
   | { kind: 'builtin'; type: number }
@@ -176,7 +174,8 @@ export function getChannelConfigurationState(
       values.upstream_request_id_header?.trim() ||
       values.pass_through_body_enabled ||
       values.system_prompt?.trim() ||
-      values.system_prompt_override
+      values.system_prompt_override ||
+      (values.type === CHANNEL_TYPE_OLLAMA && values.ollama_openai_chat)
     ),
     fieldPassthrough: Boolean(
       ((openaiPassthrough || claudePassthrough) &&

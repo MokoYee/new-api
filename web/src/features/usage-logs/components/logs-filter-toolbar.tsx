@@ -51,6 +51,8 @@ interface LogsFilterToolbarProps<TData> {
   stats?: ReactNode
   actionStart?: ReactNode
   actionEnd?: ReactNode
+  viewOptionsKey?: string
+  compactPrimaryFilters?: boolean
   hasActiveFilters: boolean
   hasAdvancedActiveFilters?: boolean
   advancedFilterCount?: number
@@ -250,7 +252,14 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
       )}
     >
       <div className='flex flex-wrap items-start gap-2'>
-        <div className='grid min-w-0 flex-1 grid-cols-1 gap-2 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'>
+        <div
+          className={cn(
+            'min-w-0 flex-1 gap-2',
+            props.compactPrimaryFilters
+              ? 'flex flex-wrap'
+              : 'grid grid-cols-1 sm:grid-cols-[repeat(auto-fit,minmax(10rem,1fr))]'
+          )}
+        >
           {props.primaryFilters}
         </div>
         {advancedToggle && (
@@ -287,7 +296,10 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
             {t('Search')}
           </Button>
           {props.actionEnd}
-          <DataTableViewOptions table={props.table} />
+          <DataTableViewOptions
+            key={props.viewOptionsKey}
+            table={props.table}
+          />
         </div>
       </div>
     </div>

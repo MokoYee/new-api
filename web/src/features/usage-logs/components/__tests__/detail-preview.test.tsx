@@ -29,6 +29,7 @@ import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import en from '@/i18n/locales/en.json'
 import zh from '@/i18n/locales/zh.json'
+import { useAuthStore } from '@/stores/auth-store'
 import {
   DEFAULT_CURRENCY_CONFIG,
   useSystemConfigStore,
@@ -109,16 +110,22 @@ beforeEach(async () => {
   useSystemConfigStore
     .getState()
     .setConfig({ currency: { ...DEFAULT_CURRENCY_CONFIG } })
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'test-admin',
+    role: 10,
+  })
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   client.setQueryData(['status'], {}, { updatedAt: Date.now() + 60_000 })
   client.setQueryData(
-    ['pricing', 'anonymous'],
+    ['pricing', 1],
     { data: [], vendors: [] },
     { updatedAt: Date.now() + 60_000 }
   )
 })
 afterEach(() => {
   client.clear()
+  useAuthStore.getState().auth.reset()
   useSystemConfigStore.getState().setConfig(previousConfig)
 })
 function renderPreview(other: LogOtherData, isAdmin = true, type?: number) {
@@ -405,7 +412,7 @@ test.each([
 ])(
   'task expression $tier shows its recorded unit price',
   ({ expression, tier, expected }) => {
-    client.setQueryData(['pricing', 'anonymous'], {
+    client.setQueryData(['pricing', 1], {
       data: [
         {
           model_name: 'wan2.5-i2v-preview',
@@ -434,7 +441,7 @@ test.each([
 )
 
 test('task log prices use localized unit labels from pricing metadata', async () => {
-  client.setQueryData(['pricing', 'anonymous'], {
+  client.setQueryData(['pricing', 1], {
     data: [
       {
         model_name: 'wan2.5-i2v-preview',
@@ -463,7 +470,7 @@ test('task log prices use localized unit labels from pricing metadata', async ()
 })
 
 test('task log prices select the executing provider’s schema', () => {
-  client.setQueryData(['pricing', 'anonymous'], {
+  client.setQueryData(['pricing', 1], {
     data: [
       {
         model_name: 'wan2.5-i2v-preview',
@@ -502,7 +509,7 @@ test.each(['missing schema', 'unsupported expression', 'unknown tier'])(
   'task pricing with %s preserves the saved tier without guessing prices',
   (scenario) => {
     if (scenario !== 'missing schema') {
-      client.setQueryData(['pricing', 'anonymous'], {
+      client.setQueryData(['pricing', 1], {
         data: [
           {
             model_name: 'wan2.5-i2v-preview',

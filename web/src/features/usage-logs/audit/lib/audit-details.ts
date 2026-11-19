@@ -429,7 +429,11 @@ function buildUsageStatsAuditFields(
   return fields
 }
 
-export function buildAuditDetails(entry: AuditLog, t: TFunction) {
+export function buildAuditDetails(
+  entry: AuditLog,
+  t: TFunction,
+  options: AuditDetailOptions = {}
+) {
   const metadata = isAuditDetailObject(entry.other) ? entry.other : {}
   const metadataUnavailable =
     entry.other != null && !isAuditDetailObject(entry.other)

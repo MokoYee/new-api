@@ -30,10 +30,7 @@ import {
 } from '@/components/data-table'
 import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
-import {
-  createServerError,
-  requireServerSuccess,
-} from '@/lib/server-error-message'
+import { createServerError } from '@/lib/server-error-message'
 
 import { getGroups, getUsers, searchUsers } from '../api'
 import {
@@ -197,7 +194,7 @@ export function UsersTable() {
               status: statusFilter[0] ?? '',
               agent_id: agentFilter[0] ?? '',
               role: roleFilter[0] ?? '',
-              group: groupFilter[0] ?? '',
+              group: groupFilter,
             })
           : await getUsers(params)
 

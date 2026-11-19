@@ -22,9 +22,9 @@ import {
   CLAUDE_FIELD_PASSTHROUGH_TYPES,
   CHANNEL_TYPE_NEW_API,
   CHANNEL_TYPE_OLLAMA,
+  CHANNEL_TYPE_SGLANG,
   CHANNEL_TYPE_TASK_PLUGIN,
   CHANNEL_TYPE_VLLM,
-  CHANNEL_TYPE_SGLANG,
   CHANNEL_STATUS,
   ERROR_MESSAGES,
   FIELD_PASSTHROUGH_TYPES,
@@ -383,6 +383,8 @@ export const channelFormSchema = z
     type: z.number().min(0, ERROR_MESSAGES.REQUIRED_TYPE),
     base_url: z.string().optional(),
     task_plugin_key: z.string().optional(),
+    task_extend_plugin_keys: z.array(z.string()).optional(),
+    request_plugins: z.array(z.string()).optional(),
     aihub_channel: z.enum(['h3-global', 'h3-cn', 'h3-vod']).optional(),
     key: z.string(),
     api_secret: z.string().optional(),
@@ -515,6 +517,8 @@ export const channelFormSchema = z
         10028,
         10029,
         10030,
+        CHANNEL_TYPE_VLLM,
+        CHANNEL_TYPE_SGLANG,
       ].includes(data.type) &&
       !normalizeBaseUrl(data.base_url)
     ) {
@@ -958,6 +962,8 @@ export function transformChannelToFormDefaults(
   // Parse channel extra settings from setting field
   let extraSettings = {
     task_plugin_key: '',
+    task_extend_plugin_keys: [] as string[],
+    request_plugins: [] as string[],
     aihub_channel: 'h3-global' as 'h3-global' | 'h3-cn' | 'h3-vod',
     force_format: false,
     thinking_to_content: false,
@@ -986,6 +992,12 @@ export function transformChannelToFormDefaults(
       )
       extraSettings = {
         task_plugin_key: parsed.task_plugin_key || '',
+        task_extend_plugin_keys: readTaskExtendPluginKeys(channel.type, parsed),
+        request_plugins: Array.isArray(parsed.request_plugins)
+          ? parsed.request_plugins.filter(
+              (id: unknown): id is string => typeof id === 'string'
+            )
+          : [],
         aihub_channel: ['h3-global', 'h3-cn', 'h3-vod'].includes(
           parsed.aihub_channel
         )
@@ -1151,6 +1163,14 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
       formData.type === CHANNEL_TYPE_TASK_PLUGIN
         ? formData.task_plugin_key?.trim() || ''
         : undefined,
+    task_extend_plugin_keys:
+      formData.type === CHANNEL_TYPE_NEW_API &&
+      formData.task_extend_plugin_keys?.length
+        ? formData.task_extend_plugin_keys
+        : undefined,
+    request_plugins: formData.request_plugins?.length
+      ? formData.request_plugins
+      : undefined,
     aihub_channel:
       formData.type === CHANNEL_TYPE_TASK_PLUGIN &&
       formData.task_plugin_key === 'aihub'
@@ -1159,9 +1179,17 @@ export function buildSettingJSON(formData: ChannelFormValues): string {
     force_format: formData.force_format || false,
     thinking_to_content: formData.thinking_to_content || false,
     proxy: formData.proxy?.trim() || '',
+    tls_insecure_skip_verify:
+      formData.tls_insecure_skip_verify === true ? true : undefined,
     upstream_request_id_header:
       formData.upstream_request_id_header?.trim() || '',
     pass_through_body_enabled: formData.pass_through_body_enabled || false,
+    // 仅允许支持 Responses WebSocket 的渠道持久化该开关，避免表单状态
+    // 在切换渠道类型后把无效配置带入上游请求。
+    responses_websocket_enabled:
+      (supportsResponsesWebSocket(formData.type) ||
+        formData.type === CHANNEL_TYPE_TASK_PLUGIN) &&
+      formData.responses_websocket_enabled === true,
     system_prompt: formData.system_prompt || '',
     system_prompt_override: formData.system_prompt_override || false,
   }
@@ -1337,8 +1365,11 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     delete settingsObj.disable_data_inspection
   }
 
-  // Upstream model update settings (for model-fetchable channel types)
-  if (MODEL_FETCHABLE_TYPES.has(formData.type)) {
+  // Plugin channels may expose model listing through their bound provider.
+  if (
+    MODEL_FETCHABLE_TYPES.has(formData.type) ||
+    formData.type === CHANNEL_TYPE_TASK_PLUGIN
+  ) {
     settingsObj.upstream_model_update_check_enabled =
       formData.upstream_model_update_check_enabled === true
     settingsObj.upstream_model_update_auto_sync_enabled =

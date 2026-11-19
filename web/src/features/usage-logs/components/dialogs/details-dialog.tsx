@@ -47,7 +47,6 @@ import { PolicyDecisionRecord } from '@/features/system-settings/request-policie
 import { useCopyToClipboard } from '@/hooks/use-copy-to-clipboard'
 import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota, formatTokens, formatUseTime } from '@/lib/format'
-import { translateServerText } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
 import { AuditDetailFields } from '../../audit/components/audit-detail-fields'
@@ -68,7 +67,6 @@ import {
   renderAuditContent,
   formatImageBillingLogContent,
   getManageAuditDetailsContent,
-  getCachePricingUsage,
 } from '../../lib/format'
 import { getLogDetailsWidthClass } from '../../lib/log-details-layout'
 import { buildQuotaAuditOperation } from '../../lib/quota-audit-operation'
@@ -164,9 +162,10 @@ function BillingBreakdown(props: {
   const { t } = useTranslation()
   const { log, other, isAdmin } = props
   const isPerCall = isPerCallBilling(other.model_price)
+  const isClaude = other.claude === true
   const isTieredExpr = other.billing_mode === 'tiered_expr'
+  const hasCacheWrite12h = (other.cache_creation_tokens_12h || 0) > 0
   const tieredSummary = getTieredBillingSummary(other)
-  const cachePricingUsage = getCachePricingUsage(other)
 
   const rows: Array<{ label: string; value: string }> = []
   const priceOpts = { digitsLarge: 4, digitsSmall: 6, abbreviate: false }
@@ -231,21 +230,21 @@ function BillingBreakdown(props: {
     })
   }
 
-  if (!isTieredExpr && !isPerCall) {
-    if (
-      cachePricingUsage.read &&
-      other.cache_ratio != null &&
-      Number.isFinite(other.cache_ratio)
-    ) {
+  if (
+    !isTieredExpr &&
+    !isPerCall &&
+    (isClaude || hasCacheWrite12h) &&
+    hasAnyCacheTokens(other)
+  ) {
+    if (other.cache_ratio != null && other.cache_ratio !== 1) {
       rows.push({
         label: t('Cache Read'),
         value: `${fmtPrice(baseInputUSD * other.cache_ratio)}/M`,
       })
     }
     if (
-      cachePricingUsage.creation &&
       other.cache_creation_ratio != null &&
-      Number.isFinite(other.cache_creation_ratio)
+      other.cache_creation_ratio !== 1
     ) {
       rows.push({
         label: hasCacheWrite12h
@@ -255,9 +254,8 @@ function BillingBreakdown(props: {
       })
     }
     if (
-      cachePricingUsage.creation5m &&
       other.cache_creation_ratio_5m != null &&
-      Number.isFinite(other.cache_creation_ratio_5m)
+      other.cache_creation_ratio_5m !== 0
     ) {
       rows.push({
         label: t('Cache Creation (5m)'),
@@ -265,9 +263,8 @@ function BillingBreakdown(props: {
       })
     }
     if (
-      cachePricingUsage.creation1h &&
       other.cache_creation_ratio_1h != null &&
-      Number.isFinite(other.cache_creation_ratio_1h)
+      other.cache_creation_ratio_1h !== 0
     ) {
       rows.push({
         label: t('Cache Creation (1h)'),

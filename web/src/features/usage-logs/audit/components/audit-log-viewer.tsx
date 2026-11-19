@@ -37,6 +37,7 @@ import { useAuditLogColumns } from './audit-log-columns'
 import { AuditLogFilterBar } from './audit-log-filter-bar'
 
 const EMPTY_LOGS: AuditLog[] = []
+type AuditTokenScope = 'all' | 'current' | 'historical'
 
 function getDefaultAuditRange() {
   const now = new Date()
@@ -60,12 +61,14 @@ export function AuditLogViewer(props: {
 }) {
   const { t } = useTranslation()
   const userId = useAuthStore((state) => state.auth.user?.id)
+  const defaultTokenScope = props.defaultTokenScope ?? 'all'
   const [filters, setFilters] = useState<AuditFilters>(() => ({
     p: 1,
     page_size: 20,
     ...getDefaultAuditRange(),
   }))
-  const [tokenScope, setTokenScope] = useState('all')
+  const [tokenScope, setTokenScope] =
+    useState<AuditTokenScope>(defaultTokenScope)
   const [cursorPages, setCursorPages] = useState<string[]>([''])
   const [cursorPageIndex, setCursorPageIndex] = useState(0)
   const cursor = cursorPages[cursorPageIndex] ?? ''
@@ -189,6 +192,13 @@ export function AuditLogViewer(props: {
               defaultTokenScope={defaultTokenScope}
               currentTokenRef={props.currentTokenRef}
               onTokenScopeChange={(value) => {
+                if (
+                  value !== 'all' &&
+                  value !== 'current' &&
+                  value !== 'historical'
+                ) {
+                  return
+                }
                 setTokenScope(value)
                 update({})
               }}
@@ -197,7 +207,7 @@ export function AuditLogViewer(props: {
                 if (!invalidRange && canQuery) void query.refetch()
               }}
               onReset={() => {
-                setTokenScope('all')
+                setTokenScope(defaultTokenScope)
                 setCursorPages([''])
                 setCursorPageIndex(0)
                 setFilters({

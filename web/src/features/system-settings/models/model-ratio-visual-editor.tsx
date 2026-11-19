@@ -194,6 +194,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
   const [sheetOpen, setSheetOpen] = useState(false)
   const [editorOpen, setEditorOpen] = useState(false)
   const [editData, setEditData] = useState<ModelRatioData | null>(null)
+  const [panelDirty, setPanelDirty] = useState(false)
   const [copySource, setCopySource] = useState<ModelRatioData | null>(null)
   const [copyDialogOpen, setCopyDialogOpen] = useState(false)
   const [editableCopyName, setEditableCopyName] = useState<string | null>(null)
@@ -638,7 +639,16 @@ const ModelRatioVisualEditorComponent = forwardRef<
         pricingIssues,
         t,
       }),
-    [handleEdit, handleCopy, handleDelete, filterMode, t, taskModelNames]
+    [
+      handleEdit,
+      handleCopy,
+      handleDelete,
+      handleRestore,
+      filterMode,
+      t,
+      taskModelNames,
+      pricingIssues,
+    ]
   )
 
   const ensurePageInRange = useCallback((pageCount: number) => {
@@ -712,7 +722,20 @@ const ModelRatioVisualEditorComponent = forwardRef<
       }
       for (const [key, value] of Object.entries(updated)) onChange(key, value)
     },
-    [draftOptions, onChange]
+    [
+      audioCompletionRatio,
+      audioRatio,
+      billingExpr,
+      billingMode,
+      cacheRatio,
+      completionRatio,
+      createCacheRatio,
+      imageRatio,
+      modelPrice,
+      modelRatio,
+      onChange,
+      pluginBillingExpr,
+    ]
   )
 
   const handleCopyConfirm = useCallback(
@@ -785,7 +808,7 @@ const ModelRatioVisualEditorComponent = forwardRef<
       },
       closeEditor,
     }),
-    [editorOpen, persistPricingData, editableCopyName]
+    [closeEditor, editorOpen, persistPricingData, editableCopyName]
   )
 
   const hasRows = table.getRowModel().rows.length > 0
@@ -973,6 +996,8 @@ const ModelRatioVisualEditorComponent = forwardRef<
             <ModelPricingEditorPanel
               ref={editorPanelRef}
               editData={editData}
+              scrollHeader={scrollHeader}
+              onDirtyChange={setPanelDirty}
               allowNameEdit={editableCopyName !== null}
               existingModelNames={models.map((model) => model.name)}
               pluginVariants={
@@ -1025,6 +1050,8 @@ const ModelRatioVisualEditorComponent = forwardRef<
           open={sheetOpen}
           onOpenChange={setSheetOpen}
           editData={editData}
+          scrollHeader={scrollHeader}
+          onDirtyChange={setPanelDirty}
           allowNameEdit={editableCopyName !== null}
           existingModelNames={models.map((model) => model.name)}
           pluginVariants={

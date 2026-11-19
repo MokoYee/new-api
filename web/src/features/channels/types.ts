@@ -117,6 +117,9 @@ export type ChannelUpdatePayload = Partial<Channel> & {
 
 export interface ChannelSettings {
   task_plugin_key?: string
+  task_extend_plugin_keys?: string[]
+  /** Request processing instance ids, in the order they run. */
+  request_plugins?: string[]
   aihub_channel?: 'h3-global' | 'h3-cn' | 'h3-vod' | string
   force_format?: boolean
   thinking_to_content?: boolean

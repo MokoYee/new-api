@@ -17,9 +17,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import assert from 'node:assert/strict'
-import { afterAll, afterEach, describe, test } from 'vitest'
 
 import { Window } from 'happy-dom'
+import { afterAll, afterEach, describe, test } from 'vitest'
 
 const domWindow = new Window()
 const domGlobals = [
@@ -99,6 +99,7 @@ const apiKey = {
   model_limits_enabled: false,
   model_limits: '',
   allow_ips: '',
+  allow_user_quota_query: false,
 }
 
 async function renderDialog(

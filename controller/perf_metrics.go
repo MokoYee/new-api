@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/QuantumNous/new-api/common"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 
 	"github.com/gin-gonic/gin"
@@ -15,6 +16,11 @@ func GetPerfMetricsSummary(c *gin.Context) {
 		if parsed, err := strconv.Atoi(rawHours); err == nil {
 			hours = parsed
 		}
+	}
+	recentModels := c.QueryArray("recent_model")
+	if len(recentModels) > perfmetrics.MaxRecentModels {
+		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
+		return
 	}
 
 	authenticated, _, usableGroups, err := getModelCatalogVisitorGroups(c)
@@ -28,7 +34,7 @@ func GetPerfMetricsSummary(c *gin.Context) {
 
 	result := perfmetrics.SummaryAllResult{Models: make([]perfmetrics.ModelSummary, 0)}
 	if authenticated {
-		result, err = perfmetrics.QuerySummaryAll(hours, modelCatalogPerformanceGroups(usableGroups))
+		result, err = perfmetrics.QuerySummaryAll(hours, modelCatalogPerformanceGroups(usableGroups), recentModels...)
 	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{

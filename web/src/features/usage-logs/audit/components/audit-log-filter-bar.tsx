@@ -209,12 +209,9 @@ export function AuditLogFilterBar(props: {
       props.filters.category,
       props.scope === 'managed' &&
         (props.filters.username || props.filters.user_id),
-      props.tokenScope !== 'all',
+      props.tokenScope !== props.defaultTokenScope,
     ].filter(Boolean).length
-  const hasFilters =
-    filterCount > 0 ||
-    props.filters.start_timestamp !== undefined ||
-    props.filters.end_timestamp !== undefined
+  const hasFilters = filterCount > 0
   return (
     <LogsFilterToolbar
       table={props.table}

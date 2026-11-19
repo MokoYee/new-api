@@ -28,6 +28,7 @@ import type {
 import {
   BILLING_PRICING_VARS,
   getCurrentTimePricingTiers,
+  parseTaskTiersFromExpr,
   parseTiersFromExpr,
   splitBillingExprAndRequestRules,
   tryParseRequestRuleExpr,

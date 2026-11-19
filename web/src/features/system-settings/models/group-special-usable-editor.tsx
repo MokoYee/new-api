@@ -154,6 +154,7 @@ function GroupSelect(props: GroupSelectProps) {
         options={options}
         value={props.value}
         placeholder={props.placeholder}
+        aria-label={props.placeholder}
         emptyText='No groups match your search'
         onValueChange={(value) => {
           if (value) props.onValueChange(value)

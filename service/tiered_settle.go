@@ -174,6 +174,7 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 		CR:          cr,
 		CC:          cc,
 		CC1h:        cc1h,
+		CC12h:       cc12h,
 		Img:         img,
 		ImgCR:       imgCR,
 		ImgO:        imgO,

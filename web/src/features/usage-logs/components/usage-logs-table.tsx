@@ -19,7 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type { ColumnDef, VisibilityState } from '@tanstack/react-table'
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -35,7 +35,6 @@ import { useMediaQuery } from '@/hooks'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
-import { useAuthStore } from '@/stores/auth-store'
 
 import {
   DEFAULT_LOGS_DATA,
@@ -113,6 +112,29 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const isMobile = useMediaQuery('(max-width: 640px)')
   const searchParams = route.useSearch()
   const useCursor = logCategory === 'common'
+  const { data: adminPlansResponse } = useQuery({
+    queryKey: ['usage-log-billing-source', 'admin-plans'],
+    queryFn: getAdminPlans,
+    enabled: logCategory === 'common' && scope.isAdminView,
+    staleTime: 5 * 60 * 1000,
+  })
+  const { data: selfSubscriptionResponse } = useQuery({
+    queryKey: ['usage-log-billing-source', 'self-subscriptions'],
+    queryFn: getSelfSubscriptionFull,
+    enabled: logCategory === 'common' && !scope.isAdminView,
+    staleTime: 5 * 60 * 1000,
+  })
+  const showBillingSource =
+    logCategory === 'common' &&
+    shouldShowBillingSource({
+      isAdmin: scope.isAdminView,
+      plans: adminPlansResponse?.data,
+      subscriptions: selfSubscriptionResponse?.data?.subscriptions,
+    })
+  const getColumnClassName = useCallback(
+    () => (logCategory === 'common' ? 'py-2' : 'py-3.5'),
+    [logCategory]
+  )
   const [cursorPages, setCursorPages] = useState<string[]>([''])
   const [cursorPageIndex, setCursorPageIndex] = useState(0)
   const cursor = cursorPages[cursorPageIndex] ?? ''
@@ -128,7 +150,10 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     navigate: route.useNavigate(),
     pagination: {
       defaultPage: 1,
-    defaultPageSize: logCategory === 'video' || logCategory === 'seedance' || isMobile ? 20 : 100,
+      defaultPageSize:
+        logCategory === 'video' || logCategory === 'seedance' || isMobile
+          ? 20
+          : 100,
     },
     globalFilter: { enabled: false },
     columnFilters: [
@@ -220,7 +245,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     logCategory,
     showAdminFields,
     showUserFields,
-    scope.isRootView
+    scope.isRootView,
+    showBillingSource
   )
   const isLoadingData = isLoading || (isFetching && !data)
 

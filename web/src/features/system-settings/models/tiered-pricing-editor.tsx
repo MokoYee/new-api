@@ -765,7 +765,10 @@ function CostEstimator({ effectiveExpr, fullExpr, currency }: EstimatorProps) {
     [effectiveExpr, tokens, billingTime]
   )
 
-  if (result.error === 'task usage') {
+  if (
+    result.status === 'missing_context' &&
+    result.diagnostic.detail === 'task usage'
+  ) {
     return (
       <Alert>
         <AlertDescription>

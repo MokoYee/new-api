@@ -75,9 +75,15 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 		require.Equal(t, "true", replayedRequest.PostForm.Get("stream"))
 		require.Equal(t, "3", replayedRequest.PostForm.Get("partial_images"))
 		require.Len(t, replayedRequest.MultipartForm.File["image"], 1)
-		require.Equal(t, "low", replayedRequest.PostForm.Get("complexity"))
-		require.Len(t, replayedRequest.MultipartForm.File["mask"], 1)
-		require.Len(t, replayedRequest.MultipartForm.File["markup"], 1)
+		if !withMarkup {
+			assert.Empty(t, replayedRequest.PostForm.Get("complexity"))
+			assert.Empty(t, replayedRequest.MultipartForm.File["mask"])
+			assert.Empty(t, replayedRequest.MultipartForm.File["markup"])
+		} else {
+			require.Equal(t, "low", replayedRequest.PostForm.Get("complexity"))
+			require.Len(t, replayedRequest.MultipartForm.File["mask"], 1)
+			require.Len(t, replayedRequest.MultipartForm.File["markup"], 1)
+		}
 
 		file, err := replayedRequest.MultipartForm.File["image"][0].Open()
 		require.NoError(t, err)
@@ -87,8 +93,6 @@ func TestConvertImageEditRequestMultipart(t *testing.T) {
 		require.Equal(t, []byte("fake image"), fileBytes)
 
 		if !withMarkup {
-			assert.Empty(t, replayedRequest.MultipartForm.File["mask"])
-			assert.Empty(t, replayedRequest.MultipartForm.File["markup"])
 			return
 		}
 		assert.Equal(t, "svg", replayedRequest.PostForm.Get("output_format"))

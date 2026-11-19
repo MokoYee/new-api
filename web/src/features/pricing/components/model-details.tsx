@@ -96,7 +96,7 @@ import {
   taskPriceLabel,
   taskUsagePriceLabel,
   taskUsageUnitLabel,
-  taskTierConditions,
+  taskPricingConditions,
   pricingDisplayFallbackKey,
 } from '../lib/task-price-display'
 import type {

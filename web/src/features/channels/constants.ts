@@ -97,6 +97,8 @@ export const CHANNEL_TYPES = {
   59: 'Sub2API',
   60: 'New API',
   61: 'Task Plugin',
+  62: 'vLLM',
+  63: 'SGLang',
   1003: 'Volcengine Seed Audio',
   1004: 'Tripo',
   10001: 'GenericVideo',
@@ -191,6 +193,8 @@ export const CHANNEL_PROVIDER_PRESENTATION: Partial<
     descriptionKey:
       'Connect to New API model services with support for multiple task plugins',
   },
+  62: { descriptionKey: 'Connect to self-hosted models served by vLLM' },
+  63: { descriptionKey: 'Connect to self-hosted models served by SGLang' },
   1004: { descriptionKey: 'Generate 3D models through {{provider}}' },
 } satisfies Record<
   Exclude<

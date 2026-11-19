@@ -1523,6 +1523,9 @@ func renderTaskPluginQuery(
 
 	var rendererInput any = views
 	rendererContext := requestContext.JSValue()
+	// 查询 renderer 始终接收对象类型的 artifacts。没有可用产物时使用空对象，
+	// 避免 JavaScript 端把缺失值序列化为 null 后触发厂商协议解析错误。
+	rendererContext["artifacts"] = map[string]any{}
 	if pinned.Route.Artifacts {
 		c.Header("Cache-Control", "private, no-store")
 	}
@@ -1561,17 +1564,14 @@ func renderTaskPluginQuery(
 	}
 	// The presenter of one finished task gets its artifacts as the gateway
 	// addresses host protocol renderers get.
-	presenterContext := requestContext.JSValue()
-	artifacts := map[string]any{}
 	if !multiple {
 		projected, projectErr := taskjsplugin.RendererArtifacts(pinned.Plugin, tasksByID[taskIDs[0]], service.BuildTaskArtifactContentURL)
 		if projectErr != nil {
 			logger.LogWarn(c, common.LogText("task_plugin subsystem=query event=artifacts_unavailable generation=%d plugin=%q err=%q", generation, pinned.Plugin.Meta.Key, projectErr.Error()))
 		} else {
-			artifacts = projected
+			rendererContext["artifacts"] = projected
 		}
 	}
-	presenterContext["artifacts"] = artifacts
 	renderStarted := time.Now()
 	result, err := pinned.Plugin.Engine.CallPath(c.Request.Context(), "native", []string{renderer}, rendererContext, rendererInput)
 	if err != nil {

@@ -748,7 +748,9 @@ it.each([false, true])(
         params: expect.objectContaining({ cursor: undefined }),
       })
     )
-    const params = get.mock.calls.at(-1)?.[1]?.params
+    const params = get.mock.calls.at(-1)?.[1]?.params as
+      | { username?: unknown; user_id?: unknown }
+      | undefined
     expect(params?.username).toBeUndefined()
     expect(params?.user_id).toBeUndefined()
     expect(get).not.toHaveBeenCalledWith('/api/audit', expect.anything())

@@ -128,6 +128,22 @@ function setup() {
   return { patch, put }
 }
 
+function getSaveButton() {
+  const buttons = screen.getAllByRole('button', { name: 'Save model prices' })
+  return (
+    buttons.find((button) => !button.closest('form')) ?? buttons[0]
+  )
+}
+
+async function confirmPriceChanges() {
+  const dialog = await screen.findByRole('alertdialog', {
+    name: 'Confirm price changes',
+  })
+  fireEvent.click(
+    within(dialog).getByRole('button', { name: 'Confirm and save' })
+  )
+}
+
 afterEach(() => {
   client?.clear()
   useAuthStore.getState().auth.setUser(previousUser)
@@ -146,7 +162,8 @@ it('saves only the edited model without submitting unrelated legacy Wan pricing'
   fireEvent.change(screen.getByRole('textbox', { name: 'Fixed price' }), {
     target: { value: '0.25' },
   })
-  await user.click(screen.getByRole('button', { name: 'Save model prices' }))
+  await user.click(getSaveButton())
+  await confirmPriceChanges()
   await waitFor(() =>
     expect(patch).toHaveBeenCalledWith('/api/option/model_pricing', {
       changes: [
@@ -169,7 +186,7 @@ it('does not submit any pricing when saving unchanged configuration', async () =
   const user = userEvent.setup()
   await screen.findByText('seedance-test')
   await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
-  await user.click(screen.getByRole('button', { name: 'Save model prices' }))
+  await user.click(getSaveButton())
   expect(patch).not.toHaveBeenCalled()
   expect(put).not.toHaveBeenCalled()
 })
@@ -180,7 +197,7 @@ it('updates only visibility when toggling the ratio API without price changes', 
   await screen.findByText('seedance-test')
   await user.click(screen.getByRole('switch', { name: 'Expose ratio API' }))
   await user.click(screen.getByRole('button', { name: 'Switch to JSON' }))
-  await user.click(screen.getByRole('button', { name: 'Save model prices' }))
+  await user.click(getSaveButton())
   await waitFor(() =>
     expect(put).toHaveBeenCalledWith('/api/option/', {
       key: 'ExposeRatioEnabled',
@@ -206,7 +223,8 @@ it('keeps the edit after a version conflict and offers an explicit reload', asyn
   fireEvent.change(screen.getByRole('textbox', { name: 'Fixed price' }), {
     target: { value: '0.25' },
   })
-  await user.click(screen.getByRole('button', { name: 'Save model prices' }))
+  await user.click(getSaveButton())
+  await confirmPriceChanges()
   expect(
     await screen.findByRole('button', { name: 'Reload pricing' })
   ).toBeVisible()

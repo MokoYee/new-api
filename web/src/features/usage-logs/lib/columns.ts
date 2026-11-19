@@ -36,10 +36,16 @@ export function useColumnsByCategory(
   logCategory: LogCategory,
   showAdminFields: boolean,
   showUserFields: boolean = showAdminFields,
-  isRootView: boolean = false
+  isRootView: boolean = false,
+  showBillingSource: boolean = false
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
 ): ColumnDef<any>[] {
-  const commonColumns = useCommonLogsColumns(showAdminFields, showUserFields, isRootView)
+  const commonColumns = useCommonLogsColumns(
+    showAdminFields,
+    showUserFields,
+    isRootView,
+    showBillingSource
+  )
   const drawingColumns = useDrawingLogsColumns(showAdminFields, showUserFields)
   const taskColumns = useTaskLogsColumns(showAdminFields, showUserFields)
   const seedanceColumns = useSeedanceLogsColumns(

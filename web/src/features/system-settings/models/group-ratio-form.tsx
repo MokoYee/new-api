@@ -82,82 +82,6 @@ type GroupRatioFormProps = {
   isSaving: boolean
 }
 
-const groupPricingSectionIds = {
-  pricingGroups: 'group-pricing-groups',
-  specialRatios: 'group-pricing-special-ratios',
-  autoAssignment: 'group-pricing-auto-assignment',
-  specialUsableGroups: 'group-pricing-special-usable-groups',
-  defaultAutoGroup: 'group-pricing-default-auto-group',
-} as const
-
-const groupPricingNavigationItems = [
-  {
-    id: groupPricingSectionIds.pricingGroups,
-    labelKey: 'Pricing groups',
-  },
-  {
-    id: groupPricingSectionIds.specialRatios,
-    labelKey: 'Special ratio rules',
-  },
-  {
-    id: groupPricingSectionIds.autoAssignment,
-    labelKey: 'Auto assignment order',
-  },
-  {
-    id: groupPricingSectionIds.specialUsableGroups,
-    labelKey: 'Special usable group rules',
-  },
-  {
-    id: groupPricingSectionIds.defaultAutoGroup,
-    labelKey: 'Default to auto groups',
-  },
-] as const
-
-function GroupPricingSectionNavigation(props: { mobile?: boolean }) {
-  const { t } = useTranslation()
-
-  const handleNavigate = useCallback((id: string) => {
-    document.querySelector<HTMLElement>(`#${id}`)?.scrollIntoView({
-      behavior: 'smooth',
-      block: 'start',
-    })
-  }, [])
-
-  return (
-    <nav
-      aria-label={t('On this page')}
-      className={
-        props.mobile
-          ? 'flex min-w-0 gap-1 overflow-x-auto pb-1'
-          : 'sticky top-4 hidden self-start lg:block'
-      }
-    >
-      <div
-        className={
-          props.mobile
-            ? 'flex min-w-max gap-1'
-            : 'border-border/70 bg-card/80 flex flex-col gap-0.5 rounded-lg border p-1 shadow-sm'
-        }
-      >
-        {groupPricingNavigationItems.map((item) => (
-          <button
-            key={item.id}
-            type='button'
-            className={
-              props.mobile
-                ? 'text-muted-foreground hover:text-foreground hover:bg-muted rounded-md border px-2.5 py-1.5 text-xs whitespace-nowrap transition-colors'
-                : 'text-muted-foreground hover:text-foreground hover:bg-muted rounded-md px-2.5 py-2 text-left text-sm transition-colors'
-            }
-            onClick={() => handleNavigate(item.id)}
-          >
-            {t(item.labelKey)}
-          </button>
-        ))}
-      </div>
-    </nav>
-  )
-}
-
 export const GroupRatioForm = memo(function GroupRatioForm({
   form,
   onSave,
@@ -240,93 +164,71 @@ export const GroupRatioForm = memo(function GroupRatioForm({
           </Button>
         </SettingsPageActionsPortal>
         {editMode === 'visual' ? (
-          <div className='relative lg:grid lg:grid-cols-[minmax(0,1fr)_10rem] lg:items-start lg:gap-6'>
-            <div className='min-w-0 space-y-6'>
-              <div className='lg:hidden'>
-                <GroupPricingSectionNavigation mobile />
-              </div>
-
-              <GroupRatioVisualEditor
-                groupRatio={form.watch('GroupRatio')}
-                topupGroupRatio={form.watch('TopupGroupRatio')}
-                userUsableGroups={form.watch('UserUsableGroups')}
-                groupGroupRatio={form.watch('GroupGroupRatio')}
-                autoGroups={form.watch('AutoGroups')}
-                pricingGroupsId={groupPricingSectionIds.pricingGroups}
-                specialRatioRulesId={groupPricingSectionIds.specialRatios}
-                autoAssignmentId={groupPricingSectionIds.autoAssignment}
-                maxTokenAutoGroupsField={
-                  <FormField
-                    control={form.control}
-                    name='MaxTokenAutoGroups'
-                    render={({ field, fieldState }) => (
-                      <FormItem data-invalid={fieldState.invalid}>
-                        <FormLabel>
-                          {t('Maximum custom groups per token')}
-                        </FormLabel>
-                        <FormControl>
-                          <Input
-                            {...safeNumberFieldProps(field)}
-                            type='number'
-                            min={1}
-                            step={1}
-                            aria-invalid={fieldState.invalid}
-                          />
-                        </FormControl>
-                        <FormDescription>
-                          {t(
-                            'Limits only token-specific Auto snapshots. Global Auto inheritance remains unlimited.'
-                          )}
-                        </FormDescription>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                }
-                groupSpecialUsableGroup={form.watch('GroupSpecialUsableGroup')}
-                onChange={(field, value) =>
-                  handleFieldChange(field as keyof GroupFormValues, value)
-                }
+          <GroupRatioVisualEditor
+            section={section}
+            onSectionChange={setSection}
+            groupRatio={values.GroupRatio ?? ''}
+            topupGroupRatio={values.TopupGroupRatio ?? ''}
+            userUsableGroups={values.UserUsableGroups ?? ''}
+            groupGroupRatio={values.GroupGroupRatio ?? ''}
+            autoGroups={values.AutoGroups ?? ''}
+            maxTokenAutoGroupsField={
+              <FormField
+                control={form.control}
+                name='MaxTokenAutoGroups'
+                render={({ field, fieldState }) => (
+                  <FormItem data-invalid={fieldState.invalid}>
+                    <FormLabel>
+                      {t('Maximum custom groups per token')}
+                    </FormLabel>
+                    <FormControl>
+                      <Input
+                        {...safeNumberFieldProps(field)}
+                        type='number'
+                        min={1}
+                        step={1}
+                        aria-invalid={fieldState.invalid}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Limits only token-specific Auto snapshots. Global Auto inheritance remains unlimited.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
               />
-
-              <div id={groupPricingSectionIds.specialUsableGroups}>
-                <GroupSpecialUsableRulesEditor
-                  value={form.watch('GroupSpecialUsableGroup')}
-                  groupOptions={groupNames}
-                  onChange={(value) =>
-                    handleFieldChange('GroupSpecialUsableGroup', value)
-                  }
-                />
-              </div>
-
-              <div id={groupPricingSectionIds.defaultAutoGroup}>
-                <FormField
-                  control={form.control}
-                  name='DefaultUseAutoGroup'
-                  render={({ field }) => (
-                    <SettingsSwitchItem>
-                      <SettingsSwitchContent>
-                        <FormLabel>{t('Default to auto groups')}</FormLabel>
-                        <FormDescription>
-                          {t(
-                            'When enabled, newly created tokens start in the first auto group.'
-                          )}
-                        </FormDescription>
-                      </SettingsSwitchContent>
-                      <FormControl>
-                        <Switch
-                          checked={field.value}
-                          onCheckedChange={field.onChange}
-                        />
-                      </FormControl>
-                    </SettingsSwitchItem>
-                  )}
-                />
-              </div>
-            </div>
-
-            <GroupPricingSectionNavigation />
-          </div>
+            }
+            defaultUseAutoGroupField={
+              <FormField
+                control={form.control}
+                name='DefaultUseAutoGroup'
+                render={({ field }) => (
+                  <SettingsSwitchItem>
+                    <SettingsSwitchContent>
+                      <FormLabel>{t('Default to auto groups')}</FormLabel>
+                      <FormDescription>
+                        {t(
+                          'If default auto group is enabled, newly created tokens start with auto instead of an empty group.'
+                        )}
+                      </FormDescription>
+                    </SettingsSwitchContent>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </SettingsSwitchItem>
+                )}
+              />
+            }
+            groupSpecialUsableGroup={values.GroupSpecialUsableGroup ?? ''}
+            onChange={(field, value) =>
+              handleFieldChange(field as keyof GroupFormValues, value)
+            }
+          />
         ) : (
           <SettingsForm onSubmit={form.handleSubmit(onSave)}>
             <FormField

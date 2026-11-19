@@ -715,6 +715,7 @@ func TestLogTaskConsumptionIncludesTieredVideoBillingDetails(t *testing.T) {
 	c, _ := gin.CreateTestContext(nil)
 	c.Set("username", "test_user")
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/video/generations", nil)
+	c.Request.Header.Set("Accept-Language", "zh-CN")
 	inputHasVideo := false
 	info := &relaycommon.RelayInfo{
 		UserId:          userID,
@@ -744,7 +745,9 @@ func TestLogTaskConsumptionIncludesTieredVideoBillingDetails(t *testing.T) {
 
 	log := getLastLog(t)
 	require.NotNil(t, log)
-	assert.Equal(t, "操作 textGenerate，分辨率 720p，输入不包含视频，时长 2s，计费档位 720p", log.Content)
+	// The content column keeps the English fallback. The structured message
+	// parts in `other` are translated by the web console for the viewer.
+	assert.Equal(t, "Action textGenerate, 分辨率 720p，输入不包含视频，时长 2s, 计费档位 720p", log.Content)
 }
 
 func TestTaskConsumeAndRefundLogsShareCorrelationIDs(t *testing.T) {

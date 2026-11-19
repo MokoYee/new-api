@@ -246,8 +246,14 @@ func ResponseChunkData(c *gin.Context, resp dto.ResponsesStreamResponse, data st
 	}
 
 	MarkPayloadStarted(c)
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)})
-	c.Render(-1, common.CustomEvent{Data: fmt.Sprintf("data: %s", data)})
+	// gin.Context.Render 会丢弃渲染器错误。Responses 流必须感知下游写入
+	// 失败，才能将流标记为 handler_stop，并在结算时区别下游写失败和正常完成。
+	if err := (common.CustomEvent{Data: fmt.Sprintf("event: %s\n", resp.Type)}).Render(c.Writer); err != nil {
+		return err
+	}
+	if err := (common.CustomEvent{Data: fmt.Sprintf("data: %s", data)}).Render(c.Writer); err != nil {
+		return err
+	}
 	return FlushWriter(c)
 }
 

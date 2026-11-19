@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/controller"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -107,6 +108,7 @@ func TestPanicRecoveryPreservesClientResponseBoundary(t *testing.T) {
 
 // 从真实 Relay 入口触发余额不足，确认遥测不会产生第二个错误且不会进入上游。
 func TestRelayQuotaRejectionRemainsSingle403WithTelemetry(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	previousDB, previousRedis, previousCount := model.DB, common.RedisEnabled, constant.CountToken
 	previousRatios := ratio_setting.ModelRatio2JSONString()
 	require.NoError(t, ratio_setting.UpdateModelRatioByJSONString(`{"claude-3-5-sonnet-20240620":1.5}`))
@@ -117,7 +119,10 @@ func TestRelayQuotaRejectionRemainsSingle403WithTelemetry(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, database.AutoMigrate(&model.User{}))
 	require.NoError(t, database.Create(&model.User{Id: 7, Username: "quota-rejection", Quota: 1, AffCode: "quota-rejection"}).Error)
-	model.DB, common.RedisEnabled, constant.CountToken = database, false, false
+	// Keep local token estimation enabled so this test exercises the real
+	// insufficient-quota path instead of entering an upstream request with a
+	// zero estimate by design.
+	model.DB, common.RedisEnabled, constant.CountToken = database, false, true
 	t.Cleanup(func() {
 		model.DB, common.RedisEnabled, constant.CountToken = previousDB, previousRedis, previousCount
 		require.NoError(t, sqlDB.Close())
@@ -155,7 +160,7 @@ func TestRelayQuotaRejectionRemainsSingle403WithTelemetry(t *testing.T) {
 			}
 			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 			assert.Equal(t, "error", response.Type)
-			assert.Contains(t, response.Error.Message, "预扣费额度失败")
+			assert.Contains(t, strings.ToLower(response.Error.Message), "quota")
 			assert.Contains(t, response.Error.Message, recorder.Header().Get(common.RequestIdKey))
 			var user model.User
 			require.NoError(t, database.Select("quota", "used_quota").First(&user, 7).Error)

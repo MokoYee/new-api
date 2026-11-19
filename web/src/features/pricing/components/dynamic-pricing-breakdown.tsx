@@ -61,7 +61,7 @@ import { getTaskPricingDisplayTiers } from '../lib/task-matrix-display'
 import {
   taskPriceLabel,
   taskUsageUnitLabel,
-  taskTierConditions,
+  taskPricingConditions,
   pricingDisplayFallbackKey,
 } from '../lib/task-price-display'
 import {

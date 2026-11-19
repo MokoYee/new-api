@@ -669,6 +669,12 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		other.SetPublic("error_code", err.GetErrorCode())
 		other.SetPublic("status_code", err.StatusCode)
 		other.SetPublic("upstream_status_code", decision.UpstreamStatusCode)
+		if relayInfo != nil && len(relayInfo.RequestPluginRecord) > 0 {
+			// Error logs use this path directly instead of the normal consume-log
+			// builder, so preserve the public request-plugin audit here as well.
+			record := append([]relaycommon.RequestPluginRecord(nil), relayInfo.RequestPluginRecord...)
+			other.SetPublic("request_plugins", relaycommon.CapRequestPluginRecord(record))
+		}
 		if miniMaxError != nil {
 			other.SetPublic("error_type", miniMaxError.Error.Type)
 			other.SetPublic("error_code", miniMaxError.Error.Type)
@@ -686,6 +692,10 @@ func processChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		if attempt != nil && attempt.IsMultiKey {
 			adminInfo["is_multi_key"] = true
 			adminInfo["multi_key_index"] = attempt.MultiKeyIndex
+		}
+		if relayInfo != nil && len(relayInfo.RequestPluginSteps) > 0 {
+			// Keep the administrator audit of plugins that rejected this attempt.
+			adminInfo["request_plugins"] = relayInfo.RequestPluginSteps
 		}
 		adminInfo["retry"] = buildRetryAttemptAdminInfo(c, relayInfo, attempt, decision)
 		if attempt != nil && attempt.ChannelAffinity != nil {

@@ -496,10 +496,23 @@ export function readTaskTierChain(
       schema,
       includeBoolean
     )
-    if (!conditions) return null
-    const tier = taskTier(remaining.yes, conditions, schema, allowFreeUnits)
-    if (!tier) return null
-    tiers.push(tier)
+    if (conditions === null) return null
+    const reachable =
+      conditions !== 'unreachable' &&
+      !tiers.some((earlier) =>
+        earlier.conditions.every((condition) =>
+          conditions.some(
+            ({ field, value }) =>
+              field === condition.field && value === condition.value
+          )
+        )
+      )
+    if (reachable) {
+      const tier = taskTier(remaining.yes, conditions, schema, allowFreeUnits)
+      if (!tier) return null
+      if (conditions.length === 0) return [...tiers, tier]
+      tiers.push(tier)
+    }
     remaining = remaining.no
   }
   const fallback = taskTier(remaining, [], schema, allowFreeUnits)

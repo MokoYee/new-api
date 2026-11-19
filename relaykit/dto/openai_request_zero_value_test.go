@@ -69,7 +69,7 @@ func TestGeneralOpenAIRequestPreservesMessageTools(t *testing.T) {
 
 	output, err := kitutil.Marshal(request)
 	require.NoError(t, err)
-	assert.JSONEq(t, `[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]`, gjson.GetBytes(output, "messages.0.tools").Raw)
+	assert.JSONEq(t, `[{"type":"function","function":{"name":"lookup","parameters":{"type":"object"}}}]`, ojson.GetBytes(output, "messages.0.tools").Raw)
 }
 
 func TestGeneralOpenAIRequestPreserveQwenThinkingBudget(t *testing.T) {

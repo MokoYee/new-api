@@ -21,6 +21,8 @@ import { render, screen, within } from '@testing-library/react'
 import i18next from 'i18next'
 import { afterEach, beforeAll, describe, expect, test } from 'vitest'
 
+import { useAuthStore } from '@/stores/auth-store'
+
 import type { UsageLog } from '../../data/schema'
 import type { LogOtherData } from '../../types'
 import { DetailsDialog } from '../dialogs/details-dialog'
@@ -69,15 +71,22 @@ function renderDetails(
   adminOrPromptTokens: boolean | number = false,
   logOverrides: Partial<UsageLog> = {}
 ): QueryClient {
-  const isAdmin = typeof adminOrPromptTokens === 'boolean' ? adminOrPromptTokens : false
-  const promptTokens = typeof adminOrPromptTokens === 'number' ? adminOrPromptTokens : 0
+  const isAdmin =
+    typeof adminOrPromptTokens === 'boolean' ? adminOrPromptTokens : false
+  const promptTokens =
+    typeof adminOrPromptTokens === 'number' ? adminOrPromptTokens : 0
+  useAuthStore.getState().auth.setUser({
+    id: 1,
+    username: 'test-admin',
+    role: 10,
+  })
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   const freshAt = Date.now() + 60_000
   queryClient.setQueryData(['status'], {}, { updatedAt: freshAt })
   queryClient.setQueryData(
-    ['pricing', 'anonymous'],
+    ['pricing', 1],
     { data: [], vendors: [] },
     { updatedAt: freshAt }
   )
@@ -85,7 +94,11 @@ function renderDetails(
   render(
     <QueryClientProvider client={queryClient}>
       <DetailsDialog
-        log={{ ...makeLog(other), prompt_tokens: promptTokens, ...logOverrides }}
+        log={{
+          ...makeLog(other),
+          prompt_tokens: promptTokens,
+          ...logOverrides,
+        }}
         isAdmin={isAdmin}
         isRoot={false}
         open
@@ -95,6 +108,10 @@ function renderDetails(
   )
   return queryClient
 }
+
+afterEach(() => {
+  useAuthStore.getState().auth.reset()
+})
 
 function rowValue(label: string): string | null {
   return screen.getByText(label).nextElementSibling?.textContent ?? null
