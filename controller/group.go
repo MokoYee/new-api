@@ -56,7 +56,7 @@ func getUserGroups(c *gin.Context, hideTokenMarketGroups bool) {
 	}
 	if _, ok := userUsableGroups["auto"]; ok {
 		usableGroups["auto"] = map[string]any{
-			"ratio": "自动",
+			"ratio": "auto",
 			"desc":  setting.GetUsableGroupDescription("auto"),
 		}
 	}

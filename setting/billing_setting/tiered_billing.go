@@ -91,8 +91,6 @@ func (s *BillingSetting) LoadConfigMap(values map[string]string) error {
 		nextPlugins = parsed
 	}
 
-	_, hasMode := values[BillingModeField]
-	_, hasExpression := values[BillingExprField]
 	if raw, ok := values[BillingModeField]; ok {
 		parsed, err := parseStringMap(raw, "billing modes")
 		if err != nil {
@@ -107,14 +105,6 @@ func (s *BillingSetting) LoadConfigMap(values map[string]string) error {
 		}
 		nextExprs = parsed
 	}
-	// 完整快照允许承载历史不完整业务数据，使对应模型保持显式失败；
-	// 单字段更新则必须与当前另一半组成有效配置，防止重新制造半套快照。
-	if (hasMode || hasExpression) && (!hasMode || !hasExpression) {
-		if err := validateConfig(nextModes, nextExprs); err != nil {
-			return err
-		}
-	}
-
 	s.snapshot.Store(&billingSnapshot{
 		billingMode:       nextModes,
 		billingExpr:       nextExprs,
@@ -316,32 +306,34 @@ func GetPluginBillingExpr(pluginKey, model string) (string, bool) {
 
 // ResolveTaskBillingExpr selects the executing plugin's override before the
 // model expression, retaining the model alias fallback and explicit modes.
-func ResolveTaskBillingExpr(pluginKey, model, mappedModel string) (string, bool) {
+func ResolveTaskBillingExpr(pluginKey, model, mappedModel string) (expression string, overridden, ok bool) {
 	snapshot := billingSetting.current()
 	if pluginKey != "" {
 		if expr, ok := snapshot.pluginBillingExpr[PluginBillingExprKey(pluginKey, model)]; ok {
-			return expr, true
+			return expr, true, true
 		}
 		if mappedModel != "" && mappedModel != model {
 			if expr, ok := snapshot.pluginBillingExpr[PluginBillingExprKey(pluginKey, mappedModel)]; ok {
-				return expr, true
+				return expr, true, true
 			}
 		}
 	}
 	if config := snapshot.getModelBillingConfig(model); config.Mode == BillingModeTieredExpr {
-		return config.Expression, config.HasExpression
+		return config.Expression, false, config.HasExpression
 	}
 	if mappedModel != "" && mappedModel != model {
 		config := snapshot.getModelBillingConfig(mappedModel)
 		if config.Mode == BillingModeTieredExpr {
-			return config.Expression, config.HasExpression && strings.TrimSpace(config.Expression) != ""
+			return config.Expression, false, config.HasExpression && strings.TrimSpace(config.Expression) != ""
 		}
 	}
-	return "", false
+	return "", false, false
 }
 
 // TaskExprCompatible checks the schema contract even for usage references in
-// branches that the current request would not evaluate.
+// branches that the current request would not evaluate. Chat request
+// quantities never price a task: tasks have none, so token counts would read 0
+// and image_count 1.
 func TaskExprCompatible(expression string, schema map[string]jsplugin.UsageFieldSchema) bool {
 	if strings.TrimSpace(expression) == "" {
 		return false
@@ -354,7 +346,18 @@ func TaskExprCompatible(expression string, schema map[string]jsplugin.UsageField
 			return false
 		}
 	}
-	return !billingexpr.UsesFixedPricing(expression)
+	return !billingexpr.UsesFixedPricing(expression) && !billingexpr.UsesChatQuantities(expression)
+}
+
+// TaskPriceExpr reports whether expression can be a plugin's task price. An
+// expression reading chat request quantities cannot. A plugin's own price
+// always is one; a model-level expression without u() is the chat price of a
+// model the plugin also relays, so that plugin's tasks need their own price.
+func TaskPriceExpr(expression string, overridden, relaysModel bool) bool {
+	if billingexpr.UsesChatQuantities(expression) {
+		return false
+	}
+	return overridden || !relaysModel || billingexpr.UsedVars(expression)["u"]
 }
 
 func GetPricingSyncData(base map[string]any) map[string]any {
@@ -423,6 +426,9 @@ func SmokeTestTaskExpr(exprStr string, schema map[string]jsplugin.UsageFieldSche
 	}
 	if billingexpr.UsesFixedPricing(exprStr) {
 		return fmt.Errorf("fixed pricing is not supported for task usage expressions")
+	}
+	if billingexpr.UsesChatQuantities(exprStr) {
+		return fmt.Errorf("task usage expressions cannot read chat request quantities such as token counts or image_count")
 	}
 	for key := range billingexpr.UsedUsageKeys(exprStr) {
 		if _, declared := schema[key]; !declared {

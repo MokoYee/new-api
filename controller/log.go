@@ -8,15 +8,54 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
+	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
 )
 
 const logStatsMaxRangeDays = 31
+
+func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
+	logType, _ := strconv.Atoi(c.Query("type"))
+	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	filter := model.LogFilter{
+		Type:              logType,
+		StartTimestamp:    startTimestamp,
+		EndTimestamp:      endTimestamp,
+		ModelName:         c.Query("model_name"),
+		TokenName:         c.Query("token_name"),
+		Group:             c.Query("group"),
+		RequestId:         c.Query("request_id"),
+		UpstreamRequestId: c.Query("upstream_request_id"),
+	}
+	if admin {
+		filter.Username = c.Query("username")
+		filter.Channel, _ = strconv.Atoi(c.Query("channel"))
+	}
+	return filter
+}
+
+// limitLogTimeRange keeps dashboard and user log queries inside the configured retention window.
+func limitLogTimeRange(startTimestamp int64, endTimestamp int64) (int64, error) {
+	maxRange := operation_setting.GetLogSetting().MaxRangeSeconds()
+	end := common.GetTimestamp()
+	if endTimestamp != 0 {
+		end = min(end, endTimestamp)
+	}
+	if startTimestamp == 0 {
+		return end - maxRange, nil
+	}
+	if end-startTimestamp > maxRange {
+		return 0, common.NewMessage("The time range cannot exceed {{days}} days", map[string]any{"days": maxRange / (24 * 60 * 60)})
+	}
+	return startTimestamp, nil
+}
 
 func parseLogStatsTimeRange(c *gin.Context) (int64, int64, bool) {
 	startRaw := strings.TrimSpace(c.Query("start_timestamp"))
@@ -91,6 +130,78 @@ func GetUserLogs(c *gin.Context) {
 	}
 	common.ApiSuccess(c, gin.H{"items": cursorPage.Logs, "page_size": pageInfo.GetPageSize(), "has_more": cursorPage.HasMore, "next_cursor": cursorPage.NextCursor})
 	return
+}
+
+// ExportAllLogs streams every user's logs matching the search.
+func ExportAllLogs(c *gin.Context) {
+	exportLogs(c, true)
+}
+
+// ExportUserLogs streams the caller's own logs matching the search.
+func ExportUserLogs(c *gin.Context) {
+	if c.GetInt("role") < common.RoleAdminUser && !operation_setting.GetLogSetting().UserExportEnabled {
+		common.ApiErrorT(c, "Log export is disabled")
+		return
+	}
+	exportLogs(c, false)
+}
+
+func exportLogs(c *gin.Context, all bool) {
+	filter := logFilterFromQuery(c, all)
+	startTimestamp, err := limitLogTimeRange(filter.StartTimestamp, filter.EndTimestamp)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	filter.StartTimestamp = startTimestamp
+
+	userID := c.GetInt("id")
+	release, ok, err := service.AcquireLogExportLock(userID)
+	if err != nil {
+		common.SysError(common.LogText("failed to lock log export: %s", err.Error()))
+		common.ApiErrorT(c, "Failed to export logs")
+		return
+	}
+	if !ok {
+		common.ApiErrorT(c, "Another log export is running. Try again after it finishes.")
+		return
+	}
+	defer release()
+
+	c.Header("Content-Type", "application/x-ndjson; charset=utf-8")
+	c.Header("Cache-Control", "no-store")
+	c.Header("X-Accel-Buffering", "no")
+	c.Status(http.StatusOK)
+
+	count := 0
+	writeLog := func(logEntry *model.Log) error {
+		line, marshalErr := common.Marshal(logEntry)
+		if marshalErr != nil {
+			return marshalErr
+		}
+		if _, writeErr := c.Writer.Write(append(line, '\n')); writeErr != nil {
+			return writeErr
+		}
+		count++
+		return nil
+	}
+	var logs []*model.Log
+	if all {
+		logs, _, err = model.GetAllLogs(filter, 0, 10000)
+	} else {
+		logs, _, err = model.GetUserLogs(userID, filter, 0, 10000)
+	}
+	if err != nil {
+		common.SysError(common.LogText("failed to export logs: %s", err.Error()))
+		common.ApiErrorT(c, "Failed to export logs")
+		return
+	}
+	for _, logEntry := range logs {
+		if err := writeLog(logEntry); err != nil {
+			return
+		}
+	}
+	common.ApiSuccess(c, gin.H{"count": count})
 }
 
 func GetManagedLogs(c *gin.Context) {
@@ -214,27 +325,18 @@ func buildLogModelOptions(allowedModels map[string]struct{}) []string {
 
 // Deprecated: SearchAllLogs 已废弃，前端未使用该接口。
 func SearchAllLogs(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{
-		"success": false,
-		"message": "该接口已废弃",
-	})
+	common.ApiErrorT(c, "This API is deprecated")
 }
 
 // Deprecated: SearchUserLogs 已废弃，前端未使用该接口。
 func SearchUserLogs(c *gin.Context) {
-	c.JSON(http.StatusOK, gin.H{
-		"success": false,
-		"message": "该接口已废弃",
-	})
+	common.ApiErrorT(c, "This API is deprecated")
 }
 
 func GetLogByKey(c *gin.Context) {
 	tokenId := c.GetInt("token_id")
 	if tokenId == 0 {
-		c.JSON(200, gin.H{
-			"success": false,
-			"message": "无效的令牌",
-		})
+		common.ApiErrorI18n(c, i18n.MsgTokenInvalid)
 		return
 	}
 	logs, err := model.GetLogByTokenId(tokenId)

@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/QuantumNous/new-api/relaykit/types"
 )
 
 type StatusCodeRange struct {
@@ -38,6 +40,10 @@ var AutomaticTaskRetryStatusCodeRanges = []StatusCodeRange{
 	{Start: 505, End: 523},
 	{Start: 525, End: 599},
 }
+
+var alwaysSkipRetryStatusCodes = map[int]struct{}{504: {}, 524: {}}
+
+var alwaysSkipRetryCodes = map[types.ErrorCode]struct{}{types.ErrorCodeBadResponseBody: {}}
 
 func AutomaticDisableStatusCodesToString() string {
 	return statusCodeRangesToString(AutomaticDisableStatusCodeRanges)
@@ -83,7 +89,20 @@ func AutomaticTaskRetryStatusCodesFromString(s string) error {
 }
 
 func ShouldRetryByStatusCode(code int) bool {
+	if IsAlwaysSkipRetryStatusCode(code) {
+		return false
+	}
 	return shouldMatchStatusCodeRanges(AutomaticRetryStatusCodeRanges, code)
+}
+
+func IsAlwaysSkipRetryStatusCode(code int) bool {
+	_, exists := alwaysSkipRetryStatusCodes[code]
+	return exists
+}
+
+func IsAlwaysSkipRetryCode(errorCode types.ErrorCode) bool {
+	_, exists := alwaysSkipRetryCodes[errorCode]
+	return exists
 }
 
 func ShouldRetryTaskByStatusCode(code int) bool {

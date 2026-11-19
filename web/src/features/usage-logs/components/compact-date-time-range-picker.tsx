@@ -38,7 +38,7 @@ interface CompactDateTimeRangePickerProps {
 }
 
 function toInputValue(date?: Date): string {
-  return date ? dayjs(date).format('YYYY-MM-DDTHH:mm') : ''
+  return date ? dayjs(date).format('YYYY-MM-DDTHH:mm:ss') : ''
 }
 
 function fromInputValue(value: string): Date | undefined {
@@ -78,7 +78,7 @@ export function CompactDateTimeRangePicker({
   const mobileLabel = useMemo(() => {
     if (!start || !end) return label
     if (dayjs(start).isSame(end, 'day')) {
-      return `${dayjs(start).format('MM/DD HH:mm')}–${dayjs(end).format('HH:mm')}`
+      return `${dayjs(start).format('MM/DD HH:mm:ss')}–${dayjs(end).format('HH:mm:ss')}`
     }
     return label
   }, [start, end, label])
@@ -166,6 +166,7 @@ export function CompactDateTimeRangePicker({
               </div>
               <Input
                 type='datetime-local'
+                step={1}
                 value={draftStart}
                 aria-label={t('Start Time')}
                 onChange={(e) => setDraftStart(e.target.value)}
@@ -181,6 +182,7 @@ export function CompactDateTimeRangePicker({
               </div>
               <Input
                 type='datetime-local'
+                step={1}
                 value={draftEnd}
                 aria-label={t('End Time')}
                 onChange={(e) => setDraftEnd(e.target.value)}

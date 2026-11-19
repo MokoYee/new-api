@@ -175,7 +175,7 @@ func TestAIHubH3ContractAndProtectedContent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			task := &model.Task{TaskID: "public-1", PrivateData: model.TaskPrivateData{UpstreamTaskID: "private-1"}, Data: []byte(`{"task":{"content":{"url":"` + tc.url + `"}}}`)}
 			for _, method := range []string{http.MethodGet, http.MethodHead} {
-				request, err := adaptor.BuildContentRequest(task, "video", channel.TaskArtifactClientRequest{Method: method})
+				request, err := adaptor.BuildContentRequest(t.Context(), task, "video", channel.TaskArtifactClientRequest{Method: method})
 				require.NoError(t, err)
 				assert.Equal(t, tc.url, request.URL)
 				assert.Equal(t, tc.credentialless, request.Credentialless)

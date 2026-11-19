@@ -43,6 +43,7 @@ type ConfirmDialogProps = {
   isLoading?: boolean
   className?: string
   children?: React.ReactNode
+  finalFocus?: React.ComponentProps<typeof AlertDialogContent>['finalFocus']
 }
 
 export function ConfirmDialog(props: ConfirmDialogProps) {
@@ -58,6 +59,7 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
     isLoading,
     disabled = false,
     handleConfirm,
+    finalFocus,
     ...actions
   } = props
   return (

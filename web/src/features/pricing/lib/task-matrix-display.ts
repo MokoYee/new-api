@@ -19,9 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import type { BillingUsageSchema } from '../types'
 import {
   parseTaskTiersFromExpr,
+  splitBillingExprAndRequestRules,
   type ParsedTaskTier,
   type TaskTierCondition,
 } from './billing-expr'
+import { readConditionalTaskPricing } from './billing-expression/task-display'
 import {
   getTaskEnumFields,
   taskMatrixRowLabel,
@@ -54,8 +56,9 @@ export function getTaskMatrixDisplayTiers(
   }))
 }
 
-/** Display explicit conditions for a fallback only when its complement is unique.
- * Unlike the editor matrix, unrelated schema fields do not expand the price table.
+/** A usage price that is zero in every tier is left out while another usage
+ * price is set, so a plugin field the model does not bill on is not listed as
+ * free. A model priced at zero throughout keeps its zero prices.
  */
 export function getTaskPricingDisplayTiers(
   expression: string | null | undefined,

@@ -35,6 +35,12 @@ type Adaptor interface {
 	ConvertGeminiRequest(c *gin.Context, info *relaycommon.RelayInfo, request *dto.GeminiChatRequest) (any, error)
 }
 
+// ResponsesRequestFinalizer allows a provider adaptor to normalize the
+// effective Responses JSON after generic field filtering and overrides.
+type ResponsesRequestFinalizer interface {
+	FinalizeResponsesRequest(info *relaycommon.RelayInfo, body []byte) ([]byte, error)
+}
+
 // TaskRequestAdaptor 是任务请求阶段共用的最小适配器接口。
 // 新插件适配器和历史 Go 适配器都通过它复用统一的 HTTP 请求发送逻辑。
 type TaskRequestAdaptor interface {
@@ -176,10 +182,15 @@ type TaskContentRequest struct {
 	Headers        map[string]string
 	Body           []byte
 	Credentialless bool
+	// ContentPath, when set, locates the artifact's bytes as a base64 string
+	// in the JSON reply instead of the reply being the artifact; MimeType is
+	// then its media type.
+	ContentPath []any
+	MimeType    string
 }
 
 type TaskContentRequestProvider interface {
-	BuildContentRequest(task *model.Task, artifactKey string, clientRequest TaskArtifactClientRequest) (*TaskContentRequest, error)
+	BuildContentRequest(ctx context.Context, task *model.Task, artifactKey string, clientRequest TaskArtifactClientRequest) (*TaskContentRequest, error)
 }
 
 // TaskUsageBillingContract 声明原生任务的用量单位，并要求使用美元用量表达式。

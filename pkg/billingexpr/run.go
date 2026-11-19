@@ -8,16 +8,16 @@ import (
 
 	"github.com/QuantumNous/new-api/relaykit/dto"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/vm"
-	"github.com/tidwall/gjson"
 )
 
 // RunExpr compiles (with cache) and executes an expression string.
 // The environment exposes:
 //   - p, c             — prompt / completion tokens (auto-excluding separately-priced sub-categories)
 //   - len              — total input context length for tier conditions (never reduced by sub-category exclusion)
-//   - cr, cc, cc1h     — cache read / creation / creation-1h tokens
+//   - cr, cc, cc1h, cc12h — cache read / creation / creation-1h / creation-12h tokens
 //   - tier(name, value) — trace callback that records which tier matched
 //   - max, min, abs, ceil, floor — standard math helpers
 //
@@ -119,7 +119,7 @@ func runProgram(prog *vm.Program, requestRules []RequestRuleTrace, usedVars map[
 			if path == "" || len(request.Body) == 0 {
 				return nil
 			}
-			result := gjson.GetBytes(request.Body, path)
+			result := ojson.GetBytes(request.Body, path)
 			if !result.Exists() {
 				return nil
 			}

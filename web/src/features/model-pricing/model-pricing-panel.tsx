@@ -193,6 +193,10 @@ export function ModelPricingPanel(props: {
               className='space-y-3 border-b pb-3'
             >
               <h3 className='text-muted-foreground text-xs'>
+                {!effectivePricing.billing_usage_schema &&
+                entry.plugin_variants?.length ? (
+                  <>{t('Default price')} · </>
+                ) : null}
                 {t('Current Billing')}
               </h3>
               <div className='max-w-xs'>

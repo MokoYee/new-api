@@ -24,6 +24,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/bytedance/gopkg/util/gopool"
 	"github.com/samber/lo"
 	"github.com/tidwall/gjson"
@@ -90,6 +91,30 @@ type taskAwarePollingResultParser interface {
 // GetTaskAdaptorFunc 由 main 包注入，用于获取指定平台的任务适配器。
 // 打破 service -> relay -> relay/channel -> service 的循环依赖。
 var GetTaskAdaptorFunc func(platform constant.TaskPlatform) TaskPollingAdaptor
+
+// ReportTaskFunc 保留请求插件的终态回调契约。
+var ReportTaskFunc func(task *model.Task)
+
+func reportFinalTask(task *model.Task) {
+	if task == nil || ReportTaskFunc == nil || task.PrivateData.RequestPlugins == nil {
+		return
+	}
+	ReportTaskFunc(task)
+}
+
+func reportFailedTasks(tasks []*model.Task, reason string) {
+	now := time.Now().Unix()
+	for _, task := range tasks {
+		if task == nil || task.PrivateData.RequestPlugins == nil {
+			continue
+		}
+		task.Status, task.Progress, task.FailReason = model.TaskStatusFailure, "100%", reason
+		if task.FinishTime == 0 {
+			task.FinishTime = now
+		}
+		reportFinalTask(task)
+	}
+}
 
 // TaskCallbackPayloadBuilder 将内部任务转换为 Ark 公共回调报文。
 // 由 main 注入 relay 层实现，避免 service 与 relay 形成循环依赖。
@@ -207,8 +232,8 @@ func sweepTimedOutTasks(ctx context.Context) {
 		return
 	}
 
-	reason := fmt.Sprintf("任务超时（%d分钟）", constant.TaskTimeoutMinutes)
-	legacyReason := "任务超时（旧系统遗留任务，不进行退款，请联系管理员）"
+	reason := "Task timed out"
+	legacyReason := "Task timed out (a task left by the old system is not refunded; contact the administrator)"
 	now := time.Now().Unix()
 	timedOutCount := 0
 
@@ -230,11 +255,11 @@ func sweepTimedOutTasks(ctx context.Context) {
 
 		won, err := task.UpdateWithStatus(oldStatus)
 		if err != nil {
-			logger.LogError(ctx, fmt.Sprintf("sweepTimedOutTasks CAS update error for task %s: %v", task.TaskID, err))
+			logger.LogError(ctx, common.LogText("sweepTimedOutTasks CAS update error for task %s: %v", task.TaskID, err))
 			continue
 		}
 		if !won {
-			logger.LogInfo(ctx, fmt.Sprintf("sweepTimedOutTasks: task %s already transitioned, skip", task.TaskID))
+			logger.LogInfo(ctx, common.LogText("sweepTimedOutTasks: task %s already transitioned, skip", task.TaskID))
 			continue
 		}
 		timedOutCount++
@@ -243,11 +268,12 @@ func sweepTimedOutTasks(ctx context.Context) {
 		} else if err := model.UpsertSeedanceTaskLog(task); err != nil {
 			logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after timeout for %s failed: %v", task.TaskID, err))
 		}
+		reportFinalTask(task)
 		DispatchTaskCallback(ctx, task)
 	}
 
 	if timedOutCount > 0 {
-		logger.LogInfo(ctx, fmt.Sprintf("sweepTimedOutTasks: timed out %d tasks", timedOutCount))
+		logger.LogInfo(ctx, common.LogText("sweepTimedOutTasks: timed out %d tasks", timedOutCount))
 	}
 }
 
@@ -273,7 +299,7 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 		ctx = context.Background()
 	}
 
-	common.SysLog("任务进度轮询开始")
+	common.SysLog(common.LogText("task progress polling started"))
 	sweepTimedOutTasks(ctx)
 	retryPendingTaskCallbacks(ctx)
 	allTasks := model.GetAllUnFinishSyncTasks(constant.TaskQueryLimit)
@@ -302,11 +328,13 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 		taskChannelM := make(map[int][]string)
 		taskM := make(map[string]*model.Task)
 		nullTaskIds := make([]int64, 0)
+		var nullTasks []*model.Task
 		for _, task := range tasks {
 			upstreamID := task.GetUpstreamTaskID()
 			if upstreamID == "" {
 				// 统计失败的未完成任务
 				nullTaskIds = append(nullTaskIds, task.ID)
+				nullTasks = append(nullTasks, task)
 				continue
 			}
 			taskM[upstreamID] = task
@@ -319,9 +347,10 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 				"progress": "100%",
 			})
 			if err != nil {
-				logger.LogError(ctx, fmt.Sprintf("Fix null task_id task error: %v", err))
+				logger.LogError(ctx, common.LogText("Fix null task_id task error: %v", err))
 			} else {
-				logger.LogInfo(ctx, fmt.Sprintf("Fix null task_id task success: %v", nullTaskIds))
+				logger.LogInfo(ctx, common.LogText("Fix null task_id task success: %v", nullTaskIds))
+				reportFailedTasks(nullTasks, "")
 			}
 		}
 		if len(taskChannelM) == 0 {
@@ -341,7 +370,7 @@ func RunTaskPollingOnce(ctx context.Context, report func(processed, total int)) 
 			report(processed+1, totalPlatforms)
 		}
 	}
-	common.SysLog("任务进度轮询完成")
+	common.SysLog(common.LogText("task progress polling finished"))
 	return summary
 }
 
@@ -516,6 +545,7 @@ func applyPluginBatchResult(ctx context.Context, adaptor TaskPollingAdaptor, tas
 	if parsedStatus == model.TaskStatusFailure && (task.Quota != 0 || taskNeedsBillingSettlement(task)) {
 		RefundTaskQuota(ctx, task, task.FailReason)
 	}
+	reportFinalTask(task)
 	DispatchTaskCallback(ctx, task)
 	return nil
 }
@@ -528,7 +558,7 @@ func UpdateSunoTasks(ctx context.Context, taskChannelM map[int][]string, taskM m
 		}
 		err := updateSunoTasks(ctx, channelId, taskIds, taskM)
 		if err != nil {
-			logger.LogError(ctx, fmt.Sprintf("渠道 #%d 更新异步任务失败: %s", channelId, err.Error()))
+			logger.LogError(ctx, common.LogText("channel #%d failed to update async tasks: %s", channelId, err.Error()))
 		}
 	}
 	return nil
@@ -544,7 +574,7 @@ func updateSunoTasks(ctx context.Context, channelId int, taskIds []string, taskM
 	}
 	ch, err := model.CacheGetChannel(channelId)
 	if err != nil {
-		common.SysLog(fmt.Sprintf("CacheGetChannel: %v", err))
+		common.SysLog(common.LogText("CacheGetChannel: %v", err))
 		// Collect DB primary key IDs for bulk update (taskIds are upstream IDs, not task_id column values)
 		var failedIDs []int64
 		for _, upstreamID := range taskIds {
@@ -553,12 +583,14 @@ func updateSunoTasks(ctx context.Context, channelId int, taskIds []string, taskM
 			}
 		}
 		err = model.TaskBulkUpdateByID(failedIDs, map[string]any{
-			"fail_reason": fmt.Sprintf("获取渠道信息失败，请联系管理员，渠道ID：%d", channelId),
+			"fail_reason": "Failed to get the channel information. Please contact the administrator",
 			"status":      "FAILURE",
 			"progress":    "100%",
 		})
 		if err != nil {
-			common.SysLog(fmt.Sprintf("UpdateSunoTask error: %v", err))
+			common.SysLog(common.LogText("UpdateSunoTask error: %v", err))
+		} else {
+			reportFailedTasks(bulkFailedTasks(taskIds, taskM), "Failed to get the channel information. Please contact the administrator")
 		}
 		return err
 	}
@@ -698,7 +730,7 @@ func UpdateVideoTasks(ctx context.Context, platform constant.TaskPlatform, taskC
 		gopool.Go(func() {
 			defer wg.Done()
 			if err := updateVideoTasks(ctx, platform, channelId, taskIds, taskM); err != nil {
-				logger.LogError(ctx, fmt.Sprintf("Channel #%d failed to update video async tasks: %s", channelId, err.Error()))
+				logger.LogError(ctx, common.LogText("Channel #%d failed to update video async tasks: %s", channelId, err.Error()))
 			}
 		})
 	}
@@ -710,7 +742,7 @@ func UpdateVideoTasks(ctx context.Context, platform constant.TaskPlatform, taskC
 }
 
 func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, channelId int, taskIds []string, taskM map[string]*model.Task) error {
-	logger.LogInfo(ctx, fmt.Sprintf("Channel #%d pending video tasks: %d", channelId, len(taskIds)))
+	logger.LogInfo(ctx, common.LogText("Channel #%d pending video tasks: %d", channelId, len(taskIds)))
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -727,12 +759,14 @@ func updateVideoTasks(ctx context.Context, platform constant.TaskPlatform, chann
 			}
 		}
 		errUpdate := model.TaskBulkUpdateByID(failedIDs, map[string]any{
-			"fail_reason": fmt.Sprintf("Failed to get channel info, channel ID: %d", channelId),
+			"fail_reason": "Failed to get the channel information. Please contact the administrator",
 			"status":      "FAILURE",
 			"progress":    "100%",
 		})
 		if errUpdate != nil {
-			common.SysLog(fmt.Sprintf("UpdateVideoTask error: %v", errUpdate))
+			common.SysLog(common.LogText("UpdateVideoTask error: %v", errUpdate))
+		} else {
+			reportFailedTasks(bulkFailedTasks(taskIds, taskM), "Failed to get the channel information. Please contact the administrator")
 		}
 		return fmt.Errorf("CacheGetChannel failed: %w", err)
 	}
@@ -786,7 +820,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 
 	task := taskM[taskId]
 	if task == nil {
-		logger.LogError(ctx, fmt.Sprintf("Task %s not found in taskM", taskId))
+		logger.LogError(ctx, common.LogText("Task %s not found in taskM", taskId))
 		return fmt.Errorf("task %s not found", taskId)
 	}
 	previousSnapshot := task.Snapshot()
@@ -1046,6 +1080,7 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		RefundTaskQuota(ctx, task, task.FailReason)
 	}
 	if pollTrace.persisted {
+		reportFinalTask(task)
 		DispatchTaskCallback(ctx, task)
 	}
 
@@ -1173,29 +1208,38 @@ func (trace *videoTaskPollTrace) finish(pollErr error) {
 }
 
 func redactVideoResponseBody(body []byte) []byte {
-	var m map[string]any
-	if err := common.Unmarshal(body, &m); err != nil {
+	// Only the redacted members change; the rest keeps the upstream bytes.
+	if !ojson.ValidBytes(body) || !ojson.GetBytesNoCopy(body, "@this").IsObject() {
 		return body
 	}
-	resp, _ := m["response"].(map[string]any)
-	if resp != nil {
-		delete(resp, "bytesBase64Encoded")
-		if v, ok := resp["video"].(string); ok {
-			resp["video"] = truncateBase64(v)
+	doc := ojson.NewDoc(body)
+	if resp := ojson.GetBytesNoCopy(body, "response"); resp.IsObject() {
+		_ = doc.Delete("response.bytesBase64Encoded")
+		if video := resp.Get("video"); video.Type == ojson.String {
+			_ = doc.Set("response.video", truncateBase64(video.Str))
 		}
-		if vs, ok := resp["videos"].([]any); ok {
-			for i := range vs {
-				if vm, ok := vs[i].(map[string]any); ok {
-					delete(vm, "bytesBase64Encoded")
+		if videos := resp.Get("videos"); videos.IsArray() {
+			for i, video := range videos.Array() {
+				if video.IsObject() {
+					_ = doc.Delete(fmt.Sprintf("response.videos.%d.bytesBase64Encoded", i))
 				}
 			}
 		}
 	}
-	b, err := common.Marshal(m)
-	if err != nil {
-		return body
+	if steps := ojson.GetBytesNoCopy(body, "steps"); steps.IsArray() {
+		for i, step := range steps.Array() {
+			parts := step.Get("content")
+			if !parts.IsArray() {
+				continue
+			}
+			for j, part := range parts.Array() {
+				if part.Get("type").String() == "video" {
+					_ = doc.Delete(fmt.Sprintf("steps.%d.content.%d.data", i, j))
+				}
+			}
+		}
 	}
-	return b
+	return doc.Bytes()
 }
 
 func truncateBase64(s string) string {
@@ -1501,6 +1545,7 @@ func failPluginTaskFromPoll(ctx context.Context, adaptor TaskPollingAdaptor, tas
 	} else if err := model.UpsertSeedanceTaskLog(task); err != nil {
 		logger.LogWarn(ctx, fmt.Sprintf("upsert Seedance task log after plugin poll failure for %s failed: %v", task.TaskID, err))
 	}
+	reportFinalTask(task)
 	DispatchTaskCallback(ctx, task)
 	return nil
 }
@@ -1513,6 +1558,18 @@ func failPluginTasksFromPoll(ctx context.Context, adaptor TaskPollingAdaptor, ta
 		}
 	}
 	return firstErr
+}
+
+// bulkFailedTasks returns tasks corresponding to upstream identifiers so bulk
+// polling failures can still trigger request-plugin final callbacks.
+func bulkFailedTasks(upstreamIDs []string, tasks map[string]*model.Task) []*model.Task {
+	failed := make([]*model.Task, 0, len(upstreamIDs))
+	for _, upstreamID := range upstreamIDs {
+		if task := tasks[upstreamID]; task != nil {
+			failed = append(failed, task)
+		}
+	}
+	return failed
 }
 
 // settleTaskBillingOnComplete 任务完成时的统一计费调整。

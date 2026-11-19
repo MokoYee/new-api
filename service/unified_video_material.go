@@ -1859,6 +1859,11 @@ func ensureUnifiedVideoAssetGroupChannel(c *gin.Context, group *model.VideoAsset
 	if err != nil {
 		return nil, nil, nil, newUnifiedVideoMaterialError("asset_channel_unavailable", "The asset channel is temporarily unavailable.", http.StatusServiceUnavailable, err)
 	}
+	if binding, found, bindingErr := model.GetVideoAssetGroupMaterialBinding(group.ID, library.key); bindingErr != nil {
+		return nil, nil, nil, unifiedVideoMaterialStorageError("asset_group_binding_lookup_failed", "The asset group binding could not be queried. Please try again later.", bindingErr)
+	} else if found && binding.Status == model.VideoAssetGroupBindingStatusUnknown {
+		return nil, nil, nil, newUnifiedVideoMaterialError("asset_group_create_result_unknown", "The asset group creation result is unknown. Please do not retry immediately.", http.StatusBadGateway, nil)
+	}
 	selected, bindingErr := selectVideoAssetGroupMaterialBinding(c.Request.Context(), group, targetChannel, targetAdapter, library, c.GetString(common.RequestIdKey))
 	if bindingErr != nil {
 		return nil, nil, nil, bindingErr

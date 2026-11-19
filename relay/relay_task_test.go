@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"encoding/base64"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,8 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -20,9 +23,162 @@ import (
 	"github.com/QuantumNous/new-api/setting/config"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
+
+func setupRelayChannelDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	previousDB := model.DB
+	previousType := common.MainDatabaseType()
+	previousCache := common.MemoryCacheEnabled
+	database, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := database.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	require.NoError(t, database.AutoMigrate(&model.Channel{}))
+	model.DB = database
+	common.SetMainDatabaseType(common.DatabaseTypeSQLite)
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() {
+		model.DB = previousDB
+		common.SetMainDatabaseType(previousType)
+		common.MemoryCacheEnabled = previousCache
+		require.NoError(t, sqlDB.Close())
+	})
+	return database
+}
+
+func TestRealtimeFetchAppliesChannelHeaderOverrides(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	service.InitHttpClient()
+	requests := make(chan *http.Request, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests <- r.Clone(r.Context())
+		_, _ = w.Write([]byte(`{"name":"operations/task-1","done":false}`))
+	}))
+	t.Cleanup(server.Close)
+	headerOverride := `{"X-API-Key":"{api_key}"}`
+	channel := &model.Channel{
+		Name: "realtime-header-override", Type: constant.ChannelTypeGemini,
+		Key: "channel-key", BaseURL: &server.URL, HeaderOverride: &headerOverride,
+	}
+	require.NoError(t, database.Create(channel).Error)
+	task := &model.Task{
+		TaskID: "public-task", ChannelId: channel.Id,
+		Status: model.TaskStatusInProgress, Progress: "50%",
+		PrivateData: model.TaskPrivateData{
+			Key: "saved-key", UpstreamTaskID: base64.RawURLEncoding.EncodeToString([]byte("operations/task-1")),
+		},
+	}
+
+	tryRealtimeFetch(task, true)
+
+	require.Len(t, requests, 1)
+	request := <-requests
+	assert.Equal(t, "/v1beta/operations/task-1", request.URL.Path)
+	assert.Equal(t, "saved-key", request.Header.Get("X-API-Key"))
+	assert.Equal(t, "saved-key", request.Header.Get("X-Goog-Api-Key"))
+}
+
+func TestRealtimeFetchRefundsTaskItFindsFailed(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	require.NoError(t, database.AutoMigrate(&model.Task{}, &model.User{}, &model.Log{}))
+	previousLogDB := model.LOG_DB
+	previousFactory := service.GetTaskAdaptorFunc
+	previousRedis := common.RedisEnabled
+	model.LOG_DB = database
+	common.RedisEnabled = false
+	service.GetTaskAdaptorFunc = func(platform constant.TaskPlatform) service.TaskPollingAdaptor {
+		if adaptor := GetTaskAdaptor(platform); adaptor != nil {
+			return adaptor
+		}
+		return nil
+	}
+	t.Cleanup(func() {
+		model.LOG_DB = previousLogDB
+		service.GetTaskAdaptorFunc = previousFactory
+		common.RedisEnabled = previousRedis
+	})
+	service.InitHttpClient()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"name":"operations/task-1","done":true,"error":{"code":3,"message":"blocked by safety"}}`))
+	}))
+	t.Cleanup(server.Close)
+	channel := &model.Channel{Name: "realtime-refund", Type: constant.ChannelTypeGemini, Key: "channel-key", BaseURL: &server.URL}
+	require.NoError(t, database.Create(channel).Error)
+	require.NoError(t, database.Create(&model.User{Id: 7, Username: "realtime-owner", Quota: 100}).Error)
+	task := &model.Task{
+		TaskID: "public-task", Platform: constant.TaskPlatform(strconv.Itoa(constant.ChannelTypeGemini)),
+		UserId: 7, ChannelId: channel.Id, Quota: 1000,
+		Status: model.TaskStatusInProgress, Progress: "50%",
+		PrivateData: model.TaskPrivateData{
+			Key: "channel-key", UpstreamTaskID: base64.RawURLEncoding.EncodeToString([]byte("operations/task-1")),
+		},
+	}
+	require.NoError(t, database.Create(task).Error)
+
+	tryRealtimeFetch(task, true)
+
+	var stored model.Task
+	require.NoError(t, database.First(&stored, task.ID).Error)
+	assert.Equal(t, model.TaskStatus(model.TaskStatusFailure), stored.Status)
+	assert.Equal(t, "blocked by safety", stored.FailReason)
+	assert.Zero(t, stored.Quota, "the failed task is refunded")
+	var user model.User
+	require.NoError(t, database.First(&user, 7).Error)
+	assert.Equal(t, 1100, user.Quota)
+}
+
+func TestApplyChannelPinPreservesOriginTasksAndRetryMode(t *testing.T) {
+	database := setupRelayChannelDB(t)
+	channel := &model.Channel{Name: "origin-channel", Key: "sk-test", Status: common.ChannelStatusEnabled, Type: constant.ChannelTypeDoubaoVideo}
+	require.NoError(t, database.Create(channel).Error)
+	originTask := &model.Task{
+		TaskID: "task-lock", ChannelId: channel.Id, Action: "text_to_video", Status: model.TaskStatusSuccess,
+		PrivateData: model.TaskPrivateData{UpstreamTaskID: "upstream-task-lock"},
+		Data:        []byte(`{"id":"upstream-task-lock"}`),
+	}
+
+	for _, tc := range []struct {
+		name     string
+		tokenPin bool
+		apply    func(*gin.Context, *relaycommon.RelayInfo) *dto.TaskError
+	}{
+		{name: "origin affinity", apply: ApplyOriginTaskAffinity},
+		{name: "same channel retry", apply: ApplyChannelPin},
+		{name: "token pin suppresses channel lock", tokenPin: true, apply: ApplyChannelPin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			common.SetContextKey(c, constant.ContextKeyOriginTasks, []*model.Task{originTask})
+			constraints := service.GetChannelConstraints(c)
+			constraints.AddPin(dto.ChannelPin{ChannelId: channel.Id, Source: dto.PinSourceOriginTask, Rank: dto.PinRankOriginTask, RetryMode: dto.PinRetrySameChannel})
+			if tc.tokenPin {
+				constraints.AddPin(dto.ChannelPin{ChannelId: channel.Id, Source: dto.PinSourceToken, Rank: dto.PinRankToken, RetryMode: dto.PinRetrySingleAttempt})
+			}
+			info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
+			require.Nil(t, tc.apply(c, info))
+			if tc.tokenPin {
+				assert.Nil(t, info.LockedChannel)
+			} else {
+				locked, ok := info.LockedChannel.(*model.Channel)
+				require.True(t, ok)
+				require.NotNil(t, locked)
+				assert.Equal(t, channel.Id, locked.Id)
+			}
+			require.Len(t, info.OriginTasks, 1)
+			assert.Equal(t, "task-lock", info.OriginTasks[0].TaskID)
+			assert.Equal(t, "upstream-task-lock", info.OriginTasks[0].UpstreamTaskID)
+			assert.Equal(t, "text_to_video", info.OriginTasks[0].Action)
+			assert.Equal(t, string(model.TaskStatusSuccess), info.OriginTasks[0].Status)
+			assert.Equal(t, []byte(originTask.Data), info.OriginTasks[0].Data)
+		})
+	}
+}
 
 func TestTaskModel2DtoNormalizesLegacyAction(t *testing.T) {
 	task := &model.Task{Action: "firstTailGenerate"}
@@ -62,6 +218,7 @@ func pinMappingOrderPlugin(t *testing.T, c *gin.Context, source string) {
 
 func newTaskSubmitContext(t *testing.T, originalModel, mapping string) (*gin.Context, *relaycommon.RelayInfo) {
 	t.Helper()
+	require.NoError(t, i18n.Init())
 	gin.SetMode(gin.TestMode)
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
@@ -326,7 +483,7 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 	for _, tc := range []struct {
 		name, plugin, model, mapping, modelExpr, mode, wantExpr string
 		variants                                                map[string]string
-		wantPriceError                                          bool
+		wantPriceError, profiled                                bool
 	}{
 		{name: "executing plugin override", plugin: "billing-beta", model: "declared-model", modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-alpha::declared-model": alphaExpr, "billing-beta::declared-model": betaExpr}, wantExpr: betaExpr},
 		{name: "override ignores model mode", plugin: "billing-beta", model: "declared-model", modelExpr: baseExpr, mode: "ratio", variants: map[string]string{"billing-beta::declared-model": betaExpr}, wantExpr: betaExpr},
@@ -336,13 +493,19 @@ func TestSharedTaskBillingExpressionSelectionAndFrozenSettlement(t *testing.T) {
 		{name: "unconfigured plugin cannot use another schema", plugin: "billing-beta", model: "declared-model", modelExpr: baseExpr, mode: "tiered_expr", wantPriceError: true},
 		{name: "missing usage in skipped branch remains incompatible", plugin: "billing-beta", model: "declared-model", modelExpr: `true ? tier("free", 0) : tier("missing", u("seconds"))`, mode: "tiered_expr", wantPriceError: true},
 		{name: "fixed pricing is still rejected", plugin: "billing-beta", model: "declared-model", variants: map[string]string{"billing-beta::declared-model": `tier("fixed", fixed(1))`}, wantPriceError: true},
+		{name: "endpoint mapping keeps the declared profile", plugin: "billing-beta", model: "declared-model", mapping: `{"declared-model":"ep-endpoint"}`, modelExpr: baseExpr, mode: "tiered_expr", variants: map[string]string{"billing-beta::declared-model": betaExpr}, wantExpr: betaExpr, profiled: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			saveBillingConfig(t)
 			registry := pluginruntime.NewRegistry()
 			for _, spec := range []struct{ key, field, unit string }{{"billing-alpha", "seconds", "second"}, {"billing-beta", "credits", "credit"}} {
 				source := strings.ReplaceAll(billingFallbackPlugin, "bill-fallback", spec.key)
-				source = strings.Replace(source, `fetchMode:"per_task"`, `fetchMode:"per_task",usageSchema:{`+spec.field+`:{type:"number",unit:"`+spec.unit+`"}}`, 1)
+				schema := `usageSchema:{` + spec.field + `:{type:"number",unit:"` + spec.unit + `"}}`
+				if tc.profiled && spec.key == "billing-beta" {
+					// The endpoint ID is undeclared, so only the declared model's profile carries this schema.
+					schema = `usageSchema:{seconds:{type:"number",unit:"second"}},usageProfiles:[{models:["declared-model"],schema:{` + spec.field + `:{type:"number",unit:"` + spec.unit + `"}}}]`
+				}
+				source = strings.Replace(source, `fetchMode:"per_task"`, `fetchMode:"per_task",`+schema, 1)
 				source += `export function extractUsage(){return {` + spec.field + `:2};}`
 				_, err := registry.Register(source, pluginruntime.Options{})
 				require.NoError(t, err)
@@ -472,10 +635,11 @@ func (s *taskRetryReservation) Reserve(quota int) error {
 	s.held = max(s.held, quota)
 	return nil
 }
-func (s *taskRetryReservation) GetPreConsumedQuota() int { return s.held }
-func (*taskRetryReservation) Settle(int) error           { return nil }
-func (*taskRetryReservation) Refund(*gin.Context)        {}
-func (*taskRetryReservation) NeedsRefund() bool          { return false }
+func (s *taskRetryReservation) ReserveBeforeSubmit(quota int) error { return s.Reserve(quota) }
+func (s *taskRetryReservation) GetPreConsumedQuota() int            { return s.held }
+func (*taskRetryReservation) Settle(int) error                      { return nil }
+func (*taskRetryReservation) Refund(*gin.Context)                   {}
+func (*taskRetryReservation) NeedsRefund() bool                     { return false }
 
 // 更贵的自动分组必须先补足预扣；余额不足或额度溢出不能产生上游付费任务。
 func TestTaskRetryReservesBeforeUpstream(t *testing.T) {

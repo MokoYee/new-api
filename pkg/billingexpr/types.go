@@ -26,6 +26,7 @@ type TokenParams struct {
 	CR          float64 // cache read (hit) tokens
 	CC          float64 // cache creation tokens (5-min TTL for Claude, generic for others)
 	CC1h        float64 // cache creation tokens — 1-hour TTL (Claude only)
+	CC12h       float64 // cache creation tokens — 12-hour TTL (OpenAI only)
 	Img         float64 // image input tokens
 	ImgCR       float64 // image cache read tokens, separated only when explicitly priced
 	ImgO        float64 // image output tokens
@@ -76,6 +77,7 @@ type BillingSnapshot struct {
 	GroupRatio                 float64        `json:"group_ratio"`
 	EstimatedPromptTokens      int            `json:"estimated_prompt_tokens"`
 	EstimatedCompletionTokens  int            `json:"estimated_completion_tokens"`
+	PreConsumeMultiplier       float64        `json:"pre_consume_multiplier,omitempty"` // Reservation only; zero in older snapshots means 1.
 	EstimatedQuotaBeforeGroup  float64        `json:"estimated_quota_before_group"`
 	EstimatedQuotaAfterGroup   int            `json:"estimated_quota_after_group"`
 	EstimatedTier              string         `json:"estimated_tier"`

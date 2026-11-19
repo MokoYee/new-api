@@ -41,11 +41,11 @@ func isQuotaAuditAction(action string) bool {
 // TokenRef identifies a PAT generation without storing its bearer credential.
 type AuditLog struct {
 	Id         int        `json:"id"`
-	EventId    string     `json:"event_id" gorm:"type:varchar(64);uniqueIndex;index:idx_audit_cursor,priority:2;index:idx_audit_user_cursor,priority:3"`
+	EventId    string     `json:"event_id" gorm:"type:varchar(64);uniqueIndex;index:idx_audit_cursor,priority:2;index:idx_audit_user_cursor,priority:3;index:idx_audit_time_event,priority:2"`
 	UserId     int        `json:"user_id" gorm:"index:idx_audit_user_time,priority:1;index:idx_audit_user_cursor,priority:1"`
 	Username   string     `json:"username" gorm:"type:varchar(64);index"`
 	ActorRole  int        `json:"actor_role"` // Immutable role of the actor when the event began, not the log owner.
-	CreatedAt  int64      `json:"created_at" gorm:"type:bigint;index:idx_audit_user_time,priority:2;index:idx_audit_token_time,priority:2;index:idx_audit_cursor,priority:1;index:idx_audit_user_cursor,priority:2;index"`
+	CreatedAt  int64      `json:"created_at" gorm:"type:bigint;index:idx_audit_user_time,priority:2;index:idx_audit_token_time,priority:2;index:idx_audit_cursor,priority:1;index:idx_audit_user_cursor,priority:2;index:idx_audit_time_event,priority:1;index"`
 	Category   string     `json:"category" gorm:"type:varchar(24);index"`
 	Action     string     `json:"action" gorm:"type:varchar(128)"`
 	TokenRef   string     `json:"token_ref" gorm:"type:varchar(64);index:idx_audit_token_time,priority:1"`
@@ -119,7 +119,7 @@ func RecordAuditLog(c *gin.Context, entry AuditLog) {
 	switch entry.ActorRole {
 	case common.RoleCommonUser, common.RoleAgentUser, common.RoleAdminUser, common.RoleRootUser:
 	default:
-		logger.LogError(ctx, fmt.Sprintf("audit actor role unavailable (request_id=%s, actor_role=%d)", entry.RequestId, entry.ActorRole))
+		logger.LogError(ctx, common.LogText("audit actor role unavailable (request_id=%s, actor_role=%d)", entry.RequestId, entry.ActorRole))
 		entry.ActorRole = 0 // Unknown actors remain visible to root only.
 	}
 	if entry.Username == "" {
@@ -130,14 +130,14 @@ func RecordAuditLog(c *gin.Context, entry AuditLog) {
 		entry.UserAgent = string(ua[:512])
 	}
 	if LOG_DB == nil {
-		logger.LogError(ctx, fmt.Sprintf("audit log write failed (request_id=%s): log database unavailable", entry.RequestId))
+		logger.LogError(ctx, common.LogText("audit log write failed (request_id=%s): log database unavailable", entry.RequestId))
 		return
 	}
 	var row any = &entry
 	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
 		encoded, err := common.Marshal(entry.Other)
 		if err != nil {
-			logger.LogError(ctx, fmt.Sprintf("audit log write failed (request_id=%s): %v", entry.RequestId, err))
+			logger.LogError(ctx, common.LogText("audit log write failed (request_id=%s): %v", entry.RequestId, err))
 			return
 		}
 		// The ClickHouse GORM insert callback passes structs to the native
@@ -149,7 +149,7 @@ func RecordAuditLog(c *gin.Context, entry AuditLog) {
 		}{AuditLog: entry, EncodedOther: string(encoded)}
 	}
 	if err := LOG_DB.Table("audit_logs").Create(row).Error; err != nil {
-		logger.LogError(ctx, fmt.Sprintf("audit log write failed (request_id=%s): %v", entry.RequestId, err))
+		logger.LogError(ctx, common.LogText("audit log write failed (request_id=%s): %v", entry.RequestId, err))
 	}
 }
 
@@ -278,14 +278,21 @@ func redactQuotaAuditOperator(entry *AuditLog) {
 	entry.Other.RootInfo = nil
 }
 
+// UserAccessTokenStatus describes the legacy users.access_token credential.
+//
+// Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
 type UserAccessTokenStatus struct {
 	Exists     bool   `json:"exists"`
+	TokenHint  string `json:"token_hint"`
 	TokenRef   string `json:"token_ref"`
 	CreatedAt  *int64 `json:"created_at"`
 	LastUsedAt *int64 `json:"last_used_at"`
 	LastUsedIp string `json:"last_used_ip"`
 }
 
+// GetUserAccessTokenStatus reads last use of the legacy token from the access audit.
+//
+// Deprecated: 旧版面板访问令牌，仅在升级后的过渡期内使用；删除 users.access_token 列时一并移除。
 func GetUserAccessTokenStatus(userId int) (*UserAccessTokenStatus, error) {
 	var user User
 	if err := DB.Select("id", "role", "access_token", "access_token_created_at").First(&user, userId).Error; err != nil {
@@ -296,6 +303,7 @@ func GetUserAccessTokenStatus(userId int) (*UserAccessTokenStatus, error) {
 		return status, nil
 	}
 	status.TokenRef = AccessTokenFingerprint(user.GetAccessToken())
+	status.TokenHint = AccessTokenHint(user.GetAccessToken())
 	status.CreatedAt = user.AccessTokenCreatedAt
 	var latest AuditLog
 	query := LOG_DB.Select("created_at", "ip").Where("user_id = ? AND token_ref = ? AND category = ?", userId, status.TokenRef, AuditCategoryAccessToken)

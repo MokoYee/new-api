@@ -58,6 +58,7 @@ export function AuditLogFilterBar(props: {
   scope: AuditScope
   accessOnly?: boolean
   tokenScope: string
+  defaultTokenScope: string
   currentTokenRef?: string
   onTokenScopeChange: (value: string) => void
   isFetching: boolean

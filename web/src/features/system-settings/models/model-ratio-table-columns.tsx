@@ -17,11 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import type { ColumnDef } from '@tanstack/react-table'
+import { Undo2 } from 'lucide-react'
 
 import { DataTableColumnHeader } from '@/components/data-table/core/column-header'
 import { StaticRowActions } from '@/components/data-table/static/static-row-actions'
 import { StatusBadge } from '@/components/status-badge'
+import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
+import { cn } from '@/lib/utils'
 
 import {
   getModeLabel,
@@ -31,8 +34,11 @@ import {
   getPriceSummary,
   type ModelRow,
 } from './model-pricing-snapshots'
+import { PriceChangeBadge, PriceChangeSummary } from './price-change-diff'
+import { PRICING_ISSUE_REASONS, type ModelPricingIssue } from './pricing-issues'
 
 export const TASK_PRICING_MODE_FILTER = 'tiered_expr_task'
+export const PRICE_ATTENTION_FILTER = 'needs-attention'
 
 const filterBySelectedValues = (
   rowValue: unknown,
@@ -44,21 +50,27 @@ const filterBySelectedValues = (
 
 type BuildModelRatioColumnsOptions = {
   onDelete: (name: string) => void
+  /** Puts a pending deletion's saved price back into the draft. */
+  onRestore: (name: string) => void
   onEdit: (model: ModelRow) => void
   onCopy: (model: ModelRow) => void
   copyDisabled?: boolean
   deleteDisabled?: boolean
   taskModelNames?: Set<string>
-  t: (key: string) => string
+  /** Task model prices the gateway reports a plugin cannot charge, by model. */
+  pricingIssues?: Map<string, ModelPricingIssue[]>
+  t: (key: string, options?: Record<string, unknown>) => string
 }
 
 export function buildModelRatioColumns({
   onDelete,
+  onRestore,
   onEdit,
   onCopy,
   copyDisabled,
   deleteDisabled,
   taskModelNames,
+  pricingIssues,
   t,
 }: BuildModelRatioColumnsOptions): ColumnDef<ModelRow>[] {
   return [
@@ -119,17 +131,16 @@ export function buildModelRatioColumns({
         <DataTableColumnHeader column={column} title={t('Mode')} />
       ),
       cell: ({ row }) => (
-        <StatusBadge
-          label={t(getModeLabel(row.original.billingMode))}
-          variant={getModeVariant(row.original.billingMode)}
-          copyable={false}
-          showDot={false}
-          className='-ml-1.5 px-0'
-        />
+        <span className='text-foreground block truncate'>
+          {t(getModeLabel(row.original.billingMode))}
+        </span>
       ),
       filterFn: (row, id, value) => {
         if (filterBySelectedValues(row.getValue(id), value)) return true
-        if (!Array.isArray(value) || !value.includes(TASK_PRICING_MODE_FILTER)) {
+        if (
+          !Array.isArray(value) ||
+          !value.includes(TASK_PRICING_MODE_FILTER)
+        ) {
           return false
         }
         return (
@@ -146,7 +157,12 @@ export function buildModelRatioColumns({
         <DataTableColumnHeader column={column} title={t('Price summary')} />
       ),
       cell: ({ row }) => (
-        <div className='flex min-w-0 flex-col gap-1'>
+        <div
+          className={cn(
+            'flex min-w-0 flex-col gap-1',
+            row.original.isDraftDeleted && 'line-through'
+          )}
+        >
           <span className='truncate font-medium'>
             {getPriceSummary(row.original, t)}
           </span>

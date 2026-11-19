@@ -20,7 +20,10 @@ jobs:
 
     outputs:
       base_tag: ${{ steps.version.outputs.base_tag }}
+      timestamp_tag: ${{ steps.version.outputs.timestamp_tag }}
+      sha_tag: ${{ steps.version.outputs.sha_tag }}
       version_tag: ${{ steps.version.outputs.version_tag }}
+      image_tags: ${{ steps.version.outputs.image_tags }}
 
     steps:
       - name: Check out
@@ -44,23 +47,35 @@ jobs:
           fi
 
           BASE_TAG="${RELEASE_TAG}"
+          SHORT_SHA="$(git rev-parse --short=8 HEAD)"
+          BUILD_TIMESTAMP="$(TZ=Asia/Shanghai date +'%Y%m%d%H%M%S')"
+          TIMESTAMP_TAG="${BASE_TAG}-${BUILD_TIMESTAMP}"
+          SHA_TAG="${BASE_TAG}-${SHORT_SHA}"
           VERSION_TAG="${BASE_TAG}"
 
           echo "base_tag=${BASE_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "timestamp_tag=${TIMESTAMP_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "sha_tag=${SHA_TAG}" >> "${GITHUB_OUTPUT}"
           echo "version_tag=${VERSION_TAG}" >> "${GITHUB_OUTPUT}"
+          {
+            echo "image_tags<<EOF"
+            echo "${BASE_TAG}"
+            echo "${TIMESTAMP_TAG}"
+            echo "${SHA_TAG}"
+            echo "EOF"
+          } >> "${GITHUB_OUTPUT}"
 
           echo "### Image tags" >> "${GITHUB_STEP_SUMMARY}"
           echo '```' >> "${GITHUB_STEP_SUMMARY}"
           echo "${BASE_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${TIMESTAMP_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${SHA_TAG}" >> "${GITHUB_STEP_SUMMARY}"
           echo '```' >> "${GITHUB_STEP_SUMMARY}"
 
   build_single_arch:
     name: Build and push amd64
     needs: [prepare]
     runs-on: ubuntu-latest
-
-    outputs:
-      image_digest: ${{ steps.build.outputs.digest }}
 
     permissions:
       contents: read
@@ -78,7 +93,9 @@ jobs:
         run: |
           echo "${{ needs.prepare.outputs.version_tag }}" > VERSION
           echo "BASE_TAG=${{ needs.prepare.outputs.base_tag }}" >> "${GITHUB_ENV}"
-          echo "Building ${IMAGE_NAME}:${{ needs.prepare.outputs.base_tag }}"
+          echo "TIMESTAMP_TAG=${{ needs.prepare.outputs.timestamp_tag }}" >> "${GITHUB_ENV}"
+          echo "SHA_TAG=${{ needs.prepare.outputs.sha_tag }}" >> "${GITHUB_ENV}"
+          echo "Building ${IMAGE_NAME}:${{ needs.prepare.outputs.timestamp_tag }}"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
@@ -104,6 +121,8 @@ jobs:
           images: ${{ env.IMAGE_NAME }}
           tags: |
             type=raw,value=${{ needs.prepare.outputs.base_tag }}
+            type=raw,value=${{ needs.prepare.outputs.timestamp_tag }}
+            type=raw,value=${{ needs.prepare.outputs.sha_tag }}
 
       - name: Build and push image
         id: build
@@ -114,7 +133,11 @@ jobs:
           push: true
           tags: |
             ${{ env.IMAGE_NAME }}:${{ needs.prepare.outputs.base_tag }}
+            ${{ env.IMAGE_NAME }}:${{ needs.prepare.outputs.timestamp_tag }}
+            ${{ env.IMAGE_NAME }}:${{ needs.prepare.outputs.sha_tag }}
             ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${{ needs.prepare.outputs.base_tag }}
+            ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${{ needs.prepare.outputs.timestamp_tag }}
+            ${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${{ needs.prepare.outputs.sha_tag }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -126,106 +149,90 @@ jobs:
           echo "### Docker image digest (amd64)" >> "${GITHUB_STEP_SUMMARY}"
           echo '```' >> "${GITHUB_STEP_SUMMARY}"
           echo "${IMAGE_NAME}:${BASE_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${IMAGE_NAME}:${TIMESTAMP_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${IMAGE_NAME}:${SHA_TAG}" >> "${GITHUB_STEP_SUMMARY}"
           echo "${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${BASE_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${TIMESTAMP_TAG}" >> "${GITHUB_STEP_SUMMARY}"
+          echo "${{ secrets.ALIYUN_REGISTRY }}/${{ secrets.ALIYUN_NAMESPACE }}/new-api:${SHA_TAG}" >> "${GITHUB_STEP_SUMMARY}"
           echo "${{ steps.build.outputs.digest }}" >> "${GITHUB_STEP_SUMMARY}"
           echo '```' >> "${GITHUB_STEP_SUMMARY}"
 
-  notify_wecom:
-    name: Notify image build result
-    if: ${{ always() && !github.event.deleted }}
-    needs: [prepare, build_single_arch]
+  cleanup_ghcr:
+    name: Keep latest 20 GHCR timestamp builds
+    needs: [build_single_arch]
     runs-on: ubuntu-latest
 
+    permissions:
+      packages: write
+
     steps:
-      - name: Send enterprise WeChat notification
-        continue-on-error: true
+      - name: Delete old GHCR timestamp builds
         env:
-          WECOM_WEBHOOK_URL: ${{ secrets.WECOM_WEBHOOK_URL }}
-          PREPARE_RESULT: ${{ needs.prepare.result }}
-          BUILD_RESULT: ${{ needs.build_single_arch.result }}
-          RELEASE_TAG: ${{ needs.prepare.outputs.base_tag }}
-          IMAGE_NAME: ${{ env.IMAGE_NAME }}
-          WORKFLOW_NAME: ${{ github.workflow }}
-          REPOSITORY: ${{ github.repository }}
-          REF_NAME: ${{ github.ref_name }}
-          COMMIT_SHA: ${{ github.sha }}
-          ACTOR: ${{ github.actor }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          ALIYUN_REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
-          ALIYUN_NAMESPACE: ${{ secrets.ALIYUN_NAMESPACE }}
-          IMAGE_DIGEST: ${{ needs.build_single_arch.outputs.image_digest }}
+          GH_TOKEN: ${{ secrets.BOTSMART_CI_PAT }}
+          PACKAGE_OWNER: ${{ github.repository_owner }}
+          PACKAGE_NAME: new-api
+          KEEP_BUILD_COUNT: "20"
         run: |
           set -euo pipefail
 
-          # 未配置 Secret 时静默跳过，不能因通知配置缺失影响镜像构建结论。
-          if [[ -z "${WECOM_WEBHOOK_URL//[[:space:]]/}" ]]; then
-            echo "WECOM_WEBHOOK_URL is not configured; skip notification."
+          gh api --paginate --slurp \
+            "/orgs/${PACKAGE_OWNER}/packages/container/${PACKAGE_NAME}/versions?per_page=100" \
+            > versions.json
+
+          node <<'NODE'
+          const fs = require('fs');
+
+          const keepCount = Number(process.env.KEEP_BUILD_COUNT || '20');
+          const pages = JSON.parse(fs.readFileSync('versions.json', 'utf8'));
+          const versions = pages.flat();
+          const timestampPattern = /(?:^|-)(\d{8}-?\d{6})(?:-amd64)?$/;
+          // 同时保护旧版 v 标签和按分支命名的正式版本，不能作为临时构建删除。
+          const releasePattern = /^(?:v\d|botapi-v\d[A-Za-z0-9_.-]*-v[1-9]\d*$)/;
+          const groups = new Map();
+
+          for (const version of versions) {
+            const tags = version.metadata?.container?.tags || [];
+            if (tags.some((tag) => releasePattern.test(tag))) {
+              continue;
+            }
+
+            const timestamps = new Set();
+            for (const tag of tags) {
+              const match = tag.match(timestampPattern);
+              if (match) {
+                timestamps.add(match[1].replace('-', ''));
+              }
+            }
+
+            for (const timestamp of timestamps) {
+              if (!groups.has(timestamp)) {
+                groups.set(timestamp, new Set());
+              }
+              groups.get(timestamp).add(version.id);
+            }
+          }
+
+          const timestampsToDelete = [...groups.keys()]
+            .sort()
+            .reverse()
+            .slice(keepCount);
+          const versionIds = [
+            ...new Set(timestampsToDelete.flatMap((timestamp) => [...groups.get(timestamp)])),
+          ];
+
+          fs.writeFileSync('delete-version-ids.txt', versionIds.join('\n'));
+          console.log(`Found ${groups.size} timestamp build groups.`);
+          console.log(`Keeping latest ${keepCount}; deleting ${versionIds.length} package versions.`);
+          NODE
+
+          if [ ! -s delete-version-ids.txt ]; then
+            echo "No old GHCR timestamp builds to delete."
             exit 0
           fi
 
-          if [[ "${BUILD_RESULT}" == "success" ]]; then
-            STATUS="成功"
-            STATUS_MARK="✅"
-          elif [[ "${PREPARE_RESULT}" == "cancelled" || "${BUILD_RESULT}" == "cancelled" ]]; then
-            STATUS="已取消"
-            STATUS_MARK="⚪"
-          else
-            STATUS="失败"
-            STATUS_MARK="❌"
-          fi
-
-          TAG="${RELEASE_TAG}"
-          if [[ -z "${TAG}" ]]; then
-            TAG="未生成（准备阶段失败）"
-          fi
-
-          GHCR_IMAGE="${IMAGE_NAME}:${TAG}"
-          ALIYUN_IMAGE="${ALIYUN_REGISTRY}/${ALIYUN_NAMESPACE}/new-api:${TAG}"
-
-          CONTENT=$(cat <<EOF
-          ${STATUS_MARK} **GitHub 镜像构建${STATUS}**
-
-          > **项目**：${REPOSITORY}
-          > **工作流**：${WORKFLOW_NAME}
-          > **标签**：${TAG}
-          > **分支/引用**：${REF_NAME}
-          > **提交**：${COMMIT_SHA:0:12}
-          > **触发者**：${ACTOR}
-
-          **镜像**
-          > GHCR：\`${GHCR_IMAGE}\`
-          > 阿里云：\`${ALIYUN_IMAGE}\`
-          > Digest：\`${IMAGE_DIGEST:-未生成}\`
-
-          **构建结果**
-          > 准备阶段：${PREPARE_RESULT}
-          > 镜像构建：${BUILD_RESULT}
-
-          [查看 GitHub Actions 运行详情](${RUN_URL})
-          EOF
-          )
-
-          PAYLOAD=$(jq -n --arg content "${CONTENT}" \
-            '{msgtype: "markdown_v2", markdown_v2: {content: $content}}')
-
-          HTTP_STATUS=$(curl --silent --show-error --output /tmp/wecom-response.json \
-            --write-out '%{http_code}' \
-            --connect-timeout 5 --max-time 15 \
-            --header 'Content-Type: application/json; charset=utf-8' \
-            --data "${PAYLOAD}" \
-            "${WECOM_WEBHOOK_URL}")
-
-          if [[ "${HTTP_STATUS}" != 2* ]]; then
-            echo "Enterprise WeChat notification failed with HTTP status ${HTTP_STATUS}." >&2
-            cat /tmp/wecom-response.json >&2
-            exit 1
-          fi
-
-          ERR_CODE=$(jq -r '.errcode // 0' /tmp/wecom-response.json)
-          if [[ "${ERR_CODE}" != "0" ]]; then
-            echo "Enterprise WeChat notification rejected with errcode ${ERR_CODE}." >&2
-            cat /tmp/wecom-response.json >&2
-            exit 1
-          fi
-
-          echo "Enterprise WeChat notification sent."
+          while IFS= read -r VERSION_ID; do
+            [ -n "${VERSION_ID}" ] || continue
+            gh api --method DELETE \
+              "/orgs/${PACKAGE_OWNER}/packages/container/${PACKAGE_NAME}/versions/${VERSION_ID}"
+            echo "Deleted GHCR package version ${VERSION_ID}"
+          done < delete-version-ids.txt

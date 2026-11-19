@@ -199,7 +199,9 @@ func relayAliASRTask(c *gin.Context, ctx context.Context, client *websocket.Conn
 		if usageErr == nil {
 			// 已知用量交给统一结算；结算存储故障不能再当作未使用而全额退回预扣。
 			refundReservation = false
-			service.PostTextConsumeQuota(taskCtx, info, usage, []string{fmt.Sprintf("ASR audio duration: %d seconds; metering: 1000 units/minute; task_id: %s", result.Duration, request.Header.TaskID)})
+			service.PostTextConsumeQuota(taskCtx, info, usage, []*common.Message{
+				common.NewMessage(fmt.Sprintf("ASR audio duration: %d seconds; metering: 1000 units/minute; task_id: %s", result.Duration, request.Header.TaskID)),
+			})
 		}
 	}
 	if result.Err != nil {

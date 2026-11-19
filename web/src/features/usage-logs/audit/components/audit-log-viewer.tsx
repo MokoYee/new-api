@@ -54,6 +54,8 @@ export function AuditLogViewer(props: {
   scope: AuditScope
   accessOnly?: boolean
   currentTokenRef?: string
+  // The token scope the viewer opens with and returns to on reset.
+  defaultTokenScope?: 'all' | 'current'
   onAccessDenied?: () => Promise<void>
 }) {
   const { t } = useTranslation()
@@ -184,6 +186,7 @@ export function AuditLogViewer(props: {
               scope={props.scope}
               accessOnly={props.accessOnly}
               tokenScope={tokenScope}
+              defaultTokenScope={defaultTokenScope}
               currentTokenRef={props.currentTokenRef}
               onTokenScopeChange={(value) => {
                 setTokenScope(value)

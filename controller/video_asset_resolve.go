@@ -203,6 +203,33 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 	if !service.TokenCanUseModel(c, info.OriginModelName) {
 		return service.TaskErrorWrapperLocal(fmt.Errorf("token is not allowed to use model %s", info.OriginModelName), "model_forbidden", http.StatusForbidden)
 	}
+	// 同一 Token 的目标素材库出现未知写入结果时，不能把旧主记录当成可重传素材。
+	// 跨 Token 或跨渠道场景仍交给任务转移状态机处理，避免重复创建远端素材。
+	if officialVideoTask {
+		for _, rewrite := range rewrites {
+			asset := rewrite.Asset
+			if asset == nil || asset.TokenID != c.GetInt("token_id") || asset.ChannelID != channel.Id || asset.Provider != provider || asset.MaterialLibraryKey == "" {
+				continue
+			}
+			binding, found, bindingErr := model.GetVideoAssetBinding(asset.PublicAssetID, asset.TokenID, asset.MaterialLibraryKey)
+			if bindingErr != nil {
+				return service.TaskErrorWrapperLocal(bindingErr, "asset_repair_state_lookup_failed", http.StatusInternalServerError)
+			}
+			if found && binding.Status == model.VideoAssetBindingStatusUnknown {
+				return service.TaskErrorWrapperLocal(fmt.Errorf("asset binding result is unknown"), "asset_repair_result_unknown", http.StatusBadGateway)
+			}
+			if asset.GroupID <= 0 {
+				continue
+			}
+			groupBinding, groupFound, groupErr := model.GetVideoAssetGroupMaterialBinding(asset.GroupID, asset.MaterialLibraryKey)
+			if groupErr != nil {
+				return service.TaskErrorWrapperLocal(groupErr, "asset_repair_state_lookup_failed", http.StatusInternalServerError)
+			}
+			if groupFound && groupBinding.Status == model.VideoAssetGroupBindingStatusUnknown {
+				return service.TaskErrorWrapperLocal(fmt.Errorf("asset group binding result is unknown"), "asset_repair_result_unknown", http.StatusBadGateway)
+			}
+		}
+	}
 	if len(publicAssetIDList) > 0 {
 		if validationErr := service.ValidateSeedancePublicAssetsForTaskWithParams(c.Request.Context(), channel, publicAssetIDList, publicAssetParams, c.GetString(common.RequestIdKey)); validationErr != nil {
 			return service.TaskErrorWrapperLocal(validationErr, validationErr.Code, validationErr.StatusCode)

@@ -531,7 +531,7 @@ func TestPersonalTokenRemovedEndpointsCannotChangeCredential(t *testing.T) {
 	f := newFixture(t)
 	require.NoError(t, f.db.Model(&Client{}).Where("id = ?", f.client.ID).Update("allow_personal_token", true).Error)
 	token := f.delegatedToken("user personal_token")
-	require.NoError(t, model.UpdateUserAccessToken(f.user.Id, "existing-personal-token"))
+	require.NoError(t, f.db.Model(&model.User{}).Where("id = ?", f.user.Id).Update("access_token", "existing-personal-token").Error)
 	assert.Equal(t, http.StatusNotFound, f.request("GET", basePath+"/personal-token", "", "", token, nil).Code)
 	assert.Equal(t, http.StatusNotFound, f.personalRequest("/personal-token/regenerate", token, uuid.NewString(), "{}").Code)
 	assert.Equal(t, http.StatusBadRequest, f.personalRequest("/personal-token", token, uuid.NewString(), `{"action":"regenerate"}`).Code)
@@ -608,7 +608,7 @@ func TestPersonalTokenCreateIdempotencyIsolationAndAudit(t *testing.T) {
 	assert.Equal(t, 400, f.personalRequest("/personal-token", token, uuid.NewString(), `{"user_id":999}`).Code)
 	assert.Equal(t, 400, f.personalRequest("/personal-token?user_id=999", token, uuid.NewString(), "{}").Code)
 	// 主站主动更换凭据后，旧幂等请求不能返回或恢复旧值。
-	require.NoError(t, model.UpdateUserAccessToken(f.user.Id, "updated-by-account-owner"))
+	require.NoError(t, f.db.Model(&model.User{}).Where("id = ?", f.user.Id).Update("access_token", "updated-by-account-owner").Error)
 	assert.Equal(t, 409, f.personalRequest("/personal-token", token, key, "{}").Code)
 	current := f.personalRequest("/personal-token", token, uuid.NewString(), "{}")
 	require.Equal(t, 200, current.Code, current.Body.String())

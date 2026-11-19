@@ -97,6 +97,19 @@ type taskSubmissionOutcome struct {
 	RelayInfo *relaycommon.RelayInfo
 }
 
+// taskReportError 将任务提交错误转换为请求插件报告使用的统一错误结构。
+// 客户端未收到错误时返回 nil，避免把成功请求记录为失败。
+func taskReportError(taskErr *taskdto.TaskError) *types.NewAPIError {
+	if taskErr == nil {
+		return nil
+	}
+	err := taskErr.Error
+	if err == nil {
+		err = errors.New(taskErr.Message)
+	}
+	return types.NewErrorWithStatusCode(err, types.ErrorCode(taskErr.Code), taskErr.StatusCode)
+}
+
 // executeTaskSubmission is used only by the official plugin lifecycle. The
 // existing unified-video controller keeps its established submission path.
 func executeTaskSubmission(c *gin.Context, relayInfo *relaycommon.RelayInfo) (*taskSubmissionOutcome, *taskdto.TaskError) {
