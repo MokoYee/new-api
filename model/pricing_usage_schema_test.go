@@ -168,6 +168,59 @@ export function parseTaskResult() { return {}; }
 	}))
 }
 
+// 官方任务计费表达式只能读取插件声明的用量事实，不能退回 fixed() 或旧请求参数。
+// 这些表达式同时覆盖当前四个线上角标模型的字段形状，防止后续合并再次把任务价格改回旧语法。
+func TestOfficialTaskPluginPricingExpressionsUseDeclaredUsageFacts(t *testing.T) {
+	tests := []struct {
+		name       string
+		expression string
+		schema     map[string]jsplugin.UsageFieldSchema
+	}{
+		{
+			name:       "doubao seedream 5 pro",
+			expression: `u("layer_decomposition") == true ? tier("seedream_5_pro_layer", max(u("input_images") - 1, 0) * 0.0029411764705882353 + u("images_up_to_1_5k") * 0.022058823529411765 + u("images_above_1_5k") * 0.04411764705882353) : tier("seedream_5_pro_generation", max(u("input_images") - 1, 0) * 0.02 + u("images_up_to_1_5k") * 0.3 + u("images_above_1_5k") * 0.6)`,
+			schema: map[string]jsplugin.UsageFieldSchema{
+				"images_up_to_1_5k":   {Type: "number", Unit: "count"},
+				"images_above_1_5k":   {Type: "number", Unit: "count"},
+				"input_images":        {Type: "number", Unit: "count"},
+				"layer_decomposition": {Type: "boolean"},
+			},
+		},
+		{
+			name:       "alibaba wan 3.0 video",
+			expression: `u("resolution") == "480P" ? tier("480P", u("seconds") * 0.04411764705882353) : u("resolution") == "720P" ? tier("720P", u("seconds") * 0.08823529411764706) : tier("1080P", u("seconds") * 0.17647058823529413)`,
+			schema: map[string]jsplugin.UsageFieldSchema{
+				"seconds":    {Type: "number", Unit: "second"},
+				"resolution": {Enum: []string{"480P", "720P", "1080P"}},
+			},
+		},
+		{
+			name:       "alibaba wan 3.0 video prime",
+			expression: `u("resolution") == "480P" ? tier("480P", u("seconds") * 0.0661764705882353) : u("resolution") == "720P" ? tier("720P", u("seconds") * 0.1323529411764706) : tier("1080P", u("seconds") * 0.2647058823529412)`,
+			schema: map[string]jsplugin.UsageFieldSchema{
+				"seconds":    {Type: "number", Unit: "second"},
+				"resolution": {Enum: []string{"480P", "720P", "1080P"}},
+			},
+		},
+		{
+			name:       "alibaba z image turbo",
+			expression: `u("prompt_extend") == true ? tier("prompt_extended", u("image_count") * 0.08) : tier("standard", u("image_count") * 0.04)`,
+			schema: map[string]jsplugin.UsageFieldSchema{
+				"image_count":   {Type: "number", Unit: "count"},
+				"prompt_extend": {Type: "boolean"},
+			},
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			require.NoError(t, billing_setting.SmokeTestTaskExpr(test.expression, test.schema))
+			assert.NotContains(t, test.expression, "fixed(")
+			assert.NotContains(t, test.expression, `param(`)
+		})
+	}
+}
+
 func pricingByModel(pricings []Pricing) map[string]Pricing {
 	result := make(map[string]Pricing, len(pricings))
 	for _, pricing := range pricings {

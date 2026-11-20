@@ -707,6 +707,12 @@ func DoTaskApiRequest(a TaskRequestAdaptor, c *gin.Context, info *common.RelayIn
 	if err != nil {
 		return nil, fmt.Errorf("setup request header failed: %w", err)
 	}
+	if err = ApplyHeaderOverride(info, c, req); err != nil {
+		return nil, err
+	}
+	if err = signUpstreamRequest(a, c, info, req.Method, req.URL, req.Header); err != nil {
+		return nil, err
+	}
 	var filterFlag *bool
 	if a.GetChannelName() == "ali" {
 		enabled := req.Header.Get("X-DashScope-DataInspection") != ""

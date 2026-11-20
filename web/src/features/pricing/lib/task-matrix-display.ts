@@ -65,6 +65,15 @@ export function getTaskPricingDisplayTiers(
   schema: BillingUsageSchema | null | undefined
 ): ParsedTaskTier[] {
   const tiers = parseTaskTiersFromExpr(expression || '', schema, true, true)
+  if (tiers.length > 0 && expression && schema) {
+    const hasDisplayConditions = tiers.some(
+      (tier) => tier.conditions.length > 0 || Boolean(tier.conditionText)
+    )
+    if (!hasDisplayConditions && expression.includes('?')) {
+      const conditional = readConditionalTaskPricing(expression, schema)
+      if (conditional?.length) return conditional as ParsedTaskTier[]
+    }
+  }
   if (tiers.length === 0 && expression && schema) {
     const { billingExpr } = splitBillingExprAndRequestRules(expression)
     return readConditionalTaskPricing(billingExpr, schema) ?? []

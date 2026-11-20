@@ -152,7 +152,7 @@ it('applies the selected mobile date range directly and resets pagination while 
       group: 'default',
       type: ['2'],
       startTime: new Date('2026-09-07T09:30').getTime(),
-      endTime: new Date('2026-09-08T17:45:59.999').getTime(),
+      endTime: new Date('2026-09-08T17:45:00').getTime(),
     })
   )
 })

@@ -813,7 +813,8 @@ func TestOfficialVideoTaskReadsLeasedLegacyRepairCandidate(t *testing.T) {
 				require.NotNil(t, taskErr)
 				wantStatus := http.StatusTooManyRequests
 				if scenario == "query_failed" {
-					wantStatus = http.StatusBadGateway
+					// 已收到上游明确的 503 时保留真实状态码，便于客户端按服务暂不可用重试。
+					wantStatus = http.StatusServiceUnavailable
 				}
 				assert.Equal(t, wantStatus, taskErr.StatusCode)
 				stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, asset.PublicAssetID)
@@ -1204,6 +1205,7 @@ func TestOfficialVideoTaskRepairsVVDanceAssetEvictedForCapacity(t *testing.T) {
 	setupVideoAssetResolveTestDB(t)
 
 	const modelName = "doubao-seedance-2-0-260128"
+	var createAssetCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, http.MethodPost, r.Method)
 		w.Header().Set("Content-Type", "application/json")
@@ -1211,6 +1213,7 @@ func TestOfficialVideoTaskRepairsVVDanceAssetEvictedForCapacity(t *testing.T) {
 		case "CreateAssetGroup":
 			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"group-repaired"}}`))
 		case "CreateAsset":
+			createAssetCalls.Add(1)
 			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-repaired"}}`))
 		case "GetAsset":
 			_, _ = w.Write([]byte(`{"ResponseMetadata":{},"Result":{"Id":"upstream-repaired","GroupId":"group-repaired","Status":"Active"}}`))
@@ -1251,6 +1254,7 @@ func TestOfficialVideoTaskRepairsVVDanceAssetEvictedForCapacity(t *testing.T) {
 
 	require.Nil(t, taskErr)
 	require.Contains(t, readVideoAssetResolveBody(t, ctx), "asset://upstream-repaired")
+	require.Equal(t, int32(1), createAssetCalls.Load(), "同一请求内不能重复创建已完成修复的素材")
 	stored, found, err := model.GetVideoAssetByTokenAndPublicID(8, "asset-evicted")
 	require.NoError(t, err)
 	require.True(t, found)

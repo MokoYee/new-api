@@ -87,6 +87,8 @@ func TestRelayTaskRepairsTurboPrivateAssetAndChargesOnceAcrossHTTPReplay(t *test
 			_, _ = w.Write([]byte(`{"id":"upstream-task","status":"queued"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-old":
 			http.NotFound(w, r)
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/assets/asset-new":
+			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/v1/assets":
 			assetCreateCalls++
 			_, _ = w.Write([]byte(`{"id":"asset-new","status":"Active"}`))

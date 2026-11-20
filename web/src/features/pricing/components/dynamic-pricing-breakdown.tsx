@@ -204,14 +204,20 @@ function formatBreakdownConditionSummary(
     }
     return formatConditionSummary(tier.conditions, t)
   }
+  const usage = taskPricingConditions(
+    tier.conditions,
+    schema,
+    language,
+    t,
+    tier.freeUnits
+  )
+  const time = tier.conditionText
+    ? (formatBillingCondition(tier.conditionText, t, language) ??
+      tier.conditionText)
+    : ''
   return (
-    taskPricingConditions(
-      tier.conditions,
-      schema,
-      language,
-      t,
-      tier.freeUnits
-    ) || t(tierCount > 1 ? 'Other cases' : 'All requests')
+    [usage, time].filter(Boolean).join(' · ') ||
+    t(tierCount > 1 ? 'Other cases' : 'All requests')
   )
 }
 
@@ -608,6 +614,7 @@ export function DynamicPricingBreakdown({
   }
 
   if (!hasTiers) {
+    const shouldShowExpression = showExpression || !usageSchema
     return (
       <section className={cn('min-w-0', !compact && 'py-4')}>
         {!compact && (
@@ -625,7 +632,7 @@ export function DynamicPricingBreakdown({
             </div>
           </div>
         )}
-        {showExpression && (
+        {shouldShowExpression && (
           <>
             <div className='text-muted-foreground mb-1 text-[10px] font-medium tracking-wider uppercase'>
               {t('Raw expression')}
@@ -635,7 +642,7 @@ export function DynamicPricingBreakdown({
             </code>
           </>
         )}
-        {!showExpression && (
+        {!shouldShowExpression && (
           <p className='text-muted-foreground text-xs'>
             {t('Prices vary by usage tier and request conditions')}
           </p>

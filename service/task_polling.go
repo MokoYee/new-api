@@ -433,11 +433,44 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 	if len(tasks) == 0 {
 		return nil
 	}
-	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
-		ChannelBaseUrl: baseURL,
-		ApiKey:         channelModel.Key,
-	}})
-	resp, err := adaptor.FetchBatchTasks(baseURL, channelModel.Key, tasks, channelModel.GetSetting().Proxy)
+	// 批量请求必须携带创建任务时使用的渠道上下文。插件依赖渠道类型判断
+	// New API 与供应商上游的鉴权方式，也依赖渠道 ID 读取凭据和插件配置。
+	info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+		ChannelType:     channelModel.Type,
+		ChannelId:       channelModel.Id,
+		ChannelBaseUrl:  baseURL,
+		ChannelSetting:  channelModel.GetSetting(),
+		HeadersOverride: channelModel.GetHeaderOverride(),
+	}}
+	info.ApiKey = channelModel.Key
+	adaptor.Init(info)
+
+	// 一个批量查询只能使用一个账号凭据。不同账号混在同一批次时，
+	// 上游会把另一账号的任务误判为不存在，进而触发错误失败和退款。
+	accounts := make([]string, 0)
+	batches := make(map[string][]*model.Task)
+	for _, task := range tasks {
+		account := task.PrivateData.CredentialAccount
+		if _, exists := batches[account]; !exists {
+			accounts = append(accounts, account)
+		}
+		batches[account] = append(batches[account], task)
+	}
+
+	var batchErrors []error
+	for _, account := range accounts {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if err := pollPluginTaskBatch(ctx, adaptor, baseURL, channelModel.Key, channelModel.GetSetting().Proxy, batches[account], taskM); err != nil {
+			batchErrors = append(batchErrors, err)
+		}
+	}
+	return errors.Join(batchErrors...)
+}
+
+func pollPluginTaskBatch(ctx context.Context, adaptor BatchTaskPollingAdaptor, baseURL, key, proxy string, tasks []*model.Task, taskM map[string]*model.Task) error {
+	resp, err := adaptor.FetchBatchTasks(baseURL, key, tasks, proxy)
 	if err != nil {
 		return recordPluginPollFailureForTasks(ctx, adaptor, tasks, pollClassTransport, 0, err.Error())
 	}
@@ -451,7 +484,7 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 	}
 	switch classifyPluginPollHTTP(resp.StatusCode) {
 	case pollClassNotFound:
-		return failPluginTasksFromPoll(ctx, adaptor, tasks, fmt.Sprintf("upstream task not found (HTTP %d)", resp.StatusCode))
+		return failPluginTasksFromPoll(ctx, adaptor, tasks, "Upstream task not found")
 	case pollClassAuth:
 		return recordPluginPollFailureForTasks(ctx, adaptor, tasks, pollClassAuth, resp.StatusCode, "")
 	case pollClassTransient:
@@ -1502,7 +1535,7 @@ func pluginPollFailureReason(class string, statusCode int, detail string) string
 }
 
 func recordPluginPollFailure(ctx context.Context, adaptor TaskPollingAdaptor, task *model.Task, fromStatus model.TaskStatus, class string, statusCode int, detail string) error {
-	if task == nil || !isPluginTask(task) {
+	if task == nil {
 		return nil
 	}
 	task.PrivateData.PollFailures++

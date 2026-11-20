@@ -2,7 +2,6 @@ package jsplugin
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -241,23 +240,12 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 			return taskErr
 		}
 	}
-	request, hasRequest := c.Get("task_request")
-	hasUsageProfiles := len(a.plugin.Meta.UsageProfiles) > 0
-	if hasRequest && !hasUsageProfiles {
-		if err := a.validateResolvedUsageRequest(request, ""); err != nil {
-			return service.TaskErrorWrapperLocal(err, "plugin_usage_invalid", http.StatusBadRequest)
-		}
-	}
 	if _, err := a.buildSubmit(c, info); err != nil {
-		return service.TaskErrorWrapperLocal(pluginRequestError(err), "plugin_request_invalid", http.StatusBadRequest)
-	}
-	// The descriptor may rewrite the model. Validate profiled requests against
-	// that final model before any quota calculation or upstream submission.
-	if hasRequest && hasUsageProfiles {
-		usageModel := cmp.Or(info.UpstreamModelName, info.OriginModelName)
-		if err := a.validateResolvedUsageRequest(request, usageModel); err != nil {
-			return service.TaskErrorWrapperLocal(err, "plugin_usage_invalid", http.StatusBadRequest)
-		}
+		// utils.fetch failures in the build hook name the host fetched. Keep
+		// those private addresses out of the client-facing error.
+		taskErr := service.TaskErrorWrapper(err, "plugin_request_invalid", http.StatusBadRequest, append(common.UpstreamAddresses(c), a.plugin.Meta.AllowedHosts...)...)
+		taskErr.LocalError = true
+		return taskErr
 	}
 	return nil
 }
@@ -753,8 +741,8 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 		// before relayed streams reads the vendor's stream on its native
 		// route and answers with one JSON body.
 		var body []byte
-		body, err = io.ReadAll(io.LimitReader(resp.Body, responseLimit+1))
-		if err == nil && int64(len(body)) > responseLimit {
+		body, err = io.ReadAll(io.LimitReader(resp.Body, replyLimit+1))
+		if err == nil && int64(len(body)) > replyLimit {
 			err = fmt.Errorf("task submit response exceeds size limit")
 		}
 		responseBody = string(body)
@@ -1993,19 +1981,7 @@ func (a *TaskAdaptor) submitContext(c *gin.Context, info *relaycommon.RelayInfo)
 	ctx["upstreamModel"] = info.UpstreamModelName
 	ctx["baseUrl"] = info.ChannelBaseUrl
 	ctx["userSetting"] = info.UserSetting
-	// 只向插件暴露非敏感的渠道扩展设置；渠道密钥仍通过既有 auth/apiKey 机制提供。
-	ctx["channelSetting"] = map[string]any{
-		"aihub_channel": info.ChannelSetting.AIHubChannel,
-	}
-	proxy := ""
-	proxy = info.ChannelSetting.Proxy
-	if auth, err := resolveAuth(a.plugin.Meta.Auth, info.ApiKey, proxy); err == nil {
-		ctx["auth"] = auth
-		ctx["authHeader"] = auth["authHeader"]
-		if a.plugin.Meta.Auth.Type == "" || a.plugin.Meta.Auth.Type == "none" || a.plugin.Meta.Auth.Type == "api_key" {
-			ctx["apiKey"] = info.ApiKey
-		}
-	} else {
+	if err := a.applyUpstreamCredentials(ctx, info.ChannelType, info.ApiKey, info.ChannelSetting.Proxy); err != nil {
 		ctx["authError"] = err.Error()
 	}
 	return ctx
@@ -2044,42 +2020,6 @@ func (a *TaskAdaptor) usageRatios(ctx context.Context, models []string, hook str
 		time.Since(started).Milliseconds(),
 	)
 	return ratios, nil
-}
-
-// validateResolvedUsageRequest 校验插件解码后的请求体，防止请求插件或
-// descriptor 改写出超出宿主边界的计费倍率。
-func (a *TaskAdaptor) validateResolvedUsageRequest(request any, modelName string) error {
-	usageSchema, _ := a.plugin.Meta.UsageForModels(modelName)
-	return a.validateResolvedUsageValue(jsonValue(request), usageSchema)
-}
-
-func (a *TaskAdaptor) validateResolvedUsageValue(value any, usageSchema map[string]pluginruntime.UsageFieldSchema) error {
-	switch typed := value.(type) {
-	case map[string]any:
-		for key, item := range typed {
-			if schema, declared := usageSchema[key]; declared {
-				if _, err := validateUsageValue(item, schema); err != nil {
-					return err
-				}
-			} else if limit, canonical := canonicalUsageLimit(key); canonical {
-				if number, numeric := usageNumber(item); !numeric {
-					return fmt.Errorf("plugin usage value must be a number")
-				} else if err := validateUsageNumberLimit(number, limit); err != nil {
-					return err
-				}
-			}
-			if err := a.validateResolvedUsageValue(item, usageSchema); err != nil {
-				return err
-			}
-		}
-	case []any:
-		for _, item := range typed {
-			if err := a.validateResolvedUsageValue(item, usageSchema); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // validatedUsageRatios returns the normalized facts in a new map because the

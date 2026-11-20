@@ -334,6 +334,10 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 		respondTaskSubmissionError(c, service.TaskErrorWrapperLocal(errors.New("task submission outcome is empty"), "task_submit_failed", http.StatusInternalServerError))
 		return
 	}
+	// 流式提交已经由适配器写入客户端时，任务 presenter 只负责收尾，不能再追加 JSON wrapper。
+	if c.Writer.Written() {
+		return
+	}
 	if ratios := outcome.RelayInfo.PriceData.OtherRatios(); ratios != nil {
 		if encoded, err := common.Marshal(ratios); err == nil {
 			c.Header("X-New-Api-Other-Ratios", string(encoded))
@@ -356,8 +360,10 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 				if valueErr == nil {
 					if body, callErr := pinned.Plugin.Engine.CallPath(c.Request.Context(), "native", []string{pinned.Route.Render}, requestContext.JSValue(), viewValue); callErr == nil {
 						newTaskPluginSubmitDiagnostics(c).present(outcome.Task, "native_presenter")
-						c.JSON(http.StatusOK, body)
-						return
+						if replyErr := middleware.WriteNativeReply(c, http.StatusOK, body); replyErr == nil {
+							return
+						}
+						logger.LogError(c, "task plugin native submit presenter returned an invalid reply")
 					}
 				}
 			}

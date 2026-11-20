@@ -108,8 +108,14 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			// 主记录是上一次使用的渠道状态；当前目标库是否就绪必须在选路后判断。
 			// WARNING: 不能先查询旧渠道，也不能让旧库 pending/failed 阻断新库的有效绑定。
 			switch status {
-			case model.VideoAssetStatusCompleted, model.VideoAssetBindingStatusPending, model.VideoAssetBindingStatusFailed, model.VideoAssetStatusStale:
+			case model.VideoAssetStatusCompleted, model.VideoAssetBindingStatusPending, model.VideoAssetBindingStatusFailed:
 				continue
+			case model.VideoAssetStatusStale:
+				// VVDance 容量回收会把本地映射直接标记为 stale，需要在本次任务前同步修复。
+				// 其它统一适配器继续沿用目标绑定和提交失败后的延迟修复语义。
+				if rewrite.Asset.Provider != model.VideoAssetProviderVVDance {
+					continue
+				}
 			}
 		}
 		if !strings.EqualFold(status, model.VideoAssetStatusCompleted) {
@@ -302,6 +308,16 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 		payload = refreshedPayload
 		rewrites = refreshedRewrites
 		taskTransferSources = collectTaskTransferSourcesForTarget(rewrites, channel.Id, provider, officialVideoTask)
+		if len(taskTransferSources) > 0 {
+			filteredTransferSources := taskTransferSources[:0]
+			for _, source := range taskTransferSources {
+				if _, repaired := repairBindings[model.NormalizeVideoAssetID(source.PublicAssetID)]; repaired {
+					continue
+				}
+				filteredTransferSources = append(filteredTransferSources, source)
+			}
+			taskTransferSources = filteredTransferSources
+		}
 		requiresTaskTransfer = len(taskTransferSources) > 0
 	}
 	transferReplacements := make(map[string]string)
@@ -342,6 +358,31 @@ func resolveVideoAssetsForTask(c *gin.Context, info *relaycommon.RelayInfo) *dto
 			info.TaskRelayInfo.VideoAssetRepairCachedBindings[publicAssetID] = true
 		}
 	}
+	// 统一任务在确定目标渠道后，目标渠道已有的历史素材也必须落成上游地址。
+	// 前面的公开 ID 只用于完成跨渠道绑定解析，不能直接提交给上游。
+	finalReplacements := make(map[string]string, len(rewrites)*2)
+	for publicAssetID, upstreamURL := range transferReplacements {
+		finalReplacements[publicAssetID] = upstreamURL
+		finalReplacements[model.VideoAssetURLPrefix+publicAssetID] = upstreamURL
+	}
+	for _, rewrite := range rewrites {
+		asset := rewrite.Asset
+		if asset == nil || asset.ChannelID != channel.Id || asset.Provider != provider {
+			continue
+		}
+		publicAssetID := model.NormalizeVideoAssetID(asset.PublicAssetID)
+		if publicAssetID == "" {
+			continue
+		}
+		if _, transferred := transferReplacements[publicAssetID]; transferred {
+			continue
+		}
+		if upstreamURL := strings.TrimSpace(videoAssetUpstreamURL(asset)); upstreamURL != "" {
+			finalReplacements[publicAssetID] = upstreamURL
+			finalReplacements[model.VideoAssetURLPrefix+publicAssetID] = upstreamURL
+		}
+	}
+	rewriteVideoAssetBindingValues(&payload, finalReplacements)
 
 	updated, err := common.Marshal(payload)
 	if err != nil {
@@ -708,6 +749,14 @@ func collectTaskTransferSourcesForTarget(rewrites []videoAssetRewrite, targetCha
 		resolveTargetBinding := officialVideoTask && service.IsUnifiedVideoMaterialProvider(rewrite.Asset.Provider)
 		if !resolveTargetBinding && !rewrite.TaskTransferNeeded &&
 			(rewrite.Asset.ChannelID == targetChannelID && rewrite.Asset.Provider == targetProvider) {
+			continue
+		}
+		// 旧素材记录没有目标素材库标识时，沿用原渠道绑定，等待上游明确返回素材失效后再修复。
+		// 这样不会在首次提交前无条件重传，兼容 rc37 期间已存在的素材记录。
+		if resolveTargetBinding && !rewrite.TaskTransferNeeded &&
+			strings.EqualFold(strings.TrimSpace(rewrite.Asset.Status), model.VideoAssetStatusCompleted) &&
+			rewrite.Asset.MaterialLibraryKey == "" &&
+			rewrite.Asset.ChannelID == targetChannelID && rewrite.Asset.Provider == targetProvider {
 			continue
 		}
 		publicAssetID := model.NormalizeVideoAssetID(rewrite.Asset.PublicAssetID)
