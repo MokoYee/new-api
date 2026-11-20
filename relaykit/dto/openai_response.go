@@ -3,6 +3,7 @@ package dto
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	kitutil "github.com/QuantumNous/new-api/relaykit/relayconvert/kitutil"
@@ -290,15 +291,17 @@ type InputTokenDetails struct {
 	CacheCreationInputTokens int `json:"cache_creation_input_tokens,omitempty"`
 }
 
-// CacheWriteTokenDetails is OpenAI's split of cache writes by lifetime. The
-// two counts do not overlap and sum to cache_write_tokens.
+// CacheWriteTokenDetails splits cache writes by lifetime. The counts do not
+// overlap and sum to cache_write_tokens.
 type CacheWriteTokenDetails struct {
-	TTL30mTokens int `json:"ttl_30m_tokens"`
-	TTL12hTokens int `json:"ttl_12h_tokens"`
+	TTL5mTokens  int `json:"ttl_5m_tokens,omitempty"`
+	TTL1hTokens  int `json:"ttl_1h_tokens,omitempty"`
+	TTL30mTokens int `json:"ttl_30m_tokens,omitempty"`
+	TTL12hTokens int `json:"ttl_12h_tokens,omitempty"`
 }
 
 func (d *CacheWriteTokenDetails) HasTokens() bool {
-	return d != nil && (d.TTL30mTokens != 0 || d.TTL12hTokens != 0)
+	return d != nil && (d.TTL5mTokens != 0 || d.TTL1hTokens != 0 || d.TTL30mTokens != 0 || d.TTL12hTokens != 0)
 }
 
 // CachedTokenDetails describes subsets of cached_tokens. Pointers distinguish
@@ -345,13 +348,29 @@ func (d InputTokenDetails) Clone() InputTokenDetails {
 // explicit cache reports cache_creation_input_tokens. All are billed at the
 // cache-creation price. When more than one is present the larger value wins so
 // the same tokens are never double-counted. Negative upstream values are
-// clamped to zero so they can never lower a charge.
+// clamped to zero so they can never lower a charge. TTL details supply the
+// total only when the scalar counters are absent.
 func (d InputTokenDetails) CacheCreationTokensTotal() int {
-	total := max(d.CacheWriteTokens, d.CachedCreationTokens, d.CacheCreationInputTokens)
-	if total < 0 {
-		return 0
+	total := max(0, d.CacheWriteTokens, d.CachedCreationTokens, d.CacheCreationInputTokens)
+	if total == 0 && d.CacheWriteTokensDetails != nil {
+		for _, count := range [...]int{
+			d.CacheWriteTokensDetails.TTL5mTokens,
+			d.CacheWriteTokensDetails.TTL1hTokens,
+			d.CacheWriteTokensDetails.TTL30mTokens,
+			d.CacheWriteTokensDetails.TTL12hTokens,
+		} {
+			total += min(max(0, count), math.MaxInt-total)
+		}
 	}
 	return total
+}
+
+// CacheWrite1hTokens returns the one-hour subset, disjoint from 12h writes.
+func (d InputTokenDetails) CacheWrite1hTokens() int {
+	if d.CacheWriteTokensDetails == nil {
+		return 0
+	}
+	return min(max(0, d.CacheWriteTokensDetails.TTL1hTokens), d.CacheCreationTokensTotal())
 }
 
 // CacheWrite12hTokens returns the 12-hour subset of the cache writes, bounded

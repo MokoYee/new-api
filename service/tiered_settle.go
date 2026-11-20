@@ -123,8 +123,16 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 		// its own price joins cc at twice its count; ccTokens keeps the real
 		// count that cc takes out of p, and an unpriced cc leaves p the extra.
 		cc12h = float64(usage.PromptTokensDetails.CacheWrite12hTokens())
-		cc -= cc12h
+		cc1h = float64(usage.PromptTokensDetails.CacheWrite1hTokens())
+		cc -= cc12h + cc1h
 		ccTokens := cc
+		if usedVars["cc1h"] {
+			p -= cc1h
+		} else {
+			ccTokens += cc1h
+			cc += cc1h * hosttypes.OpenAICacheCreation1hMultiplier
+			cc1h = 0
+		}
 		if usedVars["cc12h"] {
 			p -= cc12h
 		} else {
@@ -137,9 +145,6 @@ func BuildTieredTokenParams(usage *dto.Usage, isClaudeUsageSemantic bool, usedVa
 		} else {
 			p += cc - ccTokens
 			cc = 0
-		}
-		if usedVars["cc1h"] {
-			p -= cc1h
 		}
 		if usedVars["img"] {
 			p -= img
