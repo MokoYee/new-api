@@ -59,6 +59,7 @@ type SeedanceFilters = {
   model?: string
   group?: string
   token?: string
+  requestId?: string
   username?: string
   taskId?: string
   upstreamTaskId?: string
@@ -94,6 +95,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
     model: searchParams.model || undefined,
     group: searchParams.group || undefined,
     token: searchParams.token || undefined,
+    requestId: searchParams.requestId || undefined,
     username: searchParams.username || undefined,
     taskId: searchParams.filter || undefined,
     upstreamTaskId: searchParams.upstreamTaskId || undefined,
@@ -136,6 +138,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
       model: filters.model,
       group: filters.group,
       token: filters.token,
+      requestId: filters.requestId,
       username: showUserFields ? filters.username : undefined,
       filter: filters.taskId,
       upstreamTaskId: showAdminFields
@@ -276,27 +279,19 @@ export function SeedanceLogsFilterBar<TData>(props: {
         />
       </LogsFilterField>
       <LogsFilterField>
-        {showUserFields ? (
-          <LogUsernameFilterCombobox
-            dataScope={dataScope === 'managed' ? 'managed' : 'all'}
-            value={filters.username || ''}
-            onValueChange={(value) => change('username', value)}
-          />
-        ) : (
-          <LogsFilterInput
-            placeholder={t('Group')}
-            type={inputType}
-            value={filters.group || ''}
-            onChange={(event) => change('group', event.target.value)}
-            onKeyDown={onKeyDown}
-          />
-        )}
-      </LogsFilterField>
-      <LogsFilterField>
         <LogsFilterInput
           placeholder={t('Filter by task ID')}
           value={filters.taskId || ''}
           onChange={(event) => change('taskId', event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+      </LogsFilterField>
+      <LogsFilterField>
+        <LogsFilterInput
+          placeholder={t('Group')}
+          type={inputType}
+          value={filters.group || ''}
+          onChange={(event) => change('group', event.target.value)}
           onKeyDown={onKeyDown}
         />
       </LogsFilterField>
@@ -314,13 +309,30 @@ export function SeedanceLogsFilterBar<TData>(props: {
           onKeyDown={onKeyDown}
         />
       </LogsFilterField>
+      <LogsFilterField>
+        <LogsFilterInput
+          aria-label={t('Request ID')}
+          placeholder={t('Request ID')}
+          value={filters.requestId || ''}
+          onChange={(event) => change('requestId', event.target.value)}
+          onKeyDown={onKeyDown}
+        />
+      </LogsFilterField>
       {showUserFields && (
         <LogsFilterField>
+          <LogUsernameFilterCombobox
+            dataScope={dataScope === 'managed' ? 'managed' : 'all'}
+            value={filters.username || ''}
+            onValueChange={(value) => change('username', value)}
+          />
+        </LogsFilterField>
+      )}
+      {showAdminFields && (
+        <LogsFilterField>
           <LogsFilterInput
-            placeholder={t('Group')}
-            type={inputType}
-            value={filters.group || ''}
-            onChange={(event) => change('group', event.target.value)}
+            placeholder={t('Channel ID')}
+            value={filters.channel || ''}
+            onChange={(event) => change('channel', event.target.value)}
             onKeyDown={onKeyDown}
           />
         </LogsFilterField>
@@ -336,16 +348,6 @@ export function SeedanceLogsFilterBar<TData>(props: {
           />
         </LogsFilterField>
       )}
-      {showAdminFields && (
-        <LogsFilterField>
-          <LogsFilterInput
-            placeholder={t('Channel ID')}
-            value={filters.channel || ''}
-            onChange={(event) => change('channel', event.target.value)}
-            onKeyDown={onKeyDown}
-          />
-        </LogsFilterField>
-      )}
       {videoTypeFilter}
     </>
   )
@@ -356,6 +358,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
     filters.status,
     filters.type,
     filters.token,
+    filters.requestId,
     showUserFields ? filters.username : undefined,
     showAdminFields ? filters.channel : undefined,
     showAdminFields ? filters.upstreamTaskId : undefined,
@@ -397,16 +400,18 @@ export function SeedanceLogsFilterBar<TData>(props: {
       advancedFilterCount={
         [
           filters.token,
+          filters.requestId,
           filters.type,
-          showUserFields ? filters.group : undefined,
+          showUserFields ? filters.username : undefined,
           showAdminFields ? filters.channel : undefined,
           showAdminFields ? filters.upstreamTaskId : undefined,
         ].filter(Boolean).length
       }
       hasAdvancedActiveFilters={Boolean(
         filters.token ||
+        filters.requestId ||
         filters.type ||
-        (showUserFields && filters.group) ||
+        (showUserFields && filters.username) ||
         (showAdminFields && (filters.channel || filters.upstreamTaskId))
       )}
       hasActiveFilters={activeFilters > 0}

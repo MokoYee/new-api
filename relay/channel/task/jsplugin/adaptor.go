@@ -335,7 +335,7 @@ func (a *TaskAdaptor) AdjustBillingOnComplete(task *model.Task, result *relaycom
 	if !a.hasHook(context.Background(), "extractUsageOnComplete") {
 		return 0
 	}
-	value, err := a.plugin.Engine.Call(context.Background(), "extractUsageOnComplete", jsonValue(task), jsonValue(result))
+	value, err := a.plugin.Engine.Call(context.Background(), "extractUsageOnComplete", jsonValue(task), taskInfoHookValue(result))
 	if err != nil {
 		return 0
 	}
@@ -1134,7 +1134,7 @@ func (a *TaskAdaptor) ParseBatchResult(tasks []*model.Task, resp *http.Response,
 					break
 				}
 			}
-			facts, hookErr := a.plugin.Engine.Call(context.Background(), "extractUsageOnComplete", itemCtx, jsonValue(&info), usageBody)
+			facts, hookErr := a.plugin.Engine.Call(context.Background(), "extractUsageOnComplete", itemCtx, taskInfoHookValue(&info), usageBody)
 			if hookErr == nil {
 				upstreamModel, _ := itemCtx["upstreamModel"].(string)
 				originModel, _ := itemCtx["model"].(string)
@@ -1201,7 +1201,7 @@ func (a *TaskAdaptor) ParseTaskResult(task *model.Task, resp *http.Response, bod
 	// The raw polling response only exists at this boundary. Capture upstream
 	// units here so the host settlement path can consume them from TaskInfo.
 	if a.hasHook(context.Background(), "extractUsageOnComplete") {
-		facts, hookErr := a.plugin.Engine.Call(context.Background(), "extractUsageOnComplete", ctx, jsonValue(result), input)
+		facts, hookErr := a.plugin.Engine.Call(context.Background(), "extractUsageOnComplete", ctx, taskInfoHookValue(result), input)
 		if hookErr == nil {
 			upstreamModel, _ := ctx["upstreamModel"].(string)
 			originModel, _ := ctx["model"].(string)
@@ -2225,6 +2225,20 @@ func jsonValue(value any) any {
 		return value
 	}
 	return normalized
+}
+
+// taskInfoHookValue 把本轮轮询返回的私有状态显式传给结算钩子。
+// PluginState 使用 json:"-" 保证不会落入公共任务响应，因此不能直接依赖 jsonValue(result) 传递。
+func taskInfoHookValue(info *relaycommon.TaskInfo) any {
+	value, ok := jsonValue(info).(map[string]any)
+	if !ok || info == nil || len(info.PluginState) == 0 {
+		return value
+	}
+	var state any
+	if err := common.Unmarshal(info.PluginState, &state); err == nil {
+		value["plugin_state"] = state
+	}
+	return value
 }
 
 // isPlainJSONValue reports whether hooks can take value as is: it reaches

@@ -207,7 +207,7 @@ function SeedanceLogsCard<TData>({
     <div className='space-y-2.5'>
       <div className='flex min-w-0 items-start justify-between gap-3'>
         <CompactCell cell={cells.get('model')} className='flex-1' />
-        <CompactCell cell={cells.get('status')} className='shrink-0' />
+        <CompactCell cell={cells.get('details')} className='shrink-0' />
       </div>
       <div className='grid grid-cols-2 gap-1.5'>
         {cells.has('channel_id') && (
@@ -426,7 +426,9 @@ export function UsageLogsMobileList<TData>({
             {logCategory === 'task' && <TaskLogsCard cells={cells} />}
             {logCategory === 'drawing' && <DrawingLogsCard cells={cells} />}
             {logCategory === 'material' && <MaterialLogsCard cells={cells} />}
-            {(logCategory === 'video' || logCategory === 'seedance') && <SeedanceLogsCard cells={cells} />}
+            {(logCategory === 'video' || logCategory === 'seedance') && (
+              <SeedanceLogsCard cells={cells} />
+            )}
           </div>
         )
       })}

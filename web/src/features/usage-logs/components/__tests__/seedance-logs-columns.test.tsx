@@ -53,7 +53,7 @@ const { createRoot } = await import('react-dom/client')
 const { I18nextProvider, initReactI18next } = await import('react-i18next')
 const { flexRender, getCoreRowModel, useReactTable } =
   await import('@tanstack/react-table')
-const { useSeedanceLogsColumns } =
+const { getSeedanceDetailsPreview, useSeedanceLogsColumns } =
   await import('../columns/seedance-logs-columns')
 const { SeedanceLogsStats } = await import('../seedance-logs-stats')
 const { UsageLogsProvider, useUsageLogsContext } =
@@ -220,7 +220,9 @@ test('builds task-level billing columns without a separate upstream task ID colu
   assert.equal(columnIds[0], 'username')
   assert.equal(columnIds[1], 'channel_id')
   assert.equal(columnIds[2], 'submit_time')
-  assert.equal(columnIds[3], 'token_name')
+  assert.equal(columnIds[3], 'duration')
+  assert.equal(columnIds[4], 'token_name')
+  assert.equal(columnIds.at(-1), 'details')
   assert.equal(columnIds.includes('upstream_task_id'), false)
   const upstreamTaskBadge = container.querySelector(
     '[title="Click to copy: upstream-task"]'
@@ -266,7 +268,38 @@ test('builds task-level billing columns without a separate upstream task ID colu
   container.remove()
 })
 
-test('exposes billing price, cost, discount, and tokens as hideable Seedance columns', async () => {
+test('uses result, failure, or status text for the shared details column', () => {
+  assert.deepEqual(
+    getSeedanceDetailsPreview(
+      { status: 'SUCCESS', result_url: 'https://example.com/video.mp4' },
+      'Success',
+      'Click to preview video'
+    ),
+    { text: 'Click to preview video', kind: 'result' }
+  )
+  assert.deepEqual(
+    getSeedanceDetailsPreview(
+      {
+        status: 'FAILURE',
+        result_url: '  ',
+        fail_reason: 'asset processing failed',
+      },
+      'Failed',
+      'Click to preview video'
+    ),
+    { text: 'asset processing failed', kind: 'failure' }
+  )
+  assert.deepEqual(
+    getSeedanceDetailsPreview(
+      { status: 'IN_PROGRESS', result_url: undefined, fail_reason: undefined },
+      'In Progress',
+      'Click to preview video'
+    ),
+    { text: 'In Progress', kind: 'status' }
+  )
+})
+
+test('exposes final cost and discount as hideable Seedance columns', async () => {
   let hideableColumnIds: string[] = []
   const taskLog: SeedanceTaskLog = {
     id: 2,
@@ -317,8 +350,8 @@ test('exposes billing price, cost, discount, and tokens as hideable Seedance col
 
   assert.equal(hideableColumnIds.includes('cost'), true)
   assert.equal(hideableColumnIds.includes('discount'), true)
-  assert.equal(hideableColumnIds.includes('model_price'), true)
-  assert.equal(hideableColumnIds.includes('tokens'), true)
+  assert.equal(hideableColumnIds.includes('model_price'), false)
+  assert.equal(hideableColumnIds.includes('tokens'), false)
   await act(async () => root.unmount())
   container.remove()
 })

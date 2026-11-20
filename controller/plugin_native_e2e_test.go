@@ -318,7 +318,11 @@ func TestMiniMaxSharedNativeProtocol(t *testing.T) {
 			decoded, decodeErr := plugin.Engine.CallPath(c.Request.Context(), "protocols", []string{"minimax_video", "decodeRequest"}, protocolCtx.JSValue())
 			require.NoError(t, decodeErr)
 			request := decoded.(map[string]any)["requestBody"].(map[string]any)
-			metadata, marshalErr := common.Marshal(request["metadata"])
+			originalBody := request["vendorBody"]
+			if originalBody == nil {
+				originalBody = request["metadata"]
+			}
+			metadata, marshalErr := common.Marshal(originalBody)
 			require.NoError(t, marshalErr)
 			assert.JSONEq(t, payload, string(metadata))
 
@@ -356,7 +360,11 @@ func TestMiniMaxSharedNativeProtocol(t *testing.T) {
 			assert.Equal(t, "succeeded", response.Task.Status)
 			assert.Equal(t, 5, response.Task.Usage.Seconds)
 			assert.Equal(t, "private, no-store", recorder.Header().Get("Cache-Control"))
-			assert.Equal(t, "https://video-product.cdn.minimax.io/video.mp4", response.Task.Content.URL)
+			if key == "aihub" {
+				assert.Contains(t, response.Task.Content.URL, system_setting.TaskPublicAddress+"/v1/tasks/"+task.TaskID+"/artifacts/video/content")
+			} else {
+				assert.Equal(t, "https://video-product.cdn.minimax.io/video.mp4", response.Task.Content.URL)
+			}
 			assert.NotContains(t, recorder.Body.String(), "private-1")
 			// 同一地址只能查询当前用户的 MiniMax H3 任务。
 			require.NoError(t, database.Model(task).Update("user_id", 8).Error)

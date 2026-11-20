@@ -1681,6 +1681,18 @@ func UpdateUnifiedVideoAsset(c *gin.Context, req dto.VolcArkUpdateAssetRequest) 
 	if err := validateUnifiedVideoMaterialName(name); err != nil {
 		return nil, invalidUnifiedVideoMaterialRequest(err)
 	}
+	// 修复租约期间只允许后台修复流程推进候选绑定。先读取本地状态，避免
+	// 严格详情查询进入上游并把旧素材误判为更新失败。
+	if publicAssetID, idErr := normalizeUnifiedVideoMaterialID(req.ID, "Id"); idErr == nil {
+		asset, found, lookupErr := model.GetVideoAssetByTokenAndPublicID(c.GetInt("token_id"), publicAssetID)
+		if lookupErr != nil {
+			return nil, unifiedVideoMaterialStorageError("asset_get_failed", "The asset could not be queried. Please try again later.", lookupErr)
+		}
+		projectName, projectErr := normalizeUnifiedVideoMaterialProjectName(req.ProjectName)
+		if projectErr == nil && found && asset.ProjectName == projectName && asset.Status == model.VideoAssetStatusRepairing {
+			return nil, newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset is being restored and cannot be updated at this time.", http.StatusTooManyRequests, nil)
+		}
+	}
 	record, assetErr := getUnifiedVideoAsset(c, req.ID, req.ProjectName, true, false)
 	if assetErr != nil && assetErr.Code == "asset_channel_binding_unavailable" {
 		// 停用渠道且没有替代渠道时，仍允许沿用本地快照管理历史素材名称。

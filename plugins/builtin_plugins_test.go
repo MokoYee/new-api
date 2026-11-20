@@ -13,7 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var expectedKeys = []string{"aihub", "alibaba", "doubao", "google", "hailuo", "jimeng", "kling", "seed-audio", "sora", "sunoapi", "vertex-ai", "vidu"}
+var expectedKeys = []string{"aihub", "alibaba", "doubao", "google", "hailuo", "jimeng", "kling", "seed-audio", "sora", "sunoapi", "vertex-ai", "vidu", "xai"}
 
 // The built-in request processing plugins and the stage hooks each exports.
 var requestPluginHooks = map[string][]string{
@@ -47,15 +47,16 @@ func TestBuiltInVendorPluginsDeclareNativeRoutesAndLegacyChannelTypes(t *testing
 		{"POST", "/kling/v1/videos/image2video", "kling", jsplugin.RouteTypeSubmit, "image_to_video", "taskCreated", true, false},
 		{"GET", "/kling/v1/videos/text2video/:task_id", "kling", jsplugin.RouteTypeQuery, "", "taskStatus", true, false},
 		{"GET", "/kling/v1/videos/image2video/:task_id", "kling", jsplugin.RouteTypeQuery, "", "taskStatus", true, false},
-		{"POST", "/jimeng/", "jimeng", jsplugin.RouteTypeDynamic, "", "renderTask", false, true},
+		{"POST", "/jimeng/api/common/v3/submit_task_v2", "jimeng", jsplugin.RouteTypeSubmit, "", "taskSubmitted", true, false},
+		{"POST", "/jimeng/api/common/v3/get_result_v2", "jimeng", jsplugin.RouteTypeDynamic, "", "taskResult", true, false},
 		{"POST", "/suno/submit/:action", "sunoapi", jsplugin.RouteTypeSubmit, "", "renderSubmit", false, true},
 		{"POST", "/suno/fetch", "sunoapi", jsplugin.RouteTypeDynamic, "", "renderTasks", false, true},
 		{"GET", "/suno/fetch/:task_id", "sunoapi", jsplugin.RouteTypeQuery, "", "renderTask", false, true},
 		{"POST", "/doubao/api/v3/contents/generations/tasks", "doubao", jsplugin.RouteTypeSubmit, "", "taskCreated", true, false},
 		{"GET", "/doubao/api/v3/contents/generations/tasks/:task_id", "doubao", jsplugin.RouteTypeQuery, "", "taskStatus", true, false},
-		{"POST", "/seed-audio/api/v3/tts/create", "seed-audio", jsplugin.RouteTypeSubmit, "", "taskCreated", true, false},
-		{"POST", "/minimax/v2/video_generation", "hailuo", jsplugin.RouteTypeSubmit, "", "taskCreated", true, false},
-		{"GET", "/minimax/v2/query/video_generation/:task_id", "hailuo", jsplugin.RouteTypeQuery, "", "taskStatus", true, false},
+		{"POST", "/seed-audio/api/v3/tts/create", "seed-audio", jsplugin.RouteTypeSubmit, "", "taskCreated", false, true},
+		{"POST", "/minimax/v2/video_generation", "hailuo", jsplugin.RouteTypeSubmit, "", "taskCreated", false, false},
+		{"GET", "/minimax/v2/query/video_generation/:task_id", "hailuo", jsplugin.RouteTypeQuery, "", "taskStatus", false, false},
 	}
 	for _, expected := range routes {
 		t.Run(expected.method+" "+expected.path, func(t *testing.T) {

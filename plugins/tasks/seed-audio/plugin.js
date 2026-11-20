@@ -12,7 +12,15 @@ export const meta = {
   fetchMode: "per_task",
   usageSchema: { seconds: { type: "number", unit: "second", description: { en: "Audio generation unit price", zh: "音频生成单价" } } },
   routes: [
-    { method: "POST", path: "/seed-audio/api/v3/tts/create", type: "submit", models: ["seed-audio-1.0"], decode: "decodeRequest", render: "taskCreated" },
+    {
+      method: "POST",
+      path: "/seed-audio/api/v3/tts/create",
+      type: "submit",
+      models: ["seed-audio-1.0"],
+      decode: "decodeRequest",
+      render: "taskCreated",
+      retainResult: false,
+    },
   ],
 };
 

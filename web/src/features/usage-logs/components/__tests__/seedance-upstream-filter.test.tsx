@@ -219,6 +219,22 @@ it('restores an upstream filter from the URL and applies edits with Enter', asyn
   )
 })
 
+it('submits the request ID filter for video logs', async () => {
+  const user = userEvent.setup()
+  const router = await renderFilter('/usage-logs/video')
+  await user.click(screen.getByRole('button', { name: /^Expand/ }))
+  const input = screen.getByRole('textbox', { name: 'Request ID' })
+
+  await user.type(input, 'request-video-1')
+  await user.click(screen.getByRole('button', { name: 'Search' }))
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({
+      page: 1,
+      requestId: 'request-video-1',
+    })
+  )
+})
+
 it.each([1, ROLE.AGENT])(
   'hides and drops an injected upstream filter for role %s',
   async (role) => {

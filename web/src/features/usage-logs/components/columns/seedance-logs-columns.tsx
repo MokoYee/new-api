@@ -24,19 +24,12 @@ import { useTranslation } from 'react-i18next'
 /* eslint-disable react-refresh/only-export-components */
 
 import { StatusBadge } from '@/components/status-badge'
-import { parseTiersFromExpr } from '@/features/pricing/lib/billing-expr'
-import {
-  tryParsePerSecondVideoPricingConfig,
-  tryParseVideoPricingConfig,
-} from '@/features/pricing/lib/tier-expr'
-import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { formatLogQuota } from '@/lib/format'
 
-import { TASK_STATUS } from '../../constants'
-import { formatDuration, resolveMatchedTier } from '../../lib/format'
+import { formatDuration } from '../../lib/format'
 import { taskStatusMapper } from '../../lib/mappers'
 import type { SeedanceTaskLog } from '../../types'
-import { FailReasonDialog } from '../dialogs/fail-reason-dialog'
+import { VideoTaskDetailsDialog } from '../dialogs/video-task-details-dialog'
 import { ModelBadge } from '../model-badge'
 import { useUsageLogsContext } from '../usage-logs-provider'
 import { createChannelColumn } from './column-helpers'
@@ -63,98 +56,34 @@ function formatCompactDuration(durationSec: number): string {
   return `${hours}h${String(minutes).padStart(2, '0')}m${String(seconds).padStart(2, '0')}s`
 }
 
-function billingPrice(log: SeedanceTaskLog): string {
-  if ((log.model_price ?? 0) > 0) {
-    return formatBillingCurrencyFromUSD(log.model_price ?? 0, {
-      digitsLarge: 4,
-      digitsSmall: 6,
-    })
-  }
-  if (!log.expr_b64 || !log.matched_tier) return '-'
-  try {
-    const expr = new TextDecoder().decode(
-      Uint8Array.from(atob(log.expr_b64), (char) => char.charCodeAt(0))
-    )
-    const videoConfig = tryParseVideoPricingConfig(expr)
-    if (videoConfig) {
-      const row =
-        videoConfig.rows.find((item) => item.resolution === log.resolution) ??
-        videoConfig.rows.find((item) => item.resolution === null)
-      if (row) {
-        const price = log.input_has_video
-          ? row.withVideoUnitCost
-          : row.withoutVideoUnitCost
-        return formatBillingCurrencyFromUSD(price, {
-          digitsLarge: 4,
-          digitsSmall: 6,
-        })
-      }
-    }
-    const perSecondConfig = tryParsePerSecondVideoPricingConfig(expr)
-    if (perSecondConfig) {
-      const row = perSecondConfig.rows.find(
-        (item) => item.resolution === log.resolution
-      )
-      if (row) {
-        return `${formatBillingCurrencyFromUSD(row.pricePerSecond, { digitsLarge: 4, digitsSmall: 6 })}/s`
-      }
-    }
-    const tier = resolveMatchedTier(parseTiersFromExpr(expr), log.matched_tier)
-    if (!tier) return '-'
-    const prices = [tier.inputPrice, tier.outputPrice]
-      .map((value) => Number(value))
-      .filter((value) => value > 0)
-      .map((value) =>
-        formatBillingCurrencyFromUSD(value, { digitsLarge: 4, digitsSmall: 6 })
-      )
-    return prices.length > 0 ? prices.join(' / ') : '-'
-  } catch {
-    return '-'
-  }
-}
-
 function CostCell({ log }: { log: SeedanceTaskLog }) {
-  const { t } = useTranslation()
-  const pre = formatLogQuota(log.pre_consumed_quota)
   if (log.actual_quota == null) {
-    return (
-      <span className='text-muted-foreground'>
-        {t('Reserved')}: {pre}
-      </span>
-    )
-  }
-  const actual = formatLogQuota(log.actual_quota)
-  const delta = log.quota_delta || 0
-  const showActualCharge =
-    log.status !== TASK_STATUS.FAILURE || log.actual_quota !== 0
-  let deltaLabel = t('Settlement Difference')
-  let deltaClass = 'text-muted-foreground'
-  let deltaSign = ''
-  if (delta > 0) {
-    deltaLabel = t('Settlement Surcharge')
-    deltaClass = 'text-amber-600 dark:text-amber-400'
-    deltaSign = '+'
-  } else if (delta < 0) {
-    deltaLabel = t('Settlement Refund')
-    deltaClass = 'text-emerald-600 dark:text-emerald-400'
-    deltaSign = '-'
+    return <span className='text-muted-foreground'>-</span>
   }
   return (
-    <div className='flex min-w-[150px] flex-col gap-0.5 text-xs leading-tight'>
-      <span className='text-muted-foreground'>
-        {t('Reserved')}: {pre}
-      </span>
-      <span className={`text-[11px] ${deltaClass}`}>
-        {deltaLabel}: {deltaSign}
-        {formatLogQuota(Math.abs(delta))}
-      </span>
-      {showActualCharge ? (
-        <span className='text-foreground text-sm font-semibold'>
-          {t('Actual Charge')}: {actual}
-        </span>
-      ) : null}
-    </div>
+    <span className='font-mono text-sm font-semibold'>
+      {formatLogQuota(log.actual_quota)}
+    </span>
   )
+}
+
+export type SeedanceDetailsPreview = {
+  text: string
+  kind: 'result' | 'failure' | 'status'
+}
+
+export function getSeedanceDetailsPreview(
+  log: Pick<SeedanceTaskLog, 'result_url' | 'fail_reason' | 'status'>,
+  statusLabel: string,
+  resultLabel: string
+): SeedanceDetailsPreview {
+  if (log.fail_reason?.trim()) {
+    return { text: log.fail_reason.trim(), kind: 'failure' }
+  }
+  if (log.status === 'SUCCESS' && log.result_url?.trim()) {
+    return { text: resultLabel, kind: 'result' }
+  }
+  return { text: statusLabel, kind: 'status' }
 }
 
 export function useSeedanceLogsColumns(
@@ -182,27 +111,50 @@ export function useSeedanceLogsColumns(
     })
   }
 
-  columns.push({
-    accessorKey: 'submit_time',
-    header: t('Submit Time'),
-    cell: ({ row }) => {
-      const log = row.original
-      return (
-        <div className='flex min-w-[170px] flex-col gap-0.5 font-mono text-xs tabular-nums'>
-          <span className='truncate'>
-            {formatSeedanceTime(log.submit_time)}
-          </span>
-          <span className='text-muted-foreground/70 truncate'>
-            {log.finish_time
-              ? `→ ${formatSeedanceTime(log.finish_time)}`
-              : '→ -'}
-          </span>
-        </div>
-      )
+  columns.push(
+    {
+      accessorKey: 'submit_time',
+      header: t('Submit Time'),
+      cell: ({ row }) => {
+        const log = row.original
+        return (
+          <div className='flex min-w-[170px] flex-col gap-0.5 font-mono text-xs tabular-nums'>
+            <span className='truncate'>
+              {formatSeedanceTime(log.submit_time)}
+            </span>
+            <span className='text-muted-foreground/70 truncate'>
+              {log.finish_time
+                ? `→ ${formatSeedanceTime(log.finish_time)}`
+                : '→ -'}
+            </span>
+          </div>
+        )
+      },
+      size: 185,
+      maxSize: 210,
     },
-    size: 185,
-    maxSize: 210,
-  })
+    {
+      id: 'duration',
+      header: t('Execution Time'),
+      cell: ({ row }) => {
+        const duration = formatDuration(
+          row.original.submit_time,
+          row.original.finish_time,
+          'seconds'
+        )
+        if (!duration) {
+          return <span className='text-muted-foreground/60'>-</span>
+        }
+        return (
+          <span className='font-mono text-xs tabular-nums'>
+            {formatCompactDuration(duration.durationSec)}
+          </span>
+        )
+      },
+      size: 100,
+      maxSize: 120,
+    }
+  )
 
   if (showUserFields && !showAdminFields) {
     columns.push({
@@ -278,57 +230,6 @@ export function useSeedanceLogsColumns(
       maxSize: 380,
     },
     {
-      accessorKey: 'status',
-      header: t('Status'),
-      cell: function StatusCell({ row }) {
-        const log = row.original
-        const [dialogOpen, setDialogOpen] = useState(false)
-        const statusBadge = (
-          <StatusBadge
-            label={t(
-              taskStatusMapper.getLabel(log.status, log.status || 'Submitting')
-            )}
-            variant={taskStatusMapper.getVariant(log.status)}
-            size='sm'
-            copyable={false}
-          />
-        )
-
-        if (log.status !== TASK_STATUS.FAILURE || !log.fail_reason) {
-          return statusBadge
-        }
-
-        return (
-          <>
-            <div className='flex max-w-[160px] flex-col items-start gap-1'>
-              <button
-                type='button'
-                onClick={() => setDialogOpen(true)}
-                title={t('Click to view full error message')}
-              >
-                {statusBadge}
-              </button>
-              <button
-                type='button'
-                className='max-w-full truncate text-left text-xs text-red-600 underline underline-offset-2 dark:text-red-400'
-                onClick={() => setDialogOpen(true)}
-                title={t('Click to view full error message')}
-              >
-                {log.fail_reason}
-              </button>
-            </div>
-            <FailReasonDialog
-              failReason={log.fail_reason}
-              open={dialogOpen}
-              onOpenChange={setDialogOpen}
-            />
-          </>
-        )
-      },
-      size: 150,
-      maxSize: 180,
-    },
-    {
       accessorKey: 'model',
       header: t('Model'),
       cell: ({ row }) => (
@@ -392,12 +293,6 @@ export function useSeedanceLogsColumns(
       ),
     },
     {
-      id: 'model_price',
-      header: t('Model Price'),
-      accessorFn: (row) => row.model_price,
-      cell: ({ row }) => billingPrice(row.original),
-    },
-    {
       id: 'cost',
       header: t('Cost'),
       accessorFn: (row) => row.actual_quota,
@@ -416,70 +311,51 @@ export function useSeedanceLogsColumns(
       maxSize: 85,
     },
     {
-      id: 'tokens',
-      header: t('Token Count / Usage'),
-      accessorFn: (row) => row.total_tokens,
-      cell: ({ row }) => {
+      id: 'details',
+      header: t('Details'),
+      cell: function DetailsCell({ row }) {
         const log = row.original
-        if (log.type === 'seedance' || log.total_tokens > 0) {
-          return (
-            <span className='font-mono tabular-nums'>
-              {log.total_tokens > 0 ? log.total_tokens.toString() : '-'}
-            </span>
-          )
-        }
-        const parts: string[] = []
-        if (log.usage_total_seconds != null) {
-          parts.push(`${t('Total')} ${log.usage_total_seconds}s`)
-        }
-        if (log.usage_input_seconds != null && log.usage_input_seconds > 0) {
-          parts.push(`${t('Input')} ${log.usage_input_seconds}s`)
-        }
-        if (log.usage_output_seconds != null) {
-          parts.push(`${t('Output')} ${log.usage_output_seconds}s`)
-        }
-        if (log.usage_input_images != null && log.usage_input_images > 0) {
-          parts.push(`${log.usage_input_images} ${t('Images')}`)
-        }
-        if (
-          log.usage_input_audio_seconds != null &&
-          log.usage_input_audio_seconds > 0
-        ) {
-          parts.push(`${t('Audio')} ${log.usage_input_audio_seconds}s`)
-        }
-        return parts.length > 0 ? (
-          <div className='flex flex-col items-start gap-0.5 text-xs tabular-nums'>
-            {parts.map((part) => (
-              <span key={part}>{part}</span>
-            ))}
-          </div>
-        ) : (
-          <span className='text-muted-foreground/60'>-</span>
+        const [dialogOpen, setDialogOpen] = useState(false)
+
+        const statusLabel = t(
+          taskStatusMapper.getLabel(log.status, log.status || 'Submitting')
         )
-      },
-      size: 170,
-      maxSize: 260,
-    },
-    {
-      id: 'duration',
-      header: t('Execution Time'),
-      cell: ({ row }) => {
-        const duration = formatDuration(
-          row.original.submit_time,
-          row.original.finish_time,
-          'seconds'
+        const preview = getSeedanceDetailsPreview(
+          log,
+          statusLabel,
+          t('Click to preview video')
         )
-        if (!duration) {
-          return <span className='text-muted-foreground/60'>-</span>
+        let previewClass = 'text-muted-foreground'
+        if (preview.kind === 'failure') {
+          previewClass = 'text-red-600 dark:text-red-400'
+        } else if (preview.kind === 'result') {
+          previewClass = 'text-foreground'
         }
+
         return (
-          <span className='font-mono text-xs tabular-nums'>
-            {formatCompactDuration(duration.durationSec)}
-          </span>
+          <>
+            <button
+              type='button'
+              className='group flex max-w-[200px] items-center gap-1 text-left text-xs'
+              onClick={() => setDialogOpen(true)}
+              title={t('Click to view full details')}
+            >
+              <span
+                className={`truncate leading-snug group-hover:underline ${previewClass}`}
+              >
+                {preview.text}
+              </span>
+            </button>
+            <VideoTaskDetailsDialog
+              log={log}
+              open={dialogOpen}
+              onOpenChange={setDialogOpen}
+            />
+          </>
         )
       },
-      size: 100,
-      maxSize: 120,
+      size: 200,
+      maxSize: 220,
     }
   )
   return columns

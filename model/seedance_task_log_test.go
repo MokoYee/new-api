@@ -143,6 +143,28 @@ func TestSeedanceTaskQueryFiltersVideoType(t *testing.T) {
 	}
 }
 
+func TestSeedanceTaskQueryFiltersRequestID(t *testing.T) {
+	originalDB := DB
+	db, err := gorm.Open(sqlite.Open("file:video-task-request-filter?mode=memory&cache=shared"), &gorm.Config{})
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&Task{}, &Token{}, &User{}, &SeedanceTaskLog{}))
+	DB = db
+	t.Cleanup(func() { DB = originalDB })
+
+	for _, task := range []*Task{
+		{ID: 11, TaskID: "request-filter-match", RequestId: "request-match", Platform: constant.TaskPlatform("10025"), Properties: Properties{OriginModelName: "doubao-seedance-2-0"}, Status: TaskStatusSuccess, SubmitTime: 100},
+		{ID: 12, TaskID: "request-filter-other", RequestId: "request-other", Platform: constant.TaskPlatform("10025"), Properties: Properties{OriginModelName: "doubao-seedance-2-0"}, Status: TaskStatusSuccess, SubmitTime: 90},
+	} {
+		require.NoError(t, db.Create(task).Error)
+		require.NoError(t, UpsertSeedanceTaskLog(task))
+	}
+
+	items, err := GetSeedanceTaskLogs(0, 20, SeedanceTaskQueryParams{RequestID: "request-match"})
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "request-filter-match", items[0].TaskID)
+}
+
 func intPointer(value int) *int {
 	return &value
 }

@@ -568,6 +568,7 @@ export interface SeedanceTaskLog {
   submit_time: number
   finish_time?: number
   task_id: string
+  request_id?: string
   status: string
   model: string
   resolution?: string
@@ -623,6 +624,7 @@ export interface GetSeedanceTaskLogsParams {
   token_name?: string
   username?: string
   task_id?: string
+  request_id?: string
   upstream_task_id?: string
   status?: TaskLogStatusFilter
   start_timestamp?: number

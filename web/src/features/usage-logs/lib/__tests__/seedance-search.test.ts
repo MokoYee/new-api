@@ -96,4 +96,25 @@ describe('Seedance log search', () => {
       )
     }
   )
+
+  test('sends the request ID filter for video logs', async () => {
+    const get = vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { items: [], total: 0 } },
+    })
+
+    await fetchLogsByCategory({
+      logCategory: 'video',
+      dataScope: 'self',
+      page: 1,
+      pageSize: 20,
+      searchParams: { requestId: 'request-video-1' },
+      columnFilters: [],
+    })
+
+    const request = new URL(
+      String(get.mock.calls[0]?.[0]),
+      'https://gateway.test'
+    )
+    expect(request.searchParams.get('request_id')).toBe('request-video-1')
+  })
 })

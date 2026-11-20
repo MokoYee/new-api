@@ -26,11 +26,16 @@ import {
   splitBillingExprAndRequestRules,
   type ParsedTier,
 } from '@/features/pricing/lib/billing-expr'
-import { tryParseSeedreamPricingConfig } from '@/features/pricing/lib/tier-expr'
+import {
+  tryParsePerSecondVideoPricingConfig,
+  tryParseSeedreamPricingConfig,
+  tryParseVideoPricingConfig,
+} from '@/features/pricing/lib/tier-expr'
+import { formatBillingCurrencyFromUSD } from '@/lib/currency'
 import { translateServerText } from '@/lib/server-error-message'
 
 import type { UsageLog } from '../data/schema'
-import type { LogOtherData } from '../types'
+import type { LogOtherData, SeedanceTaskLog } from '../types'
 
 export { normalizeTierLabel }
 
@@ -409,6 +414,70 @@ export function resolveMatchedTier(
     return l1 === l2 && l1 !== ''
   })
   return found || null
+}
+
+/**
+ * Render the unit price stored in a Seedance task log. Older entries may only
+ * carry the billing expression and matched tier, so keep the expression
+ * fallback when the normalized model price is unavailable.
+ */
+export function formatSeedanceModelPrice(log: SeedanceTaskLog): string {
+  if ((log.model_price ?? 0) > 0) {
+    return formatBillingCurrencyFromUSD(log.model_price ?? 0, {
+      digitsLarge: 4,
+      digitsSmall: 6,
+    })
+  }
+
+  if (!log.expr_b64 || !log.matched_tier) return '-'
+  const expr = decodeBillingExprB64(log.expr_b64)
+  if (!expr) return '-'
+
+  try {
+    const videoConfig = tryParseVideoPricingConfig(expr)
+    if (videoConfig) {
+      const row =
+        videoConfig.rows.find((item) => item.resolution === log.resolution) ??
+        videoConfig.rows.find((item) => item.resolution === null)
+      if (row) {
+        const price = log.input_has_video
+          ? row.withVideoUnitCost
+          : row.withoutVideoUnitCost
+        return formatBillingCurrencyFromUSD(price, {
+          digitsLarge: 4,
+          digitsSmall: 6,
+        })
+      }
+    }
+
+    const perSecondConfig = tryParsePerSecondVideoPricingConfig(expr)
+    if (perSecondConfig) {
+      const row = perSecondConfig.rows.find(
+        (item) => item.resolution === log.resolution
+      )
+      if (row) {
+        return `${formatBillingCurrencyFromUSD(row.pricePerSecond, {
+          digitsLarge: 4,
+          digitsSmall: 6,
+        })}/s`
+      }
+    }
+
+    const tier = resolveMatchedTier(parseTiersFromExpr(expr), log.matched_tier)
+    if (!tier) return '-'
+    const prices = [tier.inputPrice, tier.outputPrice]
+      .map((value) => Number(value))
+      .filter((value) => value > 0)
+      .map((value) =>
+        formatBillingCurrencyFromUSD(value, {
+          digitsLarge: 4,
+          digitsSmall: 6,
+        })
+      )
+    return prices.length > 0 ? prices.join(' / ') : '-'
+  } catch {
+    return '-'
+  }
 }
 
 /**

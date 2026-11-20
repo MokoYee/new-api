@@ -323,6 +323,7 @@ export function buildSeedanceLogSearchKey(
     searchParams.token,
     searchParams.username,
     searchParams.filter,
+    searchParams.requestId,
     searchParams.upstreamTaskId,
     searchParams.channel,
     searchParams.status,
@@ -398,6 +399,9 @@ export async function fetchLogsByCategory(
       ...(searchParams.group ? { group: String(searchParams.group) } : {}),
       ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
       ...(searchParams.filter ? { task_id: String(searchParams.filter) } : {}),
+      ...(searchParams.requestId
+        ? { request_id: String(searchParams.requestId) }
+        : {}),
       ...(dataScope === 'all' && searchParams.upstreamTaskId
         ? { upstream_task_id: String(searchParams.upstreamTaskId) }
         : {}),

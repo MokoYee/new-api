@@ -326,14 +326,13 @@ func legacyBuiltinHostNamespace(key string) bool {
 	}
 }
 
+// MiniMax /v2 is handled by the host minimax_video protocol so channel
+// selection can choose between the hailuo and aihub adapters. It is therefore
+// intentionally absent from this legacy public-route exception list.
 var legacyBuiltinHostRoutes = map[string]map[string]struct{}{
 	"doubao": {
 		http.MethodPost + " /api/v3/contents/generations/tasks":         {},
 		http.MethodGet + " /api/v3/contents/generations/tasks/:task_id": {},
-	},
-	"hailuo": {
-		http.MethodPost + " /v2/video_generation":               {},
-		http.MethodGet + " /v2/query/video_generation/:task_id": {},
 	},
 	"kling": {
 		http.MethodPost + " /kling/v1/videos/text2video":          {},
@@ -472,6 +471,12 @@ func (d *pluginRouteDispatcher) dispatch(c *gin.Context) {
 		c.Next()
 		return
 	}
+	// 内置厂商路由可能与历史统一中转共用公共路径。进入插件内层 Gin
+	// 引擎前先判断模型或任务归属，避免一个厂商的路由在渠道分发前拒绝另一个厂商的请求。
+	if !pluginRouteCanHandleRequest(c, generation) {
+		c.Next()
+		return
+	}
 
 	previousTag, hadPreviousTag := c.Get(middleware.RouteTagKey)
 	c.Set(middleware.RouteTagKey, "relay")
@@ -501,6 +506,134 @@ func (d *pluginRouteDispatcher) dispatch(c *gin.Context) {
 		delete(c.Keys, middleware.RouteTagKey)
 	}
 	c.Next()
+}
+
+func pluginRouteCanHandleRequest(c *gin.Context, generation *jsplugin.RoutingGeneration) bool {
+	if c == nil || generation == nil || c.FullPath() == "" {
+		return true
+	}
+
+	bindings := generation.LookupDeclaredRoutes(c.Request.Method, c.FullPath())
+	if len(bindings) == 0 {
+		return true
+	}
+
+	publicBindings := make([]jsplugin.RouteBinding, 0, len(bindings))
+	for _, binding := range bindings {
+		if !binding.Pinned {
+			publicBindings = append(publicBindings, binding)
+		}
+	}
+	if len(publicBindings) == 0 {
+		return true
+	}
+
+	if publicBindings[0].Route.Type == jsplugin.RouteTypeQuery {
+		return pluginQueryRouteOwnsTask(c, publicBindings)
+	}
+
+	modelName, found := pluginRouteRequestModel(c)
+	if !found {
+		return true
+	}
+	for _, binding := range publicBindings {
+		if _, _, owned := model.ResolveTaskPluginModel(generation, modelName, binding.Plugin.Meta.Models); owned {
+			return true
+		}
+	}
+
+	// 未声明归属的模型回到历史统一中转。这样自定义渠道和其他插件的
+	// 模型不会被当前公共路径的内置插件提前拒绝。
+	return false
+}
+
+func pluginRouteRequestModel(c *gin.Context) (string, bool) {
+	if c.Request == nil || !strings.HasPrefix(strings.ToLower(c.GetHeader("Content-Type")), "application/json") {
+		return "", false
+	}
+	var body struct {
+		Model string `json:"model"`
+	}
+	if err := common.UnmarshalBodyReusable(c, &body); err != nil {
+		return "", false
+	}
+	modelName := strings.TrimSpace(body.Model)
+	return modelName, modelName != ""
+}
+
+func pluginQueryRouteOwnsTask(c *gin.Context, bindings []jsplugin.RouteBinding) bool {
+	if model.DB == nil {
+		return true
+	}
+	for _, binding := range bindings {
+		taskID := pluginRouteTaskID(c, binding.Route)
+		if taskID == "" {
+			continue
+		}
+		task, found, err := model.GetUniqueByOnlyTaskId(taskID)
+		if err != nil || !found || task == nil {
+			return true
+		}
+		if pluginOwnsTaskPlatform(binding.Plugin, task.Platform) {
+			return true
+		}
+	}
+	return false
+}
+
+// pluginRouteTaskID resolves a query route's task identifier from both the
+// inner plugin router and the outer Gin route. The inner router renames
+// wildcard parameters to positional sN names, while a host handoff route
+// keeps its own parameter name such as task_id. Using only one naming scheme
+// makes native queries fall through to the generic task response.
+func pluginRouteTaskID(c *gin.Context, route jsplugin.Route) string {
+	if c == nil {
+		return ""
+	}
+	if route.TaskIDInQuery() {
+		return strings.TrimSpace(c.Query(route.TaskIDParam))
+	}
+
+	if taskID := strings.TrimSpace(jsplugin.RouteParams(c.Params, route)[route.TaskIDParam]); taskID != "" {
+		return taskID
+	}
+
+	wildcardIndex := 0
+	for segmentIndex, segment := range strings.Split(strings.TrimPrefix(route.Path, "/"), "/") {
+		name, isParameter := strings.CutPrefix(segment, ":")
+		if !isParameter {
+			name, isParameter = strings.CutPrefix(segment, "*")
+		}
+		if !isParameter {
+			continue
+		}
+		if name == route.TaskIDParam {
+			if value, found := c.Params.Get("s" + fmt.Sprint(segmentIndex)); found {
+				return strings.TrimSpace(value)
+			}
+			if wildcardIndex < len(c.Params) {
+				return strings.TrimSpace(c.Params[wildcardIndex].Value)
+			}
+			return strings.TrimSpace(c.Param(route.TaskIDParam))
+		}
+		wildcardIndex++
+	}
+	return strings.TrimSpace(c.Param(route.TaskIDParam))
+}
+
+func pluginOwnsTaskPlatform(plugin *jsplugin.LoadedPlugin, platform constant.TaskPlatform) bool {
+	if plugin == nil {
+		return false
+	}
+	if string(platform) == plugin.Meta.Key {
+		return true
+	}
+	for _, channelType := range plugin.Meta.ChannelTypes {
+		if fmt.Sprint(channelType) == string(platform) {
+			return true
+		}
+	}
+	return false
 }
 
 // handOffNativeTaskQuery answers GET /v1/videos/:task_id in the task's own wire

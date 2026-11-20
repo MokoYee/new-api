@@ -68,11 +68,16 @@ const taskDefaultColumnVisibility: VisibilityState = {
   model: false,
   quota: false,
 }
+const videoDefaultColumnVisibility: VisibilityState = {
+  type: false,
+}
 
 function getDefaultColumnVisibility(logCategory: LogCategory): VisibilityState {
-  return logCategory === 'task'
-    ? taskDefaultColumnVisibility
-    : defaultColumnVisibility
+  if (logCategory === 'task') return taskDefaultColumnVisibility
+  if (logCategory === 'video' || logCategory === 'seedance') {
+    return videoDefaultColumnVisibility
+  }
+  return defaultColumnVisibility
 }
 
 function getColumnVisibilityStorageKey(
@@ -85,7 +90,12 @@ function getColumnVisibilityStorageKey(
   } else if (dataScope === 'self') {
     storageScope = 'user'
   }
-  const version = logCategory === 'task' ? ':v2' : ''
+  let version = ''
+  if (logCategory === 'task') {
+    version = ':v2'
+  } else if (logCategory === 'video' || logCategory === 'seedance') {
+    version = ':v3'
+  }
   return `usage-logs:${logCategory}:${storageScope}:column-visibility${version}`
 }
 

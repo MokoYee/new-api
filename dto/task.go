@@ -120,6 +120,7 @@ type SeedanceTaskLogDto struct {
 	SubmitTime             int64    `json:"submit_time"`
 	FinishTime             int64    `json:"finish_time,omitempty"`
 	TaskID                 string   `json:"task_id"`
+	RequestID              string   `json:"request_id,omitempty"`
 	Status                 string   `json:"status"`
 	Model                  string   `json:"model"`
 	Resolution             string   `json:"resolution,omitempty"`

@@ -545,7 +545,10 @@ func TestBuiltInPluginRoutesAreServedBesideHostRoutes(t *testing.T) {
 	outer.NoRoute((&pluginRouteDispatcher{registry: registry}).dispatch, controller.RelayNotFound)
 
 	require.Empty(t, registry.RoutingErrors())
-	require.Empty(t, registry.Generation().SkippedRoutes())
+	assert.ElementsMatch(t, []jsplugin.SkippedRoute{
+		{PluginKey: "hailuo", Route: jsplugin.Route{Method: http.MethodPost, Path: "/v2/video_generation", Type: jsplugin.RouteTypeSubmit, Models: []string{"MiniMax-H3"}, Decode: "createH3Task", Render: "taskCreated"}, Reason: "host_route"},
+		{PluginKey: "hailuo", Route: jsplugin.Route{Method: http.MethodGet, Path: "/v2/query/video_generation/:task_id", Type: jsplugin.RouteTypeQuery, Render: "h3TaskStatus", TaskIDParam: "task_id"}, Reason: "host_route"},
+	}, registry.Generation().SkippedRoutes())
 	for _, plugin := range builtIns {
 		_, active := registry.Get(plugin.Meta.Key)
 		assert.True(t, active, plugin.Meta.Key)
@@ -581,8 +584,6 @@ func TestBuiltInPluginRoutesAreServedBesideHostRoutes(t *testing.T) {
 		{http.MethodGet, "/hailuo/v1/query/video_generation?task_id=task_sample", "hailuo"},
 		{http.MethodGet, "/hailuo/v1/query/video_generation/task_sample", "hailuo"},
 		{http.MethodGet, "/v1/files/retrieve?file_id=task_sample", "hailuo"},
-		{http.MethodPost, "/v2/video_generation", "hailuo"},
-		{http.MethodGet, "/v2/query/video_generation/task_sample", "hailuo"},
 		{http.MethodPost, "/api/common/v3/submit_task_v2", "jimeng"},
 		{http.MethodPost, "/api/common/v3/get_result_v2", "jimeng"},
 		{http.MethodPost, "/jimeng/api/common/v3/submit_task_v2", "jimeng"},
@@ -603,6 +604,90 @@ func TestBuiltInPluginRoutesAreServedBesideHostRoutes(t *testing.T) {
 		assert.Contains(t, recorder.Body.String(), "Invalid URL", request.method+" "+request.path)
 	}
 }
+
+func TestPublicDoubaoRouteFallsThroughForAlibabaModel(t *testing.T) {
+	outer := newOuterPluginTestEngine()
+	registry := jsplugin.NewRegistry()
+	for _, key := range []string{"alibaba", "doubao"} {
+		source, err := plugins.Source(key)
+		require.NoError(t, err)
+		_, err = registry.RegisterFactory(source, jsplugin.Options{Key: key})
+		require.NoError(t, err)
+	}
+	dispatcher := &pluginRouteDispatcher{registry: registry}
+	outer.POST("/api/v3/contents/generations/tasks", dispatcher.dispatch, func(c *gin.Context) {
+		assert.Equal(t, "/api/v3/contents/generations/tasks", c.FullPath())
+		var body map[string]any
+		require.NoError(t, common.UnmarshalBodyReusable(c, &body))
+		c.String(http.StatusOK, "host-relay:"+body["model"].(string))
+	})
+	builder := newPluginGenerationBuilder(outer.Routes(), nil, testPluginRouteHandlers(
+		func(c *gin.Context, _ *jsplugin.RoutingGeneration, binding jsplugin.RouteBinding) {
+			c.String(http.StatusOK, binding.Plugin.Meta.Key)
+		},
+	))
+	require.NoError(t, registry.SetGenerationPreparer(builder.prepare))
+	require.Empty(t, registry.RoutingErrors())
+
+	wanRequest := httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(`{"model":"wan3.0-video","input":{"prompt":"a cat"}}`))
+	wanRequest.Header.Set("Content-Type", "application/json")
+	wanResponse := httptest.NewRecorder()
+	outer.ServeHTTP(wanResponse, wanRequest)
+	assert.Equal(t, http.StatusOK, wanResponse.Code)
+	assert.Equal(t, "host-relay:wan3.0-video", wanResponse.Body.String())
+
+	doubaoRequest := httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(`{"model":"doubao-seedance-2-0-260128","content":[{"type":"text","text":"a cat"}]}`))
+	doubaoRequest.Header.Set("Content-Type", "application/json")
+	doubaoResponse := httptest.NewRecorder()
+	outer.ServeHTTP(doubaoResponse, doubaoRequest)
+	assert.Equal(t, http.StatusOK, doubaoResponse.Code)
+	assert.Equal(t, "doubao", doubaoResponse.Body.String())
+
+	customRequest := httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(`{"model":"custom-video-model","input":{"prompt":"a cat"}}`))
+	customRequest.Header.Set("Content-Type", "application/json")
+	customResponse := httptest.NewRecorder()
+	outer.ServeHTTP(customResponse, customRequest)
+	assert.Equal(t, http.StatusOK, customResponse.Code)
+	assert.Equal(t, "host-relay:custom-video-model", customResponse.Body.String())
+}
+
+func TestPublicDoubaoQueryFallsThroughForAlibabaTask(t *testing.T) {
+	setupRelayRouterTestDB(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Task{}))
+	require.NoError(t, model.DB.Create(&model.Task{
+		TaskID:   "wan-task",
+		UserId:   1,
+		Platform: constant.TaskPlatform(fmt.Sprint(constant.ChannelTypeAli)),
+		Status:   model.TaskStatusSuccess,
+	}).Error)
+
+	outer := newOuterPluginTestEngine()
+	registry := jsplugin.NewRegistry()
+	for _, key := range []string{"alibaba", "doubao"} {
+		source, err := plugins.Source(key)
+		require.NoError(t, err)
+		_, err = registry.RegisterFactory(source, jsplugin.Options{Key: key})
+		require.NoError(t, err)
+	}
+	dispatcher := &pluginRouteDispatcher{registry: registry}
+	outer.GET("/api/v3/contents/generations/tasks/:task_id", dispatcher.dispatch, func(c *gin.Context) {
+		c.String(http.StatusOK, "host-relay")
+	})
+	builder := newPluginGenerationBuilder(outer.Routes(), nil, testPluginRouteHandlers(
+		func(c *gin.Context, _ *jsplugin.RoutingGeneration, binding jsplugin.RouteBinding) {
+			c.String(http.StatusOK, binding.Plugin.Meta.Key)
+		},
+	))
+	require.NoError(t, registry.SetGenerationPreparer(builder.prepare))
+	require.Empty(t, registry.RoutingErrors())
+
+	request := httptest.NewRequest(http.MethodGet, "/api/v3/contents/generations/tasks/wan-task", nil)
+	response := httptest.NewRecorder()
+	outer.ServeHTTP(response, request)
+	assert.Equal(t, http.StatusOK, response.Code)
+	assert.Equal(t, "host-relay", response.Body.String())
+}
+
 func TestPluginRouteOwnershipCanSwapWithinOneGeneration(t *testing.T) {
 	alphaV1 := compileRouterPlugin(t, "route-swap-alpha", "1.0.0", `[
 		{method: "GET", path: "/route-swap/alpha", type: "dynamic"}
