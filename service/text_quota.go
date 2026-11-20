@@ -303,6 +303,7 @@ func calculateTextQuotaSummary(ctx *gin.Context, relayInfo *relaycommon.RelayInf
 	summary.HasImageBillingUsage = usage.ImageBilling != nil
 	legacyClaudeDerived := isLegacyClaudeDerivedOpenAIUsage(relayInfo, usage)
 	if !summary.IsClaudeUsageSemantic && !legacyClaudeDerived {
+		summary.CacheCreationTokens5m = usage.PromptTokensDetails.CacheWrite5mTokens()
 		summary.CacheCreationTokens12h = usage.PromptTokensDetails.CacheWrite12hTokens()
 		summary.CacheCreationTokens1h = usage.PromptTokensDetails.CacheWrite1hTokens()
 	}

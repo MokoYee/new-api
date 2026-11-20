@@ -373,6 +373,16 @@ func (d InputTokenDetails) CacheWrite1hTokens() int {
 	return min(max(0, d.CacheWriteTokensDetails.TTL1hTokens), d.CacheCreationTokensTotal())
 }
 
+// CacheWrite5mTokens returns the five-minute subset of the cache writes,
+// bounded by CacheCreationTokensTotal so malformed upstream data cannot bill
+// more cache writes than the reported total.
+func (d InputTokenDetails) CacheWrite5mTokens() int {
+	if d.CacheWriteTokensDetails == nil {
+		return 0
+	}
+	return min(max(0, d.CacheWriteTokensDetails.TTL5mTokens), d.CacheCreationTokensTotal())
+}
+
 // CacheWrite12hTokens returns the 12-hour subset of the cache writes, bounded
 // by CacheCreationTokensTotal so it never bills more writes than reported.
 func (d InputTokenDetails) CacheWrite12hTokens() int {
