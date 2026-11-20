@@ -65,7 +65,7 @@ func newFixture(t *testing.T) *fixture {
 		common.SessionSecret = previousSecret
 		require.NoError(t, sqlDB.Close())
 	})
-	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{}, &model.AuditLog{}))
+	require.NoError(t, db.AutoMigrate(&model.User{}, &model.UserSession{}, &model.AuthFlow{}, &model.TwoFA{}, &model.PasskeyCredential{}, &model.AuditLog{}, &model.UserAccessToken{}))
 	require.NoError(t, Migrate(db))
 	user := &model.User{Username: "zhangsan", Password: "unused", Role: common.RoleRootUser, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1}
 	require.NoError(t, db.Create(user).Error)
@@ -566,14 +566,20 @@ func TestPersonalTokenDefaultPermissionAndOrdinaryAuthorization(t *testing.T) {
 	require.Equal(t, 200, response.Code, response.Body.String())
 	var result personalcredential.Result
 	require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
-	assert.NotEmpty(t, result.Token)
+	assert.Len(t, result.Token, len(model.AccessTokenPrefix)+43)
+	assert.True(t, strings.HasPrefix(result.Token, model.AccessTokenPrefix))
 	assert.True(t, result.Created)
+	assert.Equal(t, oauthPersonalTokenScopes, result.Scopes)
 	assert.Equal(t, "no-store", response.Header().Get("Cache-Control"))
-	// 同一访问凭据可反复获取令牌和访问身份信息，不会被一次调用消费。
-	again := f.personalRequest("/personal-token", delegated, uuid.NewString(), "{}")
-	require.Equal(t, 200, again.Code, again.Body.String())
-	assert.Contains(t, again.Body.String(), result.Token)
-	assert.Contains(t, again.Body.String(), `"created":false`)
+	stored, err := model.FindUserAccessTokenByHash(model.AccessTokenFingerprint(result.Token))
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	assert.Equal(t, f.user.Id, stored.UserId)
+	assert.Zero(t, stored.ExpiresAt)
+	assert.Equal(t, oauthPersonalTokenScopes, stored.GetScopes())
+	second := f.personalRequest("/personal-token", delegated, uuid.NewString(), "{}")
+	assert.Equal(t, http.StatusOK, second.Code, second.Body.String())
+	assert.NotContains(t, second.Body.String(), result.Token)
 	assert.Equal(t, 200, f.request("GET", basePath+"/userinfo", "", "", delegated, nil).Code)
 }
 
@@ -590,30 +596,21 @@ func TestPersonalTokenCreateIdempotencyIsolationAndAudit(t *testing.T) {
 		Replayed bool   `json:"replayed"`
 	}
 	require.NoError(t, common.Unmarshal(created.Body.Bytes(), &first))
-	require.Len(t, first.Token, 32)
+	require.Len(t, first.Token, len(model.AccessTokenPrefix)+43)
 	assert.True(t, first.Created)
-	owner, err := model.ValidateAccessToken(first.Token)
+	owner, err := model.FindUserAccessTokenByHash(model.AccessTokenFingerprint(first.Token))
 	require.NoError(t, err)
 	require.NotNil(t, owner)
-	assert.Equal(t, f.user.Id, owner.Id)
+	assert.Equal(t, f.user.Id, owner.UserId)
 	replay := f.personalRequest("/personal-token", token, key, "{}")
-	require.Equal(t, 200, replay.Code, replay.Body.String())
-	assert.Contains(t, replay.Body.String(), `"replayed":true`)
-	assert.Contains(t, replay.Body.String(), first.Token)
+	require.Equal(t, http.StatusConflict, replay.Code, replay.Body.String())
+	assert.JSONEq(t, `{"error":"credential_unavailable"}`, replay.Body.String())
 	ensure := f.personalRequest("/personal-token", token, uuid.NewString(), "{}")
 	require.Equal(t, 200, ensure.Code)
-	assert.Contains(t, ensure.Body.String(), first.Token)
-	assert.Contains(t, ensure.Body.String(), `"created":false`)
+	assert.NotContains(t, ensure.Body.String(), first.Token)
 	assert.Equal(t, 400, f.personalRequest("/personal-token", token, "", "{}").Code)
 	assert.Equal(t, 400, f.personalRequest("/personal-token", token, uuid.NewString(), `{"user_id":999}`).Code)
 	assert.Equal(t, 400, f.personalRequest("/personal-token?user_id=999", token, uuid.NewString(), "{}").Code)
-	// 主站主动更换凭据后，旧幂等请求不能返回或恢复旧值。
-	require.NoError(t, f.db.Model(&model.User{}).Where("id = ?", f.user.Id).Update("access_token", "updated-by-account-owner").Error)
-	assert.Equal(t, 409, f.personalRequest("/personal-token", token, key, "{}").Code)
-	current := f.personalRequest("/personal-token", token, uuid.NewString(), "{}")
-	require.Equal(t, 200, current.Code, current.Body.String())
-	assert.Contains(t, current.Body.String(), "updated-by-account-owner")
-	assert.Contains(t, current.Body.String(), `"created":false`)
 	other := model.User{Username: "other", AffCode: "other", Status: common.UserStatusEnabled}
 	require.NoError(t, f.db.Create(&other).Error)
 	var saved model.User
@@ -621,20 +618,20 @@ func TestPersonalTokenCreateIdempotencyIsolationAndAudit(t *testing.T) {
 	assert.Empty(t, saved.GetAccessToken())
 	var events []Event
 	require.NoError(t, f.db.Where("action LIKE ?", "personal_token_%").Find(&events).Error)
+	require.Len(t, events, 2)
 	for _, event := range events {
 		assert.Equal(t, f.user.Id, event.UserID)
+		assert.Positive(t, event.TokenID)
+		assert.Len(t, event.TokenRef, 64)
+		assert.NotEmpty(t, event.IdempotencyKeyHash)
 	}
 	encoded, err := common.Marshal(events)
 	require.NoError(t, err)
-	for _, secret := range []string{first.Token, "updated-by-account-owner", token, f.secret} {
+	for _, secret := range []string{first.Token, token, f.secret} {
 		assert.NotContains(t, string(encoded), secret)
 	}
-	var receipts []personalcredential.Operation
-	require.NoError(t, f.db.Find(&receipts).Error)
-	encoded, err = common.Marshal(receipts)
-	require.NoError(t, err)
-	assert.NotContains(t, string(encoded), first.Token)
-	assert.NotContains(t, string(encoded), "updated-by-account-owner")
+	assert.False(t, f.db.Migrator().HasTable("sso_oauth_personal_tokens"))
+	assert.False(t, f.db.Migrator().HasTable("sso_oauth_personal_token_operations"))
 }
 
 func TestPersonalTokenRechecksExpiryRevocationAndClientPermission(t *testing.T) {
@@ -659,14 +656,14 @@ func TestPersonalTokenRechecksExpiryRevocationAndClientPermission(t *testing.T) 
 			}
 			response := f.personalRequest("/personal-token", token, uuid.NewString(), "{}")
 			assert.Contains(t, []int{401, 403}, response.Code)
-			var user model.User
-			require.NoError(t, f.db.First(&user, f.user.Id).Error)
-			assert.Empty(t, user.GetAccessToken())
+			var count int64
+			require.NoError(t, f.db.Model(&model.UserAccessToken{}).Where("user_id = ?", f.user.Id).Count(&count).Error)
+			assert.Zero(t, count)
 		})
 	}
 }
 
-func TestPersonalTokenConcurrentCreateReturnsSameCredential(t *testing.T) {
+func TestPersonalTokenConcurrentCreateUsesOneTimePlaintext(t *testing.T) {
 	for _, scenario := range []string{"same key", "different keys"} {
 		t.Run(scenario, func(t *testing.T) {
 			f := newFixture(t)
@@ -684,20 +681,32 @@ func TestPersonalTokenConcurrentCreateReturnsSameCredential(t *testing.T) {
 			}
 			group.Wait()
 			close(responses)
-			values := []string{}
+			createdTokens := []string{}
 			created := 0
 			for response := range responses {
-				require.Equal(t, 200, response.Code, response.Body.String())
-				var result personalcredential.Result
-				require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
-				require.Len(t, result.Token, 32)
-				values = append(values, result.Token)
-				if result.Created {
+				if response.Code == 200 {
+					var result personalcredential.Result
+					require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+					require.Len(t, result.Token, len(model.AccessTokenPrefix)+43)
+					createdTokens = append(createdTokens, result.Token)
 					created++
+				} else {
+					assert.Equal(t, http.StatusConflict, response.Code, response.Body.String())
+					assert.JSONEq(t, `{"error":"credential_unavailable"}`, response.Body.String())
 				}
 			}
-			assert.Equal(t, values[0], values[1])
-			assert.Equal(t, 1, created)
+			expectedCreated := 1
+			if scenario == "different keys" {
+				expectedCreated = 2
+			}
+			assert.Equal(t, expectedCreated, created)
+			if scenario == "same key" {
+				assert.Len(t, createdTokens, 1)
+			}
+			if scenario == "different keys" {
+				assert.Len(t, createdTokens, 2)
+				assert.NotEqual(t, createdTokens[0], createdTokens[1])
+			}
 			var count int64
 			require.NoError(t, f.db.Model(&Event{}).Where("action = ?", "personal_token_create").Count(&count).Error)
 			expected := 1
@@ -716,11 +725,9 @@ func TestPersonalTokenWriteRollsBackWhenAuditFails(t *testing.T) {
 	require.NoError(t, f.db.Migrator().DropTable(&Event{}))
 	failed := f.personalRequest("/personal-token", token, uuid.NewString(), "{}")
 	assert.Equal(t, 500, failed.Code)
-	var user model.User
-	require.NoError(t, f.db.First(&user, f.user.Id).Error)
-	assert.Empty(t, user.GetAccessToken())
 	var count int64
-	require.NoError(t, f.db.Model(&personalcredential.Operation{}).Count(&count).Error)
+	assert.False(t, f.db.Migrator().HasTable(&Event{}))
+	require.NoError(t, f.db.Model(&model.UserAccessToken{}).Count(&count).Error)
 	assert.Zero(t, count)
 }
 

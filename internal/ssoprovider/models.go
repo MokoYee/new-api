@@ -1,12 +1,11 @@
 // Package ssoprovider 实现独立的、仅支持授权码和 PKCE 的单点登录模块。
-// 它复用主站已验证的登录会话；个人系统令牌委托由独立适配模块处理。
+// 它复用主站已验证的登录会话，OAuth 委托令牌由独立适配模块创建新版 PAT。
 package ssoprovider
 
 import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/internal/personalcredential"
 	"gorm.io/gorm"
 )
 
@@ -76,18 +75,21 @@ type AccessToken struct {
 
 func (AccessToken) TableName() string { return "sso_access_tokens" }
 
-// Event 按用户和客户端双向索引；不保存授权码、令牌、密钥或完整请求地址。
+// Event 按用户和客户端双向索引；不保存授权码、令牌明文、密钥或完整请求地址。
 type Event struct {
-	ID         int64  `json:"id" gorm:"primaryKey"`
-	FlowID     string `json:"flow_id" gorm:"size:36;index"`
-	ClientID   string `json:"client_id" gorm:"size:64;index:idx_sso_event_client_time,priority:1"`
-	ClientName string `json:"client_name" gorm:"size:128"`
-	UserID     int    `json:"user_id" gorm:"index:idx_sso_event_user_time,priority:1"`
-	Username   string `json:"username" gorm:"size:128;index"`
-	Action     string `json:"action" gorm:"size:32"`
-	IP         string `json:"ip" gorm:"size:64"`
-	UserAgent  string `json:"user_agent" gorm:"size:512"`
-	CreatedAt  int64  `json:"created_at" gorm:"index:idx_sso_event_client_time,priority:2;index:idx_sso_event_user_time,priority:2"`
+	ID                 int64   `json:"id" gorm:"primaryKey"`
+	FlowID             string  `json:"flow_id" gorm:"size:36;index"`
+	ClientID           string  `json:"client_id" gorm:"size:64;index:idx_sso_event_client_time,priority:1"`
+	ClientName         string  `json:"client_name" gorm:"size:128"`
+	UserID             int     `json:"user_id" gorm:"index:idx_sso_event_user_time,priority:1"`
+	Username           string  `json:"username" gorm:"size:128;index"`
+	Action             string  `json:"action" gorm:"size:32"`
+	IP                 string  `json:"ip" gorm:"size:64"`
+	UserAgent          string  `json:"user_agent" gorm:"size:512"`
+	TokenID            int     `json:"token_id,omitempty" gorm:"index"`
+	TokenRef           string  `json:"token_ref,omitempty" gorm:"size:64;index"`
+	IdempotencyKeyHash *string `json:"-" gorm:"size:64;uniqueIndex:idx_sso_event_idempotency"`
+	CreatedAt          int64   `json:"created_at" gorm:"index:idx_sso_event_client_time,priority:2;index:idx_sso_event_user_time,priority:2"`
 }
 
 func (Event) TableName() string { return "sso_events" }
@@ -109,7 +111,7 @@ func Migrate(db *gorm.DB) error {
 	if err := db.AutoMigrate(&Client{}, &Flow{}, &AccessToken{}, &Event{}, &SigningKey{}); err != nil {
 		return err
 	}
-	return personalcredential.Migrate(db)
+	return nil
 }
 
 // pruneExpired 只回收短期流程和令牌，授权审计永久保留给运维制定保留策略。

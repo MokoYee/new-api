@@ -122,24 +122,42 @@ func CreateUserAccessToken(userID int, token *UserAccessToken, limit int) error 
 		return ErrAccessTokenNotFound
 	}
 	return DB.Transaction(func(tx *gorm.DB) error {
-		var user User
-		if err := lockForUpdate(tx).Select("id").First(&user, userID).Error; err != nil {
-			return err
-		}
-		var count int64
-		if err := tx.Model(&UserAccessToken{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
-			return err
-		}
-		if count >= int64(limit) {
-			return ErrAccessTokenLimit
-		}
-		token.Id = 0
-		token.UserId = userID
-		if token.CreatedAt == 0 {
-			token.CreatedAt = common.GetTimestamp()
-		}
-		return tx.Create(token).Error
+		return CreateUserAccessTokenWithTx(tx, userID, token, limit)
 	})
+}
+
+// CreateUserAccessTokenWithTx 在调用方事务中创建新版个人令牌。
+// 先锁定用户行再统计令牌数量，保证 OAuth 委托创建与普通创建不会突破同一用户的令牌上限。
+func CreateUserAccessTokenWithTx(tx *gorm.DB, userID int, token *UserAccessToken, limit int) error {
+	if userID <= 0 || token == nil || token.TokenHash == "" {
+		return ErrAccessTokenNotFound
+	}
+	var user User
+	if err := lockForUpdate(tx).Select("id").First(&user, userID).Error; err != nil {
+		return err
+	}
+	var count int64
+	if err := tx.Model(&UserAccessToken{}).Where("user_id = ?", userID).Count(&count).Error; err != nil {
+		return err
+	}
+	if count >= int64(limit) {
+		return ErrAccessTokenLimit
+	}
+	token.Id = 0
+	token.UserId = userID
+	if token.CreatedAt == 0 {
+		token.CreatedAt = common.GetTimestamp()
+	}
+	return tx.Create(token).Error
+}
+
+// LockUserForAccessToken 在外部事务中串行化令牌创建者，供需要同时维护幂等回执的委托流程使用。
+func LockUserForAccessToken(tx *gorm.DB, userID int) error {
+	if userID <= 0 {
+		return ErrAccessTokenNotFound
+	}
+	var user User
+	return lockForUpdate(tx).Select("id").First(&user, userID).Error
 }
 
 // UpdateUserAccessToken renames one token owned by userID and, when scopes is

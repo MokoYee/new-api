@@ -124,6 +124,12 @@ func validFlowSession(f *Flow) error {
 	return nil
 }
 func audit(tx *gorm.DB, c *gin.Context, client *Client, flow *Flow, action string) error {
+	return auditWithToken(tx, c, client, flow, action, 0, "", "")
+}
+
+// auditWithToken 将 PAT 关联信息写入同一条 OAuth 授权事件，令管理员可以按客户端查询，
+// 同时让幂等回执与令牌创建处于同一个数据库事务中。
+func auditWithToken(tx *gorm.DB, c *gin.Context, client *Client, flow *Flow, action string, tokenID int, tokenRef, idempotencyKeyHash string) error {
 	userID := c.GetInt("id")
 	username := c.GetString("username")
 	flowID := ""
@@ -139,8 +145,13 @@ func audit(tx *gorm.DB, c *gin.Context, client *Client, flow *Flow, action strin
 			username = user.Username
 		}
 	}
+	var idempotencyHash *string
+	if idempotencyKeyHash != "" {
+		idempotencyHash = &idempotencyKeyHash
+	}
 	return tx.Create(&Event{FlowID: flowID, ClientID: client.ID, ClientName: client.Name, UserID: userID,
-		Username: username, Action: action, IP: truncate(c.ClientIP(), 64), UserAgent: truncate(c.Request.UserAgent(), 512), CreatedAt: time.Now().Unix()}).Error
+		Username: username, Action: action, IP: truncate(c.ClientIP(), 64), UserAgent: truncate(c.Request.UserAgent(), 512),
+		TokenID: tokenID, TokenRef: tokenRef, IdempotencyKeyHash: idempotencyHash, CreatedAt: time.Now().Unix()}).Error
 }
 func truncate(value string, n int) string {
 	r := []rune(value)

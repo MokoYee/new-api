@@ -7,12 +7,23 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/internal/personalcredential"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
 )
 
 const personalTokenScope = "personal_token"
+
+// oauthPersonalTokenScopes 是 OAuth 委托令牌的固定最小权限集合。
+// 它覆盖账户额度、用量统计与明细，以及 API Key 的查询、创建、配置、额度和完整 Key 获取。
+var oauthPersonalTokenScopes = []string{
+	"api_key:read",
+	"api_key:reveal",
+	"api_key:write",
+	"profile:read",
+	"usage:read",
+}
 
 // personalToken 仅接受 OAuth 凭据绑定的用户，不能通过 user_id 或用户名选择其他账户。
 func (p *Provider) personalToken(c *gin.Context) {
@@ -45,6 +56,7 @@ func (p *Provider) personalToken(c *gin.Context) {
 	}
 	key := personalcredential.RequestKey(token.ClientID, token.UserID, parsed.String())
 	var result personalcredential.Result
+	replayed := false
 	err = p.db().Transaction(func(tx *gorm.DB) error {
 		client, e := lockClient(tx, token.ClientID)
 		if e != nil {
@@ -68,14 +80,24 @@ func (p *Provider) personalToken(c *gin.Context) {
 		if e = activeSession(tx, &flow); e != nil {
 			return errConflict
 		}
-		result, e = personalcredential.GetOrCreate(tx, token.UserID, key)
+		// 先锁定用户，再查询幂等事件，确保不同请求键并发时不会重复创建 PAT。
+		if e = model.LockUserForAccessToken(tx, token.UserID); e != nil {
+			return e
+		}
+		var previous Event
+		e = tx.Where("client_id = ? AND user_id = ? AND action = ? AND idempotency_key_hash = ?", token.ClientID, token.UserID, "personal_token_create", key).First(&previous).Error
+		if e == nil {
+			replayed = true
+			return nil
+		}
+		if !errors.Is(e, gorm.ErrRecordNotFound) {
+			return e
+		}
+		result, e = personalcredential.Create(tx, token.UserID, oauthPersonalTokenName(client.Name), slices.Clone(oauthPersonalTokenScopes))
 		if e != nil {
 			return e
 		}
-		if result.Replayed {
-			return nil
-		}
-		return audit(tx, c, client, &flow, "personal_token_create")
+		return auditWithToken(tx, c, client, &flow, "personal_token_create", result.TokenID, model.AccessTokenFingerprint(result.Token), key)
 	})
 	if errors.Is(err, errPermission) {
 		protocolError(c, 403, "insufficient_scope")
@@ -89,11 +111,29 @@ func (p *Provider) personalToken(c *gin.Context) {
 		protocolError(c, 409, "credential_changed")
 		return
 	}
+	if errors.Is(err, model.ErrAccessTokenLimit) {
+		protocolError(c, 409, "personal_token_limit")
+		return
+	}
 	if err != nil {
 		p.internalError(c, err)
 		return
 	}
+	if replayed {
+		// 新版 PAT 只保存摘要，历史响应中的明文无法恢复；避免用空值伪装成功。
+		protocolError(c, 409, "credential_unavailable")
+		return
+	}
 	c.JSON(200, result)
+}
+
+func oauthPersonalTokenName(clientName string) string {
+	name := "OAuth " + strings.TrimSpace(clientName)
+	runes := []rune(name)
+	if len(runes) > 64 {
+		return string(runes[:64])
+	}
+	return name
 }
 
 var errPermission = errors.New("personal token permission denied")
