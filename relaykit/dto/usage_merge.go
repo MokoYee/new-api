@@ -331,6 +331,12 @@ func mergeInputTokenDetails(current *InputTokenDetails, incoming InputTokenDetai
 		if current.CacheWriteTokensDetails != nil {
 			merged = *current.CacheWriteTokensDetails
 		}
+		if incoming.CacheWriteTokensDetails.TTL5mTokens > 0 {
+			merged.TTL5mTokens = incoming.CacheWriteTokensDetails.TTL5mTokens
+		}
+		if incoming.CacheWriteTokensDetails.TTL1hTokens > 0 {
+			merged.TTL1hTokens = incoming.CacheWriteTokensDetails.TTL1hTokens
+		}
 		if incoming.CacheWriteTokensDetails.TTL30mTokens > 0 {
 			merged.TTL30mTokens = incoming.CacheWriteTokensDetails.TTL30mTokens
 		}

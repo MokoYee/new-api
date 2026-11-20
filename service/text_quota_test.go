@@ -966,6 +966,106 @@ func TestCalculateTextQuotaSummaryBillsCacheCreationInputTokens(t *testing.T) {
 	})
 }
 
+func TestOpenAICompatibleCacheCreationTTLBilling(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	info := &relaycommon.RelayInfo{
+		RelayFormat: types.RelayFormatOpenAI,
+		PriceData: hosttypes.PriceData{
+			ModelRatio: 1, CompletionRatio: 1, CacheRatio: 0.1,
+			CacheCreationRatio: 1.25, CacheCreation5mRatio: 1.25,
+			CacheCreation1hRatio: 2, CacheCreation12hRatio: 2.5,
+			GroupRatioInfo: hosttypes.GroupRatioInfo{GroupRatio: 1},
+		},
+	}
+	for _, protocol := range []string{"chat", "responses"} {
+		for _, tc := range []struct {
+			name, details              string
+			short, long, long12, quota int
+		}{
+			{"mixed", `"cache_write_tokens":300,"cache_write_tokens_details":{"ttl_5m_tokens":100,"ttl_1h_tokens":200}`, 100, 200, 0, 1155},
+			{"one hour only", `"cache_write_tokens":300,"cache_write_tokens_details":{"ttl_1h_tokens":300}`, 0, 300, 0, 1230},
+			{"split without total", `"cache_write_tokens_details":{"ttl_5m_tokens":100,"ttl_1h_tokens":200}`, 100, 200, 0, 1155},
+			{"duplicate totals", `"cache_write_tokens":300,"cached_creation_tokens":300,"cache_creation_input_tokens":300,"cache_write_tokens_details":{"ttl_5m_tokens":100,"ttl_1h_tokens":200}`, 100, 200, 0, 1155},
+			{"one hour bounded by total", `"cache_write_tokens":300,"cache_write_tokens_details":{"ttl_1h_tokens":999}`, 0, 300, 0, 1230},
+		} {
+			t.Run(protocol+"/"+tc.name, func(t *testing.T) {
+				var raw dto.Usage
+				payload := `{"prompt_tokens":1000,"completion_tokens":20,"total_tokens":1020,"prompt_tokens_details":{"cached_tokens":100,` + tc.details + `}}`
+				if protocol == "responses" {
+					payload = `{"input_tokens":1000,"output_tokens":20,"input_tokens_details":{"cached_tokens":100,` + tc.details + `}}`
+				}
+				require.NoError(t, common.Unmarshal([]byte(payload), &raw))
+				var snapshot *dto.BillingUsage
+				if protocol == "chat" {
+					snapshot = dto.NewOpenAIChatBillingUsage(&raw)
+				} else {
+					snapshot = dto.NewOpenAIResponsesBillingUsage(&raw)
+				}
+				require.NotNil(t, snapshot)
+				usage := effectiveBillingUsage(&dto.Usage{BillingUsage: snapshot})
+				summary := calculateTextQuotaSummary(ctx, info, usage)
+				assert.Equal(t, "openai", summary.UsageSemantic)
+				assert.Equal(t, 300, summary.CacheCreationTokens)
+				assert.Equal(t, tc.short, summary.CacheCreationTokens5m)
+				assert.Equal(t, tc.long, summary.CacheCreationTokens1h)
+				assert.Equal(t, tc.long12, summary.CacheCreationTokens12h)
+				assert.Equal(t, tc.quota, summary.Quota)
+				for _, pricing := range []struct {
+					expr string
+					cost float64
+				}{
+					{`tier("base", p + c + cr * 0.1 + cc * 1.25 + cc1h * 2)`, float64(tc.quota)},
+					{`tier("base", p + c + cr * 0.1 + cc * 1.25 + cc1h * 2 + cc12h * 2.5)`, float64(tc.quota)},
+					{`tier("base", p + c + cr * 0.1 + cc * 1.25)`, 930 + float64(tc.short)*0.25 + float64(tc.long)*1.5 + float64(tc.long12)*1.5},
+					{`tier("base", p + c + cr * 0.1)`, 930 + float64(tc.long) + float64(tc.long12)},
+					{`tier("base", p + c + cr * 0.1 + cc1h * 2)`, 930 + float64(tc.long) + float64(tc.long12)},
+				} {
+					t.Run(pricing.expr, func(t *testing.T) {
+						params := BuildTieredTokenParams(usage, false, billingexpr.UsedVars(pricing.expr))
+						cost, _, err := billingexpr.RunExpr(pricing.expr, params)
+						require.NoError(t, err)
+						assert.Equal(t, pricing.cost, cost)
+						assert.Equal(t, float64(1000), params.Len)
+					})
+				}
+				// Snapshots and stream merges own their TTL data. Omitted detail
+				// keeps the split; later positive counts update each lifetime.
+				usage.PromptTokensDetails.CacheWriteTokensDetails.TTL1hTokens = math.MaxInt
+				fresh := effectiveBillingUsage(&dto.Usage{BillingUsage: snapshot})
+				assert.NotEqual(t, math.MaxInt, fresh.PromptTokensDetails.CacheWriteTokensDetails.TTL1hTokens)
+				merged := dto.MergeUsageNonZero(fresh, &dto.Usage{CompletionTokens: 30})
+				assert.Equal(t, tc.long, merged.PromptTokensDetails.CacheWrite1hTokens())
+				correction := &dto.Usage{PromptTokensDetails: dto.InputTokenDetails{CacheWriteTokensDetails: &dto.CacheWriteTokenDetails{TTL5mTokens: 50}}}
+				merged = dto.MergeUsageNonZero(merged, correction)
+				correction.PromptTokensDetails.CacheWriteTokensDetails.TTL5mTokens = 999
+				assert.Equal(t, 50, merged.PromptTokensDetails.CacheWriteTokensDetails.TTL5mTokens)
+				assert.Equal(t, tc.long, merged.PromptTokensDetails.CacheWrite1hTokens())
+			})
+		}
+		for _, lifetime := range []string{"ttl_5m_tokens", "ttl_1h_tokens"} {
+			t.Run(protocol+"/cache-only snapshot/"+lifetime, func(t *testing.T) {
+				var raw dto.Usage
+				detailsKey := "prompt_tokens_details"
+				if protocol == "responses" {
+					detailsKey = "input_tokens_details"
+				}
+				require.NoError(t, common.Unmarshal([]byte(`{"`+detailsKey+`":{"cache_write_tokens_details":{"`+lifetime+`":300}}}`), &raw))
+				var snapshot *dto.BillingUsage
+				if protocol == "chat" {
+					snapshot = dto.NewOpenAIChatBillingUsage(&raw)
+				} else {
+					snapshot = dto.NewOpenAIResponsesBillingUsage(&raw)
+				}
+				require.NotNil(t, snapshot)
+				usage := effectiveBillingUsage(&dto.Usage{BillingUsage: snapshot})
+				assert.Equal(t, 300, usage.PromptTokensDetails.CacheCreationTokensTotal())
+				assert.Positive(t, calculateTextQuotaSummary(ctx, info, usage).Quota)
+			})
+		}
+	}
+}
+
 // OpenAI 12h cache writes bill at twice the write price and keep their own
 // count in the consume log, with ratio and expression pricing alike.
 func TestPostTextConsumeQuotaBillsOpenAI12hCacheWrites(t *testing.T) {

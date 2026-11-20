@@ -12,6 +12,7 @@ const (
 	// https://docs.claude.com/en/docs/build-with-claude/prompt-caching#1-hour-cache-duration
 	ClaudeCacheCreation1hMultiplier = 6 / 3.75
 	// https://developers.openai.com/api/docs/guides/prompt-caching
+	OpenAICacheCreation1hMultiplier  = 2
 	OpenAICacheCreation12hMultiplier = 2
 )
 
