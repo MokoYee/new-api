@@ -637,7 +637,7 @@
     "API Base URL (Important: Not Chat API)": "API 基礎 URL (重要：非聊天 API)",
     "API Base URL (Important: Not Chat API) *": "API 基礎 URL (重要：非聊天 API) *",
     "API Base URL *": "API 基礎 URL *",
-    "API Billing Information": "介面計費資訊",
+    "API Billing Information": "計費回傳",
     "API Endpoints": "API 端點",
     "API Info": "API 資訊",
     "API info #{{index}} contains disallowed content": "第 {{index}} 個 API 資訊包含不允許的內容",
