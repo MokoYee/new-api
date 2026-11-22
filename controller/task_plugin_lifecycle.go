@@ -18,6 +18,7 @@ import (
 	"github.com/QuantumNous/new-api/relay"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -58,6 +59,26 @@ func relayTaskPluginNative(c *gin.Context) {
 	if taskErr := relay.ApplyOriginTaskAffinity(c, relayInfo); taskErr != nil {
 		respondTaskSubmissionError(c, taskErr)
 		return
+	}
+	if relayconstant.IsOfficialVideoTaskCollectionPath(c.Request.URL.Path) {
+		// 插件原生路由仍需经过统一素材编排。这样 /api/v3 的 Seedance 请求会
+		// 复用 asset:// 解析、实时选路、跨渠道懒性重传和历史绑定恢复。
+		// resolveVideoAssetsForTask 会替换底层 HTTP body，但插件路由已经在
+		// PrepareTaskPluginRoute 阶段完成了一次解码，因此必须刷新插件请求视图，
+		// 否则插件仍会把旧的素材引用转换到上游。
+		if taskErr := resolveVideoAssetsForTask(c, relayInfo); taskErr != nil {
+			respondTaskSubmissionError(c, taskErr)
+			return
+		}
+		// 没有公开素材引用时，解析器只会恢复原始 body，不需要再次运行插件解码。
+		// 只有发生素材映射或目标库 URL 转换时才刷新，避免给纯文本任务增加额外
+		// 的插件执行和副作用。
+		if len(c.GetStringMapString("video_asset_params")) > 0 {
+			if taskErr := middleware.RefreshTaskPluginRequest(c); taskErr != nil {
+				respondTaskSubmissionError(c, taskErr)
+				return
+			}
+		}
 	}
 	outcome, taskErr := executeTaskSubmission(c, relayInfo)
 	if taskErr != nil {
