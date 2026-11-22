@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -9,17 +10,49 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	appI18n "github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
+
+func TestFallbackNativePluginRouteRequiresSharedHostFallback(t *testing.T) {
+	tests := []struct {
+		name       string
+		allowed    bool
+		filterKind taskdto.ChannelFilterKind
+		noChannel  bool
+		want       bool
+	}{
+		{name: "identity mismatch", allowed: true, filterKind: taskdto.FilterTaskPluginIdentity, want: true},
+		{name: "no channel", allowed: true, noChannel: true, want: true},
+		{name: "plugin prefix keeps plugin error", allowed: false, filterKind: taskdto.FilterTaskPluginIdentity},
+		{name: "unrelated selection error", allowed: true, filterKind: taskdto.FilterRequestPath},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			fallback := false
+			requestContext := context.WithValue(context.Background(), constant.ContextKeyPluginRouteFallbackAllowed, testCase.allowed)
+			requestContext = context.WithValue(requestContext, constant.ContextKeyPluginRouteFallback, &fallback)
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", nil).WithContext(requestContext)
+			selectErr := &service.ChannelSelectError{FilterKind: testCase.filterKind, NoAvailableChannel: testCase.noChannel}
+
+			assert.Equal(t, testCase.want, fallbackNativePluginRoute(c, selectErr))
+			assert.Equal(t, testCase.want, fallback)
+			assert.Equal(t, testCase.want, c.IsAborted())
+		})
+	}
+}
 
 func TestGetModelRequestRecognizesTurboVideoCreatePath(t *testing.T) {
 	gin.SetMode(gin.TestMode)

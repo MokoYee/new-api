@@ -120,6 +120,9 @@ func Distribute() func(c *gin.Context) {
 				})
 			}
 			if selectErr != nil {
+				if fallbackNativePluginRoute(c, selectErr) {
+					return
+				}
 				if selectErr.FilterKind == taskdto.FilterTaskPluginIdentity {
 					logTaskPluginChannelDecision(c, selectErr.Channel, modelRequest.Model, "channel_rejected", "identity_mismatch")
 				}
@@ -171,6 +174,30 @@ func Distribute() func(c *gin.Context) {
 			service.RecordChannelAffinity(c, channel.Id)
 		}
 	}
+}
+
+// fallbackNativePluginRoute 在插件声明模型但选定分组没有可用插件渠道时，
+// 将共享公共路由交回主中转。已配置的火山插件渠道继续执行插件流程，
+// 其它 Seedance 适配器则继续使用统一协议选路。
+func fallbackNativePluginRoute(c *gin.Context, selectErr *service.ChannelSelectError) bool {
+	if c == nil || selectErr == nil {
+		return false
+	}
+	allowed, _ := c.Request.Context().Value(constant.ContextKeyPluginRouteFallbackAllowed).(bool)
+	if !allowed {
+		return false
+	}
+	if selectErr.FilterKind != taskdto.FilterTaskPluginIdentity && !selectErr.NoAvailableChannel {
+		return false
+	}
+	flag, _ := c.Request.Context().Value(constant.ContextKeyPluginRouteFallback).(*bool)
+	if flag == nil {
+		return false
+	}
+	*flag = true
+	// 内层插件引擎必须停止且不写响应，外层主路由随后重新鉴权并正常分发。
+	c.Abort()
+	return true
 }
 
 // noAvailableChannelMessage explains the more specific failure when a plugin

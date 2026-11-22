@@ -44,6 +44,14 @@ const (
 	// routes serve this request on a task plugin channel.
 	ContextKeyProviderPlugin ContextKey = "provider_plugin"
 
+	// ContextKeyPluginRouteFallback 指向公共插件分发器使用的请求级回退标记。
+	// 原生插件路由声明了模型但没有匹配的插件渠道时设置该标记，
+	// 让共享主路由继续执行正常的渠道分发。
+	ContextKeyPluginRouteFallback        ContextKey = "plugin_route_fallback"
+	// ContextKeyPluginRouteFallbackAllowed 标记当前插件入口是否存在主路由回退。
+	// 插件专属前缀路径没有主路由回退，不能把插件错误交给普通中转。
+	ContextKeyPluginRouteFallbackAllowed ContextKey = "plugin_route_fallback_allowed"
+
 	// ContextKeyUpstreamRequestOrigin is the scheme and host of the last upstream
 	// request, which differs from the base URL for absolute Advanced Custom routes
 	// and for adaptors that build official endpoints themselves.

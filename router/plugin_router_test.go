@@ -651,6 +651,37 @@ func TestPublicDoubaoRouteFallsThroughForAlibabaModel(t *testing.T) {
 	assert.Equal(t, "host-relay:custom-video-model", customResponse.Body.String())
 }
 
+func TestPublicDoubaoRouteFallsBackToHostWhenPluginDeclines(t *testing.T) {
+	outer := newOuterPluginTestEngine()
+	source, err := plugins.Source("doubao")
+	require.NoError(t, err)
+	registry := jsplugin.NewRegistry()
+	_, err = registry.RegisterFactory(source, jsplugin.Options{Key: "doubao"})
+	require.NoError(t, err)
+	dispatcher := &pluginRouteDispatcher{registry: registry}
+	outer.POST("/api/v3/contents/generations/tasks", dispatcher.dispatch, func(c *gin.Context) {
+		c.String(http.StatusOK, "host-relay")
+	})
+	builder := newPluginGenerationBuilder(outer.Routes(), nil, func(generation *jsplugin.RoutingGeneration, group jsplugin.RouteGroup) []gin.HandlerFunc {
+		return []gin.HandlerFunc{func(c *gin.Context) {
+			fallback, ok := c.Request.Context().Value(constant.ContextKeyPluginRouteFallback).(*bool)
+			require.True(t, ok)
+			require.NotNil(t, fallback)
+			*fallback = true
+			c.Abort()
+		}}
+	})
+	require.NoError(t, registry.SetGenerationPreparer(builder.prepare))
+
+	request := httptest.NewRequest(http.MethodPost, "/api/v3/contents/generations/tasks", strings.NewReader(`{"model":"doubao-seedance-2-0-260128"}`))
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	outer.ServeHTTP(recorder, request)
+
+	assert.Equal(t, http.StatusOK, recorder.Code)
+	assert.Equal(t, "host-relay", recorder.Body.String())
+}
+
 func TestPublicDoubaoQueryFallsThroughForAlibabaTask(t *testing.T) {
 	setupRelayRouterTestDB(t)
 	require.NoError(t, model.DB.AutoMigrate(&model.Task{}))

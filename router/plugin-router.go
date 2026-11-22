@@ -28,6 +28,7 @@ type pluginDispatchStateKey struct{}
 type pluginDispatchState struct {
 	generation *jsplugin.RoutingGeneration
 	hit        atomic.Bool
+	fallback   bool
 	writer     *gatedResponseWriter
 	requestID  string
 	language   string
@@ -488,9 +489,24 @@ func (d *pluginRouteDispatcher) dispatch(c *gin.Context) {
 	}
 	gatedWriter := newGatedResponseWriter(c.Writer)
 	state.writer = gatedWriter
-	c.Request = c.Request.WithContext(context.WithValue(originalContext, pluginDispatchStateKey{}, state))
+	dispatchContext := context.WithValue(originalContext, pluginDispatchStateKey{}, state)
+	dispatchContext = context.WithValue(dispatchContext, constant.ContextKeyPluginRouteFallback, &state.fallback)
+	// 只有主路由入口允许回退到普通中转。插件专属前缀路径没有主路由，
+	// 插件没有配置渠道时仍需保留插件自身错误。
+	dispatchContext = context.WithValue(dispatchContext, constant.ContextKeyPluginRouteFallbackAllowed, c.FullPath() != "")
+	c.Request = c.Request.WithContext(dispatchContext)
 
 	generation.RuntimeHandler().ServeHTTP(gatedWriter, c.Request)
+	if state.fallback {
+		c.Request = c.Request.WithContext(originalContext)
+		if hadPreviousTag {
+			c.Set(middleware.RouteTagKey, previousTag)
+		} else {
+			delete(c.Keys, middleware.RouteTagKey)
+		}
+		c.Next()
+		return
+	}
 	if state.hit.Load() {
 		if !c.Writer.Written() {
 			c.Writer.WriteHeaderNow()

@@ -308,6 +308,26 @@ describe('access tokens card', () => {
     )
   })
 
+  it('shows an unknown date instead of crashing for an invalid legacy stop date', async () => {
+    list = {
+      items: [],
+      legacy: {
+        token_hint: 'Zz99',
+        token_ref: 'b'.repeat(64),
+        created_at: null,
+        last_used_at: null,
+        last_used_ip: '',
+        retire_at: Number.NaN,
+      },
+    }
+    renderCard()
+    expect(
+      await screen.findByText(
+        'The legacy token stops working on Unknown. Create a new token to replace it.'
+      )
+    ).toBeVisible()
+  })
+
   it('disables creation at the token limit', async () => {
     list = {
       items: Array.from({ length: catalog.max_tokens }, (_, index) =>

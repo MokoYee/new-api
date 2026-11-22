@@ -66,8 +66,16 @@ export function AccessTokensCard() {
       }),
     [locale]
   )
-  const formatTime = (seconds: number) =>
-    timeFormat.format(new Date(seconds * 1000))
+  const formatTime = (seconds: number | null | undefined) => {
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds)) {
+      return t('Unknown')
+    }
+    const date = new Date(seconds * 1000)
+    if (Number.isNaN(date.getTime())) {
+      return t('Unknown')
+    }
+    return timeFormat.format(date)
+  }
   const [createOpen, setCreateOpen] = useState(false)
   const [revokeTarget, setRevokeTarget] = useState<
     AccessToken | 'legacy' | null
