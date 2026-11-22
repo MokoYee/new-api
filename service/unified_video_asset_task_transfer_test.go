@@ -401,6 +401,7 @@ func TestTaskAssetTransferRefreshesBytePlusSourceAfterMLSVNEXDownloadFailure(t *
 		name                   string
 		historical             bool
 		sourceUnavailable      bool
+		sourceDisabled         bool
 		historyStatus          string
 		wantSourceQueries      []string
 		wantErrorStatus        int
@@ -409,13 +410,13 @@ func TestTaskAssetTransferRefreshesBytePlusSourceAfterMLSVNEXDownloadFailure(t *
 	}{
 		{name: "new_rejection", historyStatus: "Active", wantSourceQueries: []string{"source-upstream"}, expectedTargetRequests: []string{"expired", "fresh"}},
 		{name: "historical_rejection", historical: true, wantSourceQueries: []string{"source-upstream"}, expectedTargetRequests: []string{"fresh"}},
-		{name: "new_rejection_original_channel_503", sourceUnavailable: true, wantSourceQueries: []string{"source-upstream"}, wantErrorStatus: http.StatusBadRequest, expectedTargetRequests: []string{"expired"}},
-		{name: "historical_original_channel_503", historical: true, sourceUnavailable: true, wantSourceQueries: []string{"source-upstream"}, wantErrorStatus: http.StatusBadRequest},
+		{name: "new_rejection_original_channel_503", sourceUnavailable: true, wantSourceQueries: []string{"source-upstream"}, wantErrorStatus: http.StatusTooManyRequests, expectedTargetRequests: []string{"expired"}},
+		{name: "historical_original_channel_503", historical: true, sourceUnavailable: true, wantSourceQueries: []string{"source-upstream"}, wantErrorStatus: http.StatusTooManyRequests},
 		{name: "fresh_url_rejected", historical: true, refreshedURLRejected: true, wantSourceQueries: []string{"source-upstream"}, wantErrorStatus: http.StatusBadRequest, expectedTargetRequests: []string{"fresh"}},
-		{name: "history_recovers_new_rejection", sourceUnavailable: true, historyStatus: "Active", wantSourceQueries: []string{"source-upstream", "history-upstream"}, expectedTargetRequests: []string{"expired", "fresh"}},
-		{name: "history_recovers_cached_rejection", historical: true, sourceUnavailable: true, historyStatus: "Active", wantSourceQueries: []string{"source-upstream", "history-upstream"}, expectedTargetRequests: []string{"fresh"}},
-		{name: "only_one_history_lookup", historical: true, sourceUnavailable: true, historyStatus: "Failed", wantSourceQueries: []string{"source-upstream", "history-upstream"}, wantErrorStatus: http.StatusBadRequest},
-		{name: "unconfirmed_history_is_retryable", historical: true, sourceUnavailable: true, historyStatus: "Processing", wantSourceQueries: []string{"source-upstream", "history-upstream"}, wantErrorStatus: http.StatusTooManyRequests},
+		{name: "history_recovers_new_rejection", sourceDisabled: true, historyStatus: "Active", wantSourceQueries: []string{"history-upstream"}, expectedTargetRequests: []string{"expired", "fresh"}},
+		{name: "history_recovers_cached_rejection", historical: true, sourceDisabled: true, historyStatus: "Active", wantSourceQueries: []string{"history-upstream"}, expectedTargetRequests: []string{"fresh"}},
+		{name: "only_one_history_lookup", historical: true, sourceDisabled: true, historyStatus: "Failed", wantSourceQueries: []string{"history-upstream"}, wantErrorStatus: http.StatusBadRequest},
+		{name: "unconfirmed_history_is_retryable", historical: true, sourceDisabled: true, historyStatus: "Processing", wantSourceQueries: []string{"history-upstream"}, wantErrorStatus: http.StatusTooManyRequests},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			setupUnifiedVideoMaterialTestDB(t)
@@ -484,6 +485,9 @@ func TestTaskAssetTransferRefreshesBytePlusSourceAfterMLSVNEXDownloadFailure(t *
 			useSeedanceBearerMaterialTestClient(t, server)
 			original := bytePlusDanceTestChannel(server.URL)
 			original.Id, original.Status = 2351, common.ChannelStatusEnabled
+			if tc.sourceDisabled {
+				original.Status = common.ChannelStatusManuallyDisabled
+			}
 			target := seedanceBearerMaterialTestChannel(server.URL + targetPath)
 			target.Id, target.Type, target.Status = 2352, constant.ChannelTypeMLSVNEX, common.ChannelStatusEnabled
 			require.NoError(t, model.DB.Create(original).Error)

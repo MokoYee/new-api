@@ -80,15 +80,16 @@ func ListPendingVideoAssetBindings(sourceAssetID string, targetTokenID int) ([]*
 	return bindings, err
 }
 
-// ListVideoAssetRecoveryBindings 读取源 Token 的历史有效绑定，按最近确认时间降序选取恢复来源。
+// ListVideoAssetRecoveryBindings 读取源 Token 的历史有效绑定，按最近确认和使用时间降序选取恢复来源。
+// 原始渠道也属于历史绑定来源。video_assets 上的渠道字段只作为兼容快照，不能排除最近一次成功验证的绑定。
+// 旧快照可能没有回填验证时间，排序时使用 updated_at 保持历史记录可恢复。
 func ListVideoAssetRecoveryBindings(ctx context.Context, source *VideoAsset, targetChannelID int) ([]VideoAssetBinding, error) {
 	var bindings []VideoAssetBinding
 	err := DB.WithContext(ctx).Model(&VideoAssetBinding{}).
-		Select("target_channel_id", "provider", "library_key", "upstream_record_id", "upstream_asset_id").
+		Select("id", "target_channel_id", "provider", "library_key", "material_library_id", "upstream_record_id", "upstream_asset_id", "upstream_asset_url", "binding_version", "last_verified_at", "last_used_at").
 		Where("source_asset_id = ? and target_token_id = ? and status = ? and upstream_asset_id <> ''",
 			NormalizeVideoAssetID(source.PublicAssetID), source.TokenID, VideoAssetBindingStatusActive).
-		Where("target_channel_id NOT IN ?", []int{source.ChannelID, targetChannelID}).
-		Order("last_verified_at DESC, id DESC").Find(&bindings).Error
+		Order("CASE WHEN last_verified_at > 0 THEN last_verified_at ELSE updated_at END DESC, CASE WHEN last_used_at > 0 THEN last_used_at ELSE updated_at END DESC, id DESC").Find(&bindings).Error
 	return bindings, err
 }
 

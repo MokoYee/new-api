@@ -374,10 +374,7 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 		}
 	}
 	// 最近一次已确认 Active 的上游 ID在短窗口内可直接复用；过期、异常或换库绑定仍走完整查询/重传流程。
-	primaryMatchesTarget := source.TokenID != targetTokenID ||
-		(source.ChannelID == cached.TargetChannelID && source.Provider == cached.Provider &&
-			model.NormalizeVideoAssetID(source.UpstreamAssetID) == model.NormalizeVideoAssetID(cached.UpstreamAssetID))
-	if !forceRefresh && primaryMatchesTarget && cached.Status == model.VideoAssetBindingStatusActive && model.IsVideoAssetBindingCandidate(cached) &&
+	if !forceRefresh && cached.Status == model.VideoAssetBindingStatusActive && model.IsVideoAssetBindingCandidate(cached) &&
 		isFreshTaskVideoAssetBinding(cached) {
 		touched, touchErr := model.TouchVideoAssetBinding(cached.ID, cached.BindingVersion)
 		if touchErr != nil {
@@ -869,21 +866,18 @@ func getOrCreateTaskVideoAssetBinding(ctx context.Context, channel *model.Channe
 	}
 }
 
-// refreshTaskVideoAssetSourceURL 优先查询当前主绑定，最多再查一个同 Token 的可用历史渠道。
-// 两次只读查询共用重传预算，拿到的地址仅用于本次目标重传。
+// refreshTaskVideoAssetSourceURL 在原始源地址已明确失效后，从最近成功确认的历史绑定恢复下载地址。
+// 本次只查询一个历史渠道，避免一次重传触发多个上游素材详情请求。
 func refreshTaskVideoAssetSourceURL(ctx context.Context, source *model.VideoAsset, targetChannelID int) (string, *UnifiedVideoMaterialError) {
-	refreshedURL, primaryErr := refreshUnifiedVideoAssetURL(ctx, source, true)
-	if primaryErr == nil && refreshedURL != strings.TrimSpace(source.SourceURL) && ctx.Err() == nil {
-		return refreshedURL, nil
-	}
 	var historyErr error
 	if ctx.Err() == nil {
+		var refreshedURL string
 		refreshedURL, historyErr = refreshHistoricalVideoAssetSourceURL(ctx, source, targetChannelID)
 		if historyErr == nil && refreshedURL != "" && refreshedURL != strings.TrimSpace(source.SourceURL) && ctx.Err() == nil {
 			return refreshedURL, nil
 		}
 	}
-	if ctx.Err() != nil || isTaskVideoAssetSourceQueryPending(primaryErr) || isTaskVideoAssetSourceQueryPending(historyErr) {
+	if ctx.Err() != nil || isTaskVideoAssetSourceQueryPending(historyErr) {
 		return "", newUnifiedVideoMaterialError("asset_repair_in_progress", "The asset source is still being checked. Please retry later.",
 			http.StatusTooManyRequests, errVideoAssetSourcePending)
 	}
@@ -930,7 +924,45 @@ func refreshHistoricalVideoAssetSourceURL(ctx context.Context, source *model.Vid
 		probe.UpstreamAssetURL, probe.RawResponse = "", ""
 		logger.LogInfo(ctx, fmt.Sprintf("video_asset_source_history_lookup public_asset_id=%q source_channel_id=%d target_channel_id=%d",
 			source.PublicAssetID, channel.Id, targetChannelID))
-		return refreshVideoAssetDetailURL(ctx, &probe, channel, adapter, true)
+		refreshed, adapterErr := adapter.RefreshAsset(ctx, channel, &probe)
+		if adapterErr != nil {
+			return "", adapterErr
+		}
+		if refreshed == nil || model.NormalizeVideoAssetID(refreshed.UpstreamAssetID) != model.NormalizeVideoAssetID(binding.UpstreamAssetID) {
+			return "", errVideoAssetSourcePending
+		}
+		if taskVideoAssetBindingFailed(refreshed) {
+			// 历史素材已被上游明确标记失败时，当前候选不能恢复源地址，交给最终业务错误处理。
+			return "", nil
+		}
+		if !taskVideoAssetBindingReady(refreshed) {
+			return "", errVideoAssetSourcePending
+		}
+		refreshed = mergeTaskVideoAssetBinding(&binding, refreshed)
+		refreshedAsset := *source
+		refreshedAsset.ChannelID = channel.Id
+		refreshedAsset.Provider = binding.Provider
+		refreshedAsset.UpstreamRecordID = refreshed.UpstreamRecordID
+		refreshedAsset.UpstreamAssetID = refreshed.UpstreamAssetID
+		refreshedAsset.UpstreamAssetURL = refreshed.UpstreamAssetURL
+		refreshedAsset.RawResponse = refreshed.RawResponse
+		refreshedURL := strings.TrimSpace(UnifiedVideoMaterialAssetPublicURL(&refreshedAsset))
+		if refreshedURL, err = validateUnifiedVideoMaterialURL(refreshedURL); err != nil {
+			return "", err
+		}
+		updated, updateErr := model.UpdateVideoAssetBindingVerification(
+			binding.ID, binding.TargetChannelID, binding.Provider, binding.UpstreamAssetID,
+			refreshed.UpstreamRecordID, refreshed.UpstreamAssetID, refreshed.UpstreamAssetURL,
+			model.VideoAssetBindingStatusActive, refreshed.RawResponse, refreshed.ErrorCode, refreshed.Error,
+			0, binding.BindingVersion,
+		)
+		if updateErr != nil {
+			return "", updateErr
+		}
+		if !updated {
+			return "", errVideoAssetSourcePending
+		}
+		return refreshedURL, nil
 	}
 	return "", nil
 }
@@ -942,7 +974,7 @@ func isTaskVideoAssetSourceQueryPending(err error) bool {
 		return true
 	}
 	var adapterErr *videoMaterialAdapterError
-	return errors.As(err, &adapterErr) && (adapterErr.QueryRetriesExhausted || adapterErr.StatusCode == http.StatusTooManyRequests ||
+	return errors.As(err, &adapterErr) && (adapterErr.OutcomeUnknown || adapterErr.QueryRetriesExhausted || adapterErr.StatusCode == http.StatusTooManyRequests || adapterErr.StatusCode >= http.StatusInternalServerError ||
 		errors.Is(adapterErr.Cause, context.DeadlineExceeded) || errors.Is(adapterErr.Cause, context.Canceled))
 }
 
