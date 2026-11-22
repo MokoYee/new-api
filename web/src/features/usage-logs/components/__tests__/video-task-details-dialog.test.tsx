@@ -84,14 +84,19 @@ test('keeps repeated task fields out of the details dialog', () => {
   expect(screen.queryByText('Resolution')).toBeNull()
   expect(screen.queryByText('Submit Time')).toBeNull()
   expect(screen.queryByText('Finish Time')).toBeNull()
-  expect(screen.getAllByText('Request ID').length).toBeGreaterThan(0)
+  expect(screen.getAllByText('Request ID')).toHaveLength(1)
+  expect(screen.getByText('108,900')).toBeTruthy()
+  expect(screen.queryByText('video-token')).toBeNull()
+  expect(screen.queryByText('default')).toBeNull()
+  expect(screen.queryByText('108.9K')).toBeNull()
+  expect(screen.queryByText('Completion Tokens')).toBeNull()
   expect(screen.getByText('Model Price')).toBeTruthy()
   expect(screen.getByText('Reserved')).toBeTruthy()
   expect(screen.getByText('Billing Details')).toBeTruthy()
   const settlement = screen.getByText(/Settlement Refund:/)
   expect(settlement.textContent).toMatch(/-/)
   expect(settlement).toHaveClass('text-emerald-600')
-  expect(screen.getAllByText('Result').length).toBeGreaterThan(0)
+  expect(screen.getByText('Video Link')).toBeTruthy()
 })
 
 test('renders a positive settlement adjustment with a plus sign and amber color', () => {
@@ -100,4 +105,21 @@ test('renders a positive settlement adjustment with a plus sign and amber color'
   const settlement = screen.getByText(/Settlement Surcharge:/)
   expect(settlement.textContent).toMatch(/\+/)
   expect(settlement).toHaveClass('text-amber-600')
+})
+
+test('shows only the failure reason when a video task fails', () => {
+  renderDialog({
+    ...taskLog,
+    status: 'FAILURE',
+    result_url: 'https://example.com/failed.mp4',
+    fail_reason: 'Video generation failed.',
+  })
+
+  expect(screen.getByText('Fail Reason')).toBeTruthy()
+  expect(screen.getByText('Video generation failed.')).toBeTruthy()
+  expect(screen.queryByText('108,900')).toBeNull()
+  expect(screen.getByText('Billing Details')).toBeTruthy()
+  expect(screen.queryByText('Result')).toBeNull()
+  expect(screen.queryByText('Video Link')).toBeNull()
+  expect(screen.queryByText('https://example.com/failed.mp4')).toBeNull()
 })

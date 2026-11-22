@@ -19,16 +19,13 @@ import { useTranslation } from 'react-i18next'
 
 import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
-import { formatLogQuota, formatTokens } from '@/lib/format'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatLogQuota, formatNumber } from '@/lib/format'
 
 import { formatSeedanceModelPrice } from '../../lib/format'
 import { taskStatusMapper } from '../../lib/mappers'
 import type { SeedanceTaskLog } from '../../types'
 import { DetailRow, DetailSection } from './log-detail-layout'
-
-function formatSeconds(value?: number): string {
-  return value == null ? '-' : `${value}s`
-}
 
 function formatSettlementDelta(
   value: number | undefined,
@@ -63,16 +60,41 @@ interface VideoTaskDetailsDialogProps {
 }
 
 export function VideoTaskDetailsDialog(props: VideoTaskDetailsDialogProps) {
-  const { t } = useTranslation()
+  const { i18n, t } = useTranslation()
   const status = taskStatusMapper.getVariant(props.log.status)
-  const hasUsageDetails =
-    props.log.total_tokens > 0 ||
-    props.log.completion_tokens > 0 ||
-    props.log.usage_total_seconds != null ||
-    props.log.usage_input_seconds != null ||
-    props.log.usage_output_seconds != null ||
-    props.log.usage_input_images != null ||
-    props.log.usage_input_audio_seconds != null
+  const tokenLocale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const isFailure =
+    props.log.status === 'FAILURE' || Boolean(props.log.fail_reason?.trim())
+  const resultURL = props.log.result_url?.trim() || ''
+  let outcomeSection: ReactNode = null
+  if (isFailure) {
+    outcomeSection = (
+      <DetailSection label={t('Fail Reason')} variant='danger'>
+        <div className='text-sm break-all sm:wrap-break-word'>
+          {props.log.fail_reason?.trim() || '-'}
+        </div>
+      </DetailSection>
+    )
+  } else if (resultURL) {
+    outcomeSection = (
+      <DetailSection label={t('Result')}>
+        <DetailRow
+          label={t('Video Link')}
+          value={
+            <a
+              href={resultURL}
+              target='_blank'
+              rel='noreferrer'
+              className='text-primary break-all underline underline-offset-2'
+            >
+              {resultURL}
+            </a>
+          }
+          mono
+        />
+      </DetailSection>
+    )
+  }
 
   return (
     <Dialog
@@ -91,90 +113,23 @@ export function VideoTaskDetailsDialog(props: VideoTaskDetailsDialogProps) {
       }
       description={t('View the complete details for this task')}
       contentClassName='min-w-0 overflow-hidden sm:max-w-2xl'
-      contentHeight='min(78dvh, 760px)'
       bodyClassName='pr-2 sm:pr-4'
     >
       <div className='space-y-3'>
-        <DetailSection label={t('Request ID')}>
+        <div className='space-y-1.5'>
           <DetailRow
             label={t('Request ID')}
-            value={
-              props.log.request_id ? (
-                <StatusBadge
-                  label={props.log.request_id}
-                  copyText={props.log.request_id}
-                  variant='neutral'
-                  size='sm'
-                />
-              ) : (
-                '-'
-              )
-            }
+            value={props.log.request_id || '-'}
             mono
           />
-        </DetailSection>
-
-        <DetailSection label={t('Token')}>
-          <DetailRow
-            label={t('Token')}
-            value={props.log.token_name || '-'}
-            mono
-          />
-          <DetailRow label={t('Group')} value={props.log.group || '-'} />
-          {hasUsageDetails ? (
-            <>
-              {props.log.total_tokens > 0 ? (
-                <DetailRow
-                  label={t('Total Tokens')}
-                  value={formatTokens(props.log.total_tokens)}
-                  mono
-                />
-              ) : null}
-              {props.log.completion_tokens > 0 ? (
-                <DetailRow
-                  label={t('Completion Tokens')}
-                  value={formatTokens(props.log.completion_tokens)}
-                  mono
-                />
-              ) : null}
-              {props.log.usage_total_seconds != null ? (
-                <DetailRow
-                  label={t('Total')}
-                  value={formatSeconds(props.log.usage_total_seconds)}
-                  mono
-                />
-              ) : null}
-              {props.log.usage_input_seconds != null ? (
-                <DetailRow
-                  label={t('Input')}
-                  value={formatSeconds(props.log.usage_input_seconds)}
-                  mono
-                />
-              ) : null}
-              {props.log.usage_output_seconds != null ? (
-                <DetailRow
-                  label={t('Output')}
-                  value={formatSeconds(props.log.usage_output_seconds)}
-                  mono
-                />
-              ) : null}
-              {props.log.usage_input_images != null ? (
-                <DetailRow
-                  label={t('Images')}
-                  value={String(props.log.usage_input_images)}
-                  mono
-                />
-              ) : null}
-              {props.log.usage_input_audio_seconds != null ? (
-                <DetailRow
-                  label={t('Audio')}
-                  value={formatSeconds(props.log.usage_input_audio_seconds)}
-                  mono
-                />
-              ) : null}
-            </>
+          {!isFailure ? (
+            <DetailRow
+              label={t('Total Tokens')}
+              value={formatNumber(props.log.total_tokens, tokenLocale)}
+              mono
+            />
           ) : null}
-        </DetailSection>
+        </div>
 
         <DetailSection label={t('Billing Details')}>
           <DetailRow
@@ -210,32 +165,7 @@ export function VideoTaskDetailsDialog(props: VideoTaskDetailsDialogProps) {
           />
         </DetailSection>
 
-        {props.log.result_url || props.log.fail_reason ? (
-          <DetailSection label={t('Result')}>
-            {props.log.result_url ? (
-              <DetailRow
-                label={t('Result')}
-                value={
-                  <a
-                    href={props.log.result_url}
-                    target='_blank'
-                    rel='noreferrer'
-                    className='text-primary break-all underline underline-offset-2'
-                  >
-                    {props.log.result_url}
-                  </a>
-                }
-                mono
-              />
-            ) : null}
-            {props.log.fail_reason ? (
-              <DetailRow
-                label={t('Fail Reason')}
-                value={props.log.fail_reason}
-              />
-            ) : null}
-          </DetailSection>
-        ) : null}
+        {outcomeSection}
       </div>
     </Dialog>
   )

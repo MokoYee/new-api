@@ -273,9 +273,9 @@ test('uses result, failure, or status text for the shared details column', () =>
     getSeedanceDetailsPreview(
       { status: 'SUCCESS', result_url: 'https://example.com/video.mp4' },
       'Success',
-      'Click to preview video'
+      'View details'
     ),
-    { text: 'Click to preview video', kind: 'result' }
+    { text: 'View details', kind: 'result' }
   )
   assert.deepEqual(
     getSeedanceDetailsPreview(
@@ -285,7 +285,7 @@ test('uses result, failure, or status text for the shared details column', () =>
         fail_reason: 'asset processing failed',
       },
       'Failed',
-      'Click to preview video'
+      'View details'
     ),
     { text: 'asset processing failed', kind: 'failure' }
   )
@@ -293,7 +293,7 @@ test('uses result, failure, or status text for the shared details column', () =>
     getSeedanceDetailsPreview(
       { status: 'IN_PROGRESS', result_url: undefined, fail_reason: undefined },
       'In Progress',
-      'Click to preview video'
+      'View details'
     ),
     { text: 'In Progress', kind: 'status' }
   )

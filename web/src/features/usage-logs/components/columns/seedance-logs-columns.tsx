@@ -323,7 +323,7 @@ export function useSeedanceLogsColumns(
         const preview = getSeedanceDetailsPreview(
           log,
           statusLabel,
-          t('Click to preview video')
+          t('View details')
         )
         let previewClass = 'text-muted-foreground'
         if (preview.kind === 'failure') {
