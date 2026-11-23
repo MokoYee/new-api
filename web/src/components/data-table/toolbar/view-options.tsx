@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { type Table } from '@tanstack/react-table'
+import type { Table } from '@tanstack/react-table'
 import * as React from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -32,22 +32,25 @@ import {
 
 type DataTableViewOptionsProps<TData> = {
   table: Table<TData>
+  useLeafColumnOrder?: boolean
 }
 
 export function DataTableViewOptions<TData>({
   table,
+  useLeafColumnOrder = false,
 }: DataTableViewOptionsProps<TData>) {
   const { t } = useTranslation()
 
   const hideableColumns = React.useMemo(
     () =>
-      table
-        .getAllColumns()
-        .filter(
-          (column) =>
-            typeof column.accessorFn !== 'undefined' && column.getCanHide()
-        ),
-    [table]
+      (useLeafColumnOrder
+        ? table.getAllLeafColumns()
+        : table.getAllColumns()
+      ).filter(
+        (column) =>
+          typeof column.accessorFn !== 'undefined' && column.getCanHide()
+      ),
+    [table, useLeafColumnOrder]
   )
 
   return (

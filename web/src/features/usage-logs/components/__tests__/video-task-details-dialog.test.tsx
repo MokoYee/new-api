@@ -79,6 +79,7 @@ test('keeps repeated task fields out of the details dialog', () => {
   renderDialog()
 
   expect(screen.queryByText('Upstream Task ID')).toBeNull()
+  expect(screen.queryByText('View the complete details for this task')).toBeNull()
   expect(screen.queryByText('task-1')).toBeNull()
   expect(screen.queryByText('Model')).toBeNull()
   expect(screen.queryByText('Resolution')).toBeNull()

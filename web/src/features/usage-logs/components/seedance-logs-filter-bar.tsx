@@ -419,6 +419,7 @@ export function SeedanceLogsFilterBar<TData>(props: {
       onSearch={apply}
       searchLoading={fetchingLogs > 0}
       viewOptionsKey={`seedance-${dataScope}`}
+      useLeafColumnOrder
     />
   )
 }

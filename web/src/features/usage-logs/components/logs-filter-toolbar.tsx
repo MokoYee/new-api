@@ -52,6 +52,7 @@ interface LogsFilterToolbarProps<TData> {
   actionStart?: ReactNode
   actionEnd?: ReactNode
   viewOptionsKey?: string
+  useLeafColumnOrder?: boolean
   compactPrimaryFilters?: boolean
   hasActiveFilters: boolean
   hasAdvancedActiveFilters?: boolean
@@ -185,7 +186,10 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
                 {t('Search')}
               </Button>
               {props.actionEnd}
-              <DataTableViewOptions table={props.table} />
+              <DataTableViewOptions
+                table={props.table}
+                useLeafColumnOrder={props.useLeafColumnOrder}
+              />
             </>
           }
         >
@@ -299,6 +303,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
           <DataTableViewOptions
             key={props.viewOptionsKey}
             table={props.table}
+            useLeafColumnOrder={props.useLeafColumnOrder}
           />
         </div>
       </div>

@@ -182,6 +182,32 @@ function TaskVisibilityFixture() {
   )
 }
 
+function SeedanceViewOptionsFixture() {
+  const columns = useSeedanceLogsColumns(true, true)
+  const table = useReactTable({
+    data: [seedanceLog],
+    columns,
+    state: {
+      columnOrder: [
+        'username',
+        'channel_id',
+        'submit_time',
+        'duration',
+        'token_name',
+        'model',
+        'task_id',
+        'type',
+        'cost',
+        'discount',
+        'parameters',
+        'details',
+      ],
+    },
+    getCoreRowModel: getCoreRowModel(),
+  })
+  return <DataTableViewOptions table={table} useLeafColumnOrder />
+}
+
 it('opens long channel text on tap and copies the complete value', async () => {
   const user = userEvent.setup()
   const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue()
@@ -419,4 +445,28 @@ it('updates the task channel card when the mobile view menu toggles the column',
 
   await user.click(channelOption)
   expect(screen.getByText('video-primary')).toBeVisible()
+})
+
+it('orders Seedance view options like the table columns', async () => {
+  const user = userEvent.setup()
+  render(
+    <UsageLogsProvider>
+      <SeedanceViewOptionsFixture />
+    </UsageLogsProvider>
+  )
+
+  await user.click(screen.getByRole('button', { name: 'View' }))
+  const options = await screen.findAllByRole('menuitemcheckbox')
+
+  expect(options.map((option) => option.textContent?.trim())).toEqual([
+    'User',
+    'Channel',
+    'Submit Time',
+    'Token/Group',
+    'Model',
+    'Task ID',
+    'Video Type',
+    'Cost',
+    'Discount',
+  ])
 })

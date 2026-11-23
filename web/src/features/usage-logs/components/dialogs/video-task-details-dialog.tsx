@@ -111,7 +111,6 @@ export function VideoTaskDetailsDialog(props: VideoTaskDetailsDialogProps) {
           />
         </span>
       }
-      description={t('View the complete details for this task')}
       contentClassName='min-w-0 overflow-hidden sm:max-w-2xl'
       bodyClassName='pr-2 sm:pr-4'
     >

@@ -197,6 +197,16 @@ export function useSeedanceLogsColumns(
       maxSize: 210,
     },
     {
+      accessorKey: 'model',
+      header: t('Model'),
+      cell: ({ row }) => (
+        <div className='flex w-fit flex-col gap-0.5'>
+          <ModelBadge modelName={row.original.model} />
+        </div>
+      ),
+      meta: { mobileTitle: true },
+    },
+    {
       accessorKey: 'task_id',
       header: t('Task ID'),
       cell: function TaskIdCell({ row }) {
@@ -228,16 +238,6 @@ export function useSeedanceLogsColumns(
       minSize: 240,
       size: 330,
       maxSize: 380,
-    },
-    {
-      accessorKey: 'model',
-      header: t('Model'),
-      cell: ({ row }) => (
-        <div className='flex w-fit flex-col gap-0.5'>
-          <ModelBadge modelName={row.original.model} />
-        </div>
-      ),
-      meta: { mobileTitle: true },
     },
     {
       accessorKey: 'type',

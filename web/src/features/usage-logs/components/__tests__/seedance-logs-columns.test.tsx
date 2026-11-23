@@ -222,6 +222,7 @@ test('builds task-level billing columns without a separate upstream task ID colu
   assert.equal(columnIds[2], 'submit_time')
   assert.equal(columnIds[3], 'duration')
   assert.equal(columnIds[4], 'token_name')
+  assert.ok(columnIds.indexOf('model') < columnIds.indexOf('task_id'))
   assert.equal(columnIds.at(-1), 'details')
   assert.equal(columnIds.includes('upstream_task_id'), false)
   const upstreamTaskBadge = container.querySelector(
