@@ -136,6 +136,10 @@ jobs:
     needs: [prepare, build_single_arch]
     runs-on: ubuntu-latest
 
+    permissions:
+      actions: read
+      contents: read
+
     steps:
       - name: Send enterprise WeChat notification
         continue-on-error: true
@@ -151,7 +155,7 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           COMMIT_SHA: ${{ github.sha }}
           ACTOR: ${{ github.actor }}
-          RUN_STARTED_AT: ${{ github.run_started_at }}
+          GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           ALIYUN_REGISTRY: ${{ secrets.ALIYUN_REGISTRY }}
           ALIYUN_NAMESPACE: ${{ secrets.ALIYUN_NAMESPACE }}
@@ -184,18 +188,34 @@ jobs:
           GHCR_IMAGE="${IMAGE_NAME}:${TAG}"
           ALIYUN_IMAGE="${ALIYUN_REGISTRY}/${ALIYUN_NAMESPACE}/new-api:${TAG}"
 
-          BUILD_FINISHED_AT="$(date -u '+%Y-%m-%d %H:%M:%S UTC')"
-          BUILD_DURATION="未知"
-          if [[ -n "${RUN_STARTED_AT:-}" ]]; then
+          # github.run_started_at 不是可用的 Actions 上下文字段，改从当前运行详情读取。
+          # API 或时间解析失败时保留未知，不能阻断企业微信通知。
+          RUN_STARTED_AT="$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --jq '.run_started_at // empty' 2>/dev/null || true)"
+          RUN_STARTED_DISPLAY="未知"
+          START_EPOCH=""
+          if [[ -n "${RUN_STARTED_AT}" ]]; then
             if START_EPOCH="$(date -u -d "${RUN_STARTED_AT}" +%s 2>/dev/null)"; then
-              FINISH_EPOCH="$(date -u +%s)"
-              ELAPSED_SECONDS=$((FINISH_EPOCH - START_EPOCH))
-              if (( ELAPSED_SECONDS >= 0 )); then
-                HOURS=$((ELAPSED_SECONDS / 3600))
-                MINUTES=$(((ELAPSED_SECONDS % 3600) / 60))
-                REMAINING_SECONDS=$((ELAPSED_SECONDS % 60))
-                BUILD_DURATION="$(printf '%02dh %02dm %02ds' "${HOURS}" "${MINUTES}" "${REMAINING_SECONDS}")"
-              fi
+              RUN_STARTED_DISPLAY="$(date -u -d "@${START_EPOCH}" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || true)"
+              [[ -n "${RUN_STARTED_DISPLAY}" ]] || RUN_STARTED_DISPLAY="未知"
+            fi
+          fi
+
+          FINISH_EPOCH="$(date -u +%s 2>/dev/null || true)"
+          BUILD_FINISHED_AT="未知"
+          if [[ "${FINISH_EPOCH}" =~ ^[0-9]+$ ]]; then
+            BUILD_FINISHED_AT="$(date -u -d "@${FINISH_EPOCH}" '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || true)"
+            [[ -n "${BUILD_FINISHED_AT}" ]] || BUILD_FINISHED_AT="未知"
+          fi
+
+          BUILD_DURATION="未知"
+          if [[ "${START_EPOCH}" =~ ^[0-9]+$ && "${FINISH_EPOCH}" =~ ^[0-9]+$ ]]; then
+            ELAPSED_SECONDS=$((FINISH_EPOCH - START_EPOCH))
+            if (( ELAPSED_SECONDS >= 0 )); then
+              HOURS=$((ELAPSED_SECONDS / 3600))
+              MINUTES=$(((ELAPSED_SECONDS % 3600) / 60))
+              REMAINING_SECONDS=$((ELAPSED_SECONDS % 60))
+              BUILD_DURATION="$(printf '%02dh %02dm %02ds' "${HOURS}" "${MINUTES}" "${REMAINING_SECONDS}")"
             fi
           fi
 
@@ -210,7 +230,7 @@ jobs:
           > **触发者**：${ACTOR}
 
           **构建时间**
-          > 开始：${RUN_STARTED_AT:-未知}
+          > 开始：${RUN_STARTED_DISPLAY}
           > 完成：${BUILD_FINISHED_AT}
           > 用时：${BUILD_DURATION}
 
