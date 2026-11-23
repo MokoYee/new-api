@@ -82,7 +82,7 @@ func TestValidateRequestOnlyEnforcesDurationSafetyBounds(t *testing.T) {
 	}
 }
 
-func TestBuildRequestBodyRequiresMappedEndpointAndPreservesFalse(t *testing.T) {
+func TestBuildRequestBodyPreservesModelMappingAndFalse(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	newContext := func() *gin.Context {
 		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
@@ -101,8 +101,19 @@ func TestBuildRequestBodyRequiresMappedEndpointAndPreservesFalse(t *testing.T) {
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"model":"ep-20260717162146-972mz","content":[{"type":"text"}],"generate_audio":false,"watermark":false,"omni_reference_task_type":"reference"}`, string(body))
 
-	_, err = (&TaskAdaptor{}).BuildRequestBody(newContext(), &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}})
-	assert.ErrorContains(t, err, "ep- endpoint ID")
+	requestBody, err = (&TaskAdaptor{}).BuildRequestBody(newContext(), &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{IsModelMapped: true, UpstreamModelName: "dreamina-seedance-2-0"},
+	})
+	require.NoError(t, err)
+	body, err = io.ReadAll(requestBody)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"model":"dreamina-seedance-2-0","content":[{"type":"text"}],"generate_audio":false,"watermark":false,"omni_reference_task_type":"reference"}`, string(body))
+
+	requestBody, err = (&TaskAdaptor{}).BuildRequestBody(newContext(), &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{}})
+	require.NoError(t, err)
+	body, err = io.ReadAll(requestBody)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"model":"dreamina-seedance-2-0","content":[{"type":"text"}],"generate_audio":false,"watermark":false,"omni_reference_task_type":"reference"}`, string(body))
 }
 
 func TestValidateRequestRejectsInvalidOmniReferenceTaskType(t *testing.T) {

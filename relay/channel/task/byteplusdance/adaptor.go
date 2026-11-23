@@ -124,11 +124,6 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		if err != nil {
 			return nil, errors.Wrap(err, "map_model_failed")
 		}
-	} else {
-		upstreamModel = strings.TrimSpace(gjson.GetBytes(body, "model").String())
-	}
-	if !strings.HasPrefix(strings.ToLower(upstreamModel), "ep-") {
-		return nil, fmt.Errorf("channel model mapping must resolve to an ep- endpoint ID")
 	}
 	return bytes.NewReader(body), nil
 }
