@@ -286,13 +286,13 @@ func (a aipingVideoMaterialAdapter) do(ctx context.Context, channel *model.Chann
 		return nil, &videoMaterialAdapterError{Cause: err}
 	}
 	logCtx := withUnifiedVideoMaterialUpstreamStage(ctx, action)
-	call := beginUnifiedVideoMaterialUpstreamCall(logCtx, channel, a.Provider(), http.MethodPost, target, RedactVideoVisualValidationPayload(action, body))
+	call := beginUnifiedVideoMaterialUpstreamCall(logCtx, channel, a.Provider(), http.MethodPost, target, VideoVisualValidationLogPayload(action, "material_upstream_request", body))
 	response, err := executeVideoMaterialRequest(videoMaterialScopedHTTPClient(client, true), req)
 	if err != nil {
 		call.finish(logCtx, 0, nil, err)
 		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
 	}
-	call.finish(logCtx, response.StatusCode, RedactVideoVisualValidationPayload(action, response.Body), nil)
+	call.finish(logCtx, response.StatusCode, VideoVisualValidationLogPayload(action, "material_upstream_response", response.Body), nil)
 	var envelope struct {
 		seedanceBearerMaterialEnvelope
 		Code    int    `json:"code"`

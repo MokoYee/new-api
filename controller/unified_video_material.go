@@ -461,7 +461,7 @@ func logUnifiedVideoMaterialRequest(c *gin.Context, action, version string) {
 		"material_client_request mode=%q action=%q version=%q user_id=%d token_id=%d method=%q path=%q%s body=%s",
 		"unified", action, version, c.GetInt("id"), c.GetInt("token_id"), method, requestPath,
 		idempotencyFields,
-		logger.FormatPayloadForLog(string(service.RedactVideoVisualValidationPayload(action, []byte(unifiedVideoMaterialRequestBody(c))))),
+		logger.FormatPayloadForLog(string(service.VideoVisualValidationLogPayload(action, "material_client_request", []byte(unifiedVideoMaterialRequestBody(c))))),
 	))
 }
 
@@ -513,7 +513,7 @@ func logUnifiedVideoMaterialResponse(c *gin.Context, action, version string, sta
 		c.GetString("channel_name"),
 		statusCode,
 		idempotencyFields,
-		logger.FormatPayloadForLog(truncateUnifiedVideoMaterialLogValue(string(service.RedactVideoVisualValidationPayload(action, responseBody)), unifiedVideoMaterialLogBodyLimit)),
+		logger.FormatPayloadForLog(truncateUnifiedVideoMaterialLogValue(string(service.VideoVisualValidationLogPayload(action, "material_client_response", responseBody)), unifiedVideoMaterialLogBodyLimit)),
 	)
 	if statusCode >= http.StatusBadRequest {
 		logger.LogWarn(c, message)

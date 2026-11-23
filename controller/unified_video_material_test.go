@@ -345,7 +345,7 @@ func TestUnifiedVideoMaterialInternalErrorKeepsRequestIDSearchable(t *testing.T)
 	assert.Contains(t, logBuffer.String(), "database.internal:3306")
 }
 
-func TestUnifiedVideoMaterialVisualValidationLogsRedactCredentials(t *testing.T) {
+func TestUnifiedVideoMaterialVisualValidationLogsKeepTokenSearchable(t *testing.T) {
 	logBuffer := captureUnifiedVideoMaterialTestLogs(t)
 	c, _ := gin.CreateTestContext(httptest.NewRecorder())
 	c.Request = httptest.NewRequest(http.MethodPost, "/api/v3/?Action=GetVisualValidateResult&Version=2024-01-01", strings.NewReader(`{"BytedToken":"vvs-client-secret","ProjectName":"default"}`))
@@ -353,13 +353,12 @@ func TestUnifiedVideoMaterialVisualValidationLogsRedactCredentials(t *testing.T)
 	c.Set(common.RequestIdKey, "req-visual-redaction")
 
 	logUnifiedVideoMaterialRequest(c, videoMaterialActionGetVisualValidateResult, service.UnifiedVideoMaterialVersion)
-	logUnifiedVideoMaterialResponse(c, videoMaterialActionCreateVisualValidateSession, service.UnifiedVideoMaterialVersion, http.StatusOK, []byte(`{"Result":{"BytedToken":"vvs-response-secret","H5Link":"https://ark.example.com/h5?byted_token=vvs-response-secret"}}`))
+	logUnifiedVideoMaterialResponse(c, videoMaterialActionCreateVisualValidateSession, service.UnifiedVideoMaterialVersion, http.StatusOK, []byte(`{"Result":{"BytedToken":"vvs-response-secret","H5Link":"https://ark.example.com/h5?pl=visual-validation-signature"}}`))
 
 	output := logBuffer.String()
-	assert.NotContains(t, output, "vvs-client-secret")
-	assert.Contains(t, output, `"BytedToken":"vvs-***cret"`)
-	// H5 链接沿用当前日志契约；独立 BytedToken 字段脱敏，链接中的 pl 签名由服务层单独脱敏。
-	assert.Contains(t, output, `"H5Link":"https://ark.example.com/h5?byted_token=vvs-response-secret"`)
+	assert.Contains(t, output, "vvs-client-secret")
+	assert.Contains(t, output, `"BytedToken":"vvs-client-secret"`)
+	assert.Contains(t, output, `"H5Link":"https://ark.example.com/h5?pl=visual-validation-signature"`)
 }
 
 // WARNING: 真实上游错误必须保留原封装和诊断字段，不能被统一层重建成笼统错误。

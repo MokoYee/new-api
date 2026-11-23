@@ -497,14 +497,14 @@ func (c *vvdanceMaterialClient) do(ctx context.Context, action string, body []by
 	}
 	req.Header.Set("Accept", "application/json")
 	vvdancepkg.ApplyMaterialHeaders(req, signedHeaders)
-	loggedBody := RedactVideoVisualValidationPayload(action, body)
+	loggedBody := VideoVisualValidationLogPayload(action, "material_upstream_request", body)
 	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(ctx, c.channel, model.VideoAssetProviderVVDance, http.MethodPost, target.String(), loggedBody)
 	response, err := executeVideoMaterialRequest(c.httpClient, req)
 	if err != nil {
 		upstreamCall.finish(ctx, 0, nil, err)
 		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
 	}
-	upstreamCall.finish(ctx, response.StatusCode, RedactVideoVisualValidationPayload(action, response.Body), nil)
+	upstreamCall.finish(ctx, response.StatusCode, VideoVisualValidationLogPayload(action, "material_upstream_response", response.Body), nil)
 
 	var envelope vvdanceMaterialEnvelope
 	if err := common.Unmarshal(response.Body, &envelope); err != nil {

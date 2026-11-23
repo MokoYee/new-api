@@ -309,7 +309,7 @@ func TestUnifiedVideoVisualValidationReturnsEmptyGroupWhenUpstreamIsStillProcess
 	assert.Zero(t, groupCount)
 }
 
-func TestRedactVideoVisualValidationPayloadRemovesCredentials(t *testing.T) {
+func TestRedactVideoVisualValidationPayloadRedactsCredentials(t *testing.T) {
 	redacted := RedactVideoVisualValidationPayload("CreateVisualValidateSession", []byte(`{
 		"ResponseMetadata":{},
 		"Result":{"BytedToken":"vvs-secret","H5Link":"https://ark.example.com/h5?byted_token=vvs-secret"}
@@ -338,6 +338,25 @@ func TestRedactVideoVisualValidationPayloadRemovesCredentials(t *testing.T) {
 		"202603311449168C23BA26************",
 		RedactVideoVisualValidationLogValue("BytedToken", "202603311449168C23BA26ABCDEF123456"),
 	)
+}
+
+func TestVideoVisualValidationLogPayloadKeepsDiagnosticEvents(t *testing.T) {
+	payload := []byte(`{"BytedToken":"vvs-searchable-token","H5Link":"https://ark.example.com/h5?pl=full-signature"}`)
+
+	for _, test := range []struct {
+		action string
+		event  string
+	}{
+		{action: "CreateVisualValidateSession", event: "material_client_response"},
+		{action: "GetVisualValidateResult", event: "material_client_request"},
+		{action: "GetVisualValidateResult", event: "material_upstream_request"},
+		{action: "GetVisualValidateResult", event: "material_upstream_response"},
+	} {
+		assert.Equal(t, string(payload), string(VideoVisualValidationLogPayload(test.action, test.event, payload)))
+	}
+
+	redacted := VideoVisualValidationLogPayload("CreateVisualValidateSession", "material_client_request", payload)
+	assert.NotContains(t, string(redacted), "full-signature")
 }
 
 func TestNormalizeVideoVisualValidationCallbackURLRejectsUnsafeTargets(t *testing.T) {

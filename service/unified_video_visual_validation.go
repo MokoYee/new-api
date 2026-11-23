@@ -41,7 +41,7 @@ func IsVideoVisualValidationAction(action string) bool {
 	return action == "CreateVisualValidateSession" || action == "GetVisualValidateResult"
 }
 
-// RedactVideoVisualValidationPayload 对日志报文中的短期认证凭证做首尾脱敏。
+// RedactVideoVisualValidationPayload 对未被日志事件显式放行的真人认证报文做脱敏。
 func RedactVideoVisualValidationPayload(action string, body []byte) []byte {
 	if !IsVideoVisualValidationAction(action) || len(body) == 0 {
 		return body
@@ -56,6 +56,27 @@ func RedactVideoVisualValidationPayload(action string, body []byte) []byte {
 		return []byte("{\"redacted\":true}")
 	}
 	return redacted
+}
+
+// VideoVisualValidationLogPayload 根据日志事件决定是否保留真人认证报文原文。
+// 指定事件需要通过完整 token 关联客户端、上游和错误日志，因此不做脱敏。
+func VideoVisualValidationLogPayload(action, event string, body []byte) []byte {
+	if shouldKeepVideoVisualValidationLogPayload(action, event) {
+		return body
+	}
+	return RedactVideoVisualValidationPayload(action, body)
+}
+
+func shouldKeepVideoVisualValidationLogPayload(action, event string) bool {
+	if action == "CreateVisualValidateSession" {
+		return event == "material_client_response"
+	}
+	if action == "GetVisualValidateResult" {
+		return event == "material_client_request" ||
+			event == "material_upstream_request" ||
+			event == "material_upstream_response"
+	}
+	return false
 }
 
 func redactVideoVisualValidationValue(value any) {
@@ -83,8 +104,7 @@ func redactVideoVisualValidationValue(value any) {
 	}
 }
 
-// RedactVideoVisualValidationLogValue 保留短期凭证首尾少量字符，便于按同一会话串联日志，
-// 但不允许完整 BytedToken 或 H5Link 中的 pl 签名进入 SAE。
+// RedactVideoVisualValidationLogValue 对认证 token 和 H5Link 签名做脱敏。
 func RedactVideoVisualValidationLogValue(key, value string) string {
 	value = strings.TrimSpace(value)
 	normalizedKey := strings.ToLower(strings.TrimSpace(key))

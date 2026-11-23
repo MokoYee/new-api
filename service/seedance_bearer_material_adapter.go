@@ -688,13 +688,13 @@ func (a seedanceBearerVideoMaterialAdapter) do(ctx context.Context, channel *mod
 	if _, ok := ctx.Value(unifiedVideoMaterialLogContextKey{}).(*unifiedVideoMaterialLogState); ok {
 		logCtx = withUnifiedVideoMaterialUpstreamStage(ctx, action)
 	}
-	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(logCtx, channel, a.Provider(), http.MethodPost, target.String(), RedactVideoVisualValidationPayload(action, body))
+	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(logCtx, channel, a.Provider(), http.MethodPost, target.String(), VideoVisualValidationLogPayload(action, "material_upstream_request", body))
 	response, err := executeVideoMaterialRequest(client, req)
 	if err != nil {
 		upstreamCall.finish(logCtx, 0, nil, err)
 		return nil, &videoMaterialAdapterError{Cause: err, OutcomeUnknown: true}
 	}
-	upstreamCall.finish(logCtx, response.StatusCode, RedactVideoVisualValidationPayload(action, response.Body), nil)
+	upstreamCall.finish(logCtx, response.StatusCode, VideoVisualValidationLogPayload(action, "material_upstream_response", response.Body), nil)
 
 	var envelope seedanceBearerMaterialEnvelope
 	decodeErr := common.Unmarshal(response.Body, &envelope)

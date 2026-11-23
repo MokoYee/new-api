@@ -560,7 +560,7 @@ func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *mode
 	if _, ok := ctx.Value(unifiedVideoMaterialLogContextKey{}).(*unifiedVideoMaterialLogState); ok && IsVideoVisualValidationAction(action) {
 		logCtx = withUnifiedVideoMaterialUpstreamStage(ctx, action)
 	}
-	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(logCtx, channel, a.Provider(), http.MethodPost, target.String(), RedactVideoVisualValidationPayload(action, body))
+	upstreamCall := beginUnifiedVideoMaterialUpstreamCall(logCtx, channel, a.Provider(), http.MethodPost, target.String(), VideoVisualValidationLogPayload(action, "material_upstream_request", body))
 	if action == "CreateAsset" {
 		// 仅为素材创建的 EOF/502 排障补充连接诊断，不改变其它 Action 的调用行为。
 		req = upstreamCall.traceRequest(req)
@@ -572,7 +572,7 @@ func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *mode
 	}
 	loggedResponseBody := response.Body
 	if IsVideoVisualValidationAction(action) {
-		loggedResponseBody = RedactVideoVisualValidationPayload(action, response.Body)
+		loggedResponseBody = VideoVisualValidationLogPayload(action, "material_upstream_response", response.Body)
 	}
 	var envelope bytePlusMaterialEnvelope
 	if err := common.Unmarshal(response.Body, &envelope); err != nil {
@@ -594,7 +594,7 @@ func (a bytePlusDanceVideoMaterialAdapter) do(ctx context.Context, channel *mode
 		responseBody := response.Body
 		cause := fmt.Errorf("upstream material request failed: %s", firstNonEmptyString(message, code, http.StatusText(statusCode)))
 		if IsVideoVisualValidationAction(action) {
-			// 上游可在任意错误字段回显 BytedToken，失败响应不记录原始报文。
+			// 真人认证错误沿用日志事件对应的报文，避免丢失 token 关联字段。
 			responseBody = loggedResponseBody
 			cause = fmt.Errorf("upstream visual validation request failed")
 			code, message = "", ""
